@@ -73,6 +73,7 @@ const DETERMINISTIC_SUITES = [
   'check-pdf-report-pagination.js',
   'check-value-normalization.js',
   'check-data-quality-spelling-variants.js',
+  'check-own-derived-facts.js',
   'check-hr-report-service.js',
   'check-redis-health.js',
   'check-kv-instrumentation.js',

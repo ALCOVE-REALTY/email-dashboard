@@ -133,6 +133,29 @@ function findColumnByAlias(raw) {
 function allNonRestrictedColumnKeys() {
   return COLUMN_CATALOG.map((c) => c.key);
 }
+// Phase 1 change 1 - "own data, direct, no approval" exception. Extracted
+// out of finalizeReports (which still uses it for the SAME purpose, the
+// approval gate) so resolveWantsAllColumns below can share the EXACT same
+// definition of "self" rather than risk a second, drifting copy.
+function isSingleSelfTarget(targets, senderEmployee) {
+  return targets.length === 1 && Boolean(senderEmployee) && targets[0].candidates.length === 1 && targets[0].candidates[0].employeeId === senderEmployee.employeeId;
+}
+// LIVE BUG FIX (2026-11), direct instruction - "sob/all" (both on the
+// first message and answering the column question) must mean the 13
+// DEFAULT_COLUMN_KEYS actually listed/offered, not allNonRestrictedColumnKeys()'s
+// full ~24-column catalog - the extra ~11 are Personal-tier columns about
+// OTHER people that were never shown as an option, which is exactly why
+// "Yashaswi Shroff Sir er Doers dao sob column" (a roster of OTHER
+// people) silently pulled in columns nobody asked for and wrongly needed
+// approval. The one deliberate exception: a genuine "give me ALL MY OWN
+// details" request (isSingleSelfTarget) still expands to every real
+// column, personal ones about the sender themselves included - personal
+// data about YOURSELF needing no approval is the whole point of that
+// exception, and "all my own details" is a real, already-tested request
+// shape this must not regress.
+function resolveWantsAllColumns(targets, senderEmployee) {
+  return isSingleSelfTarget(targets, senderEmployee) ? allNonRestrictedColumnKeys() : DEFAULT_COLUMN_KEYS;
+}
 
 // ---------------- Column question (ask once) ----------------
 // LIVE INCIDENT (2026-11-24), direct instruction - exact wording from the
@@ -146,11 +169,62 @@ const COLUMN_QUESTION_TEXT = {
 function buildColumnQuestionText(lang) {
   return COLUMN_QUESTION_TEXT[lang] || COLUMN_QUESTION_TEXT.english;
 }
-const COULD_NOT_PARSE_COLUMNS_TEXT = {
-  banglish: 'Bujhte parini, abar bolun please.',
-  hinglish: 'Samajh nahi aaya, dobara bataiye please.',
-  english: "Didn't quite catch that - please try again."
+// LIVE BUG FIX (2026-11), direct instruction, item 2 - "if genuinely
+// unclear, ask ONE short DIFFERENT question, never resend the same
+// block" - used only once the model-backed extractColumnAnswer below
+// ALSO couldn't understand the reply (resolveColumnAnswerText's own
+// deterministic grammar already failed first) - deliberately short and
+// NOT the full 13-item numbered list again.
+const COULD_NOT_PARSE_COLUMNS_SHORT_TEXT = {
+  banglish: 'Ekhono bujhte parini. Number likhe din (jemon "1,3"), column-er naam, ba "sob" likhun.',
+  hinglish: 'Abhi bhi samajh nahi aaya. Number likhiye (jaise "1,3"), column ka naam, ya "sab" likhiye.',
+  english: 'Still not sure what you mean - reply with numbers (e.g. "1,3"), the column names, or "all".'
 };
+// LIVE BUG FIX (2026-11), direct instruction, item 2 - "Sobkota jeta
+// bolle"/"All required"/"All of the columns"/"Name ar designation"/a
+// pasted-back copy of the list all fell outside resolveColumnAnswerText's
+// narrow number/exact-alias grammar and got "Bujhte parini" + the
+// IDENTICAL question, 4 times in a row for one real conversation. "AI
+// understands, code applies": the model maps the numbered list the
+// sender was just shown (still visible in `history`, the previous
+// outgoing message) onto a clean, structured answer (numbers, never a
+// guessed column that wasn't offered) - code still does every actual
+// column-key resolution.
+function columnAnswerTool() {
+  return {
+    type: 'function',
+    function: {
+      name: 'extract_column_answer',
+      description: 'The sender was just asked "which columns do you want in the report?" with a NUMBERED list of 13 default columns (see the previous outgoing message in the conversation history) - this is their reply. Turn it into a clean, structured answer using ONLY the numbers from that list - never invent a column that wasn\'t offered.',
+      parameters: {
+        type: 'object',
+        properties: {
+          understood: { type: 'boolean', description: 'true if you can confidently tell which of the 13 listed columns they want from this reply; false if it is genuinely unclear or unrelated to the question (e.g. they asked something else entirely instead of answering) - when false, every other field is ignored.' },
+          wantsAll: { type: 'boolean', description: 'true if they want ALL 13 listed columns - e.g. "all", "sob", "all required", "all of the columns", "everything I said", or a pasted-back copy of the full list they were shown. When true, selectedNumbers/removeNumbers are ignored.' },
+          selectedNumbers: { type: 'array', items: { type: 'integer' }, description: 'The 1-13 numbers (matching the numbered list they were shown) of the SPECIFIC columns they want, for a plain subset reply (e.g. "Name ar designation" -> the numbers for Name and Designation). Omit if wantsAll is true, or if removeNumbers applies instead.' },
+          removeNumbers: { type: 'array', items: { type: 'integer' }, description: 'The 1-13 numbers of columns to EXCLUDE from the full 13, for an "everything except X" reply (e.g. "Name chara sob" -> the number for Name). Omit otherwise.' }
+        },
+        required: ['understood']
+      }
+    }
+  };
+}
+async function extractColumnAnswer(text, history) {
+  const wa = getWhatsappAssistant();
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const model = wa.DRAFT_MODEL;
+  if (!apiKey || !model) return null;
+  const historyBlock = wa.formatHistoryBlock(history);
+  const messages = [];
+  if (historyBlock) messages.push({ role: 'system', content: historyBlock });
+  messages.push({ role: 'user', content: text });
+  const toolDef = columnAnswerTool().function;
+  try {
+    return await wa.callClaudeForcedTool(apiKey, model, messages, toolDef.name, toolDef);
+  } catch (err) {
+    return null;
+  }
+}
 
 // LIVE INCIDENT (2026-11-24), direct instruction - "1 2,3,6" was read as
 // only "3,6": the old split regex (`[,/]| and /i`) never broke on bare
@@ -591,7 +665,22 @@ function hrReportRequestTool() {
               addColumns: { type: 'array', items: { type: 'string' }, description: 'Column names to ADD to the existing report (e.g. ["Age"]). Omit if none.' },
               removeColumns: { type: 'array', items: { type: 'string' }, description: 'Column names to REMOVE from the existing report (e.g. ["Reporting DOER"]). Omit if none.' },
               sortColumn: { type: 'string', description: 'Column name to sort the existing report by (e.g. "DOJ"). Omit if no sort was requested.' },
-              sortDirection: { type: 'string', enum: ['asc', 'desc'], description: 'Sort direction if the sender said so (e.g. "newest first" -> desc for a date column). Omit to leave it as ascending.' }
+              sortDirection: { type: 'string', enum: ['asc', 'desc'], description: 'Sort direction if the sender said so (e.g. "newest first" -> desc for a date column). Omit to leave it as ascending.' },
+              // UI fix (2026-11), direct instruction, item 3 - "bhalo
+              // format kore dao"/"aro sundor kore dao"/"landscape-e dao"/
+              // "font boro koro"/"color header dao"/"department-wise
+              // bhag kore dao" (re-style/re-group the SAME just-sent
+              // report, never a brand-new one).
+              groupBy: { type: 'array', items: { type: 'string' }, description: 'Column names to group the EXISTING report by, in nesting order (e.g. ["Department"] for "department-wise bhag kore dao") - replaces whatever grouping it had. Omit if no new grouping was requested.' },
+              orientation: { type: 'string', enum: ['portrait', 'landscape'], description: 'Set ONLY if the sender explicitly asked for a page orientation (e.g. "landscape-e dao"). Omit otherwise.' },
+              style: {
+                type: 'object',
+                description: 'Set when the sender wants the SAME report resent with a different visual design - never for a brand-new report, never for a plain format/column/sort edit alone.',
+                properties: {
+                  preset: { type: 'string', enum: ['classic', 'modern', 'compact'], description: '"classic" = the current plain look (the default - set this if the sender asks to go BACK to a plain look). "modern" = a colored header, zebra-striped rows (already the default actually, kept), and a small summary box with the real row count - pick this for a vague "make it look nicer/better formatted"/"aro sundor kore dao" request with no other preference named. "compact" = smaller font, tighter rows, fits more on a page - pick this for "chhoto kore dao"/a request to fit more on one page. Omit if no preset change was asked for.' },
+                  fontSize: { type: 'string', enum: ['normal', 'large'], description: '"large" only for an explicit "font boro koro"/"bigger font" request. Omit otherwise.' }
+                }
+              }
             }
           },
           language: { type: 'string', enum: ['english', 'banglish', 'hinglish'], description: 'The language/script of THIS message, for replying in the same language/script.' }
@@ -984,7 +1073,15 @@ function buildGroupedRows(candidates, groupKeys, includedColumns) {
   }
   return rows;
 }
-async function renderReportBuffer({ title, subtitle, includedColumns, candidates, format, groupKeys }) {
+// UI fix (2026-11), direct instruction, item 3 - `landscape`/`style`
+// default to the EXACT pre-existing behavior (landscape:true, no style
+// i.e. pdfReport's own 'classic' preset) so a caller that never mentions
+// either (every existing one) gets byte-identical output; only a real
+// "bhalo format kore dao"-style restyle request (via editLastReport)
+// ever sets them to anything else. Excel is completely unaffected either
+// way - tableExcelReport.buildTableExcelBuffer never took a style/
+// orientation param and still doesn't.
+async function renderReportBuffer({ title, subtitle, includedColumns, candidates, format, groupKeys, landscape = true, style = null }) {
   const columns = ['Sl. No.'].concat(includedColumns.map((c) => c.label));
   let rows;
   if (groupKeys && groupKeys.length) {
@@ -997,7 +1094,7 @@ async function renderReportBuffer({ title, subtitle, includedColumns, candidates
     const buffer = await tableExcelReport.buildTableExcelBuffer({ title, subtitle, columns, rows });
     return { buffer, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: 'xlsx' };
   }
-  const buffer = await pdfReport.buildTablePdfBuffer({ title, subtitle, columns, rows, landscape: true, footerText: REPORT_FOOTER_TEXT, pageNumbers: true });
+  const buffer = await pdfReport.buildTablePdfBuffer({ title, subtitle, columns, rows, landscape, footerText: REPORT_FOOTER_TEXT, pageNumbers: true, style });
   return { buffer, mimeType: 'application/pdf', ext: 'pdf' };
 }
 // Shared by BOTH delivery paths (the normal auto-send path below, and
@@ -1017,13 +1114,13 @@ const MAX_REPORT_DOCUMENT_BYTES = 16 * 1024 * 1024;
 let maxReportDocumentBytesOverride = null;
 function _setMaxReportDocumentBytesForTest(n) { maxReportDocumentBytesOverride = n; }
 function effectiveMaxReportDocumentBytes() { return maxReportDocumentBytesOverride !== null ? maxReportDocumentBytesOverride : MAX_REPORT_DOCUMENT_BYTES; }
-async function sendOneReportDocument({ phone, name, format, target, includedColumns, groupKeys }) {
+async function sendOneReportDocument({ phone, name, format, target, includedColumns, groupKeys, landscape = true, style = null }) {
   const wa = getWhatsappAssistant();
   const title = target.label || 'HR Report';
   const subtitle = target.statusLabel + ' staff · ' + target.candidates.length + ' · ' + todayDisplayDateHuman();
   let rendered;
   try {
-    rendered = await renderReportBuffer({ title, subtitle, includedColumns, candidates: target.candidates, format, groupKeys });
+    rendered = await renderReportBuffer({ title, subtitle, includedColumns, candidates: target.candidates, format, groupKeys, landscape, style });
   } catch (err) {
     return { ok: false, error: 'Could not generate the file: ' + err.message };
   }
@@ -1083,7 +1180,7 @@ async function deliverPendingReportDocuments(spec) {
     wa.sendWhatsAppChunked(spec.phone, REPORT_READY_INTERIM_TEXT[spec.lang] || REPORT_READY_INTERIM_TEXT.english).catch(() => {});
   }, INTERIM_WAIT_MS);
   try {
-    const outcomes = await Promise.all(spec.targets.map((t) => sendOneReportDocument({ phone: spec.phone, name: spec.name, format: spec.format, target: t, includedColumns: spec.includedColumns, groupKeys: spec.groupKeys })));
+    const outcomes = await Promise.all(spec.targets.map((t) => sendOneReportDocument({ phone: spec.phone, name: spec.name, format: spec.format, target: t, includedColumns: spec.includedColumns, groupKeys: spec.groupKeys, landscape: spec.landscape, style: spec.style })));
     const failed = outcomes.filter((o) => !o.ok);
     if (failed.length) {
       await wa.postOwnerNotification('⚠️ HR report: ' + (spec.name || spec.phone) + '-ke document pathate giye error holo: ' + failed.map((o) => o.error).join('; ')).catch(() => {});
@@ -1125,7 +1222,7 @@ async function sendApprovedReport(approval) {
   try {
     const outcomes = [];
     for (const t of targets) {
-      outcomes.push(await sendOneReportDocument({ phone: approval.phone, name: approval.name, format: spec.format, target: t, includedColumns, groupKeys: spec.groupKeys }));
+      outcomes.push(await sendOneReportDocument({ phone: approval.phone, name: approval.name, format: spec.format, target: t, includedColumns, groupKeys: spec.groupKeys, landscape: spec.landscape, style: spec.style }));
     }
     const failed = outcomes.filter((o) => !o.ok);
     if (failed.length) {
@@ -1162,7 +1259,7 @@ async function handleHrReportRequest({ phone, name, lang, text, history, senderE
   }
   const pending = await getPendingColumnQuestion(phone);
   if (pending) {
-    return continueWithColumnAnswer({ phone, name, lang, text, pending, senderEmployee, employees });
+    return continueWithColumnAnswer({ phone, name, lang, text, pending, senderEmployee, employees, history, deps });
   }
   const extracted = await extract(text, history).catch(() => null);
   if (!extracted || !extracted.matchesReportIntent) return null;
@@ -1180,6 +1277,15 @@ async function handleHrReportRequest({ phone, name, lang, text, history, senderE
       let columnKeys = last.columnKeys.slice();
       let sortColumnKey = last.sortColumnKey || null;
       let sortDirection = last.sortDirection || null;
+      // UI fix (2026-11), direct instruction, item 3 - "bhalo format kore
+      // dao"/"landscape-e dao"/"department-wise bhag kore dao" resend the
+      // SAME report (same filters/rows/columns, from `last` above) with a
+      // different design/orientation/grouping - sticky (carried forward
+      // from the last send) exactly like format/columns/sort already are,
+      // only changed when this message's own editLastReport actually asks.
+      let groupKeys = last.groupKeys || [];
+      let landscape = last.landscape !== undefined ? last.landscape : true;
+      let style = last.style || null;
       const edit = extracted.editLastReport;
       if (edit) {
         if (Array.isArray(edit.removeColumns) && edit.removeColumns.length) {
@@ -1197,12 +1303,21 @@ async function handleHrReportRequest({ phone, name, lang, text, history, senderE
           if (col) sortColumnKey = col.key;
         }
         if (edit.sortDirection === 'asc' || edit.sortDirection === 'desc') sortDirection = edit.sortDirection;
+        if (Array.isArray(edit.groupBy) && edit.groupBy.length) {
+          groupKeys = edit.groupBy.map((alias) => { const col = findColumnByAlias(alias); return col ? col.key : null; }).filter(Boolean);
+        }
+        if (edit.orientation === 'portrait' || edit.orientation === 'landscape') {
+          landscape = edit.orientation === 'landscape';
+        }
+        if (edit.style) {
+          style = Object.assign({}, style, edit.style);
+        }
       }
       return finalizeReports({
         phone, name, lang: extracted.language || last.lang || lang,
         columnKeys, format: extracted.resendLastAsFormat || last.format,
-        groupKeys: last.groupKeys || [], filterOnlyPersonalKeys: last.filterOnlyPersonalKeys || [],
-        sortColumnKey, sortDirection, targets, senderEmployee
+        groupKeys, filterOnlyPersonalKeys: last.filterOnlyPersonalKeys || [],
+        sortColumnKey, sortDirection, targets, senderEmployee, landscape, style
       });
     }
     // No memory found (TTL expired, or nothing was ever sent this
@@ -1301,7 +1416,7 @@ async function continueAfterPlaceHints({ phone, name, lang, text, extracted, sen
     await savePendingColumnQuestion(phone, { targetsFilters: targets.map((t) => t.filters), format, groupKeys, filterOnlyPersonalKeys, lang });
     return withNote({ case: 'hr_report', replyText: buildColumnQuestionText(lang), summaryForOwner: text.slice(0, 160), lang });
   }
-  return withNote(await finalizeReports({ phone, name, lang, columnKeys: wantsAll ? allNonRestrictedColumnKeys() : columnKeys, format, groupKeys, filterOnlyPersonalKeys, targets, senderEmployee }));
+  return withNote(await finalizeReports({ phone, name, lang, columnKeys: wantsAll ? resolveWantsAllColumns(targets, senderEmployee) : columnKeys, format, groupKeys, filterOnlyPersonalKeys, targets, senderEmployee }));
 }
 async function beginReportRequest({ phone, name, lang, text, extracted, senderEmployee, employees }) {
   const baseFilters = {
@@ -1391,18 +1506,39 @@ async function resumeAfterPlaceHintResolved({ phone, name, lang, pending, employ
   return continueAfterPlaceHints({ phone, name, lang, text: pending.text, extracted: pending.extracted, senderEmployee, employees, baseFilters, placeDisplayParts, fallbackNote });
 }
 
-async function continueWithColumnAnswer({ phone, name, lang, text, pending, senderEmployee, employees }) {
-  const { keys: columnKeys, wantsAll } = resolveColumnAnswerText(text, DEFAULT_COLUMN_KEYS);
+async function continueWithColumnAnswer({ phone, name, lang, text, pending, senderEmployee, employees, history, deps }) {
+  let { keys: columnKeys, wantsAll } = resolveColumnAnswerText(text, DEFAULT_COLUMN_KEYS);
   if (!columnKeys && !wantsAll) {
-    // Couldn't parse anything usable - re-ask rather than silently drop
-    // the request (the pending state is kept, not cleared, so the
-    // conversation can simply be retried).
-    return { case: 'hr_report', replyText: (COULD_NOT_PARSE_COLUMNS_TEXT[pending.lang] || COULD_NOT_PARSE_COLUMNS_TEXT.english) + '\n\n' + buildColumnQuestionText(pending.lang), summaryForOwner: text.slice(0, 160), lang: pending.lang || lang };
+    // LIVE BUG FIX (2026-11), direct instruction, item 2 - the
+    // deterministic grammar above only understands numbers/exact alias
+    // matches; a natural-language reply ("Sobkota jeta bolle", "All
+    // required", "Name ar designation", a pasted-back copy of the list)
+    // falls outside it entirely - try the model before giving up.
+    const extractAnswer = (deps && deps.extractColumnAnswer) || extractColumnAnswer;
+    const modelResult = await extractAnswer(text, history).catch(() => null);
+    if (modelResult && modelResult.understood) {
+      if (modelResult.wantsAll) {
+        wantsAll = true;
+      } else if (Array.isArray(modelResult.removeNumbers) && modelResult.removeNumbers.length) {
+        const removed = new Set(modelResult.removeNumbers);
+        columnKeys = DEFAULT_COLUMN_KEYS.filter((k, i) => !removed.has(i + 1));
+      } else if (Array.isArray(modelResult.selectedNumbers) && modelResult.selectedNumbers.length) {
+        const selected = new Set(modelResult.selectedNumbers);
+        columnKeys = DEFAULT_COLUMN_KEYS.filter((k, i) => selected.has(i + 1));
+      }
+    }
+  }
+  if (!columnKeys && !wantsAll) {
+    // Genuinely unclear even to the model (or the model call itself
+    // failed/unavailable) - ask ONE short, DIFFERENT question, never the
+    // same full numbered block again (direct instruction). Pending state
+    // is kept, not cleared, so the conversation can simply be retried.
+    return { case: 'hr_report', replyText: COULD_NOT_PARSE_COLUMNS_SHORT_TEXT[pending.lang] || COULD_NOT_PARSE_COLUMNS_SHORT_TEXT.english, summaryForOwner: text.slice(0, 160), lang: pending.lang || lang };
   }
   await clearPendingColumnQuestion(phone);
   const targets = [];
   for (const filters of pending.targetsFilters) targets.push(await resolveOneTargetFromFilters(filters, employees));
-  return finalizeReports({ phone, name, lang: pending.lang || lang, columnKeys: wantsAll ? allNonRestrictedColumnKeys() : columnKeys, format: pending.format, groupKeys: pending.groupKeys || [], filterOnlyPersonalKeys: pending.filterOnlyPersonalKeys || [], targets, senderEmployee });
+  return finalizeReports({ phone, name, lang: pending.lang || lang, columnKeys: wantsAll ? resolveWantsAllColumns(targets, senderEmployee) : columnKeys, format: pending.format, groupKeys: pending.groupKeys || [], filterOnlyPersonalKeys: pending.filterOnlyPersonalKeys || [], targets, senderEmployee });
 }
 
 // Pure - sorts a candidate list by one column's own RAW value (never its
@@ -1428,7 +1564,7 @@ function sortCandidates(candidates, sortColumnKey, sortDirection) {
     return String(va).localeCompare(String(vb)) * dir;
   });
 }
-async function finalizeReports({ phone, name, lang, columnKeys, format, groupKeys, filterOnlyPersonalKeys, sortColumnKey, sortDirection, targets, senderEmployee }) {
+async function finalizeReports({ phone, name, lang, columnKeys, format, groupKeys, filterOnlyPersonalKeys, sortColumnKey, sortDirection, targets, senderEmployee, landscape = true, style = null }) {
   const { includedColumns, excludedRestrictedLabels, tierMap } = await classifyColumnsForAccess(columnKeys);
   // HR reports fix 2/5 (2026-11-24) - sort is a render-order concern
   // resolved ONCE here, before anything downstream (preview text, saved
@@ -1444,7 +1580,7 @@ async function finalizeReports({ phone, name, lang, columnKeys, format, groupKey
   if (totalCandidates === 0) {
     return { case: 'hr_report', replyText: NO_ROWS_TEXT[lang] || NO_ROWS_TEXT.english, summaryForOwner: 'HR report - 0 rows matched', lang };
   }
-  const isSingleSelfTarget = targets.length === 1 && Boolean(senderEmployee) && targets[0].candidates.length === 1 && targets[0].candidates[0].employeeId === senderEmployee.employeeId;
+  const selfTarget = isSingleSelfTarget(targets, senderEmployee);
   // Phase 1 change 1 (direct instruction) - a report that resolves to
   // EXACTLY the sender's own record gets every requested official+
   // personal column directly, no approval - restricted stays excluded
@@ -1458,7 +1594,7 @@ async function finalizeReports({ phone, name, lang, columnKeys, format, groupKey
   // can't dodge the approval gate by filtering on Age without also
   // rendering it as a column.
   const hasPersonalFilterOnly = (filterOnlyPersonalKeys || []).some((k) => (tierMap[k] || 'personal') === 'personal');
-  const needsApproval = (hasPersonalColumn || hasPersonalFilterOnly) && !isSingleSelfTarget;
+  const needsApproval = (hasPersonalColumn || hasPersonalFilterOnly) && !selfTarget;
 
   if (needsApproval) {
     const wa = getWhatsappAssistant();
@@ -1467,18 +1603,18 @@ async function finalizeReports({ phone, name, lang, columnKeys, format, groupKey
       phone, name, requestText: 'HR report (' + totalCandidates + ' rows)',
       dataRequestSummary: 'HR report - ' + targets.map((t) => (t.label ? t.label + ': ' : '') + t.candidates.length).join(' · '),
       lang, preparedReplyText: previewText, preparedCard: null, preparedError: null,
-      pendingReportRender: { targetsFilters: targets.map((t) => t.filters), columnKeys: includedColumns.map((c) => c.key), format, groupKeys, sortColumnKey: sortColumnKey || null, sortDirection: sortDirection || null }
+      pendingReportRender: { targetsFilters: targets.map((t) => t.filters), columnKeys: includedColumns.map((c) => c.key), format, groupKeys, sortColumnKey: sortColumnKey || null, sortDirection: sortDirection || null, landscape, style }
     });
     // HR reports fix 2/5 (2026-11-24), direct instruction - "keep the
     // sender's current report spec for a while so follow-ups apply to
     // it" applies EVEN WHEN this particular edit pushed the report into
     // needing approval - otherwise a follow-up edit sent before the
     // owner approves would silently revert to the pre-edit spec.
-    await saveLastReportSelection(phone, { targetsFilters: targets.map((t) => t.filters), columnKeys: includedColumns.map((c) => c.key), lang, format, groupKeys, sortColumnKey: sortColumnKey || null, sortDirection: sortDirection || null, filterOnlyPersonalKeys: filterOnlyPersonalKeys || [] });
+    await saveLastReportSelection(phone, { targetsFilters: targets.map((t) => t.filters), columnKeys: includedColumns.map((c) => c.key), lang, format, groupKeys, sortColumnKey: sortColumnKey || null, sortDirection: sortDirection || null, filterOnlyPersonalKeys: filterOnlyPersonalKeys || [], landscape, style });
     return { case: 'hr_report', replyText: HELD_FOR_APPROVAL_TEXT[lang] || HELD_FOR_APPROVAL_TEXT.english, summaryForOwner: 'HR report held for approval - ' + totalCandidates + ' row(s)', lang };
   }
 
-  await saveLastReportSelection(phone, { targetsFilters: targets.map((t) => t.filters), columnKeys: includedColumns.map((c) => c.key), lang, format, groupKeys, sortColumnKey: sortColumnKey || null, sortDirection: sortDirection || null, filterOnlyPersonalKeys: filterOnlyPersonalKeys || [] });
+  await saveLastReportSelection(phone, { targetsFilters: targets.map((t) => t.filters), columnKeys: includedColumns.map((c) => c.key), lang, format, groupKeys, sortColumnKey: sortColumnKey || null, sortDirection: sortDirection || null, filterOnlyPersonalKeys: filterOnlyPersonalKeys || [], landscape, style });
 
   // No separate text reply for the fast path - the document(s) + caption
   // ARE the reply (matches the sender's own updated Example 1 exactly) -
@@ -1495,7 +1631,7 @@ async function finalizeReports({ phone, name, lang, columnKeys, format, groupKey
     summaryForOwner: 'HR report - ' + totalCandidates + ' row(s) across ' + targets.length + ' target(s)',
     lang,
     pendingDocuments: {
-      phone, name, lang, format, groupKeys,
+      phone, name, lang, format, groupKeys, landscape, style,
       targets: targets.map((t) => ({ label: t.label, statusLabel: t.statusLabel, candidates: t.candidates })),
       includedColumns
     }
@@ -1513,6 +1649,20 @@ module.exports = {
   DEFAULT_COLUMN_KEYS,
   findColumnByAlias,
   allNonRestrictedColumnKeys,
+  isSingleSelfTarget,
+  resolveWantsAllColumns,
+  // UI fix (2026-11), direct instruction, item 1 - own-data derived
+  // facts (age/years of service/retirement date/confirmation date/
+  // birthday month), already correct and already tested here as report
+  // COLUMNS - reused as-is for whatsappAssistant.js's own new self-query
+  // answer path (never duplicated).
+  ageValue,
+  yearsOfServiceValue,
+  retirementDateValue,
+  retirementDateRaw,
+  confirmationDateValue,
+  confirmationDateRaw,
+  birthdayMonthValue,
   resolveColumnAnswerText,
   resolveModelColumns,
   classifyColumnsForAccess,
@@ -1530,6 +1680,8 @@ module.exports = {
   buildReportPreviewText,
   extractHrReportRequest,
   hrReportRequestTool,
+  extractColumnAnswer,
+  columnAnswerTool,
   savePendingColumnQuestion,
   getPendingColumnQuestion,
   clearPendingColumnQuestion,

@@ -143,7 +143,7 @@ dedicated look if it keeps recurring, though out of scope for this
 migration.)
 
 ## check-subh-panel-ui.js
-Flaked on 2026-11-25T12:37:33.084Z - failed once, passed on a lone solo retry.
+Flaked on 2026-11-27T06:01:35.221Z - failed once, passed on a lone solo retry.
 ```
 [ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
@@ -181,23 +181,14 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
 [ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-286/287 passed, 1 FAILED
+314/315 passed, 1 FAILED
 Failed checks:
- - Runbook: "Copy" button flips to "Copied ✓"
+ - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
 ```
 
 ## check-whatsapp-engine.js
-Flaked on 2026-11-24T06:00:28.143Z - failed once, passed on a lone solo retry.
+Flaked on 2026-11-27T05:59:51.690Z - failed once, passed on a lone solo retry.
 ```
-[ok] cleanup (point 3 test)
-======================================================================
-confirmOrRecoverSend/processDueDeliveryChecks - ROBUSTNESS PASS: auto-recovery, late-confirmation dedup, evidence log, dual-channel alert - DATA-DRIVEN (no background timers at all, so a test can never leak a stray one into a later, unrelated test)
-======================================================================
-[ok] confirmed on the very first feed check -> delivered, no resend, no alert, evidence shows confirmed:true
-— new WhatsApp gateway (v1) delivery-status branch (Commit 3, direct instruction) —
-[ok] new gateway + a waKey whose message.status is "delivered" -> confirmed delivered, WITHOUT ever calling the old feed (whatsapp.listMessages)
-[ok] new gateway + a waKey with NO status event seen yet -> treated the same as a feed-check failure: sent_unconfirmed, a warning, NEVER a resend
-[ok] new gateway + status "failed" -> NOT landed, goes through the normal resend/retry cycle exactly like the old gateway's "not found in feed" case
 [ok] new gateway + status "queued" on the first check, "delivered" by the second - accepted as delivered after one retry, never exhausts the cap
 [ok] old gateway (WHATSAPP_GATEWAY unset) with a waKey present is UNAFFECTED - still uses the feed/fuzzy-match path, not the status lookup
 [ok] a LATE confirmation - missing on the first check (so one automatic resend goes out), but then found confirmed on the very next check - accepted as delivered, never a second resend, never an alert
@@ -221,11 +212,20 @@ queryDeliveryEvidence/countNotDeliveredToday/listDeliveryEvidenceForExport - Del
 [ok] queryDeliveryEvidence: pagination (offset/limit/hasMore) actually slices the filtered list, never the whole day
 [ok] countNotDeliveredToday reflects the SAME not_delivered count queryDeliveryEvidence itself reports for today
 [ok] listDeliveryEvidenceForExport: date-range filtering excludes a record scheduled outside the range, and the row shape carries every field IT needs
-985/987 passed, 2 FAILED
+======================================================================
+HARDENING (2026-11-25, direct instruction), point 9 - buildDailySummary() surfaces the infra-health signals the other hardening points already track (webhook dead-letter depth from point 1, Redis circuit-breaker state from point 5) - WARNING lines only, same posture as the existing gateway-disconnected line, never daily noise when everything is healthy
+======================================================================
+[ok] buildDailySummary: with no dead letters and Redis healthy, neither new warning line appears at all
+[ok] buildDailySummary: a non-empty webhook dead-letter queue (point 1) is surfaced with its real count
+[redis] write failed (1 in a row): simulated outage for point 9 test
+[redis] write failed (2 in a row): simulated outage for point 9 test
+[redis] write failed (3 in a row): simulated outage for point 9 test
+[redis] recovered after 3 failure(s)
+[ok] buildDailySummary: once the Redis circuit breaker (point 5) has tripped (3+ consecutive write failures), the summary includes the SAME human-readable notice text the System strip already shows - never a silent gap
+1004/1005 passed, 1 FAILED
 Failed checks:
- - own name, THIRD PERSON ("Ayan Biswas er Aadhaar number ta dao" - sender IS Ayan Biswas) is treated the same as "amar" - sent DIRECTLY, never left pending (TIMED OUT after 15s)
- - own Aadhaar, but this number is on the owner's OWN "never-auto" list -> the never-auto list still wins, approval card created and left pending (never silently auto-sent anyway)
-Skipped 157 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
+ - findOwnerEmployeeRecord resolves to the owner's OWN record (Subhodeep Kundu Chowdhury), never a different employee - even though a plain exact-match on the LOGIN email (manager.hr@alcoverealty.in) would hit Radha Biswas Bhattacharjee's own "Email ID- Official" column instead (TIMED OUT after 15s)
+Skipped 158 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
 Real API calls: 0 · cost $0.0000
 ======================================================================
 ```

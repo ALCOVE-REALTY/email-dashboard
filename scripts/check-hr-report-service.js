@@ -256,6 +256,67 @@ async function main() {
     const pendingAfter = await hrReportService.getPendingColumnQuestion(phone);
     return result && result.case === 'hr_report' && !result.replyText && Boolean(result.pendingDocuments) && result.pendingDocuments.targets.length === 1 && !pendingAfter;
   });
+  await checkAsync('a CLEAN numeric answer ("1,3") never calls the model extractor at all - the deterministic fast path alone is enough', async () => {
+    const phone = '919999999996';
+    await hrReportService.handleHrReportRequest({
+      phone, name: 'Someone', lang: 'english', text: 'Civil dept staff list dao', history: [],
+      senderEmployee: null, employees: FAKE_EMPLOYEES,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', department: 'Civil', columns: [], language: 'english' }) }
+    });
+    const result = await hrReportService.handleHrReportRequest({
+      phone, name: 'Someone', lang: 'english', text: '1,3', history: [],
+      senderEmployee: null, employees: FAKE_EMPLOYEES,
+      deps: { extractColumnAnswer: async () => { throw new Error('must never be called - the deterministic grammar already understood this'); } }
+    });
+    return Boolean(result.pendingDocuments);
+  });
+  console.log('='.repeat(70));
+  console.log('LIVE BUG FIX (2026-11), direct instruction, item 2 - natural-language column-answer replies understood via the model (AI understands, code applies) - "Sobkota jeta bolle"/"All required"/"Name ar designation"/a pasted-back list all used to get "Bujhte parini" and the IDENTICAL question, 4 times in a row');
+  console.log('='.repeat(70));
+  async function askThenAnswerColumns(phone, columnAnswerText, modelResult) {
+    await hrReportService.handleHrReportRequest({
+      phone, name: 'Someone', lang: 'english', text: 'Civil dept staff list dao', history: [],
+      senderEmployee: null, employees: FAKE_EMPLOYEES,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', department: 'Civil', columns: [], language: 'english' }) }
+    });
+    return hrReportService.handleHrReportRequest({
+      phone, name: 'Someone', lang: 'english', text: columnAnswerText, history: [],
+      senderEmployee: null, employees: FAKE_EMPLOYEES,
+      deps: { extractColumnAnswer: async () => modelResult }
+    });
+  }
+  await checkAsync('LIVE BUG, exact phrasing - "Sobkota jeta bolle" (= all of what I said) understood as wantsAll via the model, sends directly with the 13 default columns', async () => {
+    const result = await askThenAnswerColumns('919999999001', 'Sobkota jeta bolle', { understood: true, wantsAll: true });
+    const keys = result.pendingDocuments ? result.pendingDocuments.includedColumns.map((c) => c.key) : [];
+    return Boolean(result.pendingDocuments) && JSON.stringify(keys.slice().sort()) === JSON.stringify(hrReportService.DEFAULT_COLUMN_KEYS.slice().sort());
+  });
+  await checkAsync('LIVE BUG, exact phrasing - "All required" understood as wantsAll via the model', async () => {
+    const result = await askThenAnswerColumns('919999999002', 'All required', { understood: true, wantsAll: true });
+    return Boolean(result.pendingDocuments);
+  });
+  await checkAsync('LIVE BUG, exact phrasing - "Name ar designation" (= Name and Designation) understood as a 2-column subset via the model, using the SAME numbering as the question it was shown (1=Emp Code, 2=Name, 3=Designation)', async () => {
+    const result = await askThenAnswerColumns('919999999003', 'Name ar designation', { understood: true, selectedNumbers: [2, 3] });
+    const keys = result.pendingDocuments ? result.pendingDocuments.includedColumns.map((c) => c.key) : [];
+    return Boolean(result.pendingDocuments) && JSON.stringify(keys) === JSON.stringify(['name', 'designation']);
+  });
+  await checkAsync('"Name chara sob" (= everything except Name) understood via removeNumbers - every default column EXCEPT Name', async () => {
+    const result = await askThenAnswerColumns('919999999004', 'Name chara sob', { understood: true, removeNumbers: [2] });
+    const keys = result.pendingDocuments ? result.pendingDocuments.includedColumns.map((c) => c.key) : [];
+    return Boolean(result.pendingDocuments) && !keys.includes('name') && keys.length === hrReportService.DEFAULT_COLUMN_KEYS.length - 1;
+  });
+  await checkAsync('a pasted-back copy of the original column list is understood as wantsAll via the model (same mechanism as "Sobkota jeta bolle" - the model decides, not a new string-matching rule)', async () => {
+    const pastedList = 'Report-e kon kon column chai? (jemon 1. Emp Code, 2. Name, 3. Designation, 4. Dept., 5. Collar Type, 6. Gender, 7. Working Location, 8. Company Location, 9. Company, 10. Reporting DOER, 11. DOJ, 12. HOD, 13. Status)';
+    const result = await askThenAnswerColumns('919999999005', pastedList, { understood: true, wantsAll: true });
+    return Boolean(result.pendingDocuments);
+  });
+  await checkAsync('LIVE BUG FIX, direct instruction - genuinely unclear even to the model: asks ONE short DIFFERENT question, never the same full 13-item block again', async () => {
+    const result = await askThenAnswerColumns('919999999006', 'kalker weather kemon thakbe', { understood: false });
+    return !result.pendingDocuments && !/1\. Emp Code/.test(result.replyText) && result.replyText.length < 150;
+  });
+  await checkAsync('the model call itself failing/unavailable (returns null) is treated the same as "genuinely unclear" - the short question, never a crash, never the old full block', async () => {
+    const result = await askThenAnswerColumns('919999999007', 'ei ta ki bolchi bujhte parchina', null);
+    return !result.pendingDocuments && !/1\. Emp Code/.test(result.replyText);
+  });
   await checkAsync('"all"/"sob" as the column answer includes every non-restricted column, never aadhar/pan/uan/esiNumber - own-data scenario so it resolves direct (not held for approval), matching the direct-send contract this checks', async () => {
     const phone = SENDER_PHONE; // Alice (E001) - designation:'welder' + default ACTIVE matches ONLY her
     const senderEmployee = FAKE_EMPLOYEES.find((e) => e.employeeId === 'E001');
@@ -796,6 +857,74 @@ async function main() {
   });
 
   console.log('='.repeat(70));
+  console.log('LIVE BUG FIX (2026-11), direct instruction, item 3 - report re-styling ("bhalo format kore dao"/"landscape-e dao"/"font boro koro"/"department-wise bhag kore dao") regenerates the SAME already-sent report (same filters/rows/columns), never a different, unfiltered answer via a different engine');
+  console.log('='.repeat(70));
+  const RESTYLE_EMPLOYEES = [];
+  for (let i = 0; i < 30; i++) {
+    RESTYLE_EMPLOYEES.push({ employeeId: 'RS' + i, name: 'Roster Employee ' + i, designation: 'Engineer', department: 'Civil', company: 'Alcove Developers LLP', reportingDoer: 'Yashaswi Shroff', status: 'ACTIVE', doj: new Date('2022-01-01') });
+  }
+  const RESTYLE_PHONE = '919000000110';
+  await checkAsync('baseline - "Yashaswi Shroff Sir er Doers dao" sends the real 30-person filtered roster directly (official columns, no approval) and remembers it as the sender\'s last report', async () => {
+    const result = await hrReportService.handleHrReportRequest({
+      phone: RESTYLE_PHONE, name: 'Someone', lang: 'banglish', text: 'Yashaswi Shroff Sir er Doers dao', history: [],
+      senderEmployee: null, employees: RESTYLE_EMPLOYEES,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'Yashaswi Shroff', columns: ['sob'], language: 'banglish' }) }
+    });
+    return Boolean(result.pendingDocuments) && result.pendingDocuments.targets[0].candidates.length === 30;
+  });
+  await checkAsync('LIVE BUG, exact phrasing - "bhalo format kore dao" (make it look nicer) regenerates the SAME 30-person Yashaswi-Shroff roster (never the unfiltered company, never text, never a different engine/approval card) with the "modern" style applied', async () => {
+    const before = (await whatsappAssistant.listPendingApprovals()).length;
+    const result = await hrReportService.handleHrReportRequest({
+      phone: RESTYLE_PHONE, name: 'Someone', lang: 'banglish', text: 'bhalo format kore dao', history: [],
+      senderEmployee: null, employees: RESTYLE_EMPLOYEES,
+      deps: { extract: async () => ({ matchesReportIntent: true, editLastReport: { style: { preset: 'modern' } }, language: 'banglish' }) }
+    });
+    const after = (await whatsappAssistant.listPendingApprovals()).length;
+    return after === before && Boolean(result.pendingDocuments) && !result.replyText
+      && result.pendingDocuments.targets[0].candidates.length === 30
+      && result.pendingDocuments.targets[0].candidates.every((e) => e.reportingDoer === 'Yashaswi Shroff')
+      && result.pendingDocuments.style && result.pendingDocuments.style.preset === 'modern';
+  });
+  await checkAsync('"landscape-e dao" changes ONLY the orientation, sticky for the NEXT resend too (never reverting on its own)', async () => {
+    const result = await hrReportService.handleHrReportRequest({
+      phone: RESTYLE_PHONE, name: 'Someone', lang: 'banglish', text: 'landscape-e dao', history: [],
+      senderEmployee: null, employees: RESTYLE_EMPLOYEES,
+      deps: { extract: async () => ({ matchesReportIntent: true, editLastReport: { orientation: 'landscape' }, language: 'banglish' }) }
+    });
+    const result2 = await hrReportService.handleHrReportRequest({
+      phone: RESTYLE_PHONE, name: 'Someone', lang: 'banglish', text: 'eta excel-e dao', history: [],
+      senderEmployee: null, employees: RESTYLE_EMPLOYEES,
+      deps: { extract: async () => ({ matchesReportIntent: true, resendLastAsFormat: 'excel', language: 'banglish' }) }
+    });
+    return result.pendingDocuments.landscape === true && result2.pendingDocuments.landscape === true && result2.pendingDocuments.style.preset === 'modern';
+  });
+  await checkAsync('"font boro koro" sets fontSize:large, merged into the EXISTING style (preset stays "modern" from the earlier request, never reset)', async () => {
+    const result = await hrReportService.handleHrReportRequest({
+      phone: RESTYLE_PHONE, name: 'Someone', lang: 'banglish', text: 'font boro koro', history: [],
+      senderEmployee: null, employees: RESTYLE_EMPLOYEES,
+      deps: { extract: async () => ({ matchesReportIntent: true, editLastReport: { style: { fontSize: 'large' } }, language: 'banglish' }) }
+    });
+    return result.pendingDocuments.style.fontSize === 'large' && result.pendingDocuments.style.preset === 'modern';
+  });
+  await checkAsync('LIVE BUG, exact phrasing - "department-wise bhag kore dao" (divide by department) regroups the SAME roster via editLastReport.groupBy, never a brand-new ungrouped/unfiltered report', async () => {
+    const result = await hrReportService.handleHrReportRequest({
+      phone: RESTYLE_PHONE, name: 'Someone', lang: 'banglish', text: 'department-wise bhag kore dao', history: [],
+      senderEmployee: null, employees: RESTYLE_EMPLOYEES,
+      deps: { extract: async () => ({ matchesReportIntent: true, editLastReport: { groupBy: ['Department'] }, language: 'banglish' }) }
+    });
+    return JSON.stringify(result.pendingDocuments.groupKeys) === JSON.stringify(['department'])
+      && result.pendingDocuments.targets[0].candidates.length === 30;
+  });
+  await checkAsync('a report that never mentions style at all still defaults to landscape:true, style:null (byte-identical to the pre-existing behavior) - the restyle feature is fully opt-in', async () => {
+    const result = await hrReportService.handleHrReportRequest({
+      phone: '919000000111', name: 'Someone', lang: 'english', text: 'Civil dept staff list dao with name', history: [],
+      senderEmployee: null, employees: RESTYLE_EMPLOYEES,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', department: 'Civil', columns: ['Name'], language: 'english' }) }
+    });
+    return result.pendingDocuments.landscape === true && result.pendingDocuments.style === null;
+  });
+
+  console.log('='.repeat(70));
   console.log('HR reports fix (2026-11-25), direct instruction, Part B item 1 - "Archana Shroff er doer list dao" style requests (a roster under a named Doer/HOD) go through the report engine directly, never the old text-list-in-an-approval-card engine, and never hit a row-count cap');
   console.log('='.repeat(70));
   const DOER_ROSTER_EMPLOYEES = [];
@@ -832,6 +961,32 @@ async function main() {
       deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'archana shroff', columns: ['Emp Code', 'Name'], language: 'english' }) }
     });
     return Boolean(result.pendingDocuments) && result.pendingDocuments.targets[0].label === 'Doer: Archana Shroff';
+  });
+  await checkAsync('LIVE BUG, exact phrasing - "Archana Shroff Sir er Doers dao sob column" (a roster of OTHER people, "sob column" in the SAME message) sends DIRECTLY with the 13 default columns, never approval - "sob" must mean what was actually listed, never the full ~24-column catalog (which silently pulled in Personal columns about OTHERS nobody asked for)', async () => {
+    const before = (await whatsappAssistant.listPendingApprovals()).length;
+    const result = await hrReportService.handleHrReportRequest({
+      phone: '919000000105', name: 'Someone', lang: 'banglish', text: 'Archana Shroff Sir er Doers dao sob column', history: [],
+      senderEmployee: null, employees: DOER_ROSTER_EMPLOYEES,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'Archana Shroff', columns: ['sob'], language: 'banglish' }) }
+    });
+    const after = (await whatsappAssistant.listPendingApprovals()).length;
+    const keys = result.pendingDocuments ? result.pendingDocuments.includedColumns.map((c) => c.key) : [];
+    return after === before && Boolean(result.pendingDocuments) && result.pendingDocuments.targets[0].candidates.length === 25
+      && JSON.stringify(keys.slice().sort()) === JSON.stringify(hrReportService.DEFAULT_COLUMN_KEYS.slice().sort())
+      && !keys.includes('contactNumber') && !keys.includes('dob');
+  });
+  await checkAsync('"sob" as the FOLLOW-UP answer to the column question, for the SAME other-people roster, also resolves to the 13 default columns (not the full catalog) - the follow-up-answer path shares the identical fix', async () => {
+    const phone = '919000000106';
+    await hrReportService.handleHrReportRequest({
+      phone, name: 'Someone', lang: 'english', text: 'Archana Shroff er doer list dao', history: [],
+      senderEmployee: null, employees: DOER_ROSTER_EMPLOYEES,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'Archana Shroff', columns: [], language: 'english' }) }
+    });
+    const before = (await whatsappAssistant.listPendingApprovals()).length;
+    const result = await hrReportService.handleHrReportRequest({ phone, name: 'Someone', lang: 'english', text: 'sob', history: [], senderEmployee: null, employees: DOER_ROSTER_EMPLOYEES });
+    const after = (await whatsappAssistant.listPendingApprovals()).length;
+    const keys = result.pendingDocuments ? result.pendingDocuments.includedColumns.map((c) => c.key) : [];
+    return after === before && Boolean(result.pendingDocuments) && JSON.stringify(keys.slice().sort()) === JSON.stringify(hrReportService.DEFAULT_COLUMN_KEYS.slice().sort());
   });
 
   console.log('='.repeat(70));

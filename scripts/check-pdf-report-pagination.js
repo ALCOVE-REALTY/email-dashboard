@@ -181,6 +181,42 @@ async function checkReportShape(label, rows, columns) {
   }
 
   console.log('======================================================================');
+  console.log('UI fix (2026-11), direct instruction, item 3 - PDF style library (buildTablePdfBuffer\'s new opt-in `style` param)');
+  console.log('======================================================================');
+  {
+    const rows = markerRows(45, 2);
+    const columns = ['No', 'Marker'];
+    const baseArgs = { title: 't', subtitle: 's', columns, rows, landscape: false, footerText: FOOTER_TEXT, pageNumbers: true };
+    const classicNoStyle = await parsePdf(await pdfReport.buildTablePdfBuffer(baseArgs));
+    const classicExplicit = await parsePdf(await pdfReport.buildTablePdfBuffer(Object.assign({}, baseArgs, { style: { preset: 'classic' } })));
+    check('no `style` at all is IDENTICAL to explicit preset:"classic" (both the opt-in default) - same page count', classicNoStyle.numPages === classicExplicit.numPages, 'got: ' + classicNoStyle.numPages + ' vs ' + classicExplicit.numPages);
+    check('"classic" (no style passed) still passes the SAME zero-blank-page/every-marker-present contract as before this feature existed', !classicNoStyle.pages.some((t) => isBlankOrFooterOnly(t)) && (classicNoStyle.pages.join('\n').match(/ROWMARK\d{5}/g) || []).length === 45);
+
+    const modern = await parsePdf(await pdfReport.buildTablePdfBuffer(Object.assign({}, baseArgs, { style: { preset: 'modern' } })));
+    check('"modern" adds a real summary line with the ACTUAL row count ("Total: 45 rows"), never a page that\'s ONLY that summary (still real table content on the same page)', /Total:\s*45\s*rows?/i.test(modern.pages[0]) && !isBlankOrFooterOnly(modern.pages[0]));
+    check('"modern" never drops or duplicates a row - same 45 real markers as classic', (modern.pages.join('\n').match(/ROWMARK\d{5}/g) || []).length === 45);
+
+    // 80/95 rows (not 45) - specifically tuned so the row-height
+    // difference actually crosses a page boundary, giving a genuine
+    // STRICT page-count difference to assert on (at 45 rows all 3
+    // presets happen to tie at 2 pages, which would make a <=/>=
+    // assertion pass even if the style had no real effect at all).
+    const compactRows = markerRows(80, 2);
+    const compactArgs = { title: 't', subtitle: 's', columns, rows: compactRows, landscape: false, footerText: FOOTER_TEXT, pageNumbers: true };
+    const classicAt80 = await parsePdf(await pdfReport.buildTablePdfBuffer(compactArgs));
+    const compact = await parsePdf(await pdfReport.buildTablePdfBuffer(Object.assign({}, compactArgs, { style: { preset: 'compact' } })));
+    check('"compact" genuinely fits more rows per page than classic (tighter row height actually takes effect, not just a label) - STRICTLY fewer total pages for the SAME 80 rows', compact.numPages < classicAt80.numPages, 'compact=' + compact.numPages + ' classic=' + classicAt80.numPages);
+    check('"compact" never drops a row either', (compact.pages.join('\n').match(/ROWMARK\d{5}/g) || []).length === 80);
+
+    const largeRows = markerRows(95, 2);
+    const largeArgs = { title: 't', subtitle: 's', columns, rows: largeRows, landscape: false, footerText: FOOTER_TEXT, pageNumbers: true };
+    const classicAt95 = await parsePdf(await pdfReport.buildTablePdfBuffer(largeArgs));
+    const large = await parsePdf(await pdfReport.buildTablePdfBuffer(Object.assign({}, largeArgs, { style: { fontSize: 'large' } })));
+    check('fontSize:"large" genuinely takes MORE room than classic (STRICTLY more pages for the SAME 95 rows, bigger text actually takes effect)', large.numPages > classicAt95.numPages, 'large=' + large.numPages + ' classic=' + classicAt95.numPages);
+    check('fontSize:"large" never drops a row', (large.pages.join('\n').match(/ROWMARK\d{5}/g) || []).length === 95);
+  }
+
+  console.log('======================================================================');
   console.log(pass + '/' + (pass + fail) + ' passed');
   if (fail > 0) {
     console.log('FAILURES:');

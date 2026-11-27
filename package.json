@@ -31,6 +31,7 @@
     "check:pdf-report-pagination": "node scripts/check-pdf-report-pagination.js",
     "check:value-normalization": "node scripts/check-value-normalization.js",
     "check:data-quality-spelling-variants": "node scripts/check-data-quality-spelling-variants.js",
+    "check:own-derived-facts": "node scripts/check-own-derived-facts.js",
     "check:load": "node scripts/load-test-gateway-scheduler.js"
   },
   "engines": {

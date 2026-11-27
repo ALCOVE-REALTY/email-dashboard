@@ -31,6 +31,10 @@ const whatsapp = require('../whatsappService');
 // directly is equally correct and avoids a much larger diff for zero
 // behavior difference.
 const whatsappSend = require('../whatsappGatewayFacade');
+// UI fix (2026-11), direct instruction, item 4 - a long 'list' answer
+// (see HR_QUERY_LIST_DOCUMENT_THRESHOLD) is sent as a real PDF document
+// instead of a WhatsApp text block, same renderer hrReportService.js uses.
+const pdfReport = require('../pdfReport');
 const gatewayModeV1 = require('../whatsappGatewayMode');
 const gatewayV1Receive = require('../whatsappGatewayV1Receive');
 // Off by default (reply-restoration request) - the gateway confirmed has
@@ -3628,10 +3632,17 @@ const OWN_SENSITIVE_ID_VALUE = {
   dob: (emp) => formatOtherFieldValue('dob', emp.dob),
   bloodGroup: (emp) => emp.bloodGroup || null
 };
+// LIVE BUG FIX (2026-11), direct instruction - "Apnar date of birth
+// number: 27 Sep 2005" is wrong wording; "number" only makes sense for
+// the genuinely numeric/ID-shaped fields (Aadhaar/PAN/UAN/ESIC - all
+// commonly called "number" in colloquial usage). dob/address/blood
+// group are never "a number" - OWN_SENSITIVE_ID_FIELD_SUFFIX below says
+// which fields get the word at all; everything else gets a plain colon.
+const OWN_SENSITIVE_ID_FIELD_SUFFIX = { aadhar: true, pan: true, uan: true, esic: true };
 const OWN_SENSITIVE_ID_LINE = {
-  banglish: (fieldLabel, value) => 'Apnar ' + fieldLabel + ' number: ' + value,
-  hinglish: (fieldLabel, value) => 'Aapka ' + fieldLabel + ' number: ' + value,
-  english: (fieldLabel, value) => 'Your ' + fieldLabel + ' number: ' + value
+  banglish: (fieldLabel, value, field) => 'Apnar ' + fieldLabel + (OWN_SENSITIVE_ID_FIELD_SUFFIX[field] ? ' number' : '') + ': ' + value,
+  hinglish: (fieldLabel, value, field) => 'Aapka ' + fieldLabel + (OWN_SENSITIVE_ID_FIELD_SUFFIX[field] ? ' number' : '') + ': ' + value,
+  english: (fieldLabel, value, field) => 'Your ' + fieldLabel + (OWN_SENSITIVE_ID_FIELD_SUFFIX[field] ? ' number' : '') + ': ' + value
 };
 // Deliberately narrow and self-referential ONLY - a self-referential
 // pronoun (amar/amader/mera/meri/my) AND the field keyword in the SAME
@@ -3735,7 +3746,7 @@ async function handleOwnSensitiveIdRequest({ phone, lang, field, history }) {
     return { case: 'acknowledged', replyText: PII_BLOCK_REPLY[lang] || PII_BLOCK_REPLY.english, summaryForOwner: null, lang };
   }
   const fieldLabel = OWN_SENSITIVE_ID_FIELD_LABEL[field];
-  const outgoingText = (OWN_SENSITIVE_ID_LINE[lang] || OWN_SENSITIVE_ID_LINE.english)(fieldLabel, value);
+  const outgoingText = (OWN_SENSITIVE_ID_LINE[lang] || OWN_SENSITIVE_ID_LINE.english)(fieldLabel, value, field);
   // Never includes the value itself - logged everywhere a normal
   // approval's summary already is (inbox log, owner notifications after
   // approval/decline), and the audit trail must never contain the actual
@@ -3777,6 +3788,167 @@ async function handleOwnSensitiveIdRequest({ phone, lang, field, history }) {
     (resultMessage ? ' (' + resultMessage + ')' : '')
   );
   return { case: 'handled_directly', replyText: null, summaryForOwner: null, lang };
+}
+
+// LIVE BUG FIX (2026-11), direct instruction, item 1 - "Amar age koto?"
+// used to fall through to the old general-query engine's unconditional
+// approval queue ("I sent your DOB, calculate it yourself... sent to
+// Subhodeep"). Age/years-of-service/retirement date/confirmation date/
+// next birthday/"who am I" are NOT sensitive IDs (not one of the 9
+// forbidden heads above) - they're ordinary derived facts about the
+// sender's own HR row, computed directly (never the model, same
+// discipline as hrReportService.js's own derived report columns - see
+// ageValue/yearsOfServiceValue/retirementDateRaw/confirmationDateRaw,
+// reused here, never duplicated) and answered with NO approval record
+// at all, unlike the 9 sensitive heads (which stay exactly as they
+// were - auto-executed-but-logged, per the earlier direct instruction
+// that already covers THAT class of field). Checked BEFORE
+// detectOwnSensitiveIdRequest below - "next birthday" overlaps
+// textually with that detector's own bare "birthday" DOB-disclosure
+// keyword, so this must win first.
+function detectOwnDerivedFactKeyword(text) {
+  const t = String(text || '').toLowerCase();
+  if (/\bami\s*ke\b|\bke\s*ami\b|who\s*am\s*i\b|\bmera\s*profile\b|\bamar\s*profile\b|\bmain\s*kaun\b/.test(t)) return 'profile';
+  const hasSelfPronoun = /\b(amar|amader|mera|meri|my)\b/.test(t);
+  if (!hasSelfPronoun) return null;
+  if (/next\s*birthday|upcoming\s*birthday|birthday\s*kobe|kobe.*birthday/.test(t)) return 'nextBirthday';
+  if (/\bretirement\b/.test(t)) return 'retirementDate';
+  // LIVE BUG FIX (2026-11) - "Amar confirmation letter ta kobe pabo?" is
+  // an EXISTING, different flow (a document-issuance timing question,
+  // its own fixed rotating holding-reply pool) - bare "confirmation"/
+  // "probation" is too broad and was swallowing it. Requires the word
+  // "date" (or "complet(e/ion)" for "probation completion") alongside,
+  // same "narrow the keyword, don't regex-exclude every document noun
+  // one at a time" fix shape as SALARY_DOCUMENT_REQUEST_RE elsewhere in
+  // this file.
+  if (/\b(confirmation|probation)\s*date\b|\bprobation\s*complet/.test(t)) return 'confirmationDate';
+  if (/years?\s*of\s*service|service\s*koto|koto\s*bochor.*(kaj|chakri|service|job)|\btenure\b/.test(t)) return 'yearsOfService';
+  if (/\bage\b|\bboyosh\b|\bboyos\b/.test(t)) return 'age';
+  return null;
+}
+// "Whole years + remaining months elapsed since `from`, as of `asOf`" -
+// calcAge (workforceAnalytics.js) only ever gives whole years; this adds
+// the month remainder for the richer "X bochor Y mash" phrasing the
+// direct instruction asks for (age and years-of-service both use it).
+function yearsMonthsSince(from, asOf) {
+  let years = asOf.getUTCFullYear() - from.getUTCFullYear();
+  let months = asOf.getUTCMonth() - from.getUTCMonth();
+  if (asOf.getUTCDate() < from.getUTCDate()) months--;
+  if (months < 0) { years--; months += 12; }
+  return { years: Math.max(0, years), months: Math.max(0, months) };
+}
+function nextBirthdayDate(dob, asOf) {
+  let next = new Date(Date.UTC(asOf.getUTCFullYear(), dob.getUTCMonth(), dob.getUTCDate()));
+  if (next.getTime() < asOf.getTime()) next = new Date(Date.UTC(asOf.getUTCFullYear() + 1, dob.getUTCMonth(), dob.getUTCDate()));
+  return next;
+}
+function formatNiceDate(d) {
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+const YEARS_MONTHS_PHRASE = {
+  banglish: (y, m) => y + ' bochor ' + m + ' mash',
+  hinglish: (y, m) => y + ' saal ' + m + ' mahine',
+  english: (y, m) => y + ' year' + (y === 1 ? '' : 's') + ' ' + m + ' month' + (m === 1 ? '' : 's')
+};
+const OWN_DERIVED_FACT_NO_DATA_TEXT = {
+  banglish: 'Dukkhito, eta ber korar moto data file-e nei.',
+  hinglish: 'Maaf kijiye, yeh nikaalne ke liye zaroori data file mein nahi hai.',
+  english: "Sorry, there isn't enough data on file to work that out."
+};
+const OWN_DERIVED_FACT_LINE = {
+  age: {
+    banglish: (ym) => 'Apnar boyosh ekhon ' + ym + '.',
+    hinglish: (ym) => 'Aapki age abhi ' + ym + ' hai.',
+    english: (ym) => 'Your age is currently ' + ym + '.'
+  },
+  yearsOfService: {
+    banglish: (ym) => 'Apni ei company-te ' + ym + ' dhore kaj korchen.',
+    hinglish: (ym) => 'Aap is company mein ' + ym + ' se kaam kar rahe hain.',
+    english: (ym) => "You've been with the company for " + ym + '.'
+  },
+  retirementDate: {
+    banglish: (d) => 'Apnar retirement date: ' + d + '.',
+    hinglish: (d) => 'Aapki retirement date: ' + d + '.',
+    english: (d) => 'Your retirement date: ' + d + '.'
+  },
+  confirmationDate: {
+    banglish: (d) => 'Apnar confirmation date: ' + d + '.',
+    hinglish: (d) => 'Aapki confirmation date: ' + d + '.',
+    english: (d) => 'Your confirmation date: ' + d + '.'
+  },
+  nextBirthday: {
+    banglish: (d) => 'Apnar next birthday: ' + d + '.',
+    hinglish: (d) => 'Aapka next birthday: ' + d + '.',
+    english: (d) => 'Your next birthday: ' + d + '.'
+  }
+};
+// "Ami ke?" - a richer self-profile than any single field above, in the
+// sender's own language. Every value is read straight from the sender's
+// own HR row (never the model) - department/company/location/HOD/
+// Reporting Doer exactly as they're already stored, DOJ with the same
+// years+months phrasing as the age/tenure answers above.
+function buildOwnProfileText(emp, lang) {
+  const tenure = emp.doj ? YEARS_MONTHS_PHRASE[lang](yearsMonthsSince(emp.doj, new Date()).years, yearsMonthsSince(emp.doj, new Date()).months) : null;
+  const joinLine = emp.doj ? formatNiceDate(emp.doj) + (tenure ? ' (prai ' + tenure + ')' : '') : null;
+  const parts = {
+    banglish: [
+      'Apni ' + emp.name + ' — ' + (emp.department || '—') + ' department-e ' + (emp.designation || '—') + '.',
+      'Company: ' + (emp.company || '—') + ', Location: ' + (emp.location || '—') + '.',
+      joinLine ? 'Joining: ' + joinLine + '.' : null,
+      (emp.reportingManager || emp.reportingDoer) ? 'HOD: ' + (emp.reportingManager || '—') + ', Reporting Doer: ' + (emp.reportingDoer || '—') + '.' : null
+    ],
+    hinglish: [
+      'Aap ' + emp.name + ' hain — ' + (emp.department || '—') + ' department mein ' + (emp.designation || '—') + '.',
+      'Company: ' + (emp.company || '—') + ', Location: ' + (emp.location || '—') + '.',
+      joinLine ? 'Joining: ' + joinLine + '.' : null,
+      (emp.reportingManager || emp.reportingDoer) ? 'HOD: ' + (emp.reportingManager || '—') + ', Reporting Doer: ' + (emp.reportingDoer || '—') + '.' : null
+    ],
+    english: [
+      'You are ' + emp.name + ' — ' + (emp.designation || '—') + ' in the ' + (emp.department || '—') + ' department.',
+      'Company: ' + (emp.company || '—') + ', Location: ' + (emp.location || '—') + '.',
+      joinLine ? 'Joining: ' + joinLine + '.' : null,
+      (emp.reportingManager || emp.reportingDoer) ? 'HOD: ' + (emp.reportingManager || '—') + ', Reporting Doer: ' + (emp.reportingDoer || '—') + '.' : null
+    ]
+  };
+  return (parts[lang] || parts.english).filter(Boolean).join(' ');
+}
+async function handleOwnDerivedFactRequest({ phone, lang, field, history }) {
+  const found = await findEmployeeByPhone(phone).catch(() => null);
+  if (!found || found.emp.status !== 'ACTIVE') {
+    return { case: 'acknowledged', replyText: PII_BLOCK_REPLY[lang] || PII_BLOCK_REPLY.english, summaryForOwner: null, lang };
+  }
+  const emp = found.emp;
+  const noData = () => ({ case: 'acknowledged', replyText: OWN_DERIVED_FACT_NO_DATA_TEXT[lang] || OWN_DERIVED_FACT_NO_DATA_TEXT.english, summaryForOwner: 'Own ' + field + ' query - ' + emp.name + ' (' + emp.employeeId + ') - no DOB/DOJ on file', lang });
+  let replyText;
+  if (field === 'profile') {
+    replyText = buildOwnProfileText(emp, lang);
+  } else if (field === 'age') {
+    if (!emp.dob) return noData();
+    const { years, months } = yearsMonthsSince(emp.dob, new Date());
+    replyText = (OWN_DERIVED_FACT_LINE.age[lang] || OWN_DERIVED_FACT_LINE.age.english)((YEARS_MONTHS_PHRASE[lang] || YEARS_MONTHS_PHRASE.english)(years, months));
+  } else if (field === 'yearsOfService') {
+    if (!emp.doj) return noData();
+    const { years, months } = yearsMonthsSince(emp.doj, new Date());
+    replyText = (OWN_DERIVED_FACT_LINE.yearsOfService[lang] || OWN_DERIVED_FACT_LINE.yearsOfService.english)((YEARS_MONTHS_PHRASE[lang] || YEARS_MONTHS_PHRASE.english)(years, months));
+  } else if (field === 'retirementDate') {
+    const d = emp.dob ? hrReportService.retirementDateRaw(emp) : null;
+    if (!d) return noData();
+    replyText = (OWN_DERIVED_FACT_LINE.retirementDate[lang] || OWN_DERIVED_FACT_LINE.retirementDate.english)(formatNiceDate(d));
+  } else if (field === 'confirmationDate') {
+    const d = emp.doj ? hrReportService.confirmationDateRaw(emp) : null;
+    if (!d) return noData();
+    replyText = (OWN_DERIVED_FACT_LINE.confirmationDate[lang] || OWN_DERIVED_FACT_LINE.confirmationDate.english)(formatNiceDate(d));
+  } else if (field === 'nextBirthday') {
+    if (!emp.dob) return noData();
+    replyText = (OWN_DERIVED_FACT_LINE.nextBirthday[lang] || OWN_DERIVED_FACT_LINE.nextBirthday.english)(formatNiceDate(nextBirthdayDate(emp.dob, new Date())));
+  } else {
+    return null;
+  }
+  // No approval record of any kind - these are ordinary derived facts
+  // about the sender's own row, not one of the 9 forbidden/sensitive
+  // heads, so there's nothing here that needs even the auto-executed-
+  // but-logged treatment those get.
+  return { case: 'handled_directly', replyText, summaryForOwner: null, lang };
 }
 
 // Lazy require (not a top-of-file import) - assistantShared.js, which
@@ -5279,6 +5451,13 @@ const HR_QUERY_LIST_INTRO = {
   hinglish: (scope, n, role) => (scope ? scope + ' mein total ' : 'Total ') + n + ' ' + role + ' hain:',
   english: (scope, n, role) => 'There ' + (n === 1 ? 'is' : 'are') + ' a total of ' + n + ' ' + role + (scope ? ' in ' + scope : '') + ':'
 };
+// UI fix (2026-11), direct instruction, item 4 - the reply sent alongside
+// (never instead of) the document itself on the direct-send path.
+const HR_QUERY_LIST_DOCUMENT_SENT_TEXT = {
+  banglish: (n) => 'Total ' + n + ' jon-er list document hisebe pathiye diyechi.',
+  hinglish: (n) => 'Total ' + n + ' logon ki list document ke roop mein bhej di hai.',
+  english: (n) => 'Sent the full list of ' + n + ' as a document.'
+};
 const HR_QUERY_HOD_SINGLE = {
   banglish: (deptLabel, hodName) => deptLabel + '-er HOD holen ' + hodName + '.',
   hinglish: (deptLabel, hodName) => deptLabel + ' ke HOD ' + hodName + ' hain.',
@@ -5680,6 +5859,12 @@ const HR_QUERY_UNDER_X_NO_MATCH = {
   hinglish: (name) => name + ' ke under koi employee nahi mila.',
   english: (name) => 'No employees found under ' + name + '.'
 };
+// UI fix (2026-11), direct instruction, item 4 - a 'list' answer naming
+// more than this many people is never sent as a WhatsApp text block
+// (even on the direct-send path, see needsDocument/runHrDataQueryAndQueue
+// below) - it goes as a document instead, same as every report built
+// through hrReportService.js already does above ~15 rows.
+const HR_QUERY_LIST_DOCUMENT_THRESHOLD = 15;
 // Builds the final outgoing text (never sent directly - always queued
 // through the same owner-approval card every other data request uses,
 // see queueHrDataQueryApproval) and a short English summary for the
@@ -5878,11 +6063,33 @@ function buildHrDataQueryAnswer(employees, query, lang) {
     if (query.listIncludeContactNo && e.contactNumber) parts.push(e.contactNumber);
     return (i + 1) + '. ' + parts.join(' — ');
   }).join('\n');
+  // UI fix (2026-11), direct instruction, item 4 - the text block above is
+  // kept unconditionally (still used as the owner-approval preview's own
+  // quoted text, queueHrDataQueryApproval - unaffected by this), but a
+  // document is built alongside it whenever the real row count is over
+  // HR_QUERY_LIST_DOCUMENT_THRESHOLD, so the direct-send path (the only
+  // path this document is actually used on, see runHrDataQueryAndQueue)
+  // never hands the sender a long WhatsApp text list.
+  const documentColumnDefs = [
+    { label: 'Name', getValue: (e) => e.name },
+    { label: 'Designation', getValue: (e) => naturalizeDirectoryValue(e.designation) },
+    { label: 'Department', getValue: (e) => naturalizeDirectoryValue(e.department) }
+  ];
+  if (includeLocation) documentColumnDefs.push({ label: 'Location', getValue: (e) => naturalizeDirectoryValue(e.location) });
+  if (includeDoj) documentColumnDefs.push({ label: 'DOJ', getValue: (e) => e.doj ? e.doj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '' });
+  if (query.listIncludeEmpCode) documentColumnDefs.push({ label: 'Emp Code', getValue: (e) => e.employeeId || '' });
+  if (query.listIncludeEmail) documentColumnDefs.push({ label: 'Email', getValue: (e) => e.email || '' });
+  if (query.listIncludeContactNo) documentColumnDefs.push({ label: 'Contact No', getValue: (e) => e.contactNumber || '' });
+  const needsDocument = effectiveRows.length > HR_QUERY_LIST_DOCUMENT_THRESHOLD;
   return {
     outgoingText: introLine + '\n' + listLines,
     dataRequestSummary: (directReportsOnly ? 'direct report list under ' + query.reportingManagerName : query.reportingManagerName ? roleLabel + ' list under ' + query.reportingManagerName : roleLabel + ' list' + (scopeLabel ? ' (' + scopeLabel + ')' : '')),
     officialEligible: !query.listIncludeContactNo,
-    matchCount: effectiveRows.length
+    matchCount: effectiveRows.length,
+    needsDocument,
+    documentTitle: introLine.replace(/[:：]\s*$/, ''),
+    documentColumns: ['Sl. No.'].concat(documentColumnDefs.map((c) => c.label)),
+    documentRows: effectiveRows.map((e, i) => [i + 1].concat(documentColumnDefs.map((c) => c.getValue(e))))
   };
 }
 
@@ -6286,6 +6493,28 @@ async function resolveAndQueueHrDataQuery({ phone, name, lang, query, history })
 // retried/re-delivered message) are still caught upstream by the poll
 // loop's own isMessageHandled/isMessageHandledByContent guards, never by
 // blocking a second DIFFERENT request here.
+// UI fix (2026-11), direct instruction, item 4 - builds and sends the PDF
+// directly (draft-mode-aware, same pattern as hrReportService.js's own
+// sendOneReportDocument), for the direct-send path only. Never throws -
+// a failure just falls back to the ordinary text reply instead of a
+// crash, since the data itself was already safe to send either way.
+async function sendHrDataQueryListDocument({ phone, title, columns, rows }) {
+  try {
+    const subtitle = rows.length + ' row' + (rows.length === 1 ? '' : 's') + ' · ' + new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    const buffer = await pdfReport.buildTablePdfBuffer({ title, subtitle, columns, rows, landscape: false, pageNumbers: true });
+    if (!isRealSendAllowedFor(phone)) {
+      console.log('[whatsapp-assistant] [DRAFT MODE] would send HR query list document (' + rows.length + ' rows) to ' + phone);
+      return { ok: true, draft: true };
+    }
+    const filename = 'HR-List-' + Date.now() + '.pdf';
+    const result = await whatsappSend.sendWhatsAppDocument(phone, buffer, filename, title, 'application/pdf');
+    if (!result.ok) return { ok: false, error: result.error || 'Unknown send error' };
+    await appendConvoHistory(phone, 'out', '[document] ' + title).catch(() => {});
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
 // Task 2 (2026-10-31) - OFFICIAL-tier direct-send, mirroring
 // handlePersonLookupRequest's own gate exactly: officialEligible (no
 // non-official field mixed in, per buildHrDataQueryAnswer), the answer
@@ -6307,10 +6536,26 @@ async function runHrDataQueryAndQueue({ phone, requesterLabel, lang, employees, 
     const fn = HR_QUERY_HOD_FIELD_CHOICE_QUESTION[lang] || HR_QUERY_HOD_FIELD_CHOICE_QUESTION.english;
     return fn(answer.deptLabel, answer.hodOptions, answer.hodFieldLabel);
   }
-  const { outgoingText, dataRequestSummary, officialEligible, matchCount } = answer;
+  const { outgoingText, dataRequestSummary, officialEligible, matchCount, needsDocument, documentTitle, documentColumns, documentRows } = answer;
   const withinSizeCap = typeof matchCount !== 'number' || matchCount <= 20;
   if (officialEligible && withinSizeCap && await isSenderActiveEmployee(phone)) {
     const revisionNote = isRevision ? '(format thik kore abar) ' : '';
+    // UI fix (2026-11), direct instruction, item 4 - a long list answer
+    // (needsDocument) is sent as a document instead of the text block;
+    // the approval-preview path (queueHrDataQueryApproval below) is
+    // intentionally left untouched for this round - it still quotes
+    // outgoingText as a text preview to the owner, never auto-sent.
+    if (needsDocument) {
+      const sendResult = await sendHrDataQueryListDocument({ phone, title: documentTitle, columns: documentColumns, rows: documentRows });
+      if (sendResult.ok) {
+        await postOwnerNotification(
+          requesterLabel + ' (' + phone + ') ' + revisionNote + dataRequestSummary + ' (official fields, ' + matchCount + ' jon) jigges korechhe - approval chara e document pathano hoyeche.'
+        );
+        return (HR_QUERY_LIST_DOCUMENT_SENT_TEXT[lang] || HR_QUERY_LIST_DOCUMENT_SENT_TEXT.english)(matchCount);
+      }
+      // Document send failed - fall back to the existing text behavior
+      // rather than silently dropping the answer.
+    }
     await postOwnerNotification(
       requesterLabel + ' (' + phone + ') ' + revisionNote + dataRequestSummary + ' (official fields) jigges korechhe - approval chara e direct reply gechhe: \'' + outgoingText + '\''
     );
@@ -14714,6 +14959,24 @@ async function decideAutoReplyCore({ phone, name, firstName, text, isGroup, hist
     return { case: 'acknowledged', replyText: EMOJI_ACK_REPLY[lang] || EMOJI_ACK_REPLY.banglish, summaryForOwner: null };
   }
 
+  // UI fix (2026-11), direct instruction, item 1 - own DERIVED facts
+  // (age/years of service/retirement/confirmation date/next birthday/
+  // "who am I") - checked BEFORE the sensitive-ID exception below on
+  // purpose ("next birthday" overlaps textually with that check's own
+  // bare "birthday" DOB-disclosure keyword; this must win first). Never
+  // left to the AI classifier - same deterministic-keyword-plus-phone-
+  // match discipline as every other hard-coded exception in this file.
+  if (!isGroup && phone) {
+    const ownDerivedField = detectOwnDerivedFactKeyword(text);
+    if (ownDerivedField) {
+      const result = await handleOwnDerivedFactRequest({ phone, lang: await detectLangSmart(text, history), field: ownDerivedField, history });
+      if (result) return result;
+      // null (shouldn't happen - every detector value has a handled
+      // branch) falls through to the rest of the normal flow below,
+      // same fail-safe posture as every other early-exit check here.
+    }
+  }
+
   // Own sensitive-data exception (the one narrow hole in the PII hard
   // block, generalized in Task 7 to all 9 forbidden heads - see
   // handleOwnSensitiveIdRequest's own comment for every condition this
@@ -17772,6 +18035,13 @@ module.exports = {
   PII_BLOCK_REPLY,
   detectOwnSensitiveIdRequest,
   detectSensitiveIdFieldKeyword,
+  detectOwnDerivedFactKeyword,
+  handleOwnDerivedFactRequest,
+  yearsMonthsSince,
+  nextBirthdayDate,
+  buildOwnProfileText,
+  OWN_SENSITIVE_ID_LINE,
+  OWN_SENSITIVE_ID_FIELD_LABEL,
   SALARY_BANK_FIGURE_REQUEST_SYSTEM_PROMPT,
   classifySalaryBankFigureRequestViaModel,
   findDuplicateHrConfirmation,

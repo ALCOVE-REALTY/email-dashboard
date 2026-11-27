@@ -8973,6 +8973,79 @@ async function checkAsyncRealModel(label, fn) {
   check('a "count" returnType stays conservative (officialEligible=false) - never auto-sent, even though a count alone reveals no individual field', whatsappAssistant.buildHrDataQueryAnswer(FAKE_HR_QUERY_EMPLOYEES, { returnType: 'count', designation: 'welder' }, 'banglish').officialEligible === false);
 
   console.log('='.repeat(70));
+  console.log('UI fix (2026-11), direct instruction, item 4 - a "list" answer naming more than ~15 people is never sent as a WhatsApp text block, even on the direct-send path - it goes as a document instead');
+  console.log('='.repeat(70));
+  // 18 fake welders - over HR_QUERY_LIST_DOCUMENT_THRESHOLD (15) but still
+  // within runHrDataQueryAndQueue's own 20-row direct-send cap, so this
+  // exercises the direct-send path specifically (the only path this round
+  // touches - the approval-preview path is unchanged, scope-narrowed,
+  // disclosed).
+  const FAKE_MANY_WELDERS = [];
+  for (let i = 1; i <= 18; i++) {
+    FAKE_MANY_WELDERS.push({ name: 'Welder ' + i, designation: 'Welder', department: 'Civil', location: 'Ballygunge', company: 'Alcove', status: 'ACTIVE' });
+  }
+  check('buildHrDataQueryAnswer: a "list" answer with 18 matches (over the 15-row document threshold) sets needsDocument=true and builds documentColumns/documentRows for all 18, while outgoingText (the approval-preview\'s own text) still lists every row, unchanged', (() => {
+    const answer = whatsappAssistant.buildHrDataQueryAnswer(FAKE_MANY_WELDERS, { returnType: 'list', designation: 'welder' }, 'banglish');
+    return answer.needsDocument === true && answer.matchCount === 18 &&
+      Array.isArray(answer.documentColumns) && answer.documentColumns[0] === 'Sl. No.' &&
+      answer.documentRows.length === 18 && answer.documentRows[0][1] === 'Welder 1' &&
+      answer.outgoingText.includes('18. Welder 18');
+  })());
+  check('buildHrDataQueryAnswer: a "list" answer with exactly 15 matches (at, not over, the threshold) does NOT set needsDocument - the cutoff is strictly "more than ~15", never 15 itself', (() => {
+    const answer = whatsappAssistant.buildHrDataQueryAnswer(FAKE_MANY_WELDERS.slice(0, 15), { returnType: 'list', designation: 'welder' }, 'banglish');
+    return answer.needsDocument === false && answer.matchCount === 15;
+  })());
+  await checkAsync('runHrDataQueryAndQueue: an ACTIVE-employee sender\'s official-tier direct-send of an 18-row list sends a real document (sendWhatsAppDocument called once, correct row count) and replies with the short "sent as document" text, never the long text block', async () => {
+    const phone = '919230964121'; // Radha Biswas Bhattacharjee - real, ACTIVE (reused from the official-tier tests above)
+    const facade = require('../src/whatsappGatewayFacade');
+    const originalSend = facade.sendWhatsAppDocument;
+    const savedRealSend = process.env.WHATSAPP_ASSISTANT_REAL_SEND;
+    let sentArgs = null;
+    try {
+      process.env.WHATSAPP_ASSISTANT_REAL_SEND = '1';
+      facade.sendWhatsAppDocument = async (toPhone, buffer, filename, caption, mimeType) => {
+        sentArgs = { toPhone, rowCount: buffer ? buffer.length : 0, filename, caption, mimeType };
+        return { ok: true, gatewayMessageId: 'DOC-TEST-1' };
+      };
+      const replyText = await whatsappAssistant.runHrDataQueryAndQueue({ phone, requesterLabel: 'Radha', lang: 'banglish', employees: FAKE_MANY_WELDERS, query: { returnType: 'list', designation: 'welder' } });
+      return Boolean(sentArgs) && sentArgs.toPhone === phone && sentArgs.mimeType === 'application/pdf' && sentArgs.rowCount > 0 &&
+        replyText === 'Total 18 jon-er list document hisebe pathiye diyechi.';
+    } finally {
+      facade.sendWhatsAppDocument = originalSend;
+      if (savedRealSend === undefined) delete process.env.WHATSAPP_ASSISTANT_REAL_SEND; else process.env.WHATSAPP_ASSISTANT_REAL_SEND = savedRealSend;
+    }
+  });
+  await checkAsync('runHrDataQueryAndQueue: with real-send OFF (draft mode, the default), an 18-row list still returns the short document-sent reply, never the long text block, and never calls the real facade send at all', async () => {
+    const phone = '919230964121';
+    const facade = require('../src/whatsappGatewayFacade');
+    const originalSend = facade.sendWhatsAppDocument;
+    const savedRealSend = process.env.WHATSAPP_ASSISTANT_REAL_SEND;
+    let called = false;
+    try {
+      delete process.env.WHATSAPP_ASSISTANT_REAL_SEND;
+      facade.sendWhatsAppDocument = async () => { called = true; return { ok: true }; };
+      const replyText = await whatsappAssistant.runHrDataQueryAndQueue({ phone, requesterLabel: 'Radha', lang: 'banglish', employees: FAKE_MANY_WELDERS, query: { returnType: 'list', designation: 'welder' } });
+      return called === false && replyText === 'Total 18 jon-er list document hisebe pathiye diyechi.';
+    } finally {
+      facade.sendWhatsAppDocument = originalSend;
+      if (savedRealSend === undefined) delete process.env.WHATSAPP_ASSISTANT_REAL_SEND; else process.env.WHATSAPP_ASSISTANT_REAL_SEND = savedRealSend;
+    }
+  });
+  await checkAsync('runHrDataQueryAndQueue: a 10-row list (under the document threshold) still direct-sends as plain text, exactly as before this feature - the document path never fires for a short list', async () => {
+    const phone = '919230964121';
+    const facade = require('../src/whatsappGatewayFacade');
+    const originalSend = facade.sendWhatsAppDocument;
+    let called = false;
+    try {
+      facade.sendWhatsAppDocument = async () => { called = true; return { ok: true }; };
+      const replyText = await whatsappAssistant.runHrDataQueryAndQueue({ phone, requesterLabel: 'Radha', lang: 'banglish', employees: FAKE_MANY_WELDERS.slice(0, 10), query: { returnType: 'list', designation: 'welder' } });
+      return called === false && replyText.startsWith('Total 10 jon Welder achen:') && replyText.includes('10. Welder 10');
+    } finally {
+      facade.sendWhatsAppDocument = originalSend;
+    }
+  });
+
+  console.log('='.repeat(70));
   console.log('Task 3 (2026-10-31): listAllWhatsappConversationsPage - the Important WhatsApp page\'s own ALL-conversations, paginated + searched source');
   console.log('='.repeat(70));
   await checkAsync('listAllWhatsappConversationsPage paginates newest-first and reports hasMore correctly, and its own search (q) covers every conversation it holds, not just the loaded page', async () => {

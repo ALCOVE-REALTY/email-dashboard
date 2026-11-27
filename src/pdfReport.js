@@ -34,8 +34,28 @@ const SECTION_ROW_HEIGHT = 20;
 // on when one of these is actually requested, since it's what lets
 // doc.switchToPage() revisit earlier pages after the row loop to stamp a
 // footer/page count that wasn't known until every page existed.
-function buildTablePdfBuffer({ title, subtitle, columns, rows, landscape = true, footerText = null, pageNumbers = false }) {
+// style (2026-11), direct instruction, item 3 - a small opt-in style
+// library ("bhalo format kore dao"/"aro sundor kore dao"/"font boro
+// koro"/"color header dao"). Every existing caller passes no `style` at
+// all, which resolves to preset:'classic' - the EXACT current look,
+// byte-for-byte - so nothing already shipping changes. 'modern' and
+// 'compact' are visual-only (header color/zebra/font/row-height/a
+// summary line); grouping ("department-wise bhag kore dao") reuses the
+// EXISTING groupKeys/{section} row mechanism unchanged, no new code
+// needed here; orientation reuses the EXISTING `landscape` param
+// unchanged too - style is deliberately scoped to what has no existing
+// mechanism yet.
+function buildTablePdfBuffer({ title, subtitle, columns, rows, landscape = true, footerText = null, pageNumbers = false, style = null }) {
   return new Promise((resolve, reject) => {
+    const preset = (style && style.preset) || 'classic';
+    const isCompact = preset === 'compact';
+    const isModern = preset === 'modern';
+    const BODY_FONT_SIZE = (style && style.fontSize === 'large') ? 10 : (isCompact ? 7 : 8);
+    const HEADER_FONT_SIZE = BODY_FONT_SIZE - 0.5;
+    const CELL_PAD_Y = isCompact ? 5 : 6; // vertical offset of cell text within its row
+    const ROW_HEIGHT_PAD = isCompact ? 8 : 12; // measuredRowHeight's own "+N" slack above the measured text height
+    const HEADER_BG = isModern ? COLOR_TITLE : COLOR_HEADER_BG;
+    const HEADER_TEXT_COLOR = isModern ? '#ffffff' : COLOR_TITLE;
     const needsFooterPass = Boolean(footerText) || Boolean(pageNumbers);
     const doc = new PDFDocument({ margin: PAGE_MARGIN, size: 'A4', layout: landscape ? 'landscape' : 'portrait', bufferPages: needsFooterPass });
     const chunks = [];
@@ -45,7 +65,7 @@ function buildTablePdfBuffer({ title, subtitle, columns, rows, landscape = true,
 
     const pageWidth = doc.page.width - PAGE_MARGIN * 2;
     const cellPaddingX = 7;
-    const minRowHeight = 22;
+    const minRowHeight = isCompact ? 16 : 22;
     const minColWidth = 34;
 
     // A plain array is a normal data row; { section: 'White' } is a
@@ -86,12 +106,12 @@ function buildTablePdfBuffer({ title, subtitle, columns, rows, landscape = true,
     const naturalWidths = [];
     const minWidths = [];
     columns.forEach((col, i) => {
-      doc.font('Helvetica-Bold').fontSize(7.5);
+      doc.font('Helvetica-Bold').fontSize(HEADER_FONT_SIZE);
       const headerText = String(col).toUpperCase();
       let natural = doc.widthOfString(headerText, HEADER_OPTS);
       let minToken = widestToken(headerText, HEADER_OPTS);
       dataRows.forEach((row) => {
-        doc.font('Helvetica').fontSize(8);
+        doc.font('Helvetica').fontSize(BODY_FONT_SIZE);
         const cellText = String(row[i] == null ? '' : row[i]);
         const w = doc.widthOfString(cellText);
         if (w > natural) natural = w;
@@ -166,18 +186,31 @@ function buildTablePdfBuffer({ title, subtitle, columns, rows, landscape = true,
         const h = doc.heightOfString(String(cell == null ? '' : cell), Object.assign({ width: colWidths[i] - cellPaddingX * 2 }, opts));
         if (h > maxH) maxH = h;
       });
-      return Math.max(minRowHeight, maxH + 12);
+      return Math.max(minRowHeight, maxH + ROW_HEIGHT_PAD);
     }
 
     const headerRowHeight = measuredRowHeight(
       columns.map((c) => String(c).toUpperCase()),
-      'Helvetica-Bold', 7.5, { characterSpacing: 0.3 }
+      'Helvetica-Bold', HEADER_FONT_SIZE, { characterSpacing: 0.3 }
     );
 
     function drawHeader() {
       doc.fontSize(16).font('Helvetica-Bold').fillColor(COLOR_TITLE).text(title, PAGE_MARGIN, PAGE_MARGIN);
       doc.fontSize(9).font('Helvetica').fillColor(COLOR_META).text(subtitle, PAGE_MARGIN, PAGE_MARGIN + 20);
-      const ruleY = PAGE_MARGIN + 38;
+      let ruleY = PAGE_MARGIN + 38;
+      // 'modern' preset only - a small summary line (real row count, never
+      // invented) in a light bordered box, the one genuinely NEW visual
+      // element this style library adds; 'classic'/'compact' keep the
+      // EXACT same header layout as before this feature existed.
+      if (isModern) {
+        const summaryY = ruleY + 8;
+        const summaryH = 20;
+        doc.rect(PAGE_MARGIN, summaryY, pageWidth, summaryH).fillAndStroke('#eef6f6', COLOR_TITLE);
+        doc.fontSize(9).font('Helvetica-Bold').fillColor(COLOR_TITLE)
+          .text('Total: ' + dataRows.length + ' row' + (dataRows.length === 1 ? '' : 's'), PAGE_MARGIN + cellPaddingX, summaryY + 6);
+        doc.fillColor('#000');
+        ruleY = summaryY + summaryH + 8;
+      }
       doc.moveTo(PAGE_MARGIN, ruleY).lineTo(PAGE_MARGIN + pageWidth, ruleY)
         .lineWidth(1.5).strokeColor(COLOR_TITLE).stroke();
       doc.fillColor('#000').lineWidth(0.5);
@@ -196,11 +229,11 @@ function buildTablePdfBuffer({ title, subtitle, columns, rows, landscape = true,
     }
 
     function drawTableHead(y) {
-      doc.rect(PAGE_MARGIN, y, pageWidth, headerRowHeight).fill(COLOR_HEADER_BG);
+      doc.rect(PAGE_MARGIN, y, pageWidth, headerRowHeight).fill(HEADER_BG);
       drawGridLines(y, headerRowHeight);
-      doc.font('Helvetica-Bold').fontSize(7.5).fillColor(COLOR_TITLE);
+      doc.font('Helvetica-Bold').fontSize(HEADER_FONT_SIZE).fillColor(HEADER_TEXT_COLOR);
       columns.forEach((col, i) => {
-        doc.text(String(col).toUpperCase(), colX[i] + cellPaddingX, y + 8, {
+        doc.text(String(col).toUpperCase(), colX[i] + cellPaddingX, y + CELL_PAD_Y + 2, {
           width: colWidths[i] - cellPaddingX * 2,
           characterSpacing: 0.3
         });
@@ -225,7 +258,7 @@ function buildTablePdfBuffer({ title, subtitle, columns, rows, landscape = true,
       const isBold = row && !Array.isArray(row) && typeof row === 'object' && 'cells' in row && row.bold;
       const cells = rowCells(row);
       const bodyFont = isBold ? 'Helvetica-Bold' : 'Helvetica';
-      const thisRowHeight = isSection ? SECTION_ROW_HEIGHT : measuredRowHeight(cells, bodyFont, 8);
+      const thisRowHeight = isSection ? SECTION_ROW_HEIGHT : measuredRowHeight(cells, bodyFont, BODY_FONT_SIZE);
       if (y + thisRowHeight > bottomLimit) {
         doc.addPage();
         y = PAGE_MARGIN;
@@ -247,9 +280,9 @@ function buildTablePdfBuffer({ title, subtitle, columns, rows, landscape = true,
         doc.rect(PAGE_MARGIN, y, pageWidth, thisRowHeight).fill(COLOR_ZEBRA);
       }
       drawGridLines(y, thisRowHeight);
-      doc.font(bodyFont).fontSize(8).fillColor('#000');
+      doc.font(bodyFont).fontSize(BODY_FONT_SIZE).fillColor('#000');
       cells.forEach((cell, i) => {
-        doc.text(String(cell == null ? '' : cell), colX[i] + cellPaddingX, y + 6, {
+        doc.text(String(cell == null ? '' : cell), colX[i] + cellPaddingX, y + CELL_PAD_Y, {
           width: colWidths[i] - cellPaddingX * 2
         });
       });
