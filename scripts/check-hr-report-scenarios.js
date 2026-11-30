@@ -210,6 +210,22 @@ async function main() {
       text: 'The curve HO staff list dao',
       runs: 3,
       check: (r) => r && r.matchesReportIntent === true && Array.isArray(r.placeHints) && r.placeHints.some((h) => has(h, 'curve'))
+    },
+    // UI fix (2026-11), direct instruction, item 3 - report restyling
+    // ("bhalo format kore dao"/"landscape-e dao"). Brand new extraction
+    // surface (editLastReport.style/orientation) - run 3x each (newly
+    // locked), same convention as fix 2/5's own editLastReport scenarios.
+    {
+      name: 'item 3 - "bhalo format kore dao" (vague "make it look nicer") is recognized as an editLastReport request with style.preset "modern" (the tool schema\'s own guidance for a vague restyle ask with no other preference named)',
+      text: 'bhalo format kore dao',
+      runs: 3,
+      check: (r) => r && r.matchesReportIntent === true && r.editLastReport && r.editLastReport.style && r.editLastReport.style.preset === 'modern'
+    },
+    {
+      name: 'item 3 - "landscape-e dao" is recognized as an editLastReport request with orientation "landscape", never a brand-new report',
+      text: 'landscape-e dao',
+      runs: 3,
+      check: (r) => r && r.matchesReportIntent === true && r.editLastReport && r.editLastReport.orientation === 'landscape'
     }
   ].filter((s) => !filter || s.name.toLowerCase().includes(filter.toLowerCase()));
 
