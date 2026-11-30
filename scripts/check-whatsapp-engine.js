@@ -715,6 +715,54 @@ async function checkAsyncRealModel(label, fn) {
   });
 
   console.log('='.repeat(70));
+  console.log('UI fix (2026-11), direct instruction, item 6 - "Ki ki korte paro?"/"help" gets a short, fixed capabilities list, in the sender\'s own language, never the free-form AI classifier');
+  console.log('='.repeat(70));
+  check('isHelpRequest matches a bare "help"', whatsappAssistant.isHelpRequest('help'));
+  check('isHelpRequest matches "ki ki korte paro" (Banglish)', whatsappAssistant.isHelpRequest('ki ki korte paro'));
+  check('isHelpRequest matches "tumi ki korte paro?" (Banglish, singular "ki", trailing punctuation)', whatsappAssistant.isHelpRequest('tumi ki korte paro?'));
+  check('isHelpRequest matches "kya kar sakte ho" (Hinglish)', whatsappAssistant.isHelpRequest('kya kar sakte ho'));
+  check('isHelpRequest matches "aap kya kya kar sakte hain" (Hinglish)', whatsappAssistant.isHelpRequest('aap kya kya kar sakte hain'));
+  check('isHelpRequest matches "what can you do"', whatsappAssistant.isHelpRequest('What can you do?'));
+  check('isHelpRequest matches "what can you help me with"', whatsappAssistant.isHelpRequest('what can you help me with'));
+  check('isHelpRequest does NOT match a message merely containing "help" as part of a real, different request', !whatsappAssistant.isHelpRequest('amake ektu help koro reporting e'));
+  check('isHelpRequest does NOT match an unrelated question', !whatsappAssistant.isHelpRequest('amar salary koto'));
+  await checkAsync('"ki ki korte paro" gets the fixed HELP_REPLY.banglish text, never the free-form AI classifier', async () => {
+    // .includes (not ===) on purpose - the AI disclosure wrapper may or may
+    // not prepend "Ami SUBH..." depending on this shared test phone's own
+    // per-day introduced-today state at this point in the suite run (same
+    // reason the "what is your name" check above uses .includes too).
+    const d = await whatsappAssistant.decideAutoReply({ phone: LIVE_REVIEW_TEST_PHONE, name: 'Test', firstName: 'Test', text: 'ki ki korte paro', isGroup: false, history: [{ direction: 'in', text: 'ki obostha', ts: Date.now() - 60 * 1000 }, { direction: 'out', text: 'bhalo achi', ts: Date.now() - 50 * 1000 }] });
+    return d.case === 'acknowledged' && Boolean(d.replyText) && d.replyText.includes(whatsappAssistant.HELP_REPLY.banglish);
+  });
+  await checkAsync('"what can you do" gets the fixed HELP_REPLY.english text', async () => {
+    const d = await whatsappAssistant.decideAutoReply({ phone: LIVE_REVIEW_TEST_PHONE, name: 'Test', firstName: 'Test', text: 'what can you do', isGroup: false, history: [{ direction: 'in', text: 'ok thanks', ts: Date.now() - 60 * 1000 }, { direction: 'out', text: 'welcome', ts: Date.now() - 50 * 1000 }] });
+    return d.case === 'acknowledged' && Boolean(d.replyText) && d.replyText.includes(whatsappAssistant.HELP_REPLY.english);
+  });
+  check('HELP_REPLY never opens with the identity line itself - the disclosure wrapper (decideAutoReply) is what adds "Ami SUBH..." once per day, never baked into the template twice', !whatsappAssistant.ALREADY_INTRODUCES_SUBH_RE.test(whatsappAssistant.HELP_REPLY.banglish));
+
+  console.log('='.repeat(70));
+  console.log('UI fix (2026-11), direct instruction, item 5 - a bare, content-free continuation word ("tahole"/"oita") only triggers a clarifying question when there IS a recent last report to refer back to');
+  console.log('='.repeat(70));
+  check('isBareFollowupReference matches a bare "tahole"', whatsappAssistant.isBareFollowupReference('tahole'));
+  check('isBareFollowupReference matches a bare "oita?"', whatsappAssistant.isBareFollowupReference('oita?'));
+  check('isBareFollowupReference matches "that one"', whatsappAssistant.isBareFollowupReference('that one'));
+  check('isBareFollowupReference does NOT match a follow-up that carries real content ("tahole shob column dao") - that already resolves through editLastReport, never this clarifying-question path', !whatsappAssistant.isBareFollowupReference('tahole shob column dao'));
+  check('isBareFollowupReference does NOT match "same list Excel-e" - real content, already resolves through resendLastAsFormat', !whatsappAssistant.isBareFollowupReference('same list Excel-e'));
+  check('isBareFollowupReference does NOT match an ordinary unrelated question', !whatsappAssistant.isBareFollowupReference('amar salary koto'));
+  await checkAsync('a bare "tahole" WITH a recent last report on file gets the fixed clarifying question, never the free-form AI classifier', async () => {
+    const hrReportService = require('../src/aiAssistant/hrReportService');
+    const phone = '910000005601';
+    await hrReportService.saveLastReportSelection(phone, { targetsFilters: [{}], columnKeys: ['name', 'designation'], lang: 'banglish', format: 'pdf', groupKeys: [], sortColumnKey: null, sortDirection: null, filterOnlyPersonalKeys: [], landscape: true, style: null });
+    const d = await whatsappAssistant.decideAutoReply({ phone, name: 'Test', firstName: 'Test', text: 'tahole', isGroup: false, history: [] });
+    return d.case === 'acknowledged' && Boolean(d.replyText) && d.replyText.includes(whatsappAssistant.BARE_FOLLOWUP_CLARIFY_TEXT.banglish);
+  });
+  await checkAsync('a bare "tahole" with NO recent last report falls through to the normal pipeline unchanged (never a forced clarifying question out of nowhere)', async () => {
+    const phone = '910000005602'; // never had a report saved for this phone
+    const d = await whatsappAssistant.decideAutoReply({ phone, name: 'Test', firstName: 'Test', text: 'tahole', isGroup: false, history: [] });
+    return !d.replyText || !d.replyText.includes(whatsappAssistant.BARE_FOLLOWUP_CLARIFY_TEXT.banglish);
+  });
+
+  console.log('='.repeat(70));
   console.log('LIVE REVIEW item 5: the "Ami SUBH..." identity line appears only once per IST calendar day per sender, including inside holding replies');
   console.log('='.repeat(70));
   const IST_NOW = new Date('2026-10-19T10:00:00+05:30');
@@ -11088,6 +11136,48 @@ async function checkAsyncRealModel(label, fn) {
     delete process.env.WHATSAPP_SEND_VERIFY_DELAY_MS;
     delete process.env.WHATSAPP_SEND_RECOVERY_GAP_MS;
   }
+
+  console.log('='.repeat(70));
+  console.log('UI fix (2026-11), direct instruction, item 7 - weekly "SUBH couldn\'t handle" digest: reuses the EXISTING aCase values already in the inbox log (never a new logFallbackEvent call site)');
+  console.log('='.repeat(70));
+  check('istWeekday: 2026-11-30 is a Monday', whatsappAssistant.istWeekday('2026-11-30') === 1);
+  check('istWeekday: 2026-11-27 is a Friday, not a Monday', whatsappAssistant.istWeekday('2026-11-27') === 5);
+  await checkAsync('buildWeeklyFallbackDigest: groups "holding"/"data_holding" entries by sender and counts them, excludes group chats and every other aCase ("acknowledged" etc.) from the same sender', async () => {
+    const uniquePhone = '910000005501';
+    // Genuinely different digits, not a suffixed variant of uniquePhone -
+    // normalizePhone strips all non-digit characters, so a mere "-suffix"
+    // on the same number would normalize right back to the SAME phone,
+    // silently merging this "group chat" entry into the real phone's own
+    // group instead of testing exclusion at all.
+    const uniqueGroupChatId = '910000005503';
+    await whatsappAssistant.logInboxEvent({ chatId: uniquePhone, name: 'DigestTestPerson', isGroup: false, messageSummary: 'kichu ekta bujhte parini prothom bar', aCase: 'holding', sentText: 'reply one', outcome: 'sent' });
+    await whatsappAssistant.logInboxEvent({ chatId: uniquePhone, name: 'DigestTestPerson', isGroup: false, messageSummary: 'arekta question dwitiyo bar', aCase: 'data_holding', sentText: 'reply two', outcome: 'sent' });
+    await whatsappAssistant.logInboxEvent({ chatId: uniqueGroupChatId, name: 'GroupDigestTest', isGroup: true, messageSummary: 'group message, must be excluded', aCase: 'holding', sentText: 'r', outcome: 'sent' });
+    await whatsappAssistant.logInboxEvent({ chatId: uniquePhone, name: 'DigestTestPerson', isGroup: false, messageSummary: 'ei ta thik handle holo', aCase: 'acknowledged', sentText: 'r', outcome: 'sent' });
+    const digest = await whatsappAssistant.buildWeeklyFallbackDigest();
+    const mine = digest.groups.find((g) => whatsapp.normalizePhone(g.chatId) === whatsapp.normalizePhone(uniquePhone));
+    const groupEntry = digest.groups.find((g) => whatsapp.normalizePhone(g.chatId) === whatsapp.normalizePhone(uniqueGroupChatId));
+    return Boolean(mine) && mine.count === 2 &&
+      mine.samples.includes('kichu ekta bujhte parini prothom bar') && mine.samples.includes('arekta question dwitiyo bar') &&
+      !groupEntry;
+  });
+  await checkAsync('buildWeeklyFallbackDigest: an entry older than 7 days is excluded from the digest', async () => {
+    const { Redis } = require('@upstash/redis');
+    const redis = new Redis({ url: process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL, token: process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN });
+    const oldPhone = '910000005502';
+    const oldEntry = { ts: Date.now() - 8 * 24 * 60 * 60 * 1000, chatId: oldPhone, name: 'OldDigestTestPerson', isGroup: false, messageSummary: 'ekti purono message', case: 'holding', sentText: 'r', outcome: 'sent' };
+    await redis.lpush('wa-inbox-log', JSON.stringify(oldEntry));
+    const digest = await whatsappAssistant.buildWeeklyFallbackDigest();
+    return !digest.groups.some((g) => whatsapp.normalizePhone(g.chatId) === whatsapp.normalizePhone(oldPhone));
+  });
+  await checkAsync('buildWeeklyFallbackDigest: the text report names the real total count, and lists the "handled directly" fallback message for a brand-new, zero-entries week', async () => {
+    const digest = await whatsappAssistant.buildWeeklyFallbackDigest();
+    return digest.text.includes('(' + digest.total + ' in the last 7 days)') && (digest.total > 0 ? !digest.text.includes('None -') : digest.text.includes('None -'));
+  });
+  await checkAsync('buildWeeklyFallbackDigest: with no recent fallback entries at all for a brand-new unique sender, that sender never appears in the groups', async () => {
+    const digest = await whatsappAssistant.buildWeeklyFallbackDigest();
+    return !digest.groups.some((g) => whatsapp.normalizePhone(g.chatId) === whatsapp.normalizePhone('910000005599'));
+  });
 
   console.log(pass + '/' + (pass + fail) + ' passed' + (fail ? ', ' + fail + ' FAILED' : ''));
   if (failures.length) {

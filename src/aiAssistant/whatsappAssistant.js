@@ -11827,6 +11827,60 @@ async function checkAndPostDailySummary() {
   await postOwnerNotification(await buildDailySummary());
 }
 
+// UI fix (2026-11), direct instruction, item 7 - weekly "SUBH couldn't
+// handle" report (WhatsApp + email, Monday 9:30 IST). Reuses the EXISTING
+// aCase values decideAutoReplyCore's many return points already set, read
+// back from the inbox log (logInboxEvent's `aCase: entry.case` is what's
+// stored) - never a new logFallbackEvent call threaded through every one
+// of this file's ~140 return points. 'holding' is the generic free-form-
+// AI-drafter fallback (no specific handler matched); 'data_holding' is an
+// HR data request queued for the owner's own approval - both are, by
+// construction, exactly "SUBH could not answer this on its own".
+const FALLBACK_INBOX_CASES = new Set(['holding', 'data_holding']);
+const WEEKLY_FALLBACK_DIGEST_DATE_KEY = 'subh-weekly-fallback-digest-date';
+async function buildWeeklyFallbackDigest(now = new Date()) {
+  const sevenDaysAgoMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+  const all = await listInboxLog(MAX_INBOX_LOG);
+  const entries = all.filter((e) => e && !e.isGroup && typeof e.ts === 'number' && e.ts >= sevenDaysAgoMs && FALLBACK_INBOX_CASES.has(e.case));
+  const byPhone = new Map();
+  for (const e of entries) {
+    const key = whatsapp.normalizePhone(e.chatId || '');
+    if (!byPhone.has(key)) byPhone.set(key, { chatId: e.chatId, name: e.name, count: 0, samples: [] });
+    const g = byPhone.get(key);
+    g.count++;
+    if (g.samples.length < 3 && e.messageSummary) g.samples.push(e.messageSummary);
+  }
+  const groups = Array.from(byPhone.values()).sort((a, b) => b.count - a.count);
+  const total = entries.length;
+  const lines = ['SUBH weekly report - messages it could not handle on its own (' + total + ' in the last 7 days):'];
+  if (!total) {
+    lines.push('None - every message this week was answered directly.');
+  } else {
+    for (const g of groups.slice(0, 15)) {
+      lines.push('- ' + (g.name || g.chatId) + ' (' + g.count + '): ' + g.samples.join(' | '));
+    }
+    if (groups.length > 15) lines.push('...and ' + (groups.length - 15) + ' more sender(s).');
+  }
+  return { text: lines.join('\n'), total, groups };
+}
+function istWeekday(dateStr) {
+  return new Date(dateStr + 'T12:00:00+05:30').getDay();
+}
+async function checkAndPostWeeklyFallbackDigest() {
+  const { date, hour, minute } = istNow();
+  if (istWeekday(date) !== 1) return; // Monday only
+  if (hour < 9 || (hour === 9 && minute < 30)) return;
+  const redis = getClient();
+  if (!redis) return;
+  try {
+    const lastFired = await redis.get(WEEKLY_FALLBACK_DIGEST_DATE_KEY);
+    if (lastFired === date) return;
+    await redis.set(WEEKLY_FALLBACK_DIGEST_DATE_KEY, date);
+  } catch (err) { return; }
+  const digest = await buildWeeklyFallbackDigest();
+  await alertOwnerDualChannel(digest.text, '📋 SUBH weekly report - what it couldn\'t handle').catch(() => {});
+}
+
 // ---------------- Gateway connection watchdog ----------------
 // The WhatsApp session itself (the phone linked to tools.alcoverealty.in)
 // can silently drop - found live after a real 4-day outage went
@@ -14494,6 +14548,53 @@ const IDENTITY_CONFIRM_REPLY = {
   hinglish: 'Haan, main SUBH hoon, Subhodeep ka HR Assistant. Main aapki kaise madad kar sakta hoon?',
   english: "Yes, I'm SUBH, Subhodeep's HR Assistant. How can I help you?"
 };
+// UI fix (2026-11), direct instruction, item 6 - "Ki ki korte paro?"/"help"
+// gets a short, fixed capabilities list in the sender's own language,
+// never left to the free-form AI classifier (same deterministic, anchored-
+// to-the-whole-message discipline as isIdentityQuestion/IDENTITY_CONFIRM_RE
+// right above - a message merely containing "help" as part of something
+// else, e.g. "amake ektu help koro reporting e", never matches this).
+function isHelpRequest(text) {
+  const t = String(text || '').trim().toLowerCase().replace(/[?!.,]+$/, '').trim();
+  if (!t) return false;
+  return (
+    /^help$/.test(t) ||
+    /^(tumi|apni)?\s*ki\s*(ki)?\s*(sob)?\s*korte\s*(paro|parba|parben)$/.test(t) ||
+    /^(tum|aap)?\s*kya\s*(kya)?\s*kar\s*sakte\s*(ho|hain)$/.test(t) ||
+    /^what\s+can\s+you\s+(do|help(\s+me)?(\s+with)?)(\s+for\s+me)?$/.test(t) ||
+    /^what\s+do\s+you\s+do$/.test(t)
+  );
+}
+const HELP_REPLY = {
+  banglish: 'Ami ei kaj gulo korte pari:\n• Apnar nijer DOB, boyosh, koto bochor kaj korchen, retirement/confirmation date bolte pari\n• HR data niye list, count, ba HOD/Reporting Doer khuje dite pari\n• Report banate pari (PDF/Excel), format/column/sort apnar moto kore change kore\n• Reminder o automated task set korte pari\nShudhu jigges korun, shuru kori!',
+  hinglish: 'Main ye sab kar sakta hoon:\n• Aapki apni DOB, age, kitne saal kaam kiya, retirement/confirmation date bata sakta hoon\n• HR data se list, count, ya HOD/Reporting Doer dhoond sakta hoon\n• Report bana sakta hoon (PDF/Excel), format/column/sort aapke hisaab se badal ke\n• Reminder aur automated task set kar sakta hoon\nBas pooch lijiye, shuru karte hain!',
+  english: "Here's what I can do:\n• Tell you your own DOB, age, years of service, retirement/confirmation date\n• Pull HR data as a list, count, or HOD/Reporting Doer lookup\n• Build reports (PDF/Excel), restyled/sorted/grouped however you like\n• Set reminders and automated tasks\nJust ask, and I'll get started!"
+};
+// UI fix (2026-11), direct instruction, item 5 - a bare, content-free
+// continuation word ("tahole"/"oita" alone, nothing else) only makes
+// sense against a recent last interaction - never guessed. A follow-up
+// that DOES carry real content (a column/format/sort/style/orientation
+// instruction, e.g. "tahole shob column dao"/"same list Excel-e") never
+// matches this (anchored to the WHOLE message) - those already resolve
+// correctly through hrReportService.js's own editLastReport/
+// resendLastAsFormat mechanism, since extractHrReportRequest is already
+// given the real conversation history. This is only for the genuinely
+// empty case, where even a human would have to ask "what about it?"
+// rather than silently guess or fall through to a generic AI reply.
+function isBareFollowupReference(text) {
+  const t = String(text || '').trim().toLowerCase().replace(/[?!.,]+$/, '').trim();
+  if (!t) return false;
+  return (
+    /^(tahole|tahole ki|tahole koi|oita|ota|oitake|otake|oi\s*ta|sei\s*ta|segulo|oigulo|ogulo)$/.test(t) ||
+    /^(that one|that|those|and that|and those)$/.test(t) ||
+    /^(wahi|vahi|ye wala|vo wala|toh)$/.test(t)
+  );
+}
+const BARE_FOLLOWUP_CLARIFY_TEXT = {
+  banglish: 'Thik bujhte parlam na - apnar age-r report ba proshno ta niye ki change korte chan, ektu bistarito bolben?',
+  hinglish: 'Thik se samajh nahi paya - aapki pichli report ya sawaal mein kya change chahiye, thoda detail mein bata denge?',
+  english: "I didn't quite catch what you mean - could you say a bit more about what you'd like changed from your last report or question?"
+};
 
 // Emoji-only / pure-reaction message (spec point 3) - a bare emoji needs
 // at most one short warm line, never a full contextual reply (there is
@@ -14943,6 +15044,22 @@ async function decideAutoReplyCore({ phone, name, firstName, text, isGroup, hist
   if (!isGroup && IDENTITY_CONFIRM_RE.test(text)) {
     const lang = await detectLangSmart(text, history);
     return { case: 'acknowledged', replyText: IDENTITY_CONFIRM_REPLY[lang] || IDENTITY_CONFIRM_REPLY.english, summaryForOwner: null, lang };
+  }
+  if (!isGroup && isHelpRequest(text)) {
+    const lang = await detectLangSmart(text, history);
+    return { case: 'acknowledged', replyText: HELP_REPLY[lang] || HELP_REPLY.english, summaryForOwner: null, lang };
+  }
+  // UI fix (2026-11), direct instruction, item 5 - checked only when there
+  // IS a recent last report to refer back to; otherwise falls through to
+  // the normal pipeline completely unchanged (a bare "tahole" with no
+  // prior report context is just an ordinary vague message, handled the
+  // same as before this feature existed).
+  if (!isGroup && phone && isBareFollowupReference(text)) {
+    const last = await hrReportService.getLastReportSelection(phone).catch(() => null);
+    if (last) {
+      const lang = await detectLangSmart(text, history);
+      return { case: 'acknowledged', replyText: BARE_FOLLOWUP_CLARIFY_TEXT[lang] || BARE_FOLLOWUP_CLARIFY_TEXT.english, summaryForOwner: null, lang };
+    }
   }
   if (!isGroup && isEmojiOnlyMessage(text)) {
     const lastOut = (history || []).filter((h) => h.direction === 'out').slice(-1)[0];
@@ -18199,6 +18316,10 @@ module.exports = {
   resolvePersonToPhone,
   buildDailySummary,
   checkAndPostDailySummary,
+  buildWeeklyFallbackDigest,
+  checkAndPostWeeklyFallbackDigest,
+  istWeekday,
+  FALLBACK_INBOX_CASES,
   listOpenFollowups,
   clearOpenFollowup,
   resolveFollowupsForMemory,
@@ -18312,6 +18433,10 @@ module.exports = {
   // emoji/robotic-phrase fix (see decideAutoReply).
   IDENTITY_CONFIRM_RE,
   IDENTITY_CONFIRM_REPLY,
+  isHelpRequest,
+  HELP_REPLY,
+  isBareFollowupReference,
+  BARE_FOLLOWUP_CLARIFY_TEXT,
   isEmojiOnlyMessage,
   EMOJI_ACK_REPLY,
   FORBIDDEN_ROBOTIC_RE,

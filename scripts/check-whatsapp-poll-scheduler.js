@@ -41,6 +41,14 @@ async function main() {
   const origRecordHeartbeat = whatsappAssistant.recordSchedulerHeartbeat;
   const origCatchUp = whatsappAssistant.catchUpAfterGap;
   const origCheckAndPostDailySummary = whatsappAssistant.checkAndPostDailySummary;
+  // UI fix (2026-11), direct instruction, item 7 - mocked out for this
+  // WHOLE file the same defensive way checkAndPostDailySummary already is:
+  // its real implementation can send a REAL WhatsApp message + a REAL
+  // email (alertOwnerDualChannel) whenever it happens to actually be
+  // Monday 9:30+ IST while this suite runs - a test file must never have
+  // that depend on which real day it's executed on.
+  const origCheckAndPostWeeklyFallbackDigest = whatsappAssistant.checkAndPostWeeklyFallbackDigest;
+  whatsappAssistant.checkAndPostWeeklyFallbackDigest = async () => {};
   const gatewayV1Receive = require('../src/whatsappGatewayV1Receive');
   const origPollEvents = gatewayV1Receive.pollEvents;
   let pollEventsCallCount = 0;
@@ -79,6 +87,7 @@ async function main() {
     whatsappAssistant.recordSchedulerHeartbeat = origRecordHeartbeat;
     whatsappAssistant.catchUpAfterGap = origCatchUp;
     whatsappAssistant.checkAndPostDailySummary = origCheckAndPostDailySummary;
+    whatsappAssistant.checkAndPostWeeklyFallbackDigest = origCheckAndPostWeeklyFallbackDigest;
     gatewayV1Receive.pollEvents = origPollEvents;
     delete process.env.WHATSAPP_POLL_ONCE_TIMEOUT_MS;
     delete process.env.WHATSAPP_ASSISTANT_SCHEDULER;

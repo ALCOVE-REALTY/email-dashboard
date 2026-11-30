@@ -662,6 +662,10 @@ function start({ setTimer = setTimeout, setInterval: setIntervalFn = setInterval
     // retention sweep (spec 5d) - both are cheap, idempotent checks, no
     // reason for either to need its own separate timer.
     await runMaintenanceJob(log, 'daily summary check', () => whatsappAssistant.checkAndPostDailySummary());
+    // UI fix (2026-11), direct instruction, item 7 - same cheap, idempotent,
+    // date-flag-gated pattern as the daily summary check above, just gated
+    // to Monday 9:30 IST instead of every day.
+    await runMaintenanceJob(log, 'weekly fallback digest check', () => whatsappAssistant.checkAndPostWeeklyFallbackDigest());
     await runMaintenanceJob(log, 'document retention sweep', () => documentRequests.runRetentionSweep());
     // HARDENING (2026-11-24), direct instruction, point 1 (webhook
     // durability) - retries webhook events whose processing failed

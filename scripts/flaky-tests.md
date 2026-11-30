@@ -317,3 +317,47 @@ Failed checks:
  - direct instruction - "for more than 5 minutes, send once": a brand new incident that has NOT yet persisted past the gate does not alert anyone yet, even though the Action-needed card is already set (shows immediately on the health page regardless)
 ======================================================================
 ```
+
+## check-integrations-ui.js
+Flaked on 2026-11-30T05:24:24.714Z - failed once, passed on a lone solo retry.
+```
+[ok] Detail sheet has a collapsed "Technical details" section (HTTP status, sample payload, mapping) - present but not on the main view
+[ok] Detail sheet fits the screen width at 384px (no text cut off on the right)
+[ok] Detail sheet closes
+[ok] A real HTTP 500 shows an error toast with the EXACT reason (HTTP status + response text), never a generic one
+[FAIL] Sync Now button returns to its normal state after a failure (never stuck busy)
+[ok] A persistent Action-needed banner appears naming the exact failure reason
+[ok] The Action-needed banner has a Retry button
+[ok] The Action-needed banner survives a full page reload (durable, Redis-backed, not just an in-memory toast)
+[ok] Retry re-runs the sync and, on success, clears the Action-needed banner
+[ok] Retry shows the normal success toast on a successful retry
+[ok] A missing TWC_API_URL on the server shows a clear, specific error toast (never a silent no-op)
+[ok] The Action-needed banner names the missing-URL reason
+[ok] A failure starting the sync job shows a clear error toast, never a silent no-op or an unhandled rejection
+[ok] Sync Now button recovers after a failed start (never stuck busy forever)
+[ok] "Test with one employee" section is gone from the Together We Can page
+[ok] Auto-sync starts in the plain editor (off, unticked), no summary row shown
+[ok] Auto-sync time field + Save are hidden while disabled (default)
+[ok] Checking "Automatically sync once a day" reveals the time field + Save button
+[ok] #twcSaveSettingsBtn is present and not clipped at 384px width
+[ok] Save shows a spinner inside the button while in flight
+[ok] After Save, the row collapses to "Daily sync at <time> · Edit"
+[ok] The summary shows the real saved time
+[ok] "Edit" re-opens the editor, pre-ticked with the time field showing
+[ok] Unticking saves immediately (no Save tap needed) and the time field disappears
+[ok] Emp Code field is pre-filled with the current saved mapping ("New Emp. No.")
+[ok] A saved mapping value that no longer exists in the live headers (a renamed/vanished column) is still shown as the current value, never silently swapped to something else
+[ok] Reusing the SAME global select-enhancer Org Chart uses (workforce-ui-enhance.js), not a second copy of any dropdown logic
+[ok] Tapping the trigger opens the popup dropdown list (same component as Org Chart's own department picker)
+[ok] The dropdown has its own SEARCH BOX with an icon (same look as the Org Chart/Employee Data search boxes), since there are more than 8 real headers
+[ok] Typing in the search box filters the list to matching LIVE headers (search, never hand-typed free text)
+[ok] Picking a list item fills the field and closes the dropdown
+[ok] Item 7(b): Save field mapping shows a spinner inside the button while in flight
+[ok] Saving the field mapping shows a success toast
+[ok] After saving, the field reflects the NEW value (re-rendered from the server's own confirmed response, not just left as-is)
+[ok] No JS error was thrown through opening Integrations, Preview, Sync Now, the employee picker, Test-one or Field mapping
+62/63 passed, 1 FAILED
+Failed checks:
+ - Sync Now button returns to its normal state after a failure (never stuck busy)
+Real API calls: 0 · cost $0.0000
+```
