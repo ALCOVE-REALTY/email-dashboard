@@ -88,6 +88,12 @@ const HEAD_DEFINITIONS = [
   { key: 'age', label: 'Age', tier: 'personal', isDerived: true },
   { key: 'retirementDate', label: 'Retirement Date', tier: 'personal', isDerived: true },
   { key: 'birthdayMonth', label: 'Birthday Month', tier: 'personal', isDerived: true },
+  // UI fix (2026-12), direct instruction, item 3 - day+month (no year)
+  // so a birthday/work-anniversary report can sort correctly across a
+  // month boundary (e.g. "this and next month"), never scattered by
+  // birth/joining YEAR the way sorting by the raw DOB/DOJ value would.
+  { key: 'birthdayDayMonth', label: 'Birthday (Day+Month)', tier: 'personal', isDerived: true },
+  { key: 'workAnniversaryDayMonth', label: 'Work Anniversary (Day+Month)', tier: 'official', isDerived: true },
   { key: 'tenure', label: 'Tenure', tier: 'official' },
   { key: 'totalExperience', label: 'Total Experience', tier: 'official' },
   { key: 'reportingManager', label: 'Reporting Manager (HOD)', tier: 'official' },

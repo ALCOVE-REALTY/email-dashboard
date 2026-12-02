@@ -81,6 +81,26 @@ const BIRTHDAY_MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'J
 function birthdayMonthValue(emp) {
   return emp.dob ? BIRTHDAY_MONTH_NAMES[emp.dob.getUTCMonth()] : null;
 }
+// UI fix (2026-12), direct instruction, item 3 - "Birthday (Day+Month)"/
+// "Work Anniversary (Day+Month)": the display value drops the year
+// entirely ("02 Dec"), and sortValue returns a NUMBER from
+// employeeService.annualDaySortKey rather than the raw Date - sorting by
+// the raw dob/doj (see the plain 'dob'/'doj' catalog entries below) would
+// scatter a birthday/anniversary list by birth/joining YEAR instead of
+// the actual recurring date, exactly wrong for "this and next month,
+// sorted by date."
+function birthdayDayMonthValue(emp) {
+  return emp.dob ? employeeService.formatDayMonth(emp.dob) : null;
+}
+function birthdayDayMonthSortValue(emp) {
+  return emp.dob ? employeeService.annualDaySortKey(emp.dob, new Date()) : null;
+}
+function workAnniversaryDayMonthValue(emp) {
+  return emp.doj ? employeeService.formatDayMonth(emp.doj) : null;
+}
+function workAnniversaryDayMonthSortValue(emp) {
+  return emp.doj ? employeeService.annualDaySortKey(emp.doj, new Date()) : null;
+}
 const COLUMN_CATALOG = [
   { key: 'employeeId', label: 'Emp Code', aliases: ['emp code', 'employee code', 'emp id', 'employee id', 'code'], getValue: (e) => e.employeeId },
   { key: 'name', label: 'Name', aliases: ['name'], getValue: (e) => e.name },
@@ -108,6 +128,8 @@ const COLUMN_CATALOG = [
   { key: 'age', label: 'Age', aliases: ['age'], getValue: ageValue },
   { key: 'retirementDate', label: 'Retirement Date', aliases: ['retirement date', 'retirement'], getValue: retirementDateValue, sortValue: retirementDateRaw },
   { key: 'birthdayMonth', label: 'Birthday Month', aliases: ['birthday month', 'birth month'], getValue: birthdayMonthValue },
+  { key: 'birthdayDayMonth', label: 'Birthday (Day+Month)', aliases: ['birthday day+month', 'birthday date', 'birthday day month'], getValue: birthdayDayMonthValue, sortValue: birthdayDayMonthSortValue },
+  { key: 'workAnniversaryDayMonth', label: 'Work Anniversary (Day+Month)', aliases: ['work anniversary', 'anniversary date', 'joining day month', 'service anniversary'], getValue: workAnniversaryDayMonthValue, sortValue: workAnniversaryDayMonthSortValue },
   { key: 'bloodGroup', label: 'Blood Group', aliases: ['blood group'], getValue: (e) => e.bloodGroup },
   { key: 'permanentAddress', label: 'Permanent Address', aliases: ['permanent address'], getValue: (e) => e.permanentAddress },
   { key: 'presentAddress', label: 'Present Address', aliases: ['present address'], getValue: (e) => e.presentAddress },
@@ -482,6 +504,16 @@ function filterEmployeesForReport(employees, query) {
       if (e.doj.getMonth() + 1 !== Number(query.dojMonth)) return false;
       if (query.dojYear && e.doj.getFullYear() !== Number(query.dojYear)) return false;
     }
+    // UI fix (2026-12), direct instruction, item 3 - same any-month/any-
+    // year idea as dojMonth/dojYear above, for a birthday report
+    // ("December birthday list"). dobYear is genuinely rare (a report
+    // almost never cares which YEAR someone was born, only the month) but
+    // supported for symmetry/completeness.
+    if (query.dobMonth) {
+      if (!e.dob) return false;
+      if (e.dob.getMonth() + 1 !== Number(query.dobMonth)) return false;
+      if (query.dobYear && e.dob.getFullYear() !== Number(query.dobYear)) return false;
+    }
     // HR reports fix 2/5 (2026-11-24), direct instruction - derived-field
     // filters, INCLUSIVE bounds (already resolved by the model from the
     // sender's own wording - see hrReportRequestTool's own description).
@@ -638,6 +670,8 @@ function hrReportRequestTool() {
           collarType: { type: 'string', description: 'Collar/group type if mentioned (e.g. "White", "Blue") - omit if not mentioned.' },
           dojMonth: { type: 'integer', description: '1-12, if the sender named a specific joining month (e.g. "October-e join kora" -> 10) - omit otherwise.' },
           dojYear: { type: 'integer', description: 'The 4-digit year that goes with dojMonth (assume the current year if the sender did not say one) - omit if dojMonth is omitted.' },
+          dobMonth: { type: 'integer', description: '1-12, if the sender named a specific birth month for a birthday report (e.g. "December birthday list" -> 12) - omit otherwise. Matches that month in ANY birth year unless dobYear is also given.' },
+          dobYear: { type: 'integer', description: 'An exact birth year, ONLY if the sender actually named one (rare for a birthday report) - omit if dobMonth is omitted.' },
           columns: { type: 'array', items: { type: 'string' }, description: 'The exact column names the sender asked for, in the order they said them (e.g. ["Emp Code","Name","DOJ"]). A single-element array ["all"] or ["sob"] if the sender said they want every column. Omit entirely (empty array) if the sender did not say which columns at all - code will then ask.' },
           format: { type: 'string', enum: ['pdf', 'excel'], description: '"excel" only if the sender explicitly asked for Excel/xlsx (e.g. "excel-e dao") - omit otherwise (code defaults to PDF).' },
           groupBy: { type: 'array', items: { type: 'string' }, description: 'Column names to group/break the report BY, in nesting order, outermost first (e.g. ["Reporting DOER","HOD"] for "Doer-wise & HOD-wise report"). Omit entirely (empty array) for a normal flat report - most requests have no grouping at all.' },
@@ -1388,6 +1422,11 @@ async function continueAfterPlaceHints({ phone, name, lang, text, extracted, sen
   const filterOnlyPersonalKeys = [];
   if (extracted.ageFilter) filterOnlyPersonalKeys.push('age');
   if (extracted.yearsOfServiceFilter) filterOnlyPersonalKeys.push('yearsOfService');
+  // UI fix (2026-12), direct instruction, item 3 - same reasoning as
+  // ageFilter/yearsOfServiceFilter above: filtering BY birth month still
+  // reveals Personal information about who was born when, even if the
+  // DOB/Birthday column itself is never rendered in the report.
+  if (extracted.dobMonth) filterOnlyPersonalKeys.push('dob');
   // LIVE INCIDENT (2026-11-24) - one target per distinct location hint
   // (never one combined/broken filter set); no location hint at all means
   // exactly one target with no location filter.
@@ -1436,6 +1475,8 @@ async function beginReportRequest({ phone, name, lang, text, extracted, senderEm
     groupD: extracted.collarType || null,
     dojMonth: extracted.dojMonth || null,
     dojYear: extracted.dojYear || null,
+    dobMonth: extracted.dobMonth || null,
+    dobYear: extracted.dobYear || null,
     ageFilter: extracted.ageFilter || null,
     yearsOfServiceFilter: extracted.yearsOfServiceFilter || null,
     reportingDoer: extracted.reportingDoer || null,
@@ -1671,6 +1712,8 @@ module.exports = {
   confirmationDateValue,
   confirmationDateRaw,
   birthdayMonthValue,
+  birthdayDayMonthValue,
+  workAnniversaryDayMonthValue,
   resolveColumnAnswerText,
   resolveModelColumns,
   classifyColumnsForAccess,

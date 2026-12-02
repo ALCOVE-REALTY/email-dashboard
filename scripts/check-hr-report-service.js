@@ -31,6 +31,8 @@ async function main() {
   const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
   const companyDetailsService = require('../src/aiAssistant/companyDetailsService');
   const workforceAnalytics = require('../src/workforceAnalytics');
+  const employeeService = require('../src/employeeService');
+  const dataAccessService = require('../src/aiAssistant/dataAccessService');
 
   const FAKE_EMPLOYEES = [
     { employeeId: 'E001', name: 'Alice Welder', designation: 'Welder', department: 'Civil', location: 'Ballygunge', company: 'Alcove Developers LLP', reportingManager: 'Tanmoy Mondal', reportingDoer: 'Doer One', status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000001', doj: new Date('2024-03-15') },
@@ -169,6 +171,55 @@ async function main() {
   check('dojMonth(+dojYear) filter ("October-e join kora")', (() => {
     const rows = hrReportService.filterEmployeesForReport(FAKE_EMPLOYEES, { dojMonth: 10, dojYear: 2026 });
     return rows.length === 1 && rows[0].employeeId === 'E003';
+  })());
+
+  console.log('='.repeat(70));
+  console.log('UI fix (2026-12), direct instruction, item 3 - "Birthday (Day+Month)"/"Work Anniversary (Day+Month)" derived columns, and the dobMonth(+dobYear) report filter');
+  console.log('='.repeat(70));
+  const DOB_FAKE_EMPLOYEES = [
+    { employeeId: 'DB001', name: 'Dec Second', status: 'ACTIVE', dob: new Date('1990-12-02'), doj: new Date('2019-12-02') },
+    { employeeId: 'DB002', name: 'Jan Fifteenth', status: 'ACTIVE', dob: new Date('1985-01-15'), doj: new Date('2021-01-15') },
+    { employeeId: 'DB003', name: 'Dec Thirtyfirst', status: 'ACTIVE', dob: new Date('2000-12-31'), doj: new Date('2010-12-31') },
+    { employeeId: 'DB004', name: 'No Dob', status: 'ACTIVE' }
+  ];
+  check('dobMonth filter matches ANY birth year unless dobYear is also given', (() => {
+    const rows = hrReportService.filterEmployeesForReport(DOB_FAKE_EMPLOYEES, { dobMonth: 12 });
+    return rows.length === 2 && rows.every((r) => r.employeeId === 'DB001' || r.employeeId === 'DB003');
+  })());
+  check('dobMonth+dobYear narrows to that exact birth year', (() => {
+    const rows = hrReportService.filterEmployeesForReport(DOB_FAKE_EMPLOYEES, { dobMonth: 12, dobYear: 1990 });
+    return rows.length === 1 && rows[0].employeeId === 'DB001';
+  })());
+  check('birthdayDayMonth column value is "DD Mon" with the birth year dropped entirely', (() => {
+    const col = hrReportService.findColumnByAlias('birthday day+month');
+    return col.key === 'birthdayDayMonth' && col.getValue(DOB_FAKE_EMPLOYEES[0]) === '02 Dec';
+  })());
+  check('workAnniversaryDayMonth column value is "DD Mon" built from DOJ, same formatting as birthdayDayMonth', (() => {
+    const col = hrReportService.findColumnByAlias('work anniversary');
+    return col.key === 'workAnniversaryDayMonth' && col.getValue(DOB_FAKE_EMPLOYEES[0]) === '02 Dec';
+  })());
+  check('annualDaySortKey (employeeService.js) sorts by the real upcoming calendar date (month+day), never scattered by the date\'s own YEAR the way comparing raw Date objects would - "02 Dec" (1990) sorts before "15 Jan" (1985) when "now" is November, even though 1985 < 1990', (() => {
+    const now = new Date('2026-11-10T00:00:00Z');
+    const dec2 = new Date('1990-12-02T00:00:00Z');
+    const dec31 = new Date('2000-12-31T00:00:00Z');
+    const jan15 = new Date('1985-01-15T00:00:00Z');
+    return employeeService.annualDaySortKey(dec2, now) < employeeService.annualDaySortKey(dec31, now)
+      && employeeService.annualDaySortKey(dec31, now) < employeeService.annualDaySortKey(jan15, now)
+      && employeeService.formatDayMonth(dec2) === '02 Dec'
+      && employeeService.formatDayMonth(null) === '—';
+  })());
+  check('birthdayDayMonth/workAnniversaryDayMonth\'s own registered sortValue functions compute the exact same cyclic day+month key as employeeService.annualDaySortKey (relative to the real current date), never the raw dob/doj value sortCandidates would otherwise fall back to', (() => {
+    const now = new Date();
+    const emp = DOB_FAKE_EMPLOYEES[0];
+    return hrReportService.findColumnByAlias('birthday day+month').sortValue(emp) === employeeService.annualDaySortKey(emp.dob, now)
+      && hrReportService.findColumnByAlias('work anniversary').sortValue(emp) === employeeService.annualDaySortKey(emp.doj, now);
+  })());
+  check('dataAccessService exposes "Birthday (Day+Month)" and "Work Anniversary (Day+Month)" as known, classifiable heads', (() => {
+    const heads = dataAccessService.getHeadDefinitions();
+    const bday = heads.find((h) => h.key === 'birthdayDayMonth');
+    const anniv = heads.find((h) => h.key === 'workAnniversaryDayMonth');
+    return Boolean(bday) && bday.isDerived === true && bday.tier === 'personal'
+      && Boolean(anniv) && anniv.isDerived === true && anniv.tier === 'official';
   })());
 
   console.log('='.repeat(70));

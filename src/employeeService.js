@@ -334,6 +334,27 @@ function formatDobCurrentYear(dob, now = new Date()) {
   return thisYear.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+// UI fix (2026-12), direct instruction, item 3 - sortable key for an
+// annually-recurring date (birthday, work anniversary), counted from
+// `now`'s month forward so a date in the month right after `now` always
+// sorts before one 10 months away, with the real day-of-month breaking
+// ties within the same month: "02 Dec" sorts before "15 Jan" when `now`
+// is November - the normal "upcoming dates" reading, never raw calendar-
+// month order (which would wrongly put January before December here),
+// and never the date's own YEAR (which sorting by the raw dob/doj value
+// does, scattering a birthday/anniversary list by birth/joining year
+// instead of the actual date).
+function annualDaySortKey(date, now = new Date()) {
+  const monthsFromNow = (date.getUTCMonth() - now.getUTCMonth() + 12) % 12;
+  return monthsFromNow * 100 + date.getUTCDate();
+}
+// "02 Dec" - day+month only, the year dropped entirely (the recurring
+// annual date, not any one specific year's occurrence).
+function formatDayMonth(date) {
+  if (!date) return '—';
+  return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' });
+}
+
 // Exact column set/order of the app's own Birthday List report (on-screen
 // Export PDF and the Send Mail PDF) - shared so the HR Assistant's card,
 // View Report popup, WhatsApp list and PDF download all use this same
@@ -728,6 +749,8 @@ module.exports = {
   findUnmatchedFilters,
   formatCollar,
   formatDobCurrentYear,
+  annualDaySortKey,
+  formatDayMonth,
   BIRTHDAY_REPORT_COLUMNS,
   getBirthdayEmployees,
   birthdayRowFor,
