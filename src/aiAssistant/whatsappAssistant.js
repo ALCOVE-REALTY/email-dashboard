@@ -17191,6 +17191,76 @@ async function markMessageHandled(contactId, id, text) {
     throw new Error('Could not durably record message ' + id + ' from ' + contactId + ' as handled (KV and local fallback both failed)');
   }
 }
+// LIVE INCIDENT (2026-12), direct instruction - replaces the separate
+// isMessageHandled (read) + markMessageHandled (write) sequence at every
+// "is this message new, should I reply" call site (pollOnce, catchUpAfterGap).
+// That gap let a concurrent caller - catchUpAfterGap runs fire-and-forget
+// the instant a reconnect is confirmed, with no lock against the ongoing
+// pollOnce tick loop - see "not yet handled" before the other had
+// committed its own mark, and reply too: the confirmed mechanism behind a
+// message answered 2-3 times after a reconnect. This is now ONE atomic
+// claim: KV's own SADD return value (members actually added - 0 if
+// already a member) IS the test-and-set, never a separate SISMEMBER
+// first; the in-process local fallback's own claimHandled is likewise one
+// synchronous call (no await in between its own check and mark). Returns
+// true only for the ONE caller that gets to actually process/reply to
+// this message; every other (concurrent or later) caller gets false and
+// must skip it entirely.
+//
+// Same fail-closed contract as markMessageHandled: if NEITHER KV nor the
+// local fallback could durably record the claim, this throws (the
+// caller's cue to stop and retry later) rather than ever returning true
+// on an unrecorded claim - a message this function can't durably remember
+// claiming must never be replied to, since a later retry could then claim
+// and reply to it again for real.
+async function claimMessageHandled(contactId, id, text) {
+  const key = handledIdsKey(contactId);
+  // Local-first (2026-12 fix, found while testing KV-outage recovery): if
+  // an EARLIER claim already recorded this id locally - e.g. made while
+  // KV was briefly down - a FRESH KV SADD now (once KV recovers) would see
+  // no prior record there at all and wrongly report "newly claimed",
+  // re-processing an already-handled message. The local store's own
+  // check here is a single synchronous call (no await inside it), so it
+  // can never itself race a concurrent in-process caller the way a
+  // separate read-then-later-write pair would - it's checked first purely
+  // to catch this KV-amnesia case, not to replace KV's own atomicity
+  // below (which is still what actually arbitrates two truly concurrent
+  // callers racing to reach KV at the same moment).
+  if (localDedupeStore.isHandled(key, id)) return false;
+  const redis = getClient();
+  let claimedInKv = null; // null = KV unavailable this call, true = newly claimed, false = durably confirmed already claimed
+  if (redis) {
+    try {
+      const added = await redis.sadd(key, id);
+      await redis.expire(key, HANDLED_IDS_TTL_SECONDS);
+      redisHealth.recordWriteSuccess();
+      claimedInKv = Number(added) > 0;
+    } catch (err) {
+      redisHealth.recordWriteFailure(err);
+    }
+  }
+  if (claimedInKv === false) return false; // durably confirmed elsewhere - someone else already holds this claim
+  // Mirrors the claim locally regardless of the KV outcome (same "always
+  // mirror, never only on KV failure" rule markMessageHandled already
+  // follows) - handledIdsKey(contactId), the SAME gateway-scoped key
+  // isMessageHandled's own fallback read used, never a second, unscoped
+  // copy of the same risk. The ATOMIC local claim (not a blind mark) is
+  // still what correctly arbitrates two callers racing purely in-process
+  // while KV is totally unreachable for both.
+  let claimedLocally = null;
+  try {
+    claimedLocally = localDedupeStore.claimHandled(key, id);
+  } catch (err) { /* genuinely broken in-process state */ }
+  if (text) await storeMessageText(contactId, id, text).catch(() => {});
+  if (claimedInKv === true) return true; // KV is the durable source of truth here - already confirmed fresh
+  // KV unavailable this call - the in-process local store is the only
+  // authority available, same fail-closed throw as markMessageHandled
+  // when it too couldn't durably record anything.
+  if (claimedLocally === null) {
+    throw new Error('Could not durably record message ' + id + ' from ' + contactId + ' as handled (KV and local fallback both failed)');
+  }
+  return claimedLocally;
+}
 // Task 1 NEW EVIDENCE (2026-10-29) - the id-based dedup above only ever
 // catches a message the gateway re-delivers under the SAME id; the live
 // incident (919830025114, "Paramita" seen 3 times - once at 19:13 the
@@ -17293,8 +17363,19 @@ async function fetchAllMessagesForCatchup(contactId, lastSeenId) {
   }
   return messages;
 }
+// LIVE INCIDENT (2026-12), direct instruction - "apply the freshness rule
+// using the message's own WhatsApp timestamp, not the time we received
+// it." Prefers the explicit waTimestamp field (see
+// whatsappGatewayV1Feed.js's own recordFromNormalizedMessage) over
+// created_at - both are USUALLY the same value (created_at already
+// prefers waTimestamp too), but this is the one place that distinction
+// can never be silently lost to a fallback chain: a message delivered
+// late (a backlog synced after a reconnect) must be judged by when it was
+// actually SENT, never by whenever this server finally got around to
+// recording it, or a genuinely hours-old message reads as fresh.
 function catchupMessageTimestamp(m) {
-  return m.created_at ? new Date(m.created_at).getTime() : Date.now();
+  const raw = (m && m.waTimestamp) || (m && m.created_at);
+  return raw ? new Date(raw).getTime() : Date.now();
 }
 // Spec: "Skip a sender if I already replied manually from the phone
 // after their message (check outgoing messages in that chat) - never
@@ -17709,6 +17790,42 @@ async function resumeStuckPendingQuestionsOnStartup() {
   if (resumed) await postOwnerNotification('🔁 Resumed ' + resumed + ' pending WhatsApp question(s) on restart after finding an edited/updated reply.');
   return resumed;
 }
+// LIVE INCIDENT (2026-12), direct instruction, point 2 - "messages from
+// the same sender that arrive together are handled as ONE turn, never
+// one reply per message." claimMessageHandled above already stops the
+// SAME message being replied to twice, but a contact's backlog could
+// still get SPLIT across the two paths without this: catchUpAfterGap
+// claims (and combines) some of it while the regular poll tick's own
+// burst buffer, running concurrently with no coordination, claims the
+// rest - two real, non-duplicate, but separately-sent replies for what
+// should have been one combined turn. This lock gives catchUpAfterGap
+// exclusive ownership of a contact's WHOLE backlog while it decides on
+// it; pollOnce's own per-contact loop checks for it (a cheap GET, never
+// a full acquire - pollOnce never needs to hold this lock itself) and
+// defers that contact to its next tick rather than claiming pieces of a
+// backlog catchUpAfterGap already owns. Same TTL-as-safety-net shape as
+// acquireStuckRecoveryLock above - a crash mid-processing can never
+// leave a contact permanently stuck, just briefly deferred.
+const CATCHUP_CONTACT_LOCK_PREFIX = 'wa-catchup-contact-lock:';
+const CATCHUP_CONTACT_LOCK_TTL_SECONDS = 90;
+async function acquireCatchupContactLock(contactId) {
+  const redis = getClient();
+  if (!redis) return true; // no durable lock possible - fail OPEN here (never block real processing just because KV is down; claimMessageHandled's own atomicity is the hard guarantee either way)
+  try {
+    const got = await redis.set(CATCHUP_CONTACT_LOCK_PREFIX + contactId, '1', { nx: true, ex: CATCHUP_CONTACT_LOCK_TTL_SECONDS });
+    return got === 'OK' || got === true;
+  } catch (err) { return true; }
+}
+async function releaseCatchupContactLock(contactId) {
+  const redis = getClient();
+  if (!redis) return;
+  try { await redis.del(CATCHUP_CONTACT_LOCK_PREFIX + contactId); } catch (err) { /* best effort */ }
+}
+async function isCatchupContactLocked(contactId) {
+  const redis = getClient();
+  if (!redis) return false;
+  try { return Boolean(await redis.get(CATCHUP_CONTACT_LOCK_PREFIX + contactId)); } catch (err) { return false; }
+}
 async function catchUpAfterGap(trigger) {
   if (!isCatchupEnabled()) {
     console.log('[whatsapp] catch-up skipped (trigger: ' + trigger + ') - WHATSAPP_CATCHUP is not set to "1"');
@@ -17736,6 +17853,12 @@ async function catchUpAfterGap(trigger) {
     // matching every other rule in this file that treats groups as a
     // completely separate path.
     if (whatsapp.isGroupChat(contactId)) continue;
+    // LIVE INCIDENT (2026-12), direct instruction, point 2 - exclusive
+    // ownership of this contact's backlog for the whole decision below
+    // (see acquireCatchupContactLock's own comment) - if something else
+    // already holds it, skip entirely this pass rather than claiming
+    // only PART of a backlog someone else is also deciding on.
+    if (!(await acquireCatchupContactLock(contactId))) continue;
     try {
       const lastSeenId = await getLastSeenId(contactId);
       const allMessages = await fetchAllMessagesForCatchup(contactId, lastSeenId);
@@ -17748,58 +17871,57 @@ async function catchUpAfterGap(trigger) {
         .filter((m) => m.direction === 'incoming' && m.id > lastSeenId && (!m.type || ['text', 'image', 'document', 'ptt', 'voice', 'audio', 'sticker'].includes(m.type)))
         .filter((m) => { const ts = catchupMessageTimestamp(m); return ts > gapWindow.start && ts <= gapWindow.end; })
         .sort((a, b) => a.id - b.id);
+      // LIVE INCIDENT (2026-12), direct instruction - ROOT CAUSE of the
+      // reconnect duplicate-reply incident: this used to be TWO separate
+      // passes over `candidates` - the first checked isMessageHandled (a
+      // read) and built `missed`, the second LATER called
+      // markMessageHandled (a write) for each. This function runs fire-
+      // and-forget the instant a reconnect is confirmed, with NO lock
+      // against the regular poll loop's own pollOnce tick (which keeps
+      // firing independently every few seconds throughout) - the gap
+      // between "catch-up decided this is new" and "catch-up durably
+      // recorded that" was wide enough for pollOnce's own tick to run its
+      // OWN check against the SAME messages, ALSO see them unhandled, and
+      // reply too (the exact mechanism behind the same pair being sent
+      // 2-3 times). Now ONE pass, ONE atomic claim per message
+      // (claimMessageHandled - KV's own SADD return value IS the test-
+      // and-set, no separate read first) - whichever caller's claim lands
+      // first wins it; the other sees it already claimed and skips
+      // entirely. Same fail-closed shape as before: a claim that can't be
+      // durably recorded stops this pass right here (never advancing
+      // lastSeenId past it), retried cleanly next time.
       const missed = [];
+      let highestHandledId = null;
       for (const m of candidates) {
-        if (await isMessageHandled(contactId, m.id)) continue;
+        const mText = buildIncomingText(m);
+        let claimed;
+        try {
+          claimed = await claimMessageHandled(contactId, m.id, mText);
+        } catch (err) {
+          console.error('[whatsapp] catch-up: ' + err.message + ' - stopping for ' + contactId + ' this pass; will retry from here next time.');
+          break;
+        }
+        if (!claimed) continue; // another concurrent pass (the regular poll tick, or another catch-up run) already owns this id
         // Task 1 NEW EVIDENCE (2026-10-29) - same re-delivered-under-a-new-id
         // guard as the main poll loop, needed here too since catch-up is
         // the OTHER path that lists and acts on raw gateway messages.
-        const mText = buildIncomingText(m);
         if (await isMessageHandledByContent(contactId, mText, m.created_at)) {
-          // Same low-stakes .catch as the main poll loop's equivalent -
-          // see that one's own comment.
-          await markMessageHandled(contactId, m.id, mText).catch((err) => console.error('[whatsapp] catch-up: could not mark re-delivered id ' + m.id + ' handled: ' + err.message));
           console.warn('[whatsapp] gateway re-delivered an old message under a new id (catch-up) - contact ' + contactId + ', id ' + m.id + ', original ts ' + m.created_at);
           await postOwnerNotification('⚠️ WhatsApp gateway re-delivered an old message (contact ' + contactId + ') under a new id - no reply sent, already handled. If this keeps happening, tell IT.').catch(() => {});
+          highestHandledId = m.id;
           continue;
         }
-        missed.push(m);
-      }
-      if (!missed.length) continue;
-      // LIVE INCIDENT (2026-11-28), direct instruction - mark-handled now
-      // runs BEFORE lastSeenId advances (the reverse of before): the old
-      // order advanced lastSeenId for the WHOLE backlog first, then
-      // marked each message handled - if KV was merely slow/flaky (not
-      // fully down) rather than a hard outage, lastSeenId could
-      // successfully advance past a message whose own mark-handled write
-      // then failed, silently losing it forever (never re-considered by
-      // ANY later tick, since its id is now <= lastSeenId everywhere).
-      // Same fail-closed shape as the main poll loop now uses: stops at
-      // the first message that can't be durably marked (KV and the local
-      // fallback both failed), and only advances lastSeenId to the
-      // highest id ACTUALLY marked - never past an unmarked one.
-      let highestHandledId = null;
-      for (const m of missed) {
-        const mText = buildIncomingText(m);
         try {
-          await markMessageHandled(contactId, m.id, mText);
           await markMessageHandledByContent(contactId, mText, m.created_at);
         } catch (err) {
           console.error('[whatsapp] catch-up: ' + err.message + ' - stopping for ' + contactId + ' this pass; will retry from here next time.');
           break;
         }
         highestHandledId = m.id;
+        missed.push(m);
       }
-      if (highestHandledId === null) continue; // nothing in this backlog could be durably marked this pass - retry entirely next time
-      await setLastSeenId(contactId, highestHandledId);
-      // The rest of this pass (the actual reply decision below) only
-      // ever considers messages up to whatever was actually marked -
-      // trim `missed` itself so every later read of it (lastMissedTs,
-      // combinedText, etc.) reflects exactly what was just marked, never
-      // a message that failed to be marked and will be retried later.
-      if (highestHandledId !== missed[missed.length - 1].id) {
-        missed.length = missed.findIndex((m) => m.id === highestHandledId) + 1;
-      }
+      if (highestHandledId !== null) await setLastSeenId(contactId, highestHandledId);
+      if (!missed.length) continue;
 
       const lastMissedTs = catchupMessageTimestamp(missed[missed.length - 1]);
       if (hasManualReplyAfter(allMessages, lastMissedTs)) continue; // gateway shows a manual reply after it - never double-reply
@@ -17842,6 +17964,8 @@ async function catchUpAfterGap(trigger) {
       if (result.answered) { sendersAnswered++; messagesAnswered += missedTextOnly.length; }
     } catch (err) {
       console.error('[whatsapp] catch-up failed for ' + contactId + ' (trigger: ' + trigger + '): ' + err.message);
+    } finally {
+      await releaseCatchupContactLock(contactId).catch(() => {});
     }
   }
   if (sendersAnswered || needsYouSenders) {
@@ -18056,6 +18180,17 @@ async function pollOnce() {
 
   for (const [contactId, messages] of byContact) {
     try {
+      // LIVE INCIDENT (2026-12), direct instruction, point 2 - a cheap
+      // peek (GET, never a full acquire - this tick never needs to HOLD
+      // the lock itself, only defer to whoever does), never a hard
+      // failure: if catchUpAfterGap is CURRENTLY deciding on this
+      // contact's whole backlog, this tick defers it entirely rather
+      // than claiming only part of what should be one combined turn -
+      // retried cleanly on the very next tick once the lock clears.
+      if (await isCatchupContactLocked(contactId)) {
+        recordPollSkip(contactId, 'catchup-in-progress', 'deferred to catch-up\'s own combined turn').catch(() => {});
+        continue;
+      }
       const lastSeenId = await getLastSeenId(contactId);
       // Defense in depth against the live incident class (same durable
       // handled-id set catchUpAfterGap uses) - id > lastSeenId alone was
@@ -18078,57 +18213,62 @@ async function pollOnce() {
         const newestExcludedId = Math.max(...messages.filter((m) => m.id <= lastSeenId).map((m) => m.id));
         recordPollSkip(contactId, 'id<=lastSeen', excludedCount + ' message(s) at/under cursor (lastSeenId=' + lastSeenId + ', newest excluded id=' + newestExcludedId + ')').catch(() => {});
       }
-      const newIncoming = [];
-      for (const m of candidateIncoming) {
-        if (await isMessageHandled(contactId, m.id)) {
-          recordPollSkip(contactId, 'already-handled-by-id', 'id ' + m.id).catch(() => {});
+      if (!candidateIncoming.length) continue;
+      const resolvedName = await resolveSenderName(contactId).catch(() => null);
+      const name = resolvedName || contactId; // display fallback - the raw phone number, never the gateway's contact label
+      const firstName = firstNameOf(resolvedName);
+      // LIVE INCIDENT (2026-12), direct instruction - ROOT CAUSE of the
+      // reconnect duplicate-reply incident: this used to be TWO separate
+      // passes - loop 1 checked isMessageHandled (a read) and built
+      // newIncoming, loop 2 LATER called markMessageHandled (a write) for
+      // each - a real gap between "I decided this is new" and "I durably
+      // recorded that", during which catchUpAfterGap (fire-and-forget, no
+      // lock against this tick, triggered the instant a reconnect is
+      // confirmed) could run its OWN identical check-then-mark against the
+      // SAME messages and ALSO decide they were still unhandled, replying
+      // a second (or third) time. Now ONE pass, ONE atomic claim per
+      // message (claimMessageHandled - KV's own SADD return value IS the
+      // test-and-set, no separate read first) - whichever caller's claim
+      // actually lands first wins it; everyone else (a concurrent
+      // catch-up pass, or this same tick racing itself) sees it already
+      // claimed and skips, never partially replying to a message someone
+      // else already owns. Same fail-closed contract as before: a claim
+      // that can't be durably recorded throws, stopping this contact's
+      // loop right here (never advancing lastSeenId past it) to retry
+      // cleanly next tick, rather than ever replying to something it
+      // couldn't durably remember claiming.
+      let highestHandledId = null;
+      for (const msg of candidateIncoming) {
+        const msgText = buildIncomingText(msg);
+        let claimed;
+        try {
+          claimed = await claimMessageHandled(contactId, msg.id, msgText);
+        } catch (err) {
+          console.error('[whatsapp] ' + err.message + ' - stopping processing for ' + contactId + ' this cycle (fail-closed); will retry from here once storage recovers.');
+          results.errors.push({ contact: contactId, message: err.message });
+          break;
+        }
+        if (!claimed) {
+          // Another concurrent pass (catchUpAfterGap, or this same tick's
+          // own earlier iteration) already claimed this id - it owns the
+          // reply decision for it now, never this one too.
+          recordPollSkip(contactId, 'already-claimed', 'id ' + msg.id).catch(() => {});
           continue;
         }
         // Task 1 NEW EVIDENCE (2026-10-29) - a NEW id alone doesn't mean a
         // genuinely new message; the gateway can re-deliver an old one
-        // under a fresh id (see messageContentKey's own comment). Caught
-        // here, before this id is ever marked handled or replied to -
-        // logged loudly (warning + System-strip notice) since this points
-        // at a real gateway problem worth flagging, then skipped exactly
-        // like the existing id-based dedup (recorded, never replied to).
-        const mText = buildIncomingText(m);
-        if (await isMessageHandledByContent(contactId, mText, m.created_at)) {
-          // .catch (never awaited-to-throw) - this message is ALREADY a
-          // confirmed content-duplicate (no reply will be sent either
-          // way), so a failure to mark its NEW id here is low-stakes:
-          // worst case it's re-detected the same way again later, never
-          // a duplicate SEND. Unlike the main mark-handled calls below,
-          // this one must never abort the rest of this loop.
-          await markMessageHandled(contactId, m.id, mText).catch((err) => console.error('[whatsapp] could not mark re-delivered id ' + m.id + ' handled: ' + err.message));
-          console.warn('[whatsapp] gateway re-delivered an old message under a new id - contact ' + contactId + ', id ' + m.id + ', original ts ' + m.created_at);
+        // under a fresh id (see messageContentKey's own comment) - logged
+        // loudly (warning + System-strip notice) since this points at a
+        // real gateway problem worth flagging, then skipped exactly like
+        // the id-based claim above (recorded, never replied to).
+        if (await isMessageHandledByContent(contactId, msgText, msg.created_at)) {
+          console.warn('[whatsapp] gateway re-delivered an old message under a new id - contact ' + contactId + ', id ' + msg.id + ', original ts ' + msg.created_at);
           await postOwnerNotification('⚠️ WhatsApp gateway re-delivered an old message (contact ' + contactId + ') under a new id - no reply sent, already handled. If this keeps happening, tell IT.').catch(() => {});
-          recordPollSkip(contactId, 'already-handled-by-content', 'id ' + m.id + ', original ts ' + m.created_at).catch(() => {});
+          recordPollSkip(contactId, 'already-handled-by-content', 'id ' + msg.id + ', original ts ' + msg.created_at).catch(() => {});
+          highestHandledId = msg.id;
           continue;
         }
-        newIncoming.push(m);
-      }
-      if (!newIncoming.length) continue;
-
-      const resolvedName = await resolveSenderName(contactId).catch(() => null);
-      const name = resolvedName || contactId; // display fallback - the raw phone number, never the gateway's contact label
-      const firstName = firstNameOf(resolvedName);
-      // LIVE INCIDENT (2026-11-28), direct instruction - fail-closed send
-      // gating: marking + classifying/buffering is now ONE combined loop
-      // instead of two separate passes. If a message's own mark-handled
-      // call throws (KV AND the local fallback both failed to durably
-      // record it - see markMessageHandled's own comment), this loop
-      // STOPS right there for this contact this tick - never classifies/
-      // buffers/replies to it, and (critically) never advances lastSeenId
-      // past it either, so the exact same message is retried cleanly on
-      // a later tick once storage recovers, instead of either being
-      // silently dropped (if lastSeenId advanced past it) or re-sent
-      // 10-15x over (the original bug - decided/replied to anyway despite
-      // never being durably marked).
-      let highestHandledId = null;
-      for (const msg of newIncoming) {
-        const msgText = buildIncomingText(msg);
         try {
-          await markMessageHandled(contactId, msg.id, msgText);
           await markMessageHandledByContent(contactId, msgText, msg.created_at);
         } catch (err) {
           console.error('[whatsapp] ' + err.message + ' - stopping processing for ' + contactId + ' this cycle (fail-closed); will retry from here once storage recovers.');
@@ -18158,7 +18298,12 @@ async function pollOnce() {
           // gateway's own per-message timestamp, preserved so the
           // eventual combined turn's latency is measured from the FIRST
           // message in the burst, not from whenever it happens to flush.
-          const arrivedAt = msg.created_at ? new Date(msg.created_at).getTime() : Date.now();
+          // LIVE INCIDENT (2026-12), direct instruction - same real-
+          // WhatsApp-send-time preference as catchupMessageTimestamp
+          // (reused here, not re-inlined) - a burst's own "first seen"
+          // latency measurement must be the real send time, never
+          // whenever this tick happened to process it.
+          const arrivedAt = catchupMessageTimestamp(msg);
           const existingBuffer = await getBurstBuffer(contactId);
           const buffer = existingBuffer || { messages: [], firstSeenAt: arrivedAt, name, firstName };
           buffer.messages.push({ text, arrivedAt });
@@ -19090,6 +19235,11 @@ module.exports = {
   isStuckRecoveryEnabled,
   isMessageHandled,
   markMessageHandled,
+  claimMessageHandled,
+  acquireCatchupContactLock,
+  releaseCatchupContactLock,
+  isCatchupContactLocked,
+  catchupMessageTimestamp,
   hasOwnReplyAfter,
   workingHoursElapsedSince,
   isPastEndOfDayIst,

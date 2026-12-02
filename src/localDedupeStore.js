@@ -110,6 +110,29 @@ function markHandled(contactId, id) {
   set.add(String(id));
   setLocal(key, Array.from(set), HANDLED_ID_TTL_MS);
 }
+// LIVE INCIDENT (2026-12), direct instruction - isHandled (read) then
+// markHandled (write), as two separate calls, left a real race window: a
+// concurrent caller (catchUpAfterGap running alongside the ongoing
+// pollOnce tick loop, with no lock between them) could call isHandled
+// BEFORE the first caller's own markHandled had run, see "not yet
+// handled" too, and reply AGAIN - the exact mechanism behind messages
+// answered 2-3x after a reconnect. This collapses check+mark into ONE
+// call - this file's own store never awaits anything in between, so for
+// concurrent callers within this one process (the only place a race is
+// even possible - a separate process would need KV's own equivalent,
+// see whatsappAssistant.js's claimMessageHandled) this is naturally
+// atomic: whichever call runs first wins the claim, every later one for
+// the same id sees it already taken.
+function claimHandled(contactId, id) {
+  const key = handledIdLocalKey(contactId);
+  const existing = getLocal(key) || [];
+  const set = new Set(existing);
+  const strId = String(id);
+  if (set.has(strId)) return false;
+  set.add(strId);
+  setLocal(key, Array.from(set), HANDLED_ID_TTL_MS);
+  return true;
+}
 function handledContentLocalKey(contactId) { return 'handled-content:' + contactId; }
 function isHandledByContent(contactId, contentKey) {
   const set = getLocal(handledContentLocalKey(contactId));
@@ -180,7 +203,7 @@ function _resetForTest() {
 
 module.exports = {
   setLocal, getLocal,
-  isHandled, markHandled, isHandledByContent, markHandledByContent,
+  isHandled, markHandled, claimHandled, isHandledByContent, markHandledByContent,
   wasContentSentRecently, recordContentSent,
   recentSendCount, recordSend,
   getLastSeenIdLocal, setLastSeenIdLocal,

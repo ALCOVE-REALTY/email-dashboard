@@ -3634,6 +3634,99 @@ async function checkAsyncRealModel(label, fn) {
       await cleanupCatchupFixtures(CATCHUP_3H_EARLY, CATCHUP_3H_LATE);
     }
   });
+
+  console.log('='.repeat(70));
+  console.log('LIVE INCIDENT (2026-12), direct instruction - the reconnect duplicate-reply incident: catchUpAfterGap runs fire-and-forget alongside the ongoing pollOnce tick loop with no lock between them - claimMessageHandled (atomic SADD claim, not a separate check-then-mark) + a per-contact catch-up lock close the race');
+  console.log('='.repeat(70));
+  await checkAsync('claimMessageHandled: of 2 GENUINELY CONCURRENT claims for the SAME (contact, id) - exactly what a racing pollOnce tick and catchUpAfterGap pass each attempt - only ONE returns true; the other sees it already claimed', async () => {
+    const phone = '910000000897';
+    await require('../src/localDedupeStore')._resetForTest();
+    const results = await Promise.all([
+      whatsappAssistant.claimMessageHandled(phone, 9001, 'Subhodeep k?'),
+      whatsappAssistant.claimMessageHandled(phone, 9001, 'Subhodeep k?')
+    ]);
+    const trueCount = results.filter((r) => r === true).length;
+    return trueCount === 1 && results.includes(false);
+  });
+  await checkAsync('claimMessageHandled: DIFFERENT ids for the same contact are never conflated - both genuinely claim', async () => {
+    const phone = '910000000898';
+    const r1 = await whatsappAssistant.claimMessageHandled(phone, 9101, 'Hii');
+    const r2 = await whatsappAssistant.claimMessageHandled(phone, 9102, 'Subhodeep k?');
+    return r1 === true && r2 === true;
+  });
+  await checkAsync('acquireCatchupContactLock/isCatchupContactLocked/releaseCatchupContactLock: a held lock is visible to a peek, and a second acquire attempt fails while it\'s held - this is what makes pollOnce defer a contact catchUpAfterGap currently owns, never splitting one backlog across both paths', async () => {
+    const phone = '910000000899';
+    const first = await whatsappAssistant.acquireCatchupContactLock(phone);
+    const lockedNow = await whatsappAssistant.isCatchupContactLocked(phone);
+    const second = await whatsappAssistant.acquireCatchupContactLock(phone); // simulates a second, concurrent catch-up pass for the same contact
+    await whatsappAssistant.releaseCatchupContactLock(phone);
+    const lockedAfterRelease = await whatsappAssistant.isCatchupContactLocked(phone);
+    return first === true && lockedNow === true && second === false && lockedAfterRelease === false;
+  });
+  await checkAsync('catchupMessageTimestamp prefers waTimestamp (the real WhatsApp send time) over created_at (when we happened to record it) - a backlog message synced long after a reconnect must be judged by when it was actually sent, never by when this server finally got around to recording it', () => {
+    const realSendTime = Date.now() - 7 * 60 * 60 * 1000; // 7 hours ago
+    const recordedJustNow = Date.now();
+    const m = { waTimestamp: new Date(realSendTime).toISOString(), created_at: new Date(recordedJustNow).toISOString() };
+    const ts = whatsappAssistant.catchupMessageTimestamp(m);
+    return Math.abs(ts - realSendTime) < 2000 && Math.abs(ts - recordedJustNow) > 6 * 60 * 60 * 1000;
+  });
+  await checkAsync('THE EXACT SPEC TEST: 2 fresh messages (a bare greeting + a real question) from ONE sender, processed via a genuine concurrent RACE between pollOnce and catchUpAfterGap (Promise.all, exactly how catchUpAfterGap(\'reconnect\') actually runs fire-and-forget alongside the ongoing poll loop in production) - exactly ONE combined reply goes out, never 2 separate ones and never a duplicate, and the generic "Hello! How can I help you today?" greeting never appears as its own separate send alongside the real answer', async () => {
+    const CATCHUP_RACE = '910000000900';
+    const now = Date.now();
+    await whatsappAssistant.setLastSeenId(CATCHUP_RACE, 700);
+    const originalListMessages = whatsapp.listMessages;
+    const originalSendWhatsAppMessage = whatsapp.sendWhatsAppMessage;
+    const feed = [
+      { id: 701, direction: 'incoming', type: 'text', content: { text: 'Hii' }, created_at: new Date(now - 7 * 60000).toISOString() },
+      { id: 702, direction: 'incoming', type: 'text', content: { text: 'Subhodeep k?' }, created_at: new Date(now - 5 * 60000).toISOString() }
+    ];
+    whatsapp.listMessages = async (contactId) => {
+      // pollOnce's own global feed fetch (contactId === null) sees the
+      // SAME 2 messages, tagged with their recipient - exactly the real
+      // gateway's own feed shape; catchUpAfterGap's own per-contact fetch
+      // (fetchAllMessagesForCatchup) sees them too.
+      if (contactId === null) return feed.map((m) => Object.assign({}, m, { recipient: CATCHUP_RACE }));
+      if (contactId === CATCHUP_RACE) return feed;
+      return [];
+    };
+    let sendCount = 0;
+    const sentTexts = [];
+    whatsapp.sendWhatsAppMessage = async (toPhone, text) => { sendCount++; sentTexts.push(text); return { ok: true }; };
+    try {
+      await withCatchupHarness(20 * 60000, async () => {
+        // Genuinely concurrent - both start before either finishes,
+        // exactly like catchUpAfterGap's own fire-and-forget start
+        // alongside the regular scheduler tick in production (see
+        // checkGatewayConnection's own "catchUpAfterGap('reconnect')
+        // .catch(...)" call - never awaited).
+        await Promise.all([whatsappAssistant.pollOnce(), whatsappAssistant.catchUpAfterGap('test')]);
+      });
+      // Whichever path actually owns the reply (catchUpAfterGap sends via
+      // the queued autosend path directly; a pollOnce-flushed burst would
+      // too, once its own quiet window passes) - force anything still
+      // queued due, same as the apology test right below does.
+      await forceAutosendDue(CATCHUP_RACE);
+      await whatsappAssistant.processDueAutoSends();
+      // pollOnce's own burst buffer needs a real quiet gap before it
+      // flushes on its own - if THIS path ended up owning the claim
+      // instead of catchUpAfterGap, age its buffer's firstSeenAt back far
+      // enough to force the flush on the very next tick, exactly like the
+      // existing burst-buffer tests elsewhere in this file do.
+      const pendingBuffer = await whatsappAssistant.getBurstBuffer(CATCHUP_RACE);
+      if (pendingBuffer) {
+        await whatsappAssistant.saveBurstBuffer(CATCHUP_RACE, Object.assign({}, pendingBuffer, { firstSeenAt: Date.now() - 20000 }));
+        await whatsappAssistant.pollOnce();
+        await forceAutosendDue(CATCHUP_RACE);
+        await whatsappAssistant.processDueAutoSends();
+      }
+      return sendCount === 1 && sentTexts.length === 1 && !sentTexts.some((t) => /Hello! How can I help you today/.test(t));
+    } finally {
+      whatsapp.listMessages = originalListMessages;
+      whatsapp.sendWhatsAppMessage = originalSendWhatsAppMessage;
+      await cleanupCatchupFixtures(CATCHUP_RACE);
+    }
+  });
+
   await checkAsync('a reply to a backlog whose oldest message is a 10-30 min delay (correction: exact wording, never under 10 min) opens with a short apology in the sender\'s own language, never mixed into the classified text itself', async () => {
     const now = Date.now();
     await whatsappAssistant.setLastSeenId(CATCHUP_APOLOGY, 400);

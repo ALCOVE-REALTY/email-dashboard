@@ -102,6 +102,15 @@ async function recordFromNormalizedMessage(message, opts) {
     type: message.type || 'text',
     recipient,
     created_at: message.waTimestamp || message.receivedAt || new Date().toISOString(),
+    // LIVE INCIDENT (2026-12), direct instruction - freshness checks
+    // (e.g. whatsappAssistant.js's catchupMessageTimestamp) must use the
+    // real WhatsApp send time, never "whenever we happened to process
+    // this" - created_at above already PREFERS waTimestamp, but stores it
+    // folded in with a same-shape fallback chain, so a reader can't tell
+    // which it actually got. This is the same value, kept explicit and
+    // distinct, so "is this the real send time or a received-now
+    // substitute" is never ambiguous downstream.
+    waTimestamp: message.waTimestamp || null,
     message_id: message.id || message.waKey || null,
     content: await buildOldShapeContent(message, opts)
   };
