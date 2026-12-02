@@ -143,9 +143,8 @@ dedicated look if it keeps recurring, though out of scope for this
 migration.)
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-02T08:43:25.120Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-02T09:08:03.319Z - failed once, passed on a lone solo retry.
 ```
-[ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
 [ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
 [ok] Settings history: its own top-level view (#settingsHistoryView) is visible
@@ -181,50 +180,51 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
 [ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-314/315 passed, 1 FAILED
+313/315 passed, 2 FAILED
 Failed checks:
- - Holidays: the list re-renders with the newly added date (2 rows now) -- got: 1
+ - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
+ - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(235, 239, 253)"}
 ```
 
 ## check-whatsapp-engine.js
-Flaked on 2026-12-02T08:41:03.637Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-02T10:23:54.874Z - failed once, passed on a lone solo retry.
 ```
-======================================================================
-[ok] buildDailySummary: with no dead letters and Redis healthy, neither new warning line appears at all
-[ok] buildDailySummary: a non-empty webhook dead-letter queue (point 1) is surfaced with its real count
-[redis] write failed (1 in a row): simulated outage for point 9 test
-[redis] write failed (2 in a row): simulated outage for point 9 test
-[redis] write failed (3 in a row): simulated outage for point 9 test
-[redis] recovered after 3 failure(s)
-[ok] buildDailySummary: once the Redis circuit breaker (point 5) has tripped (3+ consecutive write failures), the summary includes the SAME human-readable notice text the System strip already shows - never a silent gap
-======================================================================
-UI fix (2026-11), direct instruction, item 7 - weekly "SUBH couldn't handle" digest: reuses the EXISTING aCase values already in the inbox log (never a new logFallbackEvent call site)
-======================================================================
-[ok] istWeekday: 2026-11-30 is a Monday
-[ok] istWeekday: 2026-11-27 is a Friday, not a Monday
-[ok] buildWeeklyFallbackDigest: groups "holding"/"data_holding" entries by sender and counts them, excludes group chats and every other aCase ("acknowledged" etc.) from the same sender
-[ok] buildWeeklyFallbackDigest: an entry older than 7 days is excluded from the digest
-[ok] buildWeeklyFallbackDigest: the text report names the real total count, and lists the "handled directly" fallback message for a brand-new, zero-entries week
-[ok] buildWeeklyFallbackDigest: with no recent fallback entries at all for a brand-new unique sender, that sender never appears in the groups
-======================================================================
-LIVE INCIDENT (2026-11-28), direct instruction, item 2 - new real-send guards: (c) per-recipient 6h content dedup, (e) >3-in-10min frequency circuit breaker, (b) deterministic Idempotency-Key
-======================================================================
-[whatsapp] blocked a duplicate send to 910000007001 - the exact same content was already sent within the last 6 hours
-[ok] checkOutgoingSendGuards: the SAME content to the SAME recipient is blocked within the 6h window
-[ok] checkOutgoingSendGuards: DIFFERENT content to the SAME recipient is never blocked by the content guard
-[ok] checkOutgoingSendGuards: the SAME content to a DIFFERENT recipient is never blocked by the content guard
+[ok] checkOutgoingSendGuards: automaticSend:true - DIFFERENT content to the SAME recipient is never blocked by the content guard
+[ok] checkOutgoingSendGuards: automaticSend:true - the SAME content to a DIFFERENT recipient is never blocked by the content guard
 [whatsapp] send-frequency circuit breaker tripped for 910000007005 - pausing auto-sends, alerting owner
-[ok] checkOutgoingSendGuards: the 4th send to the same recipient within 10 minutes trips the frequency circuit breaker and alerts the owner
-[ok] deterministicIdempotencyKey: the SAME (phone, text, kind) always produces the SAME key
-[ok] deterministicIdempotencyKey: a DIFFERENT text produces a DIFFERENT key (never a fixed/random value - the whole point is the gateway can tell these apart)
-[ok] deterministicIdempotencyKey: a DIFFERENT recipient (same text) produces a DIFFERENT key
-[ok] deterministicIdempotencyKey: a DIFFERENT kind (text vs doc) produces a DIFFERENT key even for the same phone/text
-[whatsapp] blocked a duplicate send to 910000007008 - the exact same content was already sent within the last 6 hours
-[ok] sendWhatsAppChunked: a real send actually records the content/frequency guards (end-to-end, not just the raw helper functions) - a 2nd identical send right after is blocked
-[ok] sendWhatsAppChunked: passes a deterministic (never random) Idempotency-Key through to the real gateway send
-1044/1045 passed, 1 FAILED
+[ok] checkOutgoingSendGuards: automaticSend:true - the 4th send to the same recipient within 10 minutes trips the frequency circuit breaker and alerts the owner (a genuine send-loop, e.g. the Nov 28 pattern)
+[whatsapp] send-frequency circuit breaker tripped for 910000007005b - pausing auto-sends, alerting owner
+[ok] checkOutgoingSendGuards: automaticSend:true + skipContentDedup:true skips ONLY the content check, the frequency breaker still applies (confirmOrRecoverSend's own legitimate tracked resend opts into exactly this combination)
+— point 2: a normal multi-message conversation (several DISTINCT fresh incoming messages in a row) never trips the breaker, since none of them opt into automaticSend —
+[ok] sendWhatsAppChunked: 6 distinct fresh replies in a row to the same recipient (greeting/question/column answer/"Excel-e dao"/thanks, incl. a repeated exact phrase) - every single one sends, the breaker never trips because none of these are automaticSend
+[ok] sendWhatsAppChunked: the SAME question asked twice, 5 minutes apart (simulated via an explicit call each time, no automaticSend) - both get a real reply, never blocked as a duplicate (point 1)
+— point 3: multi-file replies (2 PDFs in one turn, or an Excel resend) are never treated as duplicates or as a burst, since sendHrDataQueryListDocument opts into neither guard at all —
+[ok] sendHrDataQueryListDocument: the SAME list requested twice in a row (e.g. "Sangam & Triveni" -> 2 PDFs, or a resend) - both documents actually send, never blocked
+— point 4: the Idempotency-Key must differ for genuinely different sends, and match ONLY for a true retry of the same send —
+[ok] deterministicIdempotencyKey: the SAME (phone, text, kind, triggerKey) always produces the SAME key
+[ok] deterministicIdempotencyKey: a DIFFERENT text (same triggerKey) produces a DIFFERENT key
+[ok] deterministicIdempotencyKey: a DIFFERENT recipient (same text/triggerKey) produces a DIFFERENT key
+[ok] deterministicIdempotencyKey: a DIFFERENT kind (text vs doc) produces a DIFFERENT key even for the same phone/text/triggerKey
+[ok] deterministicIdempotencyKey: a DIFFERENT triggerKey (e.g. a genuinely new incoming message) produces a DIFFERENT key even for IDENTICAL phone/text/kind - the actual Nov 28 root-cause fix (a content-only key would make the gateway silently refuse a second genuinely-new identical-text send)
+[ok] deterministicIdempotencyKey: with NO triggerKey at all (the safe default), two separate calls for the identical (phone, text, kind) produce DIFFERENT keys - never silently falls back to a content-only key
+[ok] sendWhatsAppChunked: passes a deterministic Idempotency-Key through to the real gateway send, built from the given triggerKey
+[ok] sendWhatsAppChunked: an owner-triggered Resend (no triggerKey given, e.g. the Resend button) never collides with a genuinely different send - two separate calls with the same text but no triggerKey get different keys, so the gateway itself never conflates them
+[ok] confirmOrRecoverSend: a RETRY of one specific tracked send (delivery check never confirms -> triggers a resend) reuses the EXACT SAME Idempotency-Key as the original send - a false delivery-confirmation negative can never cause a real double-send at the gateway layer
+— point 5: a send the breaker or the hold-and-alert path stops is a real "blocked send" Action-needed card, never silently dropped —
+[whatsapp] send-frequency circuit breaker tripped for 910000007014 - pausing auto-sends, alerting owner
+[ok] checkOutgoingSendGuards tripping the frequency breaker creates a real, listable blocked-send record (reason: frequency_breaker)
+[ok] listActionNeededItems surfaces a pending blocked send as kind: "blocked_send"
+[ok] dismissBlockedSend: removes it from the pending list for good
+[whatsapp] send-frequency circuit breaker tripped for 910000007015 - pausing auto-sends, alerting owner
+[ok] sendBlockedSendAnyway: sends the EXACT held-back text (owner's own override) and then clears the card
+1053/1059 passed, 6 FAILED
 Failed checks:
- - own Aadhaar (banglish) from the registered number -> sent DIRECTLY, no approval card left behind, and the audit log never contains the real value (TIMED OUT after 15s)
+ - THE EXACT SPEC TEST: a simulated gap (heartbeat 10 min ago) with 3 senders (one already answered manually, one with 2 missed messages, one far outside the gap/stale) - the manual one is skipped, the 2-message one is combined into ONE reply, the stale one is flagged needs-you with a reminder, and every last-seen id advances so nothing is re-processed later
+ - Part A point 3, direct instruction - "confirm that after a gateway outage we catch up every missed message... with no duplicates": a REAL 3-hour gateway outage then recovery - a message near the start of the outage (well past the 30-min cutoff, correctly becomes a needs-you card) and one near the very end (fresh enough to auto-reply) both get found and answered/advanced exactly once, nothing lost, nothing duplicated
+ - a reply to a backlog whose oldest message is a 10-30 min delay (correction: exact wording, never under 10 min) opens with a short apology in the sender's own language, never mixed into the classified text itself
+ - CORRECTION: a backlog delayed under 10 minutes gets NO apology at all - the 10-minute floor is a hard boundary, not "the sooner the better"
+ - LIVE INCIDENT (2026-11), direct instruction, point 5 (forward-looking only) - "after any outage/restart, a backlog of unreplied messages is handled with the existing freshness rules" - a SECOND catch-up pass for the SAME still-unresolved stale sender (simulating a second restart before the owner has acted on the first one) never creates a second reminder/owner-alert for the same backlog - the message id is already marked handled after the first pass, so it is never re-flagged
+ - LIVE INCIDENT FIX: the auto-reply cutoff is now 30 minutes (lowered from 12h) - a 45-minute-old backlog NEVER auto-replies any more, only ever goes to the "missed while disconnected" review queue
 Skipped 159 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
 Real API calls: 0 · cost $0.0000
 ======================================================================
@@ -404,4 +404,42 @@ HARDENING (2026-11-24, direct instruction) - webhook durability (point 1): a pro
 Failed checks:
  - handleWebhookRequest: the SAME delivery retried by the gateway (identical X-Wa-Event-Id) is ack'd 200 again without reprocessing
 ======================================================================
+```
+
+## check-duplicate-send-incident.js
+Flaked on 2026-12-02T10:32:50.301Z - failed once, passed on a lone solo retry.
+```
+Using a local in-memory fake Upstash store (http://127.0.0.1:59259) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+======================================================================
+LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
+======================================================================
+[ok] a message is processed exactly once across 3 poll ticks while KV writes are failing throughout (the local fallback keeps the dedup guarantee working)
+[FAIL] on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved 
+[redis] recovered after 14 failure(s)
+[ok] once KV recovers mid-incident, the message stays correctly marked (no re-send on recovery either)
+======================================================================
+localDedupeStore - the fallback module itself
+======================================================================
+[ok] markHandled/isHandled round-trip purely in-process
+[ok] wasContentSentRecently/recordContentSent: a 6h window correctly reports a recent match and never a different hash
+[ok] recentSendCount/recordSend: counts sends within the window, excludes a different phone
+======================================================================
+5/6 passed, 1 FAILED
+Failed checks:
+ - on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved
+======================================================================
+[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (2 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (6 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (9 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (11 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (13 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (14 in a row): Unable to parse response body: simulated KV outage
 ```

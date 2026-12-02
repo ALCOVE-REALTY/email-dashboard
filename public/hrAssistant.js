@@ -6696,6 +6696,49 @@
   // as the escalated-confirmation card right above (the server-side
   // marker disappears on its own the moment SUBH actually replies) -
   // styled critical/red per the explicit ask, unlike that one.
+  // UI fix (2026-12), direct instruction, point 5 - a send the (e)
+  // frequency breaker paused, or one held back because neither KV nor the
+  // local fallback could durably record it first - never silently
+  // dropped. Shows the real recipient, the exact message, and the reason,
+  // with "Send anyway" (forces it through, bypassing the guard) and
+  // "Dismiss" (clears the card without sending) - same card shape as
+  // every other actionable Action-needed item here.
+  const BLOCKED_SEND_REASON_LABEL = {
+    frequency_breaker: 'Paused: more than 3 messages to this recipient in 10 minutes (possible loop)',
+    content_dedup: 'Paused: the exact same message was already sent to this recipient within 6 hours',
+    storage_failure: 'Held: could not durably save this before sending (data storage issue)'
+  };
+  function actionNeededBlockedSendCardHtml(item) {
+    const reasonLabel = BLOCKED_SEND_REASON_LABEL[item.data.reason] || item.data.detail || 'A send was held back';
+    return '<div class="wf-auto-task-card wf-auto-task-card--critical" data-chat-id="' + escapeHtml(item.chatId) + '" data-blocked-send-id="' + escapeHtml(item.data.id) + '">' +
+      '<div class="wf-action-needed-card-head">' +
+        '<span class="wf-auto-task-subject">🔴 Send held back: ' + escapeHtml(senderDisplay(item.name, item.chatId)) + '</span>' +
+        '<button type="button" class="wf-action-needed-openchat" data-open-chat="' + escapeHtml(item.chatId) + '">Open chat ›</button>' +
+      '</div>' +
+      '<div class="wf-auto-hint">' + escapeHtml(reasonLabel) + '</div>' +
+      '<div class="wf-auto-hint" style="white-space:pre-wrap;">' + escapeHtml(item.data.replyText || '') + '</div>' +
+      '<div class="wf-auto-hint">' + actionNeededAgeLabel(item.ageMs) + ' ago</div>' +
+      '<div class="wf-auto-actions">' +
+        '<button type="button" class="primary" data-blocked-send-action="send">Send anyway</button>' +
+        '<button type="button" class="plain" data-blocked-send-action="dismiss">Dismiss</button>' +
+      '</div>' +
+    '</div>';
+  }
+  function wireActionNeededBlockedSendCard(card) {
+    const openChatBtn = card.querySelector('[data-open-chat]');
+    if (openChatBtn) openChatBtn.addEventListener('click', () => { pushNav({ type: 'conversation', chatId: card.dataset.chatId }); openConversationPage(card.dataset.chatId); });
+    const id = card.dataset.blockedSendId;
+    card.querySelectorAll('[data-blocked-send-action]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const action = b.dataset.blockedSendAction;
+        const path = action === 'send' ? '/send-anyway' : '/dismiss';
+        await runButtonAction(b, () => postJsonOrThrow('/api/workforce/hr-assistant/blocked-sends/' + encodeURIComponent(id) + path, {}), () => {
+          closeRowWithToast(card, { title: action === 'send' ? 'Sent ✓' : 'Dismissed', type: 'success' });
+          refreshActionNeeded();
+        });
+      });
+    });
+  }
   function actionNeededReplyLatencyWatchdogCardHtml(item) {
     const w = item.data || {};
     const overdueSec = typeof w.arrivedAt === 'number' ? Math.max(0, Math.round((Date.now() - w.arrivedAt) / 1000)) : null;
@@ -6710,6 +6753,7 @@
   function actionNeededCardHtml(item) {
     if (item.kind === 'automation_missed_run' || item.kind === 'automation_first_run') return actionNeededAutomationCardHtml(item);
     if (item.kind === 'hr_note_escalated') return actionNeededHrNoteEscalatedCardHtml(item);
+    if (item.kind === 'blocked_send') return actionNeededBlockedSendCardHtml(item);
     if (item.kind === 'reply_latency_watchdog') return actionNeededReplyLatencyWatchdogCardHtml(item);
     if (item.kind === 'data_access_notice') return actionNeededDataAccessNoticeCardHtml(item);
     if (item.kind === 'system_health_alert') return actionNeededSystemHealthCardHtml(item);
@@ -6732,6 +6776,7 @@
   function wireActionNeededCard(card, chatId) {
     if (card.dataset.automationId) { wireActionNeededAutomationCard(card); return; }
     if (card.dataset.escalationId) { wireActionNeededHrNoteEscalatedCard(card); return; }
+    if (card.dataset.blockedSendId) { wireActionNeededBlockedSendCard(card); return; }
     if (card.dataset.dataAccessNoticeId) { wireActionNeededDataAccessNoticeCard(card); return; }
     if (card.dataset.healthAlert) { wireActionNeededSystemHealthCard(card); return; }
     if (card.dataset.aiFallbackAlert) { wireActionNeededAiFallbackCard(card); return; }

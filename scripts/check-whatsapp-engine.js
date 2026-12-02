@@ -11183,7 +11183,7 @@ async function checkAsyncRealModel(label, fn) {
   });
 
   console.log('='.repeat(70));
-  console.log('LIVE INCIDENT (2026-11-28), direct instruction, item 2 - new real-send guards: (c) per-recipient 6h content dedup, (e) >3-in-10min frequency circuit breaker, (b) deterministic Idempotency-Key');
+  console.log('LIVE INCIDENT (2026-11-28) + follow-up correctness pass (2026-12), direct instruction, item 2 - new real-send guards: (c) per-recipient 6h content dedup, (e) >3-in-10min frequency circuit breaker, (b) deterministic Idempotency-Key - redesigned OPT-IN (opts.automaticSend) after live-chat review showed the original opt-OUT design would silently block a sender asking a genuinely repeated question');
   console.log('='.repeat(70));
   // This whole section explicitly UN-disables the guards (testBootstrap.js's
   // setupTestEnvironment sets WHATSAPP_SEND_GUARDS_DISABLED=1 by default,
@@ -11192,54 +11192,138 @@ async function checkAsyncRealModel(label, fn) {
   // restored at the end of this section so nothing after it is affected.
   const savedSendGuardsDisabled = process.env.WHATSAPP_SEND_GUARDS_DISABLED;
   delete process.env.WHATSAPP_SEND_GUARDS_DISABLED;
-  await checkAsync('checkOutgoingSendGuards: the SAME content to the SAME recipient is blocked within the 6h window', async () => {
+
+  console.log('— opt-in default: a fresh/live reply (no opts, or opts without automaticSend) is NEVER touched by either guard —');
+  await checkAsync('checkOutgoingSendGuards: with NO opts at all, the SAME content to the SAME recipient is NEVER blocked, however many times it repeats - point 1/2, a sender asking the same question again must always get a real reply', async () => {
     const phone = '910000007001';
     const first = await whatsappAssistant.checkOutgoingSendGuards(phone, 'hello there');
     whatsappAssistant.recordOutgoingSend(phone, 'hello there');
     const second = await whatsappAssistant.checkOutgoingSendGuards(phone, 'hello there');
+    const third = await whatsappAssistant.checkOutgoingSendGuards(phone, 'hello there');
+    return first === null && second === null && third === null;
+  });
+  await checkAsync('checkOutgoingSendGuards: with opts.automaticSend explicitly FALSE, still never blocked (only automaticSend === true opts in)', async () => {
+    const phone = '910000007001b';
+    whatsappAssistant.recordOutgoingSend(phone, 'x', { automaticSend: false });
+    const result = await whatsappAssistant.checkOutgoingSendGuards(phone, 'x', { automaticSend: false });
+    return result === null;
+  });
+  await checkAsync('recordOutgoingSend: with NO opts, never records anything into the local dedupe/frequency store at all (confirmed via the automaticSend:true guard seeing zero prior sends right after)', async () => {
+    const phone = '910000007001c';
+    whatsappAssistant.recordOutgoingSend(phone, 'y');
+    whatsappAssistant.recordOutgoingSend(phone, 'y');
+    whatsappAssistant.recordOutgoingSend(phone, 'y');
+    // If those 3 un-opted-in records had actually counted toward the
+    // frequency store, this 4th, NOW automaticSend:true, call would trip
+    // the breaker immediately - proving they did not.
+    const result = await whatsappAssistant.checkOutgoingSendGuards(phone, 'z - different text', { automaticSend: true });
+    return result === null;
+  });
+
+  console.log('— opt-in guards, with automaticSend:true (the ONLY way a caller can reach them) —');
+  await checkAsync('checkOutgoingSendGuards: automaticSend:true - the SAME content to the SAME recipient IS blocked within the 6h window (genuine automatic repeats, e.g. a retry/restart, still caught)', async () => {
+    const phone = '910000007002';
+    const first = await whatsappAssistant.checkOutgoingSendGuards(phone, 'hello there', { automaticSend: true });
+    whatsappAssistant.recordOutgoingSend(phone, 'hello there', { automaticSend: true });
+    const second = await whatsappAssistant.checkOutgoingSendGuards(phone, 'hello there', { automaticSend: true });
     return first === null && second && second.blockedByContentDedup === true;
   });
-  await checkAsync('checkOutgoingSendGuards: DIFFERENT content to the SAME recipient is never blocked by the content guard', async () => {
-    const phone = '910000007002';
-    whatsappAssistant.recordOutgoingSend(phone, 'message A');
-    const result = await whatsappAssistant.checkOutgoingSendGuards(phone, 'message B');
+  await checkAsync('checkOutgoingSendGuards: automaticSend:true - DIFFERENT content to the SAME recipient is never blocked by the content guard', async () => {
+    const phone = '910000007003';
+    whatsappAssistant.recordOutgoingSend(phone, 'message A', { automaticSend: true });
+    const result = await whatsappAssistant.checkOutgoingSendGuards(phone, 'message B', { automaticSend: true });
     return result === null;
   });
-  await checkAsync('checkOutgoingSendGuards: the SAME content to a DIFFERENT recipient is never blocked by the content guard', async () => {
-    whatsappAssistant.recordOutgoingSend('910000007003', 'shared text');
-    const result = await whatsappAssistant.checkOutgoingSendGuards('910000007004', 'shared text');
+  await checkAsync('checkOutgoingSendGuards: automaticSend:true - the SAME content to a DIFFERENT recipient is never blocked by the content guard', async () => {
+    whatsappAssistant.recordOutgoingSend('910000007004', 'shared text', { automaticSend: true });
+    const result = await whatsappAssistant.checkOutgoingSendGuards('910000007004b', 'shared text', { automaticSend: true });
     return result === null;
   });
-  await checkAsync('checkOutgoingSendGuards: the 4th send to the same recipient within 10 minutes trips the frequency circuit breaker and alerts the owner', async () => {
+  await checkAsync('checkOutgoingSendGuards: automaticSend:true - the 4th send to the same recipient within 10 minutes trips the frequency circuit breaker and alerts the owner (a genuine send-loop, e.g. the Nov 28 pattern)', async () => {
     const phone = '910000007005';
-    whatsappAssistant.recordOutgoingSend(phone, 'msg 1');
-    whatsappAssistant.recordOutgoingSend(phone, 'msg 2');
-    whatsappAssistant.recordOutgoingSend(phone, 'msg 3');
-    const result = await whatsappAssistant.checkOutgoingSendGuards(phone, 'msg 4 - a genuinely different message, never blocked by the content guard');
-    return result && result.blockedByFrequencyGuard === true;
+    const notifBefore = (await whatsappAssistant.listOwnerNotifications()).length;
+    whatsappAssistant.recordOutgoingSend(phone, 'msg 1', { automaticSend: true });
+    whatsappAssistant.recordOutgoingSend(phone, 'msg 2', { automaticSend: true });
+    whatsappAssistant.recordOutgoingSend(phone, 'msg 3', { automaticSend: true });
+    const result = await whatsappAssistant.checkOutgoingSendGuards(phone, 'msg 4 - a genuinely different message, never blocked by the content guard', { automaticSend: true, name: 'FreqBreakerTest' });
+    const notifAfter = (await whatsappAssistant.listOwnerNotifications()).length;
+    return result && result.blockedByFrequencyGuard === true && notifAfter > notifBefore;
   });
-  check('deterministicIdempotencyKey: the SAME (phone, text, kind) always produces the SAME key', whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text') === whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text'));
-  check('deterministicIdempotencyKey: a DIFFERENT text produces a DIFFERENT key (never a fixed/random value - the whole point is the gateway can tell these apart)', whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text') !== whatsappAssistant.deterministicIdempotencyKey('910000007006', 'goodbye', 'text'));
-  check('deterministicIdempotencyKey: a DIFFERENT recipient (same text) produces a DIFFERENT key', whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text') !== whatsappAssistant.deterministicIdempotencyKey('910000007007', 'hello', 'text'));
-  check('deterministicIdempotencyKey: a DIFFERENT kind (text vs doc) produces a DIFFERENT key even for the same phone/text', whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text') !== whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'doc'));
-  await checkAsync('sendWhatsAppChunked: a real send actually records the content/frequency guards (end-to-end, not just the raw helper functions) - a 2nd identical send right after is blocked', async () => {
-    const phone = '910000007008';
+  await checkAsync('checkOutgoingSendGuards: automaticSend:true + skipContentDedup:true skips ONLY the content check, the frequency breaker still applies (confirmOrRecoverSend\'s own legitimate tracked resend opts into exactly this combination)', async () => {
+    const phone = '910000007005b';
+    whatsappAssistant.recordOutgoingSend(phone, 'same text', { automaticSend: true });
+    whatsappAssistant.recordOutgoingSend(phone, 'same text', { automaticSend: true });
+    const underBreaker = await whatsappAssistant.checkOutgoingSendGuards(phone, 'same text', { automaticSend: true, skipContentDedup: true });
+    whatsappAssistant.recordOutgoingSend(phone, 'same text', { automaticSend: true });
+    const tripsBreaker = await whatsappAssistant.checkOutgoingSendGuards(phone, 'same text', { automaticSend: true, skipContentDedup: true });
+    return underBreaker === null && tripsBreaker && tripsBreaker.blockedByFrequencyGuard === true;
+  });
+
+  console.log('— point 2: a normal multi-message conversation (several DISTINCT fresh incoming messages in a row) never trips the breaker, since none of them opt into automaticSend —');
+  await checkAsync('sendWhatsAppChunked: 6 distinct fresh replies in a row to the same recipient (greeting/question/column answer/"Excel-e dao"/thanks, incl. a repeated exact phrase) - every single one sends, the breaker never trips because none of these are automaticSend', async () => {
+    const phone = '910000007010';
     const facade = require('../src/whatsappGatewayFacade');
     const originalSend = facade.sendWhatsAppMessage;
     const savedRealSend = process.env.WHATSAPP_ASSISTANT_REAL_SEND;
     let sendCount = 0;
     try {
       process.env.WHATSAPP_ASSISTANT_REAL_SEND = '1';
-      facade.sendWhatsAppMessage = async () => { sendCount++; return { ok: true, gatewayMessageId: 'GUARD-TEST-' + sendCount }; };
-      const r1 = await whatsappAssistant.sendWhatsAppChunked(phone, 'a guard end-to-end test message');
-      const r2 = await whatsappAssistant.sendWhatsAppChunked(phone, 'a guard end-to-end test message');
-      return r1.ok === true && r2.ok === false && r2.blockedByContentDedup === true && sendCount === 1;
+      facade.sendWhatsAppMessage = async () => { sendCount++; return { ok: true, gatewayMessageId: 'BURST-' + sendCount }; };
+      const texts = ['Hi!', 'Ki obostha?', 'Attendance ta ki?', 'thik ache', 'Attendance ta ki?', 'thanks'];
+      const results = [];
+      for (const t of texts) results.push(await whatsappAssistant.sendWhatsAppChunked(phone, t));
+      return sendCount === 6 && results.every((r) => r.ok === true);
     } finally {
       facade.sendWhatsAppMessage = originalSend;
       if (savedRealSend === undefined) delete process.env.WHATSAPP_ASSISTANT_REAL_SEND; else process.env.WHATSAPP_ASSISTANT_REAL_SEND = savedRealSend;
     }
   });
-  await checkAsync('sendWhatsAppChunked: passes a deterministic (never random) Idempotency-Key through to the real gateway send', async () => {
+  await checkAsync('sendWhatsAppChunked: the SAME question asked twice, 5 minutes apart (simulated via an explicit call each time, no automaticSend) - both get a real reply, never blocked as a duplicate (point 1)', async () => {
+    const phone = '910000007011';
+    const facade = require('../src/whatsappGatewayFacade');
+    const originalSend = facade.sendWhatsAppMessage;
+    const savedRealSend = process.env.WHATSAPP_ASSISTANT_REAL_SEND;
+    try {
+      process.env.WHATSAPP_ASSISTANT_REAL_SEND = '1';
+      let n = 0;
+      facade.sendWhatsAppMessage = async () => { n++; return { ok: true, gatewayMessageId: 'SAMEQ-' + n }; };
+      const r1 = await whatsappAssistant.sendWhatsAppChunked(phone, 'Aj ki holiday?');
+      const r2 = await whatsappAssistant.sendWhatsAppChunked(phone, 'Aj ki holiday?');
+      return r1.ok === true && r2.ok === true && n === 2;
+    } finally {
+      facade.sendWhatsAppMessage = originalSend;
+      if (savedRealSend === undefined) delete process.env.WHATSAPP_ASSISTANT_REAL_SEND; else process.env.WHATSAPP_ASSISTANT_REAL_SEND = savedRealSend;
+    }
+  });
+
+  console.log('— point 3: multi-file replies (2 PDFs in one turn, or an Excel resend) are never treated as duplicates or as a burst, since sendHrDataQueryListDocument opts into neither guard at all —');
+  await checkAsync('sendHrDataQueryListDocument: the SAME list requested twice in a row (e.g. "Sangam & Triveni" -> 2 PDFs, or a resend) - both documents actually send, never blocked', async () => {
+    const phone = '910000007012';
+    const facade = require('../src/whatsappGatewayFacade');
+    const originalSendDoc = facade.sendWhatsAppDocument;
+    const savedRealSend = process.env.WHATSAPP_ASSISTANT_REAL_SEND;
+    try {
+      process.env.WHATSAPP_ASSISTANT_REAL_SEND = '1';
+      let docSendCount = 0;
+      facade.sendWhatsAppDocument = async () => { docSendCount++; return { ok: true, gatewayMessageId: 'DOC-' + docSendCount }; };
+      const args = { phone, title: 'Attendance List', columns: ['Name', 'Status'], rows: [['A', 'Present']] };
+      const r1 = await whatsappAssistant.sendHrDataQueryListDocument(args);
+      const r2 = await whatsappAssistant.sendHrDataQueryListDocument(args);
+      return r1.ok === true && r2.ok === true && docSendCount === 2;
+    } finally {
+      facade.sendWhatsAppDocument = originalSendDoc;
+      if (savedRealSend === undefined) delete process.env.WHATSAPP_ASSISTANT_REAL_SEND; else process.env.WHATSAPP_ASSISTANT_REAL_SEND = savedRealSend;
+    }
+  });
+
+  console.log('— point 4: the Idempotency-Key must differ for genuinely different sends, and match ONLY for a true retry of the same send —');
+  check('deterministicIdempotencyKey: the SAME (phone, text, kind, triggerKey) always produces the SAME key', whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text', 'trig-1') === whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text', 'trig-1'));
+  check('deterministicIdempotencyKey: a DIFFERENT text (same triggerKey) produces a DIFFERENT key', whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text', 'trig-1') !== whatsappAssistant.deterministicIdempotencyKey('910000007006', 'goodbye', 'text', 'trig-1'));
+  check('deterministicIdempotencyKey: a DIFFERENT recipient (same text/triggerKey) produces a DIFFERENT key', whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text', 'trig-1') !== whatsappAssistant.deterministicIdempotencyKey('910000007007', 'hello', 'text', 'trig-1'));
+  check('deterministicIdempotencyKey: a DIFFERENT kind (text vs doc) produces a DIFFERENT key even for the same phone/text/triggerKey', whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text', 'trig-1') !== whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'doc', 'trig-1'));
+  check('deterministicIdempotencyKey: a DIFFERENT triggerKey (e.g. a genuinely new incoming message) produces a DIFFERENT key even for IDENTICAL phone/text/kind - the actual Nov 28 root-cause fix (a content-only key would make the gateway silently refuse a second genuinely-new identical-text send)', whatsappAssistant.deterministicIdempotencyKey('910000007006', 'same reply text', 'text', 'trig-A') !== whatsappAssistant.deterministicIdempotencyKey('910000007006', 'same reply text', 'text', 'trig-B'));
+  check('deterministicIdempotencyKey: with NO triggerKey at all (the safe default), two separate calls for the identical (phone, text, kind) produce DIFFERENT keys - never silently falls back to a content-only key', whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text') !== whatsappAssistant.deterministicIdempotencyKey('910000007006', 'hello', 'text'));
+  await checkAsync('sendWhatsAppChunked: passes a deterministic Idempotency-Key through to the real gateway send, built from the given triggerKey', async () => {
     const phone = '910000007009';
     const facade = require('../src/whatsappGatewayFacade');
     const originalSend = facade.sendWhatsAppMessage;
@@ -11248,13 +11332,117 @@ async function checkAsyncRealModel(label, fn) {
     try {
       process.env.WHATSAPP_ASSISTANT_REAL_SEND = '1';
       facade.sendWhatsAppMessage = async (toPhone, text, opts) => { capturedOpts = opts; return { ok: true, gatewayMessageId: 'KEY-TEST' }; };
-      await whatsappAssistant.sendWhatsAppChunked(phone, 'idempotency key test message');
-      return Boolean(capturedOpts) && capturedOpts.idempotencyKey === whatsappAssistant.deterministicIdempotencyKey(phone, 'idempotency key test message', 'text');
+      await whatsappAssistant.sendWhatsAppChunked(phone, 'idempotency key test message', { triggerKey: 'fixed-trigger-xyz' });
+      return Boolean(capturedOpts) && capturedOpts.idempotencyKey === whatsappAssistant.deterministicIdempotencyKey(phone, 'idempotency key test message', 'text', 'fixed-trigger-xyz');
     } finally {
       facade.sendWhatsAppMessage = originalSend;
       if (savedRealSend === undefined) delete process.env.WHATSAPP_ASSISTANT_REAL_SEND; else process.env.WHATSAPP_ASSISTANT_REAL_SEND = savedRealSend;
     }
   });
+  await checkAsync('sendWhatsAppChunked: an owner-triggered Resend (no triggerKey given, e.g. the Resend button) never collides with a genuinely different send - two separate calls with the same text but no triggerKey get different keys, so the gateway itself never conflates them', async () => {
+    const phone = '910000007009b';
+    const facade = require('../src/whatsappGatewayFacade');
+    const originalSend = facade.sendWhatsAppMessage;
+    const savedRealSend = process.env.WHATSAPP_ASSISTANT_REAL_SEND;
+    const capturedKeys = [];
+    try {
+      process.env.WHATSAPP_ASSISTANT_REAL_SEND = '1';
+      facade.sendWhatsAppMessage = async (toPhone, text, opts) => { capturedKeys.push(opts && opts.idempotencyKey); return { ok: true, gatewayMessageId: 'RESEND-BTN-' + capturedKeys.length }; };
+      await whatsappAssistant.sendWhatsAppChunked(phone, 'resend button test message');
+      await whatsappAssistant.sendWhatsAppChunked(phone, 'resend button test message');
+      return capturedKeys.length === 2 && capturedKeys[0] !== capturedKeys[1];
+    } finally {
+      facade.sendWhatsAppMessage = originalSend;
+      if (savedRealSend === undefined) delete process.env.WHATSAPP_ASSISTANT_REAL_SEND; else process.env.WHATSAPP_ASSISTANT_REAL_SEND = savedRealSend;
+    }
+  });
+  await checkAsync('confirmOrRecoverSend: a RETRY of one specific tracked send (delivery check never confirms -> triggers a resend) reuses the EXACT SAME Idempotency-Key as the original send - a false delivery-confirmation negative can never cause a real double-send at the gateway layer', async () => {
+    const phone = '910000007013';
+    const facade = require('../src/whatsappGatewayFacade');
+    const originalSend = facade.sendWhatsAppMessage;
+    const origListMessages = whatsapp.listMessages;
+    const savedRealSend = process.env.WHATSAPP_ASSISTANT_REAL_SEND;
+    process.env.WHATSAPP_SEND_VERIFY_DELAY_MS = '0';
+    process.env.WHATSAPP_SEND_RECOVERY_GAP_MS = '0';
+    const triggerKey = 'end-to-end-trigger-' + Date.now();
+    const text = 'a resend-key-reuse test message';
+    const capturedKeys = [];
+    try {
+      process.env.WHATSAPP_ASSISTANT_REAL_SEND = '1';
+      // Filtered by phone - the recovery cap, once hit, alerts the OWNER's
+      // own number via this exact same mocked function (alertOwnerDualChannel),
+      // which must never be miscounted as another resend of THIS message.
+      facade.sendWhatsAppMessage = async (toPhone, t, opts) => {
+        if (whatsapp.normalizePhone(toPhone) === whatsapp.normalizePhone(phone)) capturedKeys.push(opts && opts.idempotencyKey);
+        return { ok: true, gatewayMessageId: 'RESEND-KEY-' + (capturedKeys.length + 1) };
+      };
+      whatsapp.listMessages = async () => []; // never confirmed -> forces a resend every tick, up to the recovery cap
+      await whatsappAssistant.clearAllPendingDeliveryChecks();
+      const r1 = await whatsappAssistant.sendWhatsAppChunked(phone, text, { triggerKey });
+      const sentAt = Date.now();
+      await whatsappAssistant.confirmOrRecoverSend({ chatId: phone, name: 'ResendKeyReuse', replyText: text, sentAt, triggerKey, gatewayMessageId: r1.gatewayMessageId });
+      for (let i = 0; i < 5; i++) {
+        const result = await whatsappAssistant.processDueDeliveryChecks();
+        if (!result.processed) break;
+      }
+      return r1.ok === true && capturedKeys.length >= 2 && Boolean(capturedKeys[0]) && capturedKeys.every((k) => k === capturedKeys[0]);
+    } finally {
+      facade.sendWhatsAppMessage = originalSend;
+      whatsapp.listMessages = origListMessages;
+      delete process.env.WHATSAPP_SEND_VERIFY_DELAY_MS;
+      delete process.env.WHATSAPP_SEND_RECOVERY_GAP_MS;
+      if (savedRealSend === undefined) delete process.env.WHATSAPP_ASSISTANT_REAL_SEND; else process.env.WHATSAPP_ASSISTANT_REAL_SEND = savedRealSend;
+    }
+  });
+
+  console.log('— point 5: a send the breaker or the hold-and-alert path stops is a real "blocked send" Action-needed card, never silently dropped —');
+  await checkAsync('checkOutgoingSendGuards tripping the frequency breaker creates a real, listable blocked-send record (reason: frequency_breaker)', async () => {
+    const phone = '910000007014';
+    whatsappAssistant.recordOutgoingSend(phone, 'a', { automaticSend: true });
+    whatsappAssistant.recordOutgoingSend(phone, 'b', { automaticSend: true });
+    whatsappAssistant.recordOutgoingSend(phone, 'c', { automaticSend: true });
+    await whatsappAssistant.checkOutgoingSendGuards(phone, 'd - this one trips it', { automaticSend: true, name: 'BlockedCardTest' });
+    const pending = await whatsappAssistant.listPendingBlockedSends();
+    const mine = pending.find((p) => whatsapp.normalizePhone(p.chatId) === whatsapp.normalizePhone(phone));
+    return Boolean(mine) && mine.reason === 'frequency_breaker' && mine.name === 'BlockedCardTest';
+  });
+  await checkAsync('listActionNeededItems surfaces a pending blocked send as kind: "blocked_send"', async () => {
+    const items = await whatsappAssistant.listActionNeededItems();
+    return items.some((i) => i.kind === 'blocked_send' && whatsapp.normalizePhone(i.chatId) === whatsapp.normalizePhone('910000007014'));
+  });
+  await checkAsync('dismissBlockedSend: removes it from the pending list for good', async () => {
+    const pending = await whatsappAssistant.listPendingBlockedSends();
+    const mine = pending.find((p) => whatsapp.normalizePhone(p.chatId) === whatsapp.normalizePhone('910000007014'));
+    if (!mine) return false;
+    const result = await whatsappAssistant.dismissBlockedSend(mine.id);
+    const after = await whatsappAssistant.listPendingBlockedSends();
+    return result.ok === true && !after.some((p) => p.id === mine.id);
+  });
+  await checkAsync('sendBlockedSendAnyway: sends the EXACT held-back text (owner\'s own override) and then clears the card', async () => {
+    const phone = '910000007015';
+    whatsappAssistant.recordOutgoingSend(phone, 'e1', { automaticSend: true });
+    whatsappAssistant.recordOutgoingSend(phone, 'e2', { automaticSend: true });
+    whatsappAssistant.recordOutgoingSend(phone, 'e3', { automaticSend: true });
+    await whatsappAssistant.checkOutgoingSendGuards(phone, 'the held-back message text', { automaticSend: true, name: 'ForceAnywayTest' });
+    const pending = await whatsappAssistant.listPendingBlockedSends();
+    const mine = pending.find((p) => whatsapp.normalizePhone(p.chatId) === whatsapp.normalizePhone(phone));
+    if (!mine) return false;
+    const facade = require('../src/whatsappGatewayFacade');
+    const originalSend = facade.sendWhatsAppMessage;
+    const savedRealSend = process.env.WHATSAPP_ASSISTANT_REAL_SEND;
+    let sentText = null;
+    try {
+      process.env.WHATSAPP_ASSISTANT_REAL_SEND = '1';
+      facade.sendWhatsAppMessage = async (toPhone, text) => { sentText = text; return { ok: true, gatewayMessageId: 'FORCED-SEND' }; };
+      const result = await whatsappAssistant.sendBlockedSendAnyway(mine.id);
+      const after = await whatsappAssistant.listPendingBlockedSends();
+      return result.ok === true && sentText === 'the held-back message text' && !after.some((p) => p.id === mine.id);
+    } finally {
+      facade.sendWhatsAppMessage = originalSend;
+      if (savedRealSend === undefined) delete process.env.WHATSAPP_ASSISTANT_REAL_SEND; else process.env.WHATSAPP_ASSISTANT_REAL_SEND = savedRealSend;
+    }
+  });
+
   if (savedSendGuardsDisabled === undefined) delete process.env.WHATSAPP_SEND_GUARDS_DISABLED; else process.env.WHATSAPP_SEND_GUARDS_DISABLED = savedSendGuardsDisabled;
 
   console.log(pass + '/' + (pass + fail) + ' passed' + (fail ? ', ' + fail + ' FAILED' : ''));

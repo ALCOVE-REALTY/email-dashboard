@@ -930,10 +930,11 @@ async function listActionableWhatsappItems() {
 // (approve & send / edit / reject) is a decision, so it joins "approvals";
 // a received document needing review is closest to "data_requests".
 async function listActionNeededItems() {
-  const [approvals, drafts, docs, hrNoteEscalations, stuckIncoming, dataAccessNotices, healthAlert, aiFallbackAlert, latencyWatchdogItems] = await Promise.all([
+  const [approvals, drafts, docs, hrNoteEscalations, stuckIncoming, dataAccessNotices, healthAlert, aiFallbackAlert, latencyWatchdogItems, blockedSends] = await Promise.all([
     listPendingApprovals(), listPendingDrafts(),
     documentRequests.listPendingReceived(), listHrNoteEscalations(), listStuckIncomingMessages(),
-    listDataAccessNotices(), getSystemHealthAlert(), getAiFallbackAlert(), listReplyLatencyWatchdogItems()
+    listDataAccessNotices(), getSystemHealthAlert(), getAiFallbackAlert(), listReplyLatencyWatchdogItems(),
+    listPendingBlockedSends()
   ]);
   // LIVE INCIDENT (2026-11), direct instruction, point 1 + point 2(b) -
   // "attendance escalations belong on the Attendance requests page, not
@@ -982,6 +983,12 @@ async function listActionNeededItems() {
   // outcome is finally logged for that chat, so this card disappears on
   // its own the moment SUBH actually replies - never a manual dismiss.
   latencyWatchdogItems.forEach((w) => raw.push({ kind: 'reply_latency_watchdog', category: 'data_requests', chatId: w.chatId, name: w.name, ts: w.flaggedAt || w.arrivedAt, data: w }));
+  // UI fix (2026-12), direct instruction, point 5 - a send the (e)
+  // frequency breaker paused, or one held back because neither KV nor
+  // the local fallback could durably record it first - never silently
+  // dropped, always a real card with "Send anyway"/"Dismiss" (see
+  // saveBlockedSend/dismissBlockedSend/sendBlockedSendAnyway above).
+  blockedSends.forEach((b) => raw.push({ kind: 'blocked_send', category: 'data_requests', chatId: whatsapp.normalizePhone(b.chatId), name: b.name, ts: b.createdAt || 0, data: b }));
   // Performance fix (2026-10-30): isNeverAuto(item.chatId) used to run as
   // its own SISMEMBER round trip PER item inside this map - this function
   // backs the Action-needed poll that fires every ~12s regardless of which
@@ -2568,7 +2575,7 @@ async function scheduleDeliveryCheck(record) {
     await redis.zadd(DELIVERY_CHECK_ZSET, { score: record.checkAt, member: record.id });
   } catch (err) { /* best effort - a failed schedule just means this one check is missed, not a crash */ }
 }
-async function confirmOrRecoverSend({ chatId, name, replyText, sentAt, gatewayMessageId, waKey, httpStatus }) {
+async function confirmOrRecoverSend({ chatId, name, replyText, sentAt, gatewayMessageId, waKey, httpStatus, triggerKey }) {
   if (!replyText) return;
   const id = chatId + ':' + sentAt + ':' + Math.random().toString(36).slice(2, 8);
   await scheduleDeliveryCheck({
@@ -2578,6 +2585,13 @@ async function confirmOrRecoverSend({ chatId, name, replyText, sentAt, gatewayMe
     // gated commit); whatsapp.sendWhatsAppMessage/sendWhatsAppChunked
     // never return one today, so this is harmless plumbing until then.
     waKey: waKey || null,
+    // triggerKey (2026-12, direct instruction) - carried through every
+    // resend of THIS one tracked delivery (see runOneDeliveryCheck's own
+    // resend call), so a resend's Idempotency-Key always matches the
+    // original send's - the gateway can then genuinely recognise them as
+    // the same logical message if the original actually landed invisibly,
+    // rather than risking a real double-delivery under two different keys.
+    triggerKey: triggerKey || (chatId + ':' + sentAt),
     attempts: [{ at: sentAt, httpStatus: httpStatus || null, gatewayMessageId: gatewayMessageId || null }],
     checkAt: Date.now() + sendVerifyDelayMs()
   });
@@ -2687,16 +2701,19 @@ async function runOneDeliveryCheck(record) {
     );
     return;
   }
-  // LIVE INCIDENT (2026-11-28), direct instruction - skipContentDedup:
+  // automaticSend (2026-12, direct instruction) - this IS an automatic,
+  // scheduled resend (never a direct reply to a fresh incoming message),
+  // so it correctly opts into the frequency breaker (e) - a genuine
+  // runaway resend loop should still trip it. skipContentDedup: true -
   // this is a KNOWN, TRACKED, already-capped-at-2 resend of a message
   // whose delivery genuinely was never confirmed (the whole point of
   // confirmOrRecoverSend) - by definition the exact same content as the
   // original send, which the (c) 6h content-dedup guard would otherwise
-  // (correctly, for every OTHER caller) block as a duplicate. The
-  // frequency circuit breaker (e) and the deterministic Idempotency-Key
-  // (b) still apply unconditionally - only the content-dedup check is
-  // bypassed for this one specific, already-safety-capped call site.
-  const resendResult = await sendWhatsAppChunked(record.chatId, record.replyText, { skipContentDedup: true });
+  // block as a duplicate; its own 2-attempt cap is the real protection
+  // here. triggerKey: record.triggerKey - the SAME key the original send
+  // used, carried through every resend (see confirmOrRecoverSend's own
+  // comment), so the Idempotency-Key (b) stays identical across retries.
+  const resendResult = await sendWhatsAppChunked(record.chatId, record.replyText, { automaticSend: true, skipContentDedup: true, triggerKey: record.triggerKey, name: record.name });
   const newAttempt = record.attempt + 1;
   const newSentAt = Date.now();
   const attempts = record.attempts.concat([{ at: newSentAt, httpStatus: resendResult.httpStatus || null, gatewayMessageId: resendResult.gatewayMessageId || null, error: resendResult.error || null, resendAttempt: newAttempt }]);
@@ -2707,6 +2724,13 @@ async function runOneDeliveryCheck(record) {
     // through the new gateway) - the NEXT check must verify THAT one,
     // never the stale original.
     waKey: resendResult.waKey || record.waKey,
+    // BUG FIX (2026-12), found while testing point 4 - this was missing
+    // entirely, so a SECOND resend of the same tracked delivery (record.
+    // triggerKey undefined on the next check) fell back to a fresh random
+    // triggerKey instead of reusing the original, silently defeating the
+    // whole point of (b) for exactly the repeated-retries-over-an-hour
+    // shape of the Nov 28 incident.
+    triggerKey: record.triggerKey,
     checkAt: Date.now() + recoveryGapMs(newAttempt - 1)
   });
 }
@@ -2913,9 +2937,16 @@ async function sendOrReportAutoReply(entry) {
   }
 
   if (realSendEnabled) {
+    // triggerKey (2026-12, direct instruction) - identifies WHICH decision
+    // this reply belongs to, for the deterministic Idempotency-Key only
+    // (never automaticSend - this is a direct reply to a genuinely fresh
+    // incoming message, the (c)/(e) guards never apply here). Reused by
+    // confirmOrRecoverSend's own resend below, so a retry of THIS exact
+    // send reuses the SAME gateway-level key instead of a fresh one.
+    const triggerKey = entry.chatId + ':' + (entry.arrivedAt || entry.sendAt || Date.now());
     const sendResult = entry.isGroup
       ? { ok: false, error: 'Real sending to a WhatsApp group is not implemented yet.' }
-      : await sendWhatsAppChunked(entry.chatId, entry.replyText);
+      : await sendWhatsAppChunked(entry.chatId, entry.replyText, { triggerKey });
     const sentAt = Date.now();
     // Item 2: "refreshed until the reply is sent. Then send the reply." -
     // the indicator's job is done the instant the real message goes out
@@ -2936,7 +2967,7 @@ async function sendOrReportAutoReply(entry) {
       await alertIfSlow(sentAt);
       await logAutoReplyEvent({ senderType: entry.isGroup ? 'group' : 'direct', aCase: entry.case, memoryId: entry.memoryId, action: 'sent' });
       await logInboxEvent({ chatId: entry.chatId, name: entry.name, isGroup: entry.isGroup, messageSummary: entry.summaryForOwner, aCase: entry.case, sentText: entry.replyText, outcome: 'sent', intent: entry.intent, hrTopicArea: entry.hrTopicArea, ...timeline, sentAt, gatewayMessageId: sendResult.gatewayMessageId || null });
-      if (!entry.isGroup) confirmOrRecoverSend({ chatId: entry.chatId, name: who, replyText: entry.replyText, sentAt, gatewayMessageId: sendResult.gatewayMessageId, waKey: sendResult.waKey, httpStatus: sendResult.httpStatus }).catch(() => {});
+      if (!entry.isGroup) confirmOrRecoverSend({ chatId: entry.chatId, name: who, replyText: entry.replyText, sentAt, gatewayMessageId: sendResult.gatewayMessageId, waKey: sendResult.waKey, httpStatus: sendResult.httpStatus, triggerKey }).catch(() => {});
     } else {
       // Delivery tracking (live incident, 917278793115: two sends were
       // logged as a failure with no further attempt and no clearly visible
@@ -6560,16 +6591,14 @@ async function sendHrDataQueryListDocument({ phone, title, columns, rows }) {
       console.log('[whatsapp-assistant] [DRAFT MODE] would send HR query list document (' + rows.length + ' rows) to ' + phone);
       return { ok: true, draft: true };
     }
-    // LIVE INCIDENT (2026-11-28), direct instruction - same (c)/(e)/(b)
-    // guards sendWhatsAppChunked applies to every text send (see its own
-    // comment) - keyed on `title` (stable per query/filter), never the
-    // filename (includes Date.now(), would never match itself).
-    const blocked = await checkOutgoingSendGuards(phone, title);
-    if (blocked) return blocked;
+    // UI fix (2026-12), direct instruction, live-chat review - a document
+    // send is always a fresh, directly-requested answer (never automatic),
+    // so neither the (c)/(e) guards nor a custom Idempotency-Key ever
+    // apply here - see hrReportService.js's sendOneReportDocument for the
+    // same reasoning ("the same report requested twice -> two PDFs").
     const filename = 'HR-List-' + Date.now() + '.pdf';
-    const result = await whatsappSend.sendWhatsAppDocument(phone, buffer, filename, title, 'application/pdf', { idempotencyKey: deterministicIdempotencyKey(phone, title, 'doc') });
+    const result = await whatsappSend.sendWhatsAppDocument(phone, buffer, filename, title, 'application/pdf');
     if (!result.ok) return { ok: false, error: result.error || 'Unknown send error' };
-    recordOutgoingSend(phone, title);
     await appendConvoHistory(phone, 'out', '[document] ' + title).catch(() => {});
     return { ok: true };
   } catch (err) {
@@ -8608,15 +8637,20 @@ const HR_NOTE_FLOW_PHONES_KEY = 'wa-hr-note-flow-phones';
 // actual Redis key is now always the SAME normalized value, so a close
 // issued against one representation can never silently miss a flow
 // saved under a different-looking one.
+// Returns {ok} so a caller that needs to know whether this actually
+// persisted (e.g. a once-only reminder marker) can check before acting
+// on it - every pre-existing call site ignores the return value, so this
+// is purely additive.
 async function savePendingHrNoteFlow(phone, data) {
   const redis = getClient();
-  if (!redis) return;
+  if (!redis) return { ok: false };
   const normalized = whatsapp.normalizePhone(phone);
   const toSave = Object.assign({}, data, { lastTouchedAt: Date.now() });
   try {
     await redis.set(PENDING_HR_NOTE_FLOW_PREFIX + normalized, JSON.stringify(toSave), { ex: HR_NOTE_FLOW_TTL_SECONDS });
     await redis.sadd(HR_NOTE_FLOW_PHONES_KEY, normalized);
-  } catch (err) { /* best effort */ }
+    return { ok: true };
+  } catch (err) { return { ok: false }; }
 }
 async function getPendingHrNoteFlow(phone) {
   const redis = getClient();
@@ -9961,12 +9995,12 @@ async function prependDisclosureIfNeeded(text, phone, lang) {
 // combined-message sends (sendHrConfirmationMessageToManagerCombined
 // below) go through the exact same draft-mode/error/logging path,
 // instead of a second, potentially-diverging copy of it.
-async function sendRawHrConfirmationTextToManager(managerPhone, managerName, text, logSummary) {
+async function sendRawHrConfirmationTextToManager(managerPhone, managerName, text, logSummary, sendOpts) {
   if (!isRealSendAllowedFor(managerPhone)) {
     await logInboxEvent({ chatId: managerPhone, name: managerName, isGroup: false, messageSummary: logSummary, aCase: 'hr_confirmation_sent', sentText: text, outcome: 'draft_mode', sentAt: Date.now() });
     return { ok: true, draft: true };
   }
-  const sendResult = await sendWhatsAppChunked(managerPhone, text);
+  const sendResult = await sendWhatsAppChunked(managerPhone, text, sendOpts);
   if (!sendResult.ok) {
     await logInboxEvent({ chatId: managerPhone, name: managerName, isGroup: false, messageSummary: logSummary, aCase: 'hr_confirmation_sent', sentText: text, outcome: 'send_failed', sentAt: Date.now() });
     await postOwnerNotification('⚠️ ' + managerName + ' (' + managerPhone + ')-ke HR confirmation message pathate giye error holo: ' + sendResult.error);
@@ -10021,7 +10055,7 @@ async function sendHrConfirmationCorrectionToManager(confirmation, correctionCla
 // the right person later, including across a slow, separately-sent
 // burst where some siblings may have already been answered (see
 // handleMultiHrConfirmationManagerReply's own numbering comment).
-async function sendHrConfirmationMessageToManagerCombined(managerPhone, isReminder) {
+async function sendHrConfirmationMessageToManagerCombined(managerPhone, isReminder, sendOpts) {
   const pending = sortPendingForDisplay(await listPendingHrConfirmationsForPhone(managerPhone));
   if (!pending.length) return { ok: true };
   if (pending.length === 1 && !isReminder) return sendHrConfirmationMessageToManager(pending[0].id);
@@ -10046,7 +10080,7 @@ async function sendHrConfirmationMessageToManagerCombined(managerPhone, isRemind
       // silent-failure fix") - a failed reminder nudge used to be
       // discarded entirely here: no inbox-log trace, no owner alert,
       // nothing to show the manager was never actually re-pinged.
-      const sendResult = await sendWhatsAppChunked(managerPhone, text);
+      const sendResult = await sendWhatsAppChunked(managerPhone, text, sendOpts);
       if (sendResult.ok) {
         await appendConvoHistory(managerPhone, 'out', text);
         // LIVE INCIDENT (2026-11, direct instruction - "route ALL
@@ -10071,7 +10105,7 @@ async function sendHrConfirmationMessageToManagerCombined(managerPhone, isRemind
     ? (HR_CONFIRMATION_TO_MANAGER_COMBINED_REMINDER[lang] || HR_CONFIRMATION_TO_MANAGER_COMBINED_REMINDER.english)
     : (HR_CONFIRMATION_TO_MANAGER_COMBINED[lang] || HR_CONFIRMATION_TO_MANAGER_COMBINED.english);
   const text = await prependDisclosureIfNeeded(tmpl(list, pending.length), managerPhone, lang);
-  return sendRawHrConfirmationTextToManager(managerPhone, pending[0].thirdPartyName, text, '[HR confirmation request: ' + pending.length + ' items]');
+  return sendRawHrConfirmationTextToManager(managerPhone, pending[0].thirdPartyName, text, '[HR confirmation request: ' + pending.length + ' items]', sendOpts);
 }
 
 // Side-effect send to the ORIGINAL sender (a different chat than whoever
@@ -11029,30 +11063,35 @@ async function resolveOneHrConfirmationAnswer(confirmation, answer, correctedDat
   const daysSinceOriginal = calendarDaysBetweenIst(originalMessageDate, new Date());
   const resultPrefix = buildHrConfirmationResultDayPrefix(confirmation.lang, confirmation.topicLabel, daysSinceOriginal, originalMessageDate);
   if (answer === 'yes') {
-    const updateResult = await updateHrConfirmation(confirmation.id, { status: 'confirmed', resolvedAt: Date.now() });
-    if (!wasConfirmationPersisted(updateResult)) {
-      await postOwnerNotification('⚠️ Could not durably save a manager confirmation (' + senderNameAndPhone(confirmation.thirdPartyName, confirmation.thirdPartyPhone) + ', re: ' + (confirmation.topicLabel || 'a confirmation') + ') - nothing was sent to ' + senderNameAndPhone(confirmation.senderName, confirmation.senderPhone) + ' yet. Will retry once storage recovers.').catch(() => {});
-      return;
-    }
-    await closeHrConfirmationReminder(confirmation.reminderId);
     // LIVE BUG FIX (2026-11), direct instruction - a reply that confirms
     // WITH a corrected date ("Friday na Thursday confirmed") must tell the
     // sender the date actually confirmed, never the generic "confirmed
-    // this" wording, which would silently drop the correction.
+    // this" wording, which would silently drop the correction. Computed
+    // BEFORE the persistence check below (cheap string building) so a
+    // failure still has the real intended text for the blocked-send card.
     const correctedPhrase = buildCorrectedDatePhraseForResult(correctedDateRaw, confirmation.lang);
     const resultText = correctedPhrase
       ? (HR_CONFIRMATION_SENDER_RESULT_YES_CORRECTED[confirmation.lang] || HR_CONFIRMATION_SENDER_RESULT_YES_CORRECTED.english)(confirmation.thirdPartyName, correctedPhrase, confirmation.topicLabel)
       : (HR_CONFIRMATION_SENDER_RESULT_YES[confirmation.lang] || HR_CONFIRMATION_SENDER_RESULT_YES.english)(confirmation.thirdPartyName);
-    await sendHrConfirmationResultToSender(confirmation, resultPrefix + resultText);
-    await postHrConfirmationOwnerRecord(confirmation, 'Yes (confirmed)' + (correctedPhrase ? ' - corrected date: ' + correctedPhrase : ''));
-  } else {
-    const updateResult = await updateHrConfirmation(confirmation.id, { status: 'declined', resolvedAt: Date.now() });
+    const updateResult = await updateHrConfirmation(confirmation.id, { status: 'confirmed', resolvedAt: Date.now() });
     if (!wasConfirmationPersisted(updateResult)) {
       await postOwnerNotification('⚠️ Could not durably save a manager confirmation (' + senderNameAndPhone(confirmation.thirdPartyName, confirmation.thirdPartyPhone) + ', re: ' + (confirmation.topicLabel || 'a confirmation') + ') - nothing was sent to ' + senderNameAndPhone(confirmation.senderName, confirmation.senderPhone) + ' yet. Will retry once storage recovers.').catch(() => {});
+      await saveBlockedSend({ chatId: confirmation.senderPhone, name: confirmation.senderName, replyText: resultPrefix + resultText, reason: 'storage_failure', detail: 'Could not durably save this manager confirmation before sending the result.' }).catch(() => {});
       return;
     }
     await closeHrConfirmationReminder(confirmation.reminderId);
-    await sendHrConfirmationResultToSender(confirmation, resultPrefix + (HR_CONFIRMATION_SENDER_RESULT_NO[confirmation.lang] || HR_CONFIRMATION_SENDER_RESULT_NO.english)(confirmation.thirdPartyName));
+    await sendHrConfirmationResultToSender(confirmation, resultPrefix + resultText);
+    await postHrConfirmationOwnerRecord(confirmation, 'Yes (confirmed)' + (correctedPhrase ? ' - corrected date: ' + correctedPhrase : ''));
+  } else {
+    const resultText = resultPrefix + (HR_CONFIRMATION_SENDER_RESULT_NO[confirmation.lang] || HR_CONFIRMATION_SENDER_RESULT_NO.english)(confirmation.thirdPartyName);
+    const updateResult = await updateHrConfirmation(confirmation.id, { status: 'declined', resolvedAt: Date.now() });
+    if (!wasConfirmationPersisted(updateResult)) {
+      await postOwnerNotification('⚠️ Could not durably save a manager confirmation (' + senderNameAndPhone(confirmation.thirdPartyName, confirmation.thirdPartyPhone) + ', re: ' + (confirmation.topicLabel || 'a confirmation') + ') - nothing was sent to ' + senderNameAndPhone(confirmation.senderName, confirmation.senderPhone) + ' yet. Will retry once storage recovers.').catch(() => {});
+      await saveBlockedSend({ chatId: confirmation.senderPhone, name: confirmation.senderName, replyText: resultText, reason: 'storage_failure', detail: 'Could not durably save this manager confirmation before sending the result.' }).catch(() => {});
+      return;
+    }
+    await closeHrConfirmationReminder(confirmation.reminderId);
+    await sendHrConfirmationResultToSender(confirmation, resultText);
     await postHrConfirmationOwnerRecord(confirmation, 'No (not confirmed)');
   }
 }
@@ -11275,18 +11314,26 @@ async function resolveAmbiguousHrConfirmation(id, decision) {
   const daysSinceOriginal = calendarDaysBetweenIst(originalMessageDate, new Date());
   const resultPrefix = buildHrConfirmationResultDayPrefix(confirmation.lang, confirmation.topicLabel, daysSinceOriginal, originalMessageDate);
   if (decision === 'confirmed') {
+    const resultText = resultPrefix + (HR_CONFIRMATION_SENDER_RESULT_YES[confirmation.lang] || HR_CONFIRMATION_SENDER_RESULT_YES.english)(confirmation.thirdPartyName);
     const updateResult = await updateHrConfirmation(id, { status: 'confirmed', resolvedAt: Date.now() });
-    if (!wasConfirmationPersisted(updateResult)) return { ok: false, error: 'Could not save this right now - please try again in a moment (nothing was sent).' };
+    if (!wasConfirmationPersisted(updateResult)) {
+      await saveBlockedSend({ chatId: confirmation.senderPhone, name: confirmation.senderName, replyText: resultText, reason: 'storage_failure', detail: 'Could not durably save this owner decision before sending the result.' }).catch(() => {});
+      return { ok: false, error: 'Could not save this right now - please try again in a moment (nothing was sent).' };
+    }
     await closeHrConfirmationReminder(confirmation.reminderId);
-    await sendHrConfirmationResultToSender(confirmation, resultPrefix + (HR_CONFIRMATION_SENDER_RESULT_YES[confirmation.lang] || HR_CONFIRMATION_SENDER_RESULT_YES.english)(confirmation.thirdPartyName));
+    await sendHrConfirmationResultToSender(confirmation, resultText);
     await postHrConfirmationOwnerRecord(confirmation, 'Yes (confirmed by owner - manager\'s reply was unclear)');
     return { ok: true };
   }
   if (decision === 'declined') {
+    const resultText = resultPrefix + (HR_CONFIRMATION_SENDER_RESULT_NO[confirmation.lang] || HR_CONFIRMATION_SENDER_RESULT_NO.english)(confirmation.thirdPartyName);
     const updateResult = await updateHrConfirmation(id, { status: 'declined', resolvedAt: Date.now() });
-    if (!wasConfirmationPersisted(updateResult)) return { ok: false, error: 'Could not save this right now - please try again in a moment (nothing was sent).' };
+    if (!wasConfirmationPersisted(updateResult)) {
+      await saveBlockedSend({ chatId: confirmation.senderPhone, name: confirmation.senderName, replyText: resultText, reason: 'storage_failure', detail: 'Could not durably save this owner decision before sending the result.' }).catch(() => {});
+      return { ok: false, error: 'Could not save this right now - please try again in a moment (nothing was sent).' };
+    }
     await closeHrConfirmationReminder(confirmation.reminderId);
-    await sendHrConfirmationResultToSender(confirmation, resultPrefix + (HR_CONFIRMATION_SENDER_RESULT_NO[confirmation.lang] || HR_CONFIRMATION_SENDER_RESULT_NO.english)(confirmation.thirdPartyName));
+    await sendHrConfirmationResultToSender(confirmation, resultText);
     await postHrConfirmationOwnerRecord(confirmation, 'No (declined by owner - manager\'s reply was unclear)');
     return { ok: true };
   }
@@ -11554,7 +11601,14 @@ async function checkHrConfirmationNudges(now) {
         const updateResult = await updateHrConfirmation(c.id, { reminder2At: Date.now() });
         if (wasConfirmationPersisted(updateResult)) anyPersisted = true;
       }
-      if (anyPersisted) await sendHrConfirmationMessageToManagerCombined(managerPhone, true);
+      // automaticSend (2026-12, direct instruction) - this is THE
+      // scheduled reminder tick itself (checkHrConfirmationNudges), the
+      // one case these guards exist for; skipContentDedup stays true
+      // since reminder1/reminder2 are a legitimate, intentional cadence
+      // (same pending list, possibly identical text) per the attendance
+      // rules, never a bug to block - the frequency breaker (e) is the
+      // real backstop here, catching a genuine unexpected re-fire loop.
+      if (anyPersisted) await sendHrConfirmationMessageToManagerCombined(managerPhone, true, { automaticSend: true, skipContentDedup: true });
     }
   }
 }
@@ -11608,8 +11662,24 @@ async function checkHrNoteSenderReminders(now) {
     const lang = flow.lang || 'english';
     const fields = await resolveAttendanceTextFields({ phone: flow.phone, topicLabel: flow.topicLabel, summary: flow.summary, datePhrase: flow.datePhrase });
     const text = (HR_NOTE_SENDER_REMINDER[lang] || HR_NOTE_SENDER_REMINDER.english)(fields);
+    // LIVE INCIDENT (2026-11-28), direct instruction - save-then-send,
+    // same class as checkHrConfirmationNudges above: mark senderReminderSentAt
+    // FIRST (so a crash/KV-hiccup right after the real send can never leave
+    // this flow looking "still due" on the next tick); the send itself is
+    // skipped entirely if the mark didn't durably persist, and simply
+    // retried next tick instead of risking a duplicate.
+    const flowData = Object.assign({}, flow);
+    delete flowData.phone;
+    const saveResult = await savePendingHrNoteFlow(flow.phone, Object.assign(flowData, { senderReminderSentAt: Date.now() }));
+    if (!(saveResult && saveResult.ok)) continue;
     if (isRealSendAllowedFor(flow.phone)) {
-      const sendResult = await sendWhatsAppChunked(flow.phone, text);
+      // automaticSend (2026-12, direct instruction) - another scheduled
+      // reminder tick (fires at most once per flow, gated on
+      // senderReminderSentAt) - opts into the frequency breaker (e) as a
+      // backstop; skipContentDedup since this is a single, deliberately
+      // one-shot reminder, never expected to repeat at all under normal
+      // operation (nothing to "dedupe" against).
+      const sendResult = await sendWhatsAppChunked(flow.phone, text, { automaticSend: true, skipContentDedup: true });
       if (sendResult.ok) {
         await appendConvoHistory(flow.phone, 'out', text);
         const sentAt = Date.now();
@@ -11617,9 +11687,6 @@ async function checkHrNoteSenderReminders(now) {
         confirmOrRecoverSend({ chatId: flow.phone, name: flow.phone, replyText: text, sentAt, gatewayMessageId: sendResult.gatewayMessageId, waKey: sendResult.waKey, httpStatus: sendResult.httpStatus }).catch(() => {});
       }
     }
-    const flowData = Object.assign({}, flow);
-    delete flowData.phone;
-    await savePendingHrNoteFlow(flow.phone, Object.assign(flowData, { senderReminderSentAt: Date.now() }));
   }
 }
 
@@ -11652,33 +11719,56 @@ const WHATSAPP_CHUNK_SIZE = 1400;
 // chokepoint every real auto-reply text send already goes through
 // (sendOrReportAutoReply, HR confirmation results/reminders/ask-again,
 // etc.) - never a parallel mechanism duplicated at each call site.
+//
+// REVISED (2026-12), direct instruction after live-chat review - a
+// sender asking the SAME question again (even word for word, even the
+// same report), or a normal fast-moving conversation (5-6 messages in a
+// row), must NEVER be blocked by either guard - these exist ONLY to
+// catch an AUTOMATIC job/retry re-firing (the actual Nov 28 incident
+// class: the SAME underlying work item re-deciding to send because its
+// own "already sent" bookkeeping failed), never to second-guess a live
+// reply to a genuinely new incoming message. Both guards are now OFF by
+// default - only a caller that is ITSELF automatic/scheduled
+// (confirmOrRecoverSend's own resend, HR confirmation reminders/
+// escalations) explicitly opts in via `opts.automaticSend`. A direct
+// reply to a fresh incoming message (sendOrReportAutoReply) never sets
+// this, so it is never subject to either guard, regardless of how many
+// times the same question is asked or how many files one turn sends.
 const CONTENT_DEDUP_WINDOW_MS = 6 * 60 * 60 * 1000;
 const SEND_FREQUENCY_WINDOW_MS = 10 * 60 * 1000;
 const SEND_FREQUENCY_MAX = 3;
-function deterministicIdempotencyKey(phone, text, kind) {
-  // (b) - derived from (recipient + exact content + kind), NOT a fresh
-  // random value (the OLD newIdempotencyKey() default) - so the gateway
-  // itself refuses a repeat of the SAME content to the SAME recipient
-  // within its own 24h Idempotency-Key window, even if our own app-level
-  // guards above somehow both failed to catch it (the true last line of
-  // defense, not the primary one). Content-based rather than literally
-  // (incoming waKey + reply kind) - catches a duplicate regardless of
-  // WHICH incoming message triggered the resend (a stronger guarantee
-  // for this exact incident pattern - the same content resent by
-  // multiple independent re-triggers, not always the same source
-  // message), without threading the triggering message's id through
-  // every one of this file's ~15 scheduleAutoSend call sites.
-  const hash = crypto.createHash('sha256').update(String(phone) + '|' + String(kind || 'text') + '|' + text).digest('hex').slice(0, 32);
+function deterministicIdempotencyKey(phone, text, kind, triggerKey) {
+  // (b) - derived from (recipient + exact content + kind + triggerKey),
+  // NOT content alone. REVISED (2026-12), direct instruction - a purely
+  // content-based key (the original version of this fix) made the
+  // GATEWAY ITSELF silently refuse a genuinely new send whenever its
+  // text happened to match an earlier one (the exact same bug class as
+  // the content-dedup guard above, just one layer further down) - e.g.
+  // the sender asking "Amar age koto?" twice in one day would get the
+  // identical reply text both times, and the second one would never
+  // reach them at all. `triggerKey` identifies WHICH specific decision
+  // this send belongs to (the triggering incoming message's own arrival
+  // time, or an automatic job's own stable retry id) - two genuinely
+  // different triggers always get different keys even if their text is
+  // identical; the SAME trigger's own retries (confirmOrRecoverSend)
+  // reuse the SAME key, which is the one case the gateway SHOULD
+  // recognise as "maybe already delivered, don't duplicate it". No
+  // triggerKey supplied at all (a caller that genuinely has none) falls
+  // back to a fresh random component - the same safe default
+  // newIdempotencyKey() always used, never silently content-only.
+  const stableTrigger = triggerKey != null && triggerKey !== '' ? String(triggerKey) : crypto.randomBytes(12).toString('hex');
+  const hash = crypto.createHash('sha256').update(String(phone) + '|' + String(kind || 'text') + '|' + stableTrigger + '|' + text).digest('hex').slice(0, 32);
   return 'subh-' + (kind || 'text') + '-' + hash;
 }
 // Shared by every real outgoing WhatsApp send in this file (text via
-// sendWhatsAppChunked below, documents via hrReportService.js's
-// sendOneReportDocument and this file's own sendHrDataQueryListDocument)
-// - one place implementing (c)/(e), never duplicated per call site.
-// `contentForHash` is whatever uniquely identifies THIS specific outgoing
-// content (the reply text itself for text sends; phone+filename+caption
-// for a document, since the actual PDF/Excel bytes aren't cheap to hash
-// and the caption/filename already vary whenever the real content does).
+// sendWhatsAppChunked below) - one place implementing (c)/(e), never
+// duplicated per call site. `contentForHash` is whatever uniquely
+// identifies THIS specific outgoing content (the reply text itself for
+// text sends). Documents (hrReportService.js's sendOneReportDocument,
+// this file's own sendHrDataQueryListDocument) never call this at all -
+// a report/document send is always a fresh, directly-requested answer,
+// never automatic, so it was removed from both after the live review
+// above confirmed "same report requested twice -> two PDFs" is required.
 async function checkOutgoingSendGuards(phone, contentForHash, opts) {
   // WHATSAPP_SEND_GUARDS_DISABLED (2026-11-28, direct instruction) - set
   // by default in the test harness (testBootstrap.js's own
@@ -11686,35 +11776,108 @@ async function checkOutgoingSendGuards(phone, contentForHash, opts) {
   // store never reset between the thousands of checks in one suite's
   // single long-lived process, unlike KV. Never set in production.
   if (process.env.WHATSAPP_SEND_GUARDS_DISABLED === '1') return null;
-  const contentHash = crypto.createHash('sha256').update(String(contentForHash)).digest('hex').slice(0, 24);
-  // skipContentDedup (2026-11-28, direct instruction) - for the ONE call
-  // site (confirmOrRecoverSend's own resend) that is a KNOWN, TRACKED,
-  // already-capped retry of a message whose delivery was never
-  // confirmed - by definition identical content, which this guard would
-  // otherwise (correctly, for every other caller) treat as a duplicate.
-  // The frequency breaker below still applies regardless.
-  if (!(opts && opts.skipContentDedup) && localDedupeStore.wasContentSentRecently(phone, contentHash, CONTENT_DEDUP_WINDOW_MS)) {
-    console.warn('[whatsapp] blocked a duplicate send to ' + phone + ' - the exact same content was already sent within the last 6 hours');
-    return { ok: false, blockedByContentDedup: true, error: 'The same message was already sent to this recipient within the last 6 hours.' };
+  // automaticSend (2026-12, direct instruction) - the master opt-in; see
+  // this section's own header comment for the full reasoning. Absent
+  // (the default), neither guard below is even consulted.
+  if (!(opts && opts.automaticSend)) return null;
+  if (!(opts && opts.skipContentDedup)) {
+    const contentHash = crypto.createHash('sha256').update(String(contentForHash)).digest('hex').slice(0, 24);
+    if (localDedupeStore.wasContentSentRecently(phone, contentHash, CONTENT_DEDUP_WINDOW_MS)) {
+      console.warn('[whatsapp] blocked a duplicate automatic send to ' + phone + ' - the exact same content was already sent within the last 6 hours');
+      await saveBlockedSend({ chatId: phone, name: opts.name || null, replyText: String(contentForHash), reason: 'content_dedup', detail: 'The same message was already sent to this recipient within the last 6 hours.' }).catch(() => {});
+      return { ok: false, blockedByContentDedup: true, error: 'The same message was already sent to this recipient within the last 6 hours.' };
+    }
   }
   if (localDedupeStore.recentSendCount(phone, SEND_FREQUENCY_WINDOW_MS) >= SEND_FREQUENCY_MAX) {
     console.error('[whatsapp] send-frequency circuit breaker tripped for ' + phone + ' - pausing auto-sends, alerting owner');
     await alertOwnerDualChannel('🚨 SUBH paused auto-sends to ' + phone + ' - more than ' + SEND_FREQUENCY_MAX + ' messages were about to go out within 10 minutes (likely a loop). Please check this conversation before anything else is sent.', '🚨 SUBH: possible send loop detected').catch(() => {});
+    await saveBlockedSend({ chatId: phone, name: opts.name || null, replyText: String(contentForHash), reason: 'frequency_breaker', detail: 'More than ' + SEND_FREQUENCY_MAX + ' automatic messages were about to go out to this recipient within 10 minutes.' }).catch(() => {});
     return { ok: false, blockedByFrequencyGuard: true, error: 'Too many messages to this recipient in a short time - auto-sends paused, owner alerted.' };
   }
   return null;
 }
-function recordOutgoingSend(phone, contentForHash) {
+function recordOutgoingSend(phone, contentForHash, opts) {
+  // Mirrors checkOutgoingSendGuards' own gate - a fresh-reply send was
+  // never checked against these guards, so it must never be recorded
+  // toward them either (the two must always stay in sync).
+  if (!(opts && opts.automaticSend)) return;
   const contentHash = crypto.createHash('sha256').update(String(contentForHash)).digest('hex').slice(0, 24);
   localDedupeStore.recordContentSent(phone, contentHash, CONTENT_DEDUP_WINDOW_MS);
   localDedupeStore.recordSend(phone, SEND_FREQUENCY_WINDOW_MS);
+}
+// UI fix (2026-12), direct instruction, point 5 - "when the breaker or
+// the hold-and-alert path stops a send, show it clearly: a red Action-
+// needed card... plus 'Send anyway' and 'Dismiss' buttons - never
+// silently dropped." A durable record, surfaced via listActionNeededItems
+// below (kind: 'blocked_send') exactly like every other action-needed
+// card already is - never a parallel/separate mechanism.
+const BLOCKED_SEND_PREFIX = 'wa-blocked-send:';
+const BLOCKED_SEND_IDS_KEY = 'wa-blocked-send-ids';
+const BLOCKED_SEND_TTL_SECONDS = 30 * 24 * 60 * 60;
+async function saveBlockedSend({ chatId, name, replyText, reason, detail }) {
+  const redis = getClient();
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const record = { id, chatId, name: name || null, replyText: String(replyText || '').slice(0, 2000), reason: reason || 'storage_failure', detail: detail || null, createdAt: Date.now(), dismissedAt: null };
+  if (!redis) return record; // no durable store configured - already alerted via console/postOwnerNotification/alertOwnerDualChannel at the call site, this is additional UI visibility, never the primary safety mechanism
+  try {
+    await redis.set(BLOCKED_SEND_PREFIX + id, JSON.stringify(record), { ex: BLOCKED_SEND_TTL_SECONDS });
+    await redis.sadd(BLOCKED_SEND_IDS_KEY, id);
+  } catch (err) { /* best effort - never let a failure here mask the real blocked-send reason already alerted elsewhere */ }
+  return record;
+}
+async function listPendingBlockedSends() {
+  const redis = getClient();
+  if (!redis) return [];
+  try {
+    const ids = (await redis.smembers(BLOCKED_SEND_IDS_KEY)) || [];
+    const records = await Promise.all(ids.map(async (sendId) => {
+      try {
+        const raw = await redis.get(BLOCKED_SEND_PREFIX + sendId);
+        return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+      } catch (err) { return null; }
+    }));
+    return records.filter((r) => r && !r.dismissedAt);
+  } catch (err) { return []; }
+}
+async function getBlockedSend(id) {
+  const redis = getClient();
+  if (!redis) return null;
+  try {
+    const raw = await redis.get(BLOCKED_SEND_PREFIX + id);
+    return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+  } catch (err) { return null; }
+}
+async function dismissBlockedSend(id) {
+  const redis = getClient();
+  if (!redis) return { ok: false, error: 'Data store unavailable.' };
+  const record = await getBlockedSend(id);
+  if (!record) return { ok: false, error: 'That blocked message is no longer pending.' };
+  try {
+    record.dismissedAt = Date.now();
+    await redis.set(BLOCKED_SEND_PREFIX + id, JSON.stringify(record), { ex: BLOCKED_SEND_TTL_SECONDS });
+    await redis.srem(BLOCKED_SEND_IDS_KEY, id);
+    return { ok: true };
+  } catch (err) { return { ok: false, error: err.message }; }
+}
+// Owner's own explicit override - sends the EXACT held-back text, never
+// re-applying automaticSend/skipContentDedup (the owner has already seen
+// and chosen to override the reason it was held), then clears the card.
+async function sendBlockedSendAnyway(id) {
+  const record = await getBlockedSend(id);
+  if (!record) return { ok: false, error: 'That blocked message is no longer pending.' };
+  const sendResult = await sendWhatsAppChunked(record.chatId, record.replyText);
+  if (!sendResult.ok) return { ok: false, error: sendResult.error || 'Send failed.' };
+  await appendConvoHistory(record.chatId, 'out', record.replyText).catch(() => {});
+  await logInboxEvent({ chatId: record.chatId, name: record.name, isGroup: false, messageSummary: '[owner forced a previously blocked send]', aCase: 'blocked_send_forced', sentText: record.replyText, outcome: 'sent', sentAt: Date.now(), gatewayMessageId: sendResult.gatewayMessageId || null }).catch(() => {});
+  await dismissBlockedSend(id).catch(() => {});
+  return { ok: true };
 }
 async function sendWhatsAppChunked(phone, text, opts) {
   if (await isNeverAuto(phone)) return { ok: false, blockedByNeverAuto: true, error: 'Auto-reply is off for this contact.' };
   const t = String(text || '');
   const blocked = await checkOutgoingSendGuards(phone, t, opts);
   if (blocked) return blocked;
-  const idempotencyKey = deterministicIdempotencyKey(phone, t, 'text');
+  const idempotencyKey = deterministicIdempotencyKey(phone, t, 'text', opts && opts.triggerKey);
   let result;
   if (t.length <= WHATSAPP_CHUNK_SIZE) {
     result = await whatsappSend.sendWhatsAppMessage(phone, t, { idempotencyKey });
@@ -11732,11 +11895,11 @@ async function sendWhatsAppChunked(phone, text, opts) {
     let lastResult = { ok: true };
     let chunkFailure = null;
     for (let i = 0; i < chunks.length; i++) {
-      // Each chunk's own key is derived from ITS OWN text (via the
-      // phone+kind+text hash above) - chunks naturally differ in text,
-      // so each already gets its own distinct deterministic key with no
-      // special-casing needed here.
-      const chunkResult = await whatsappSend.sendWhatsAppMessage(phone, chunks[i], { idempotencyKey: deterministicIdempotencyKey(phone, chunks[i], 'text') });
+      // Each chunk gets its own sub-key (triggerKey + its own index) so a
+      // RETRY of this same logical multi-chunk send reuses the SAME set
+      // of per-chunk keys, never a fresh one per chunk per attempt.
+      const chunkTriggerKey = opts && opts.triggerKey ? (opts.triggerKey + ':chunk' + i) : null;
+      const chunkResult = await whatsappSend.sendWhatsAppMessage(phone, chunks[i], { idempotencyKey: deterministicIdempotencyKey(phone, chunks[i], 'text', chunkTriggerKey) });
       if (!chunkResult.ok) { chunkFailure = chunkResult; break; }
       lastResult = chunkResult;
       if (i < chunks.length - 1) await new Promise((resolve) => setTimeout(resolve, 800));
@@ -11751,7 +11914,7 @@ async function sendWhatsAppChunked(phone, text, opts) {
     // status tracking (Commit 3) would go blind for every long reply.
     result = chunkFailure || { ok: true, gatewayMessageId: lastResult.gatewayMessageId || null, waKey: lastResult.waKey || null, httpStatus: lastResult.httpStatus || null, gatewayResponse: lastResult.gatewayResponse || null };
   }
-  if (result.ok) recordOutgoingSend(phone, t);
+  if (result.ok) recordOutgoingSend(phone, t, opts);
   return result;
 }
 
@@ -18647,6 +18810,11 @@ module.exports = {
   checkOutgoingSendGuards,
   recordOutgoingSend,
   deterministicIdempotencyKey,
+  listPendingBlockedSends,
+  getBlockedSend,
+  dismissBlockedSend,
+  sendBlockedSendAnyway,
+  sendHrDataQueryListDocument,
   isMessageHandledByContent,
   markMessageHandledByContent,
   isStaleRepeatedMessage,

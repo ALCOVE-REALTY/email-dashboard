@@ -3176,6 +3176,29 @@ router.post('/hr-assistant/hr-note-escalations/:id/dismiss', async (req, res) =>
     res.status(500).json({ error: err.message });
   }
 });
+// UI fix (2026-12), direct instruction, point 5 - the Action-needed card
+// for a send the frequency breaker paused, or one held back because
+// neither KV nor the local fallback could durably record it first.
+router.post('/hr-assistant/blocked-sends/:id/send-anyway', async (req, res) => {
+  if (!memoryService.isOwner(req.hrUser.email)) return res.status(403).json({ error: 'Not authorized.' });
+  try {
+    const result = await whatsappAssistant.sendBlockedSendAnyway(req.params.id);
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+router.post('/hr-assistant/blocked-sends/:id/dismiss', async (req, res) => {
+  if (!memoryService.isOwner(req.hrUser.email)) return res.status(403).json({ error: 'Not authorized.' });
+  try {
+    const result = await whatsappAssistant.dismissBlockedSend(req.params.id);
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 // Part A phase 2 - Action-needed card for a Restricted-tier refusal or an
 // unmatched-number data-request refusal (see RESTRICTED_FIELD_BLOCK_REPLY/
 // UNMATCHED_SENDER_DATA_REPLY in whatsappAssistant.js) - never actionable,
