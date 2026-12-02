@@ -223,6 +223,21 @@ async function setupTestEnvironment() {
   process.env.UPSTASH_REDIS_REST_URL = fake.url;
   process.env.UPSTASH_REDIS_REST_TOKEN = fake.token;
 
+  // LIVE INCIDENT (2026-11-28), direct instruction - the fake Upstash
+  // store above always starts fresh per process; src/localDedupeStore.js
+  // does NOT (by design - it exists specifically to survive a real
+  // restart, see its own header). That on-disk file is never cleaned up
+  // by any existing test's own cleanup helper (none of them know it
+  // exists), so successive `node scripts/check-*.js` runs accumulated
+  // stale state across SEPARATE process invocations - e.g. a synthetic
+  // test id like "101" already marked "handled" by a previous run's own
+  // catch-up test, silently making a LATER run's identical fixture look
+  // already-processed. setupTestEnvironment is only ever called by test
+  // scripts (never by the real production app, which has its own
+  // separate startup path) - resetting this here is always safe and
+  // never affects real restart-survival behavior in production.
+  require('../src/localDedupeStore')._resetForTest();
+
   // The real scheduler/real-send flags must never be on for a local test
   // run, whatever happens to be sitting in .env - these suites call the
   // app's functions directly, they never start whatsappPollScheduler.js,
@@ -231,6 +246,19 @@ async function setupTestEnvironment() {
   delete process.env.WHATSAPP_ASSISTANT_SCHEDULER;
   delete process.env.WHATSAPP_ASSISTANT_REAL_SEND;
   delete process.env.WHATSAPP_ASSISTANT_REAL_SEND_ONLY;
+  // LIVE INCIDENT (2026-11-28), direct instruction - the new per-
+  // recipient content-dedup/frequency-breaker send guards
+  // (whatsappAssistant.js's checkOutgoingSendGuards) key on a GLOBAL,
+  // in-process store (src/localDedupeStore.js) that is never reset
+  // between the thousands of checks in one suite's single long-lived
+  // process - unlike KV, which every test already cleans up after
+  // itself. Two unrelated existing tests sending the SAME fixed text to
+  // the SAME shared synthetic test phone (an established, deliberate
+  // convention in this codebase for determinism) would otherwise
+  // collide. Default OFF here, same convention as WHATSAPP_ASSISTANT_
+  // REAL_SEND above - the guards' own dedicated tests explicitly unset
+  // this for just their own assertions, then restore it.
+  process.env.WHATSAPP_SEND_GUARDS_DISABLED = '1';
 
   // Default-safe stub for the two WhatsApp gateway reads nothing in this
   // suite ever deliberately exercises against the real implementation -

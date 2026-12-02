@@ -1115,6 +1115,20 @@ async function runAutomation(id, { isTest = false, testTo = null } = {}, now = n
       }
       return { ok: true, sentCount: results.filter((r) => r.status === 'sent').length, skippedCount: 0, results };
     }
+    // LIVE INCIDENT (2026-11-28), direct instruction - advance nextRunAt
+    // FIRST, durably, BEFORE any message is sent - this used to be
+    // computed and saved only AFTER the whole send loop finished, so a
+    // crash or KV write failure between "every message sent" and "this
+    // save lands" left nextRunAt looking exactly as due as it was before
+    // the run - the next scheduler tick would see this automation as due
+    // again and re-send to every recipient. saveAutomation already
+    // throws on a genuine write failure (guardedWrite) - that now
+    // propagates here, BEFORE any send, so the run aborts cleanly and
+    // this automation is simply retried whole, next tick, never partially
+    // run with an unmoved schedule.
+    automation.nextRunAt = await computeAutomationNextRun(automation.schedule, new Date(runAt.getTime() + 1000));
+    automation.updatedAt = runAt.toISOString();
+    await saveAutomation(automation);
     const results = [];
     // TASK 1 (2026-11), direct instruction - "After sending, update":
     // collected ONLY from messages whose send ACTUALLY succeeded - "write
@@ -1144,8 +1158,12 @@ async function runAutomation(id, { isTest = false, testTo = null } = {}, now = n
     automation.history = [{ runAt: runAt.toISOString(), sentCount, skippedCount, results: results.concat(skipped.map((s) => ({ to: s.who, status: 'skipped', error: s.reason }))) }, ...(automation.history || [])].slice(0, 20);
     automation.lastRun = { at: runAt.toISOString(), sentCount, skippedCount };
     automation.pendingMissedRun = null;
-    automation.nextRunAt = await computeAutomationNextRun(automation.schedule, new Date(runAt.getTime() + 1000));
     automation.updatedAt = runAt.toISOString();
+    // nextRunAt already advanced and saved BEFORE the send loop above -
+    // never recomputed here, which would just be the same value again
+    // anyway (same schedule/runAt inputs) but at the cost of implying
+    // it's still safe to compute it AFTER sending, which is exactly the
+    // ordering this incident fix removes.
     if (!automation.nextRunAt && isOneShotSchedule(automation.schedule)) automation.status = 'completed';
     // "Same as the sheet" tasks: once per REAL change, tell the owner the
     // table's own columns shifted, then adopt the new baseline so the same

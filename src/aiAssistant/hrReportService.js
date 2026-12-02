@@ -1133,7 +1133,20 @@ async function sendOneReportDocument({ phone, name, format, target, includedColu
     console.log('[hr-report] [DRAFT MODE] would send ' + filename + ' (' + target.candidates.length + ' rows) to ' + phone);
     return { ok: true, draft: true, filename };
   }
-  const result = await whatsappGatewayFacade.sendWhatsAppDocument(phone, rendered.buffer, filename, caption, rendered.mimeType);
+  // LIVE INCIDENT (2026-11-28), direct instruction - same (c)/(e)/(b)
+  // guards every text auto-reply already goes through (see
+  // whatsappAssistant.js's checkOutgoingSendGuards/sendWhatsAppChunked's
+  // own comment) - this is the OTHER real outgoing send surface
+  // (documents), never a parallel/duplicated mechanism. Keyed on
+  // filename+caption (stable per filter/format/grouping - never on the
+  // actual rendered bytes, not cheap to hash and would vary even for a
+  // genuinely identical re-request if, say, a timestamp landed in the
+  // PDF footer).
+  const contentForHash = filename + '|' + caption;
+  const blocked = await wa.checkOutgoingSendGuards(phone, contentForHash);
+  if (blocked) return { ok: false, error: blocked.error, filename };
+  const result = await whatsappGatewayFacade.sendWhatsAppDocument(phone, rendered.buffer, filename, caption, rendered.mimeType, { idempotencyKey: wa.deterministicIdempotencyKey(phone, contentForHash, 'doc') });
+  if (result.ok) wa.recordOutgoingSend(phone, contentForHash);
   if (!result.ok) return { ok: false, error: result.error || 'Unknown send error', filename };
   await wa.appendConvoHistory(phone, 'out', '[document] ' + caption).catch(() => {});
   await wa.logInboxEvent({ chatId: phone, name: name || null, isGroup: false, messageSummary: '[HR report document]', aCase: 'hr_report', sentText: '[document] ' + caption, outcome: 'sent', sentAt: Date.now(), gatewayMessageId: result.gatewayMessageId || null }).catch(() => {});

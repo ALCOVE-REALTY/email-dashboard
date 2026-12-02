@@ -14,6 +14,7 @@
     "check:hr-report-scenarios": "node scripts/check-hr-report-scenarios.js",
     "check:hr-report-column-scenarios": "node scripts/check-hr-report-column-scenarios.js",
     "check:whatsapp-followup-scenarios": "node scripts/check-whatsapp-followup-scenarios.js",
+    "check:duplicate-send-incident": "node scripts/check-duplicate-send-incident.js",
     "check:reminders": "node scripts/check-reminders.js",
     "check:automation": "node scripts/check-automation.js",
     "check:automation-nlu": "node scripts/check-automation-nlu.js",

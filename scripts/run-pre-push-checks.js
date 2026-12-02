@@ -98,6 +98,7 @@ const DETERMINISTIC_SUITES = [
   'check-mail-compose.js',
   'check-whatsapp-engine.js',
   'check-whatsapp-poll-scheduler.js',
+  'check-duplicate-send-incident.js',
   'check-whatsapp-gateway-v1.js',
   'check-whatsapp-gateway-v1-receive.js',
   'check-whatsapp-gateway-facade.js',

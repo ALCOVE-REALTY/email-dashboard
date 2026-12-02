@@ -143,7 +143,7 @@ dedicated look if it keeps recurring, though out of scope for this
 migration.)
 
 ## check-subh-panel-ui.js
-Flaked on 2026-11-27T06:01:35.221Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-02T08:43:25.120Z - failed once, passed on a lone solo retry.
 ```
 [ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
@@ -183,37 +183,12 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
 314/315 passed, 1 FAILED
 Failed checks:
- - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
+ - Holidays: the list re-renders with the newly added date (2 rows now) -- got: 1
 ```
 
 ## check-whatsapp-engine.js
-Flaked on 2026-11-27T05:59:51.690Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-02T08:41:03.637Z - failed once, passed on a lone solo retry.
 ```
-[ok] new gateway + status "queued" on the first check, "delivered" by the second - accepted as delivered after one retry, never exhausts the cap
-[ok] old gateway (WHATSAPP_GATEWAY unset) with a waKey present is UNAFFECTED - still uses the feed/fuzzy-match path, not the status lookup
-[ok] a LATE confirmation - missing on the first check (so one automatic resend goes out), but then found confirmed on the very next check - accepted as delivered, never a second resend, never an alert
-[ok] NEVER confirmed anywhere -> exactly 2 automatic resends, then (and only then) not_delivered + the conversation bubble flips + a REAL dual-channel owner alert (WhatsApp + email), with the full evidence trail for IT
-[whatsapp] send-verify: could not check outgoing feed for 919999992005: simulated gateway read failure
-[ok] LIVE INCIDENT (2026-11) fix - a feed-read failure during the very first check fails closed (never resends) AND now raises a real owner-visible warning, marked "sent_unconfirmed" (shown as "Sent (gateway OK)"), never the old "unconfirmed_check_failed" that looked like a false "Not delivered"
-[whatsapp] send-verify: could not check outgoing feed for 919999992015: simulated gateway read failure
-[ok] LIVE INCIDENT (2026-11) fix - a feed-read failure never shows as "Not delivered" in the Delivery log - it is its own distinct "Sent (gateway OK)" pill, not in DELIVERY_LOG_NOT_DELIVERED_OUTCOMES
-[ok] LIVE INCIDENT (2026-11), direct instruction - matching by the gateway's own message id (when the feed echoes it) confirms delivery even if the echoed text differs entirely - never a false "not found" purely from a text mismatch
-[ok] LIVE INCIDENT (2026-11), direct instruction - normalized text matching tolerates whitespace/line-break/zero-width differences between what we sent and what the feed echoes back - never a false "not found" from harmless formatting noise
-[ok] LIVE INCIDENT (2026-11), direct instruction - the widened feed window (15s grace, 50 messages) still correctly ignores a message from well BEFORE this send (a coincidental text match from an unrelated, much older message) - never a false positive just because the window got wider
-[whatsapp] send-verify: could not check outgoing feed for 919999992019: feed check timed out after 50ms
-[ok] LIVE INCIDENT (2026-11), direct instruction - a feed check that TIMES OUT (never resolves) is treated exactly like a feed-read failure - sent_unconfirmed, a warning, never a resend
-[ok] LIVE INCIDENT (2026-11), direct instruction - a resend attempt whose OWN send call fails (real send error) still keeps retrying up to the normal cap, never gets stuck or silently drops the message
-[ok] a long reply sent in multiple chunks is correctly matched by its FIRST chunk alone - never a false resend/alarm just because the feed never shows the full text as one message
-[ok] an empty replyText is a no-op, never schedules a check, never calls the feed at all
-======================================================================
-queryDeliveryEvidence/countNotDeliveredToday/listDeliveryEvidenceForExport - Delivery log page (Pass 2)
-======================================================================
-[ok] queryDeliveryEvidence: filter "all" vs "not_delivered" vs "retried" each return exactly the right subset, with correct today stats regardless of filter
-[ok] queryDeliveryEvidence: pagination (offset/limit/hasMore) actually slices the filtered list, never the whole day
-[ok] countNotDeliveredToday reflects the SAME not_delivered count queryDeliveryEvidence itself reports for today
-[ok] listDeliveryEvidenceForExport: date-range filtering excludes a record scheduled outside the range, and the row shape carries every field IT needs
-======================================================================
-HARDENING (2026-11-25, direct instruction), point 9 - buildDailySummary() surfaces the infra-health signals the other hardening points already track (webhook dead-letter depth from point 1, Redis circuit-breaker state from point 5) - WARNING lines only, same posture as the existing gateway-disconnected line, never daily noise when everything is healthy
 ======================================================================
 [ok] buildDailySummary: with no dead letters and Redis healthy, neither new warning line appears at all
 [ok] buildDailySummary: a non-empty webhook dead-letter queue (point 1) is surfaced with its real count
@@ -222,18 +197,42 @@ HARDENING (2026-11-25, direct instruction), point 9 - buildDailySummary() surfac
 [redis] write failed (3 in a row): simulated outage for point 9 test
 [redis] recovered after 3 failure(s)
 [ok] buildDailySummary: once the Redis circuit breaker (point 5) has tripped (3+ consecutive write failures), the summary includes the SAME human-readable notice text the System strip already shows - never a silent gap
-1004/1005 passed, 1 FAILED
+======================================================================
+UI fix (2026-11), direct instruction, item 7 - weekly "SUBH couldn't handle" digest: reuses the EXISTING aCase values already in the inbox log (never a new logFallbackEvent call site)
+======================================================================
+[ok] istWeekday: 2026-11-30 is a Monday
+[ok] istWeekday: 2026-11-27 is a Friday, not a Monday
+[ok] buildWeeklyFallbackDigest: groups "holding"/"data_holding" entries by sender and counts them, excludes group chats and every other aCase ("acknowledged" etc.) from the same sender
+[ok] buildWeeklyFallbackDigest: an entry older than 7 days is excluded from the digest
+[ok] buildWeeklyFallbackDigest: the text report names the real total count, and lists the "handled directly" fallback message for a brand-new, zero-entries week
+[ok] buildWeeklyFallbackDigest: with no recent fallback entries at all for a brand-new unique sender, that sender never appears in the groups
+======================================================================
+LIVE INCIDENT (2026-11-28), direct instruction, item 2 - new real-send guards: (c) per-recipient 6h content dedup, (e) >3-in-10min frequency circuit breaker, (b) deterministic Idempotency-Key
+======================================================================
+[whatsapp] blocked a duplicate send to 910000007001 - the exact same content was already sent within the last 6 hours
+[ok] checkOutgoingSendGuards: the SAME content to the SAME recipient is blocked within the 6h window
+[ok] checkOutgoingSendGuards: DIFFERENT content to the SAME recipient is never blocked by the content guard
+[ok] checkOutgoingSendGuards: the SAME content to a DIFFERENT recipient is never blocked by the content guard
+[whatsapp] send-frequency circuit breaker tripped for 910000007005 - pausing auto-sends, alerting owner
+[ok] checkOutgoingSendGuards: the 4th send to the same recipient within 10 minutes trips the frequency circuit breaker and alerts the owner
+[ok] deterministicIdempotencyKey: the SAME (phone, text, kind) always produces the SAME key
+[ok] deterministicIdempotencyKey: a DIFFERENT text produces a DIFFERENT key (never a fixed/random value - the whole point is the gateway can tell these apart)
+[ok] deterministicIdempotencyKey: a DIFFERENT recipient (same text) produces a DIFFERENT key
+[ok] deterministicIdempotencyKey: a DIFFERENT kind (text vs doc) produces a DIFFERENT key even for the same phone/text
+[whatsapp] blocked a duplicate send to 910000007008 - the exact same content was already sent within the last 6 hours
+[ok] sendWhatsAppChunked: a real send actually records the content/frequency guards (end-to-end, not just the raw helper functions) - a 2nd identical send right after is blocked
+[ok] sendWhatsAppChunked: passes a deterministic (never random) Idempotency-Key through to the real gateway send
+1044/1045 passed, 1 FAILED
 Failed checks:
- - findOwnerEmployeeRecord resolves to the owner's OWN record (Subhodeep Kundu Chowdhury), never a different employee - even though a plain exact-match on the LOGIN email (manager.hr@alcoverealty.in) would hit Radha Biswas Bhattacharjee's own "Email ID- Official" column instead (TIMED OUT after 15s)
-Skipped 158 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
+ - own Aadhaar (banglish) from the registered number -> sent DIRECTLY, no approval card left behind, and the audit log never contains the real value (TIMED OUT after 15s)
+Skipped 159 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
 Real API calls: 0 · cost $0.0000
 ======================================================================
 ```
 
 ## check-whatsapp-poll-scheduler.js
-Flaked on 2026-11-24T11:37:53.368Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-02T08:41:23.608Z - failed once, passed on a lone solo retry.
 ```
-[ok] the backgrounded slow job does eventually run to completion on its own
 [ok] the backgrounded job still records a normal heartbeat once it finishes
 [ok] a second firing of the SAME job while the first is still in flight is skipped outright - never double-started
 [ok] once the first run finishes, its own onResult still fires exactly once
@@ -268,9 +267,10 @@ HARDENING (2026-11-24, direct instruction) - single-instance KV lease (point 4) 
 [ok] HARDENING, point 3 (graceful shutdown) - the drain hook releases this instance's own lease immediately on SIGTERM, rather than waiting out its 30s TTL, so a replacement process can take over right away
 [ok] after the drain hook runs, this instance never schedules/accepts further tick work (shuttingDown stops the recursive chain)
 ======================================================================
-49/50 passed
+48/50 passed
 Failed checks:
- - a second maintenance tick firing while the first is still running is skipped outright (never overlaps) -- calls while first still in flight: 0
+ - pollOnce() was actually called (the tick ran) -- calls: 0
+ - pollEvents() (new-gateway backup polling) is actually called by the scheduler's fast tick - was NEVER wired in before this fix -- calls: 0
 ======================================================================
 ```
 
@@ -360,4 +360,48 @@ Flaked on 2026-11-30T05:24:24.714Z - failed once, passed on a lone solo retry.
 Failed checks:
  - Sync Now button returns to its normal state after a failure (never stuck busy)
 Real API calls: 0 · cost $0.0000
+```
+
+## check-whatsapp-gateway-v1-receive.js
+Flaked on 2026-12-02T08:41:35.162Z - failed once, passed on a lone solo retry.
+```
+[whatsapp-gateway-v1] ignored incoming message - chat.kind="group", id=91******3210
+[ok] handleWebhookRequest itself records a hit for EVERY outcome - not_enabled, bad signature, and a real success
+[ok] pollEvents records poll diagnostics (last poll time, cursor, events seen/kept) on success
+[ok] pollEvents records poll diagnostics with the real error on failure - never silently loses "why did polling fail"
+[ok] getGatewayDiagnostics aggregates webhook registration/secret presence, last hit, last poll, last feed activity - never throws even if one sub-read fails
+======================================================================
+handleWebhookRequest - the full Express handler, end to end
+======================================================================
+[whatsapp-gateway-v1] webhook ack timed out after 100ms - responding 500 so the gateway retries, rather than hanging the connection open
+[ok] LIVE INCIDENT (2026-11-23) fix - IT's own diagnosis, reproduced directly: a hung underlying KV call (confirmed by IT as the real cause - even an EMPTY, UNSIGNED request hung) never leaves the webhook ack hanging forever. The handler still responds (500, triggering the gateway's own safe retry) within the configured deadline, never an open connection with no reply
+[ok] handleWebhookRequest: 404s when the new gateway is not enabled - never processes, never even checks the signature
+[ok] handleWebhookRequest: a correctly-signed, genuinely new event is accepted (200) and ends up in the inbound log
+[ok] handleWebhookRequest: an incorrectly-signed request (wrong secret) is rejected with 401, never processed
+[whatsapp-gateway-v1] webhook ack timed out after 8000ms - responding 500 so the gateway retries, rather than hanging the connection open
+[FAIL] handleWebhookRequest: the SAME delivery retried by the gateway (identical X-Wa-Event-Id) is ack'd 200 again without reprocessing 
+======================================================================
+pollEvents - backup/catch-up polling with a persisted cursor
+======================================================================
+[ok] LIGHTER BACKUP POLLER (2026-11-23), direct instruction, point 1 - a cold start (no cursor EVER saved) never walks history: uses the docs' own since=<now> param, never after=0, and never loops to a second page even if hasMore were true
+[ok] LIGHTER BACKUP POLLER (2026-11-23), point 3 - "catch up the gap in small batches across ticks, never one big call": a backlog left behind (hasMore:true) is drained ONE small batch per call, each call picking up exactly where the last saved cursor left off
+[ok] LIGHTER BACKUP POLLER (2026-11-23), point 2 - normal batches request the small configured limit (50-100, default 75), never the old 100-fixed/multi-page shape
+[ok] WA_V1_POLL_EVENTS_LIMIT overrides the default batch size
+[ok] pollEvents: a SAME waKey seen again on a later poll (overlap with what the webhook already delivered) is deduped, never double-recorded
+[ok] EXISTING CONVERSATION HISTORY (direct instruction) - a cold-start poll never deletes, hides or changes anything already in the feed store or inbox log - it only changes where NEW events start being read from
+[ok] pollEvents: skipped cleanly when the new gateway is not enabled - never calls the gateway at all
+======================================================================
+HARDENING (2026-11-24, direct instruction) - webhook durability (point 1): a processing failure is no longer just dropped, it is retried (bounded) then dead-lettered
+======================================================================
+[ok] LIVE GAP FIX - a webhook processing failure is kept in a durable retry queue (never silently dropped, as it used to be before this fix)
+[ok] retryFailedWebhookEvents: a retry that NOW succeeds is simply dropped from the queue (the real work already happened inside processEvent itself) - never promoted to a dead letter
+[ok] retryFailedWebhookEvents: a retry that STILL fails, but under the attempt cap, is re-queued for the NEXT tick (attempts incremented) - never dead-lettered yet
+[ok] LIVE GAP FIX, direct instruction - an event that keeps failing past the attempt cap becomes a visible DEAD LETTER (bounded retries, never retried forever)
+[ok] retryDeadLetter (owner-triggered manual retry) - a successful manual retry removes the entry from the dead-letter list, recovered:true
+[ok] retryDeadLetter - a manual retry that ALSO fails re-queues the event into the normal retry cycle (never left permanently dead just because one manual attempt also failed)
+======================================================================
+58/59 passed
+Failed checks:
+ - handleWebhookRequest: the SAME delivery retried by the gateway (identical X-Wa-Event-Id) is ack'd 200 again without reprocessing
+======================================================================
 ```

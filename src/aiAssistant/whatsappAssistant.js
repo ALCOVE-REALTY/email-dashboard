@@ -97,6 +97,7 @@ function fireAndForgetPresence(phone, state) {
   whatsappSend.sendPresence(phone, state).catch(() => {});
 }
 const redisHealth = require('../redisHealth');
+const localDedupeStore = require('../localDedupeStore');
 const employeeService = require('../employeeService');
 const fileStorage = require('../fileStorage');
 const inboxLogArchive = require('../inboxLogArchive');
@@ -329,11 +330,32 @@ async function listRecentPollSkips(limit) {
     return (raw || []).map((r) => { try { return typeof r === 'string' ? JSON.parse(r) : r; } catch (err) { return null; } }).filter(Boolean);
   } catch (err) { return []; }
 }
+// LIVE INCIDENT (2026-11-28), direct instruction - this used to have no
+// try/catch at all, so a bare KV read failure threw straight out of it,
+// aborting this contact's ENTIRE processing for the tick (never just the
+// specific mark-handled step) - exactly the kind of freeze "use the
+// local fallback first" is meant to prevent. Falls back to the local
+// mirror (kept in sync by setLastSeenId below) on a KV failure; only
+// when NEITHER has ever cached anything for this contact does it fall
+// through to 0 - the same "never seen" default this always had, not a
+// new risk (a contact with a genuinely cached cursor on EITHER side
+// never reaches that path).
 async function getLastSeenId(contactId) {
   const redis = getClient();
-  if (!redis) return 0;
-  const v = await redis.get(lastSeenKey(contactId));
-  return Number(v) || 0;
+  if (redis) {
+    try {
+      const v = await redis.get(lastSeenKey(contactId));
+      redisHealth.recordReadSuccess();
+      return Number(v) || 0;
+    } catch (err) {
+      redisHealth.recordReadFailure(err);
+    }
+  }
+  // lastSeenKey(contactId) (gateway-scoped, same key the KV read above
+  // just used) - never bare contactId, same gateway-collision reasoning
+  // as markMessageHandled's own local-fallback key.
+  const local = localDedupeStore.getLastSeenIdLocal(lastSeenKey(contactId));
+  return local !== null ? local : 0;
 }
 
 // Registry of every contact this file has ever tracked a last-seen id
@@ -347,13 +369,36 @@ const KNOWN_CONTACTS_KEY = 'wa-known-contacts';
 // no different from the read-failure case above. guardedWrite reports the
 // failure (System-strip notice) and re-throws, which every caller's own
 // try/catch already handles safely (same reasoning as getLastSeenId).
+// LIVE INCIDENT (2026-11-28), direct instruction - same KV-then-local-
+// fallback shape as markMessageHandled: a brief KV write failure no
+// longer throws straight out of this (which every caller's own per-
+// contact try/catch used to just treat as "skip this tick, try again
+// next time" - safe, but needlessly freezes this contact's cursor for
+// the WHOLE tick over a blip the local fallback alone could absorb).
+// Mirrors every successful KV write to the local store too, so a LATER
+// KV outage within this process's uptime has an up-to-date fallback to
+// read. Only throws (fail closed) when neither KV nor local succeeded.
 async function setLastSeenId(contactId, id) {
+  let recordedInKv = false;
   const redis = getClient();
-  if (!redis) return;
-  await redisHealth.guardedWrite(async () => {
-    await redis.set(lastSeenKey(contactId), String(id));
-    await redis.sadd(KNOWN_CONTACTS_KEY, contactId);
-  });
+  if (redis) {
+    try {
+      await redis.set(lastSeenKey(contactId), String(id));
+      await redis.sadd(KNOWN_CONTACTS_KEY, contactId);
+      redisHealth.recordWriteSuccess();
+      recordedInKv = true;
+    } catch (err) {
+      redisHealth.recordWriteFailure(err);
+    }
+  }
+  let recordedLocally = false;
+  try {
+    localDedupeStore.setLastSeenIdLocal(lastSeenKey(contactId), id); // same gateway-scoped key as getLastSeenId's own fallback read
+    recordedLocally = true;
+  } catch (err) { /* genuinely broken in-process state - recordedLocally stays false */ }
+  if (!recordedInKv && !recordedLocally) {
+    throw new Error('Could not durably record last-seen id ' + id + ' for ' + contactId + ' (KV and local fallback both failed)');
+  }
 }
 async function listKnownContacts() {
   const redis = getClient();
@@ -2642,7 +2687,16 @@ async function runOneDeliveryCheck(record) {
     );
     return;
   }
-  const resendResult = await sendWhatsAppChunked(record.chatId, record.replyText);
+  // LIVE INCIDENT (2026-11-28), direct instruction - skipContentDedup:
+  // this is a KNOWN, TRACKED, already-capped-at-2 resend of a message
+  // whose delivery genuinely was never confirmed (the whole point of
+  // confirmOrRecoverSend) - by definition the exact same content as the
+  // original send, which the (c) 6h content-dedup guard would otherwise
+  // (correctly, for every OTHER caller) block as a duplicate. The
+  // frequency circuit breaker (e) and the deterministic Idempotency-Key
+  // (b) still apply unconditionally - only the content-dedup check is
+  // bypassed for this one specific, already-safety-capped call site.
+  const resendResult = await sendWhatsAppChunked(record.chatId, record.replyText, { skipContentDedup: true });
   const newAttempt = record.attempt + 1;
   const newSentAt = Date.now();
   const attempts = record.attempts.concat([{ at: newSentAt, httpStatus: resendResult.httpStatus || null, gatewayMessageId: resendResult.gatewayMessageId || null, error: resendResult.error || null, resendAttempt: newAttempt }]);
@@ -6506,9 +6560,16 @@ async function sendHrDataQueryListDocument({ phone, title, columns, rows }) {
       console.log('[whatsapp-assistant] [DRAFT MODE] would send HR query list document (' + rows.length + ' rows) to ' + phone);
       return { ok: true, draft: true };
     }
+    // LIVE INCIDENT (2026-11-28), direct instruction - same (c)/(e)/(b)
+    // guards sendWhatsAppChunked applies to every text send (see its own
+    // comment) - keyed on `title` (stable per query/filter), never the
+    // filename (includes Date.now(), would never match itself).
+    const blocked = await checkOutgoingSendGuards(phone, title);
+    if (blocked) return blocked;
     const filename = 'HR-List-' + Date.now() + '.pdf';
-    const result = await whatsappSend.sendWhatsAppDocument(phone, buffer, filename, title, 'application/pdf');
+    const result = await whatsappSend.sendWhatsAppDocument(phone, buffer, filename, title, 'application/pdf', { idempotencyKey: deterministicIdempotencyKey(phone, title, 'doc') });
     if (!result.ok) return { ok: false, error: result.error || 'Unknown send error' };
+    recordOutgoingSend(phone, title);
     await appendConvoHistory(phone, 'out', '[document] ' + title).catch(() => {});
     return { ok: true };
   } catch (err) {
@@ -8712,11 +8773,24 @@ async function getHrConfirmation(id) {
     return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
   } catch (err) { return null; }
 }
+// LIVE INCIDENT (2026-11-28), direct instruction - a write failure here
+// used to be swallowed into a silent no-op, same shape as Bug A: the
+// caller got back `updated` looking exactly like a successful save even
+// though nothing was actually persisted, so a later tick saw the SAME
+// stale status again and re-sent (e.g. the repeated manager reminder,
+// and the repeated "<manager>-er sathe kotha hoye geche..." acknowledgement
+// to the original sender - both are built on top of this function).
+// `__kvPersisted` (never a real confirmation field - double-underscore,
+// never collides) lets the FEW call sites that gate a send on this
+// actually check it, while every other existing call site ignores the
+// extra property exactly as before - never a throw, so none of this
+// function's other 10+ call sites need updating just to keep compiling.
 async function updateHrConfirmation(id, patch) {
   const existing = await getHrConfirmation(id);
   if (!existing) return null;
   const updated = Object.assign({}, existing, patch);
   const redis = getClient();
+  let persisted = false;
   if (redis) {
     try {
       await redis.set(HR_CONFIRMATION_PREFIX + id, JSON.stringify(updated));
@@ -8729,9 +8803,13 @@ async function updateHrConfirmation(id, patch) {
       if (existing.status !== 'awaiting_manager' && updated.status === 'awaiting_manager') {
         await redis.sadd(hrConfirmationByPhoneKey(updated.thirdPartyPhone), id);
       }
-    } catch (err) { /* best effort */ }
+      redisHealth.recordWriteSuccess();
+      persisted = true;
+    } catch (err) {
+      redisHealth.recordWriteFailure(err);
+    }
   }
-  return updated;
+  return Object.assign({}, updated, { __kvPersisted: persisted });
 }
 async function removeHrConfirmation(id) {
   const existing = await getHrConfirmation(id);
@@ -10934,12 +11012,28 @@ function buildCorrectedDatePhraseForResult(correctedDateRaw, lang) {
   if (!resolved || resolved.ambiguous) return null;
   return formatHrNoteDatePhrase(resolved, lang) || null;
 }
+// LIVE INCIDENT (2026-11-28), direct instruction - the repeated "<manager>
+// -er sathe kotha hoye geche... confirm korechhen" message traced to
+// here: if updateHrConfirmation's own write failed (see its own comment),
+// this used to send the result anyway - status looked unresolved on the
+// next tick (if the manager's own reply got reprocessed under Bug A, or
+// any other path re-entered this function for the same id), sending the
+// SAME result again. Never sends unless the status update actually
+// persisted; alerts the owner instead of silently losing the manager's
+// answer.
+function wasConfirmationPersisted(updateResult) {
+  return Boolean(updateResult && updateResult.__kvPersisted);
+}
 async function resolveOneHrConfirmationAnswer(confirmation, answer, correctedDateRaw) {
   const originalMessageDate = new Date(confirmation.originalMessageAt || confirmation.createdAt || Date.now());
   const daysSinceOriginal = calendarDaysBetweenIst(originalMessageDate, new Date());
   const resultPrefix = buildHrConfirmationResultDayPrefix(confirmation.lang, confirmation.topicLabel, daysSinceOriginal, originalMessageDate);
   if (answer === 'yes') {
-    await updateHrConfirmation(confirmation.id, { status: 'confirmed', resolvedAt: Date.now() });
+    const updateResult = await updateHrConfirmation(confirmation.id, { status: 'confirmed', resolvedAt: Date.now() });
+    if (!wasConfirmationPersisted(updateResult)) {
+      await postOwnerNotification('⚠️ Could not durably save a manager confirmation (' + senderNameAndPhone(confirmation.thirdPartyName, confirmation.thirdPartyPhone) + ', re: ' + (confirmation.topicLabel || 'a confirmation') + ') - nothing was sent to ' + senderNameAndPhone(confirmation.senderName, confirmation.senderPhone) + ' yet. Will retry once storage recovers.').catch(() => {});
+      return;
+    }
     await closeHrConfirmationReminder(confirmation.reminderId);
     // LIVE BUG FIX (2026-11), direct instruction - a reply that confirms
     // WITH a corrected date ("Friday na Thursday confirmed") must tell the
@@ -10952,7 +11046,11 @@ async function resolveOneHrConfirmationAnswer(confirmation, answer, correctedDat
     await sendHrConfirmationResultToSender(confirmation, resultPrefix + resultText);
     await postHrConfirmationOwnerRecord(confirmation, 'Yes (confirmed)' + (correctedPhrase ? ' - corrected date: ' + correctedPhrase : ''));
   } else {
-    await updateHrConfirmation(confirmation.id, { status: 'declined', resolvedAt: Date.now() });
+    const updateResult = await updateHrConfirmation(confirmation.id, { status: 'declined', resolvedAt: Date.now() });
+    if (!wasConfirmationPersisted(updateResult)) {
+      await postOwnerNotification('⚠️ Could not durably save a manager confirmation (' + senderNameAndPhone(confirmation.thirdPartyName, confirmation.thirdPartyPhone) + ', re: ' + (confirmation.topicLabel || 'a confirmation') + ') - nothing was sent to ' + senderNameAndPhone(confirmation.senderName, confirmation.senderPhone) + ' yet. Will retry once storage recovers.').catch(() => {});
+      return;
+    }
     await closeHrConfirmationReminder(confirmation.reminderId);
     await sendHrConfirmationResultToSender(confirmation, resultPrefix + (HR_CONFIRMATION_SENDER_RESULT_NO[confirmation.lang] || HR_CONFIRMATION_SENDER_RESULT_NO.english)(confirmation.thirdPartyName));
     await postHrConfirmationOwnerRecord(confirmation, 'No (not confirmed)');
@@ -11177,20 +11275,29 @@ async function resolveAmbiguousHrConfirmation(id, decision) {
   const daysSinceOriginal = calendarDaysBetweenIst(originalMessageDate, new Date());
   const resultPrefix = buildHrConfirmationResultDayPrefix(confirmation.lang, confirmation.topicLabel, daysSinceOriginal, originalMessageDate);
   if (decision === 'confirmed') {
-    await updateHrConfirmation(id, { status: 'confirmed', resolvedAt: Date.now() });
+    const updateResult = await updateHrConfirmation(id, { status: 'confirmed', resolvedAt: Date.now() });
+    if (!wasConfirmationPersisted(updateResult)) return { ok: false, error: 'Could not save this right now - please try again in a moment (nothing was sent).' };
     await closeHrConfirmationReminder(confirmation.reminderId);
     await sendHrConfirmationResultToSender(confirmation, resultPrefix + (HR_CONFIRMATION_SENDER_RESULT_YES[confirmation.lang] || HR_CONFIRMATION_SENDER_RESULT_YES.english)(confirmation.thirdPartyName));
     await postHrConfirmationOwnerRecord(confirmation, 'Yes (confirmed by owner - manager\'s reply was unclear)');
     return { ok: true };
   }
   if (decision === 'declined') {
-    await updateHrConfirmation(id, { status: 'declined', resolvedAt: Date.now() });
+    const updateResult = await updateHrConfirmation(id, { status: 'declined', resolvedAt: Date.now() });
+    if (!wasConfirmationPersisted(updateResult)) return { ok: false, error: 'Could not save this right now - please try again in a moment (nothing was sent).' };
     await closeHrConfirmationReminder(confirmation.reminderId);
     await sendHrConfirmationResultToSender(confirmation, resultPrefix + (HR_CONFIRMATION_SENDER_RESULT_NO[confirmation.lang] || HR_CONFIRMATION_SENDER_RESULT_NO.english)(confirmation.thirdPartyName));
     await postHrConfirmationOwnerRecord(confirmation, 'No (declined by owner - manager\'s reply was unclear)');
     return { ok: true };
   }
   if (decision === 'ask_again') {
+    // LIVE INCIDENT (2026-11-28), direct instruction - save-then-send,
+    // not the reverse: none of the fields this update changes
+    // (status/unclearAttempts/unclearTexts) are read by the send below,
+    // so reordering is safe and closes the same send-before-save class
+    // every other fix in this incident addresses.
+    const updateResult = await updateHrConfirmation(id, { status: 'awaiting_manager', unclearAttempts: 0, unclearTexts: [] });
+    if (!wasConfirmationPersisted(updateResult)) return { ok: false, error: 'Could not save this right now - please try again in a moment (nothing was sent).' };
     const lang = confirmation.lang;
     const text = (HR_CONFIRMATION_MANAGER_ASK_AGAIN[lang] || HR_CONFIRMATION_MANAGER_ASK_AGAIN.english)(summaryForSentence(confirmation.summaryLocalized || confirmation.summary));
     const disclosed = await prependDisclosureIfNeeded(text, confirmation.thirdPartyPhone, lang);
@@ -11202,7 +11309,6 @@ async function resolveAmbiguousHrConfirmation(id, decision) {
       await logInboxEvent({ chatId: confirmation.thirdPartyPhone, name: confirmation.thirdPartyName, isGroup: false, messageSummary: '[HR confirmation: asking manager again] ' + confirmation.summary, aCase: 'hr_confirmation_ask_again', sentText: disclosed, outcome: 'sent', sentAt, gatewayMessageId: sendResult.gatewayMessageId || null });
       confirmOrRecoverSend({ chatId: confirmation.thirdPartyPhone, name: confirmation.thirdPartyName || confirmation.thirdPartyPhone, replyText: disclosed, sentAt, gatewayMessageId: sendResult.gatewayMessageId, waKey: sendResult.waKey, httpStatus: sendResult.httpStatus }).catch(() => {});
     }
-    await updateHrConfirmation(id, { status: 'awaiting_manager', unclearAttempts: 0, unclearTexts: [] });
     return { ok: true };
   }
   return { ok: false, error: 'Unknown decision - expected confirmed, declined or ask_again.' };
@@ -11226,7 +11332,8 @@ async function resolveHrToDecideConfirmation(id, decision, informEmployee) {
   if (confirmation.status !== 'hr_to_decide') return { ok: false, error: 'That confirmation is not waiting on an HR decision.' };
   if (decision !== 'approved' && decision !== 'rejected') return { ok: false, error: 'Unknown decision - expected approved or rejected.' };
   const isApproved = decision === 'approved';
-  await updateHrConfirmation(id, { status: isApproved ? 'confirmed' : 'declined', resolvedAt: Date.now() });
+  const updateResult = await updateHrConfirmation(id, { status: isApproved ? 'confirmed' : 'declined', resolvedAt: Date.now() });
+  if (!wasConfirmationPersisted(updateResult)) return { ok: false, error: 'Could not save this right now - please try again in a moment (nothing was sent).' };
   await closeHrConfirmationReminder(confirmation.reminderId);
   if (informEmployee) {
     const resultFn = isApproved
@@ -11395,12 +11502,24 @@ async function checkHrConfirmationNudges(now) {
       if (!c.escalatedAt && await isPastEndOfNextWorkingDayIst(new Date(c.createdAt), now, holidaySet)) toEscalate.push(c);
     }
     if (toEscalate.length) {
-      const lines = sortPendingForDisplay(toEscalate).map((c) =>
-        'Manager ' + c.thirdPartyName + ' hasn\'t confirmed ' + String(c.senderName || 'the sender').split(' ')[0] + '\'s '
-        + (c.topicLabel || 'attendance matter') + ' for ' + (c.datePhrase || 'the requested date') + ' — please follow up directly.'
-      );
-      await alertOwnerDualChannel(lines.join('\n'), '🚨 SUBH: manager confirmation overdue').catch(() => {});
-      for (const c of toEscalate) await updateHrConfirmation(c.id, { escalatedAt: Date.now() });
+      // LIVE INCIDENT (2026-11-28), direct instruction - save-then-send:
+      // this used to alert FIRST, mark escalatedAt after - a KV hiccup
+      // between the two meant the SAME escalation re-fired next tick.
+      // Only ever alerts about the items that actually got durably
+      // marked; an item whose mark failed is simply escalated again next
+      // tick instead (never silently dropped, never double-alerted here).
+      const persisted = [];
+      for (const c of toEscalate) {
+        const updateResult = await updateHrConfirmation(c.id, { escalatedAt: Date.now() });
+        if (wasConfirmationPersisted(updateResult)) persisted.push(c);
+      }
+      if (persisted.length) {
+        const lines = sortPendingForDisplay(persisted).map((c) =>
+          'Manager ' + c.thirdPartyName + ' hasn\'t confirmed ' + String(c.senderName || 'the sender').split(' ')[0] + '\'s '
+          + (c.topicLabel || 'attendance matter') + ' for ' + (c.datePhrase || 'the requested date') + ' — please follow up directly.'
+        );
+        await alertOwnerDualChannel(lines.join('\n'), '🚨 SUBH: manager confirmation overdue').catch(() => {});
+      }
     }
     const notEscalated = group.filter((c) => !toEscalate.includes(c));
     const dueForReminder1 = [];
@@ -11418,9 +11537,24 @@ async function checkHrConfirmationNudges(now) {
     // so it fires on the next in-window tick instead - delayed, never
     // dropped.
     if (dueNow.length && await isHrNudgeSendableNowIst(now, holidaySet)) {
-      await sendHrConfirmationMessageToManagerCombined(managerPhone, true);
-      for (const c of dueForReminder1) await updateHrConfirmation(c.id, { remindedAt: Date.now() });
-      for (const c of dueForReminder2) await updateHrConfirmation(c.id, { reminder2At: Date.now() });
+      // LIVE INCIDENT (2026-11-28), direct instruction - THE Bug B fix:
+      // this used to send FIRST, mark remindedAt/reminder2At after - a KV
+      // hiccup between the two left the SAME reminder looking "still
+      // due" on the next tick, re-sending every tick (the repeated
+      // Tanmoy Mondal reminders). Marks first now; only sends if at
+      // least one item was actually durably marked, so an item that
+      // fails to mark is simply reminded about again next tick instead
+      // of this whole combined send being skipped or duplicated.
+      let anyPersisted = false;
+      for (const c of dueForReminder1) {
+        const updateResult = await updateHrConfirmation(c.id, { remindedAt: Date.now() });
+        if (wasConfirmationPersisted(updateResult)) anyPersisted = true;
+      }
+      for (const c of dueForReminder2) {
+        const updateResult = await updateHrConfirmation(c.id, { reminder2At: Date.now() });
+        if (wasConfirmationPersisted(updateResult)) anyPersisted = true;
+      }
+      if (anyPersisted) await sendHrConfirmationMessageToManagerCombined(managerPhone, true);
     }
   }
 }
@@ -11509,36 +11643,116 @@ const WHATSAPP_CHUNK_SIZE = 1400;
 // the owner" flow (sendOrReportAutoReply, executeApprovalSend/Reject) also
 // check isNeverAuto earlier themselves for the correct UX - this is the
 // unconditional safety net underneath all of them, never the only check.
-async function sendWhatsAppChunked(phone, text) {
+// LIVE INCIDENT (2026-11-28), direct instruction - (c) a hard per-
+// recipient guard, 6 hours; (e) an emergency brake, >3 messages to one
+// recipient in 10 minutes pauses auto-sends to them and alerts the
+// owner. Both keyed on the local dedupe store (never KV - this must keep
+// working even during the exact KV degradation that caused the
+// incident), scoped to this one function since it is the SINGLE
+// chokepoint every real auto-reply text send already goes through
+// (sendOrReportAutoReply, HR confirmation results/reminders/ask-again,
+// etc.) - never a parallel mechanism duplicated at each call site.
+const CONTENT_DEDUP_WINDOW_MS = 6 * 60 * 60 * 1000;
+const SEND_FREQUENCY_WINDOW_MS = 10 * 60 * 1000;
+const SEND_FREQUENCY_MAX = 3;
+function deterministicIdempotencyKey(phone, text, kind) {
+  // (b) - derived from (recipient + exact content + kind), NOT a fresh
+  // random value (the OLD newIdempotencyKey() default) - so the gateway
+  // itself refuses a repeat of the SAME content to the SAME recipient
+  // within its own 24h Idempotency-Key window, even if our own app-level
+  // guards above somehow both failed to catch it (the true last line of
+  // defense, not the primary one). Content-based rather than literally
+  // (incoming waKey + reply kind) - catches a duplicate regardless of
+  // WHICH incoming message triggered the resend (a stronger guarantee
+  // for this exact incident pattern - the same content resent by
+  // multiple independent re-triggers, not always the same source
+  // message), without threading the triggering message's id through
+  // every one of this file's ~15 scheduleAutoSend call sites.
+  const hash = crypto.createHash('sha256').update(String(phone) + '|' + String(kind || 'text') + '|' + text).digest('hex').slice(0, 32);
+  return 'subh-' + (kind || 'text') + '-' + hash;
+}
+// Shared by every real outgoing WhatsApp send in this file (text via
+// sendWhatsAppChunked below, documents via hrReportService.js's
+// sendOneReportDocument and this file's own sendHrDataQueryListDocument)
+// - one place implementing (c)/(e), never duplicated per call site.
+// `contentForHash` is whatever uniquely identifies THIS specific outgoing
+// content (the reply text itself for text sends; phone+filename+caption
+// for a document, since the actual PDF/Excel bytes aren't cheap to hash
+// and the caption/filename already vary whenever the real content does).
+async function checkOutgoingSendGuards(phone, contentForHash, opts) {
+  // WHATSAPP_SEND_GUARDS_DISABLED (2026-11-28, direct instruction) - set
+  // by default in the test harness (testBootstrap.js's own
+  // setupTestEnvironment) since these guards key on a GLOBAL, in-process
+  // store never reset between the thousands of checks in one suite's
+  // single long-lived process, unlike KV. Never set in production.
+  if (process.env.WHATSAPP_SEND_GUARDS_DISABLED === '1') return null;
+  const contentHash = crypto.createHash('sha256').update(String(contentForHash)).digest('hex').slice(0, 24);
+  // skipContentDedup (2026-11-28, direct instruction) - for the ONE call
+  // site (confirmOrRecoverSend's own resend) that is a KNOWN, TRACKED,
+  // already-capped retry of a message whose delivery was never
+  // confirmed - by definition identical content, which this guard would
+  // otherwise (correctly, for every other caller) treat as a duplicate.
+  // The frequency breaker below still applies regardless.
+  if (!(opts && opts.skipContentDedup) && localDedupeStore.wasContentSentRecently(phone, contentHash, CONTENT_DEDUP_WINDOW_MS)) {
+    console.warn('[whatsapp] blocked a duplicate send to ' + phone + ' - the exact same content was already sent within the last 6 hours');
+    return { ok: false, blockedByContentDedup: true, error: 'The same message was already sent to this recipient within the last 6 hours.' };
+  }
+  if (localDedupeStore.recentSendCount(phone, SEND_FREQUENCY_WINDOW_MS) >= SEND_FREQUENCY_MAX) {
+    console.error('[whatsapp] send-frequency circuit breaker tripped for ' + phone + ' - pausing auto-sends, alerting owner');
+    await alertOwnerDualChannel('🚨 SUBH paused auto-sends to ' + phone + ' - more than ' + SEND_FREQUENCY_MAX + ' messages were about to go out within 10 minutes (likely a loop). Please check this conversation before anything else is sent.', '🚨 SUBH: possible send loop detected').catch(() => {});
+    return { ok: false, blockedByFrequencyGuard: true, error: 'Too many messages to this recipient in a short time - auto-sends paused, owner alerted.' };
+  }
+  return null;
+}
+function recordOutgoingSend(phone, contentForHash) {
+  const contentHash = crypto.createHash('sha256').update(String(contentForHash)).digest('hex').slice(0, 24);
+  localDedupeStore.recordContentSent(phone, contentHash, CONTENT_DEDUP_WINDOW_MS);
+  localDedupeStore.recordSend(phone, SEND_FREQUENCY_WINDOW_MS);
+}
+async function sendWhatsAppChunked(phone, text, opts) {
   if (await isNeverAuto(phone)) return { ok: false, blockedByNeverAuto: true, error: 'Auto-reply is off for this contact.' };
   const t = String(text || '');
-  if (t.length <= WHATSAPP_CHUNK_SIZE) return whatsappSend.sendWhatsAppMessage(phone, t);
-  const chunks = [];
-  let rest = t;
-  while (rest.length) {
-    if (rest.length <= WHATSAPP_CHUNK_SIZE) { chunks.push(rest); break; }
-    let cut = rest.lastIndexOf('\n', WHATSAPP_CHUNK_SIZE);
-    if (cut < WHATSAPP_CHUNK_SIZE * 0.5) cut = rest.lastIndexOf(' ', WHATSAPP_CHUNK_SIZE);
-    if (cut <= 0) cut = WHATSAPP_CHUNK_SIZE;
-    chunks.push(rest.slice(0, cut));
-    rest = rest.slice(cut).replace(/^\s+/, '');
+  const blocked = await checkOutgoingSendGuards(phone, t, opts);
+  if (blocked) return blocked;
+  const idempotencyKey = deterministicIdempotencyKey(phone, t, 'text');
+  let result;
+  if (t.length <= WHATSAPP_CHUNK_SIZE) {
+    result = await whatsappSend.sendWhatsAppMessage(phone, t, { idempotencyKey });
+  } else {
+    const chunks = [];
+    let rest = t;
+    while (rest.length) {
+      if (rest.length <= WHATSAPP_CHUNK_SIZE) { chunks.push(rest); break; }
+      let cut = rest.lastIndexOf('\n', WHATSAPP_CHUNK_SIZE);
+      if (cut < WHATSAPP_CHUNK_SIZE * 0.5) cut = rest.lastIndexOf(' ', WHATSAPP_CHUNK_SIZE);
+      if (cut <= 0) cut = WHATSAPP_CHUNK_SIZE;
+      chunks.push(rest.slice(0, cut));
+      rest = rest.slice(cut).replace(/^\s+/, '');
+    }
+    let lastResult = { ok: true };
+    let chunkFailure = null;
+    for (let i = 0; i < chunks.length; i++) {
+      // Each chunk's own key is derived from ITS OWN text (via the
+      // phone+kind+text hash above) - chunks naturally differ in text,
+      // so each already gets its own distinct deterministic key with no
+      // special-casing needed here.
+      const chunkResult = await whatsappSend.sendWhatsAppMessage(phone, chunks[i], { idempotencyKey: deterministicIdempotencyKey(phone, chunks[i], 'text') });
+      if (!chunkResult.ok) { chunkFailure = chunkResult; break; }
+      lastResult = chunkResult;
+      if (i < chunks.length - 1) await new Promise((resolve) => setTimeout(resolve, 800));
+    }
+    // Evidence log (2026-11, direct instruction) - carry the LAST chunk's
+    // own gatewayMessageId/httpStatus/gatewayResponse through instead of
+    // discarding them (a plain {ok:true} used to lose this for every
+    // multi-chunk send, the one case evidence for IT matters most for -
+    // long replies are exactly the ones worth a real paper trail). waKey
+    // (2026-11, Commit 5) - same reasoning: a multi-chunk send on the new
+    // gateway must not silently lose the LAST chunk's waKey, or delivery-
+    // status tracking (Commit 3) would go blind for every long reply.
+    result = chunkFailure || { ok: true, gatewayMessageId: lastResult.gatewayMessageId || null, waKey: lastResult.waKey || null, httpStatus: lastResult.httpStatus || null, gatewayResponse: lastResult.gatewayResponse || null };
   }
-  let lastResult = { ok: true };
-  for (let i = 0; i < chunks.length; i++) {
-    const result = await whatsappSend.sendWhatsAppMessage(phone, chunks[i]);
-    if (!result.ok) return result;
-    lastResult = result;
-    if (i < chunks.length - 1) await new Promise((resolve) => setTimeout(resolve, 800));
-  }
-  // Evidence log (2026-11, direct instruction) - carry the LAST chunk's
-  // own gatewayMessageId/httpStatus/gatewayResponse through instead of
-  // discarding them (a plain {ok:true} used to lose this for every
-  // multi-chunk send, the one case evidence for IT matters most for -
-  // long replies are exactly the ones worth a real paper trail). waKey
-  // (2026-11, Commit 5) - same reasoning: a multi-chunk send on the new
-  // gateway must not silently lose the LAST chunk's waKey, or delivery-
-  // status tracking (Commit 3) would go blind for every long reply.
-  return { ok: true, gatewayMessageId: lastResult.gatewayMessageId || null, waKey: lastResult.waKey || null, httpStatus: lastResult.httpStatus || null, gatewayResponse: lastResult.gatewayResponse || null };
+  if (result.ok) recordOutgoingSend(phone, t);
+  return result;
 }
 
 const DATA_REJECT_REPLY = {
@@ -16737,10 +16951,29 @@ function handledIdsKey(contactId) {
 function messageTextKey(contactId) {
   return gatewayModeV1.isNewGatewayEnabled() ? ('wa-v1-msg-text:' + contactId) : (MESSAGE_TEXT_PREFIX + contactId);
 }
+// LIVE INCIDENT (2026-11-28), direct instruction - KV-then-local-fallback
+// chain (see src/localDedupeStore.js's own header for the full incident
+// writeup). A KV read failure/miss ALSO checks the local fallback before
+// giving up - it may know about a mark that landed there because KV was
+// down at the moment this exact message was first handled.
 async function isMessageHandled(contactId, id) {
   const redis = getClient();
-  if (!redis) return false;
-  try { return Boolean(await redis.sismember(handledIdsKey(contactId), id)); } catch (err) { return false; }
+  if (redis) {
+    try {
+      const result = Boolean(await redis.sismember(handledIdsKey(contactId), id));
+      redisHealth.recordReadSuccess();
+      if (result) return true;
+    } catch (err) {
+      redisHealth.recordReadFailure(err);
+    }
+  }
+  // handledIdsKey(contactId) (already gateway-scoped, the SAME key the
+  // KV sismember above just used) - never the bare contactId, which
+  // would collide an old-gateway-era id with a same-numbered new-gateway
+  // id (the exact bug class HARDENING point 8 already fixed for KV;
+  // this local fallback layer needs the identical scoping, not a second,
+  // unscoped copy of the same risk).
+  return localDedupeStore.isHandled(handledIdsKey(contactId), id);
 }
 // Live review item 8 - the text seen for this id at handling time, kept
 // alongside the handled-ids SET (same TTL). A WhatsApp edit keeps the
@@ -16763,14 +16996,37 @@ async function storeMessageText(contactId, id, text) {
     await redis.expire(messageTextKey(contactId), HANDLED_IDS_TTL_SECONDS);
   } catch (err) { /* best effort */ }
 }
+// LIVE INCIDENT (2026-11-28), direct instruction - THE core fix: this
+// used to swallow a KV write failure into a silent no-op, so the SAME
+// message looked "not yet handled" on every later poll tick and got
+// re-decided/re-sent 10-15x over. Now tries KV, then (always, not just
+// on KV failure - see localDedupeStore's own header) mirrors to the
+// local in-process/on-disk fallback, and ONLY throws (the caller's own
+// fail-closed signal to skip sending this cycle, see pollOnce's combined
+// mark+decide loop) when NEITHER could durably record it - never for a
+// brief KV blip the local fallback alone already covers.
 async function markMessageHandled(contactId, id, text) {
+  let recordedInKv = false;
   const redis = getClient();
-  if (!redis) return;
+  if (redis) {
+    try {
+      await redis.sadd(handledIdsKey(contactId), id);
+      await redis.expire(handledIdsKey(contactId), HANDLED_IDS_TTL_SECONDS);
+      redisHealth.recordWriteSuccess();
+      recordedInKv = true;
+    } catch (err) {
+      redisHealth.recordWriteFailure(err);
+    }
+  }
+  let recordedLocally = false;
   try {
-    await redis.sadd(handledIdsKey(contactId), id);
-    await redis.expire(handledIdsKey(contactId), HANDLED_IDS_TTL_SECONDS);
-  } catch (err) { /* best effort */ }
-  if (text) await storeMessageText(contactId, id, text);
+    localDedupeStore.markHandled(handledIdsKey(contactId), id); // same gateway-scoped key as isMessageHandled's own fallback read
+    recordedLocally = true;
+  } catch (err) { /* genuinely broken in-process state - recordedLocally stays false */ }
+  if (text) await storeMessageText(contactId, id, text).catch(() => {});
+  if (!recordedInKv && !recordedLocally) {
+    throw new Error('Could not durably record message ' + id + ' from ' + contactId + ' as handled (KV and local fallback both failed)');
+  }
 }
 // Task 1 NEW EVIDENCE (2026-10-29) - the id-based dedup above only ever
 // catches a message the gateway re-delivers under the SAME id; the live
@@ -16803,18 +17059,43 @@ async function isMessageHandledByContent(contactId, text, createdAt) {
   const key = messageContentKey(text, createdAt);
   if (!key) return false;
   const redis = getClient();
-  if (!redis) return false;
-  try { return Boolean(await redis.sismember(HANDLED_CONTENT_PREFIX + contactId, key)); } catch (err) { return false; }
+  if (redis) {
+    try {
+      const result = Boolean(await redis.sismember(HANDLED_CONTENT_PREFIX + contactId, key));
+      redisHealth.recordReadSuccess();
+      if (result) return true;
+    } catch (err) {
+      redisHealth.recordReadFailure(err);
+    }
+  }
+  return localDedupeStore.isHandledByContent(contactId, key);
 }
+// LIVE INCIDENT (2026-11-28), direct instruction - same KV-then-local-
+// fallback, fail-closed-only-if-both-fail shape as markMessageHandled
+// above (see that function's own comment for the full rationale).
 async function markMessageHandledByContent(contactId, text, createdAt) {
   const key = messageContentKey(text, createdAt);
-  if (!key) return;
+  if (!key) return; // no reliable timestamp to key on - nothing to record either way, unchanged from before
+  let recordedInKv = false;
   const redis = getClient();
-  if (!redis) return;
+  if (redis) {
+    try {
+      await redis.sadd(HANDLED_CONTENT_PREFIX + contactId, key);
+      await redis.expire(HANDLED_CONTENT_PREFIX + contactId, HANDLED_IDS_TTL_SECONDS);
+      redisHealth.recordWriteSuccess();
+      recordedInKv = true;
+    } catch (err) {
+      redisHealth.recordWriteFailure(err);
+    }
+  }
+  let recordedLocally = false;
   try {
-    await redis.sadd(HANDLED_CONTENT_PREFIX + contactId, key);
-    await redis.expire(HANDLED_CONTENT_PREFIX + contactId, HANDLED_IDS_TTL_SECONDS);
-  } catch (err) { /* best effort */ }
+    localDedupeStore.markHandledByContent(contactId, key);
+    recordedLocally = true;
+  } catch (err) { /* genuinely broken in-process state - recordedLocally stays false */ }
+  if (!recordedInKv && !recordedLocally) {
+    throw new Error('Could not durably record message content for ' + contactId + ' as handled (KV and local fallback both failed)');
+  }
 }
 // A second, independent check alongside hasManualReplyAfter below (which
 // trusts the GATEWAY's own reported outgoing messages for this contact -
@@ -17312,7 +17593,9 @@ async function catchUpAfterGap(trigger) {
         // the OTHER path that lists and acts on raw gateway messages.
         const mText = buildIncomingText(m);
         if (await isMessageHandledByContent(contactId, mText, m.created_at)) {
-          await markMessageHandled(contactId, m.id, mText);
+          // Same low-stakes .catch as the main poll loop's equivalent -
+          // see that one's own comment.
+          await markMessageHandled(contactId, m.id, mText).catch((err) => console.error('[whatsapp] catch-up: could not mark re-delivered id ' + m.id + ' handled: ' + err.message));
           console.warn('[whatsapp] gateway re-delivered an old message under a new id (catch-up) - contact ' + contactId + ', id ' + m.id + ', original ts ' + m.created_at);
           await postOwnerNotification('⚠️ WhatsApp gateway re-delivered an old message (contact ' + contactId + ') under a new id - no reply sent, already handled. If this keeps happening, tell IT.').catch(() => {});
           continue;
@@ -17320,16 +17603,39 @@ async function catchUpAfterGap(trigger) {
         missed.push(m);
       }
       if (!missed.length) continue;
-      const highestId = missed[missed.length - 1].id;
-      // Advance last-seen AND mark every one of these ids handled right
-      // away, regardless of what happens below - a catch-up pass must
-      // never re-process the same backlog on a later tick/run, whatever
-      // outcome it reaches for it this time.
-      await setLastSeenId(contactId, highestId);
+      // LIVE INCIDENT (2026-11-28), direct instruction - mark-handled now
+      // runs BEFORE lastSeenId advances (the reverse of before): the old
+      // order advanced lastSeenId for the WHOLE backlog first, then
+      // marked each message handled - if KV was merely slow/flaky (not
+      // fully down) rather than a hard outage, lastSeenId could
+      // successfully advance past a message whose own mark-handled write
+      // then failed, silently losing it forever (never re-considered by
+      // ANY later tick, since its id is now <= lastSeenId everywhere).
+      // Same fail-closed shape as the main poll loop now uses: stops at
+      // the first message that can't be durably marked (KV and the local
+      // fallback both failed), and only advances lastSeenId to the
+      // highest id ACTUALLY marked - never past an unmarked one.
+      let highestHandledId = null;
       for (const m of missed) {
         const mText = buildIncomingText(m);
-        await markMessageHandled(contactId, m.id, mText);
-        await markMessageHandledByContent(contactId, mText, m.created_at);
+        try {
+          await markMessageHandled(contactId, m.id, mText);
+          await markMessageHandledByContent(contactId, mText, m.created_at);
+        } catch (err) {
+          console.error('[whatsapp] catch-up: ' + err.message + ' - stopping for ' + contactId + ' this pass; will retry from here next time.');
+          break;
+        }
+        highestHandledId = m.id;
+      }
+      if (highestHandledId === null) continue; // nothing in this backlog could be durably marked this pass - retry entirely next time
+      await setLastSeenId(contactId, highestHandledId);
+      // The rest of this pass (the actual reply decision below) only
+      // ever considers messages up to whatever was actually marked -
+      // trim `missed` itself so every later read of it (lastMissedTs,
+      // combinedText, etc.) reflects exactly what was just marked, never
+      // a message that failed to be marked and will be retried later.
+      if (highestHandledId !== missed[missed.length - 1].id) {
+        missed.length = missed.findIndex((m) => m.id === highestHandledId) + 1;
       }
 
       const lastMissedTs = catchupMessageTimestamp(missed[missed.length - 1]);
@@ -17624,7 +17930,13 @@ async function pollOnce() {
         // like the existing id-based dedup (recorded, never replied to).
         const mText = buildIncomingText(m);
         if (await isMessageHandledByContent(contactId, mText, m.created_at)) {
-          await markMessageHandled(contactId, m.id, mText);
+          // .catch (never awaited-to-throw) - this message is ALREADY a
+          // confirmed content-duplicate (no reply will be sent either
+          // way), so a failure to mark its NEW id here is low-stakes:
+          // worst case it's re-detected the same way again later, never
+          // a duplicate SEND. Unlike the main mark-handled calls below,
+          // this one must never abort the rest of this loop.
+          await markMessageHandled(contactId, m.id, mText).catch((err) => console.error('[whatsapp] could not mark re-delivered id ' + m.id + ' handled: ' + err.message));
           console.warn('[whatsapp] gateway re-delivered an old message under a new id - contact ' + contactId + ', id ' + m.id + ', original ts ' + m.created_at);
           await postOwnerNotification('⚠️ WhatsApp gateway re-delivered an old message (contact ' + contactId + ') under a new id - no reply sent, already handled. If this keeps happening, tell IT.').catch(() => {});
           recordPollSkip(contactId, 'already-handled-by-content', 'id ' + m.id + ', original ts ' + m.created_at).catch(() => {});
@@ -17637,13 +17949,30 @@ async function pollOnce() {
       const resolvedName = await resolveSenderName(contactId).catch(() => null);
       const name = resolvedName || contactId; // display fallback - the raw phone number, never the gateway's contact label
       const firstName = firstNameOf(resolvedName);
-      const highestId = newIncoming[newIncoming.length - 1].id;
+      // LIVE INCIDENT (2026-11-28), direct instruction - fail-closed send
+      // gating: marking + classifying/buffering is now ONE combined loop
+      // instead of two separate passes. If a message's own mark-handled
+      // call throws (KV AND the local fallback both failed to durably
+      // record it - see markMessageHandled's own comment), this loop
+      // STOPS right there for this contact this tick - never classifies/
+      // buffers/replies to it, and (critically) never advances lastSeenId
+      // past it either, so the exact same message is retried cleanly on
+      // a later tick once storage recovers, instead of either being
+      // silently dropped (if lastSeenId advanced past it) or re-sent
+      // 10-15x over (the original bug - decided/replied to anyway despite
+      // never being durably marked).
+      let highestHandledId = null;
       for (const msg of newIncoming) {
         const msgText = buildIncomingText(msg);
-        await markMessageHandled(contactId, msg.id, msgText);
-        await markMessageHandledByContent(contactId, msgText, msg.created_at);
-      }
-      for (const msg of newIncoming) {
+        try {
+          await markMessageHandled(contactId, msg.id, msgText);
+          await markMessageHandledByContent(contactId, msgText, msg.created_at);
+        } catch (err) {
+          console.error('[whatsapp] ' + err.message + ' - stopping processing for ' + contactId + ' this cycle (fail-closed); will retry from here once storage recovers.');
+          results.errors.push({ contact: contactId, message: err.message });
+          break;
+        }
+        highestHandledId = msg.id;
         results.checked++;
         if (['image', 'document', 'ptt', 'voice', 'audio', 'sticker'].includes(msg.type)) {
           // Task 16 (2026-11) - a bare .catch(() => {}) here used to swallow
@@ -17692,7 +18021,12 @@ async function pollOnce() {
           results.personal++; // text was only ever held in this loop's local variable, never stored
         }
       }
-      await setLastSeenId(contactId, highestId);
+      // highestHandledId is null only when EVERY message this tick failed
+      // to be durably marked (the very first one already broke the loop
+      // above) - lastSeenId must stay exactly where it was in that case,
+      // never advance past an unmarked message (see the loop's own
+      // comment - that would silently drop it instead of retrying it).
+      if (highestHandledId !== null) await setLastSeenId(contactId, highestHandledId);
     } catch (err) {
       results.errors.push({ contact: contactId, message: err.message });
     }
@@ -18310,6 +18644,9 @@ module.exports = {
   isNeverAuto,
   listNeverAuto,
   sendWhatsAppChunked,
+  checkOutgoingSendGuards,
+  recordOutgoingSend,
+  deterministicIdempotencyKey,
   isMessageHandledByContent,
   markMessageHandledByContent,
   isStaleRepeatedMessage,

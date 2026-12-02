@@ -1866,6 +1866,17 @@ async function runWorkflow(id, { isTest = false, testTo = null } = {}, now = new
       if (alsoMessage) results.push(await sendOneWorkflowMessage(Object.assign({}, alsoMessage, { to: testTo, addr: testTo })));
       return { ok: true, sentCount: results.filter((r) => r.status === 'sent').length, results };
     }
+    // LIVE INCIDENT (2026-11-28), direct instruction - advance nextRunAt
+    // FIRST, durably, BEFORE any message is sent - same fix as
+    // automationService.js's own runAutomation (see its comment for the
+    // full rationale): a crash/KV-failure between the OLD end-of-run save
+    // and the send loop finishing left nextRunAt looking still due, so
+    // the next scheduler tick re-ran the whole send loop again. saveWorkflow
+    // already throws on a genuine write failure (guardedWrite) - that now
+    // aborts the run here, before any send, rather than after one.
+    workflow.nextRunAt = await computeWorkflowNextRun(workflow.schedule, new Date(runAt.getTime() + 1000));
+    workflow.updatedAt = runAt.toISOString();
+    await saveWorkflow(workflow);
     const runId = newRunId();
     const records = [];
     // PHASE 4 (2026-11) - "After sending, update <column>": rowNumbers are
@@ -1924,8 +1935,9 @@ async function runWorkflow(id, { isTest = false, testTo = null } = {}, now = new
     workflow.history = [{ runId, runAt: runAt.toISOString(), sentCount, skippedCount: records.length - sentCount }, ...(workflow.history || [])].slice(0, 20);
     workflow.lastRunId = runId;
     workflow.pendingMissedRun = null;
-    workflow.nextRunAt = await computeWorkflowNextRun(workflow.schedule, new Date(runAt.getTime() + 1000));
     workflow.updatedAt = runAt.toISOString();
+    // nextRunAt already advanced and saved BEFORE the send loop above -
+    // see that save's own comment for why it's never recomputed here.
     if (!workflow.nextRunAt && automationService.isOneShotSchedule(workflow.schedule)) workflow.status = 'completed';
     await saveWorkflow(workflow);
     // PERF FIX (2026-11), direct instruction - same reasoning as

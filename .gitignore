@@ -13,3 +13,4 @@ apps-script-department-webhook.gs
 WI-Redesign-Kit/
 src/aiAssistant/__equivalence_baseline_whatsappAssistant.js
 scripts/.claude-replay-cache/
+/data/

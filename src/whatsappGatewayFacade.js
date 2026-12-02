@@ -31,12 +31,17 @@ function isIgnoredBroadcastType(contactId) { return whatsapp.isIgnoredBroadcastT
 function isValidPhoneNumber(contactId) { return whatsapp.isValidPhoneNumber(contactId); }
 function isLikelyLid(contactId) { return whatsapp.isLikelyLid(contactId); }
 
-// sendWhatsAppMessage(phone, message) -> old shape:
+// sendWhatsAppMessage(phone, message, opts?) -> old shape:
 //   {ok:true, gatewayMessageId, gatewayResponse, httpStatus, waKey?}
 //   {ok:false, error, gatewayResponse?, httpStatus?}
-async function sendWhatsAppMessage(phone, message) {
+// opts.idempotencyKey (2026-11-28, direct instruction, item 2 part (b)) -
+// optional, forwarded to the new gateway's own Idempotency-Key header
+// (gatewayV1.sendText already supports this, it just was never passed
+// through here before). Never forwarded to the OLD gateway client (being
+// retired, has no such concept) - that path is completely unaffected.
+async function sendWhatsAppMessage(phone, message, opts) {
   if (!gatewayMode.isNewGatewayEnabled()) return whatsapp.sendWhatsAppMessage(phone, message);
-  const result = await gatewayV1.sendText(phone, message);
+  const result = await gatewayV1.sendText(phone, message, opts);
   if (!result.ok) return { ok: false, error: result.error, gatewayResponse: result.gatewayResponse || null, httpStatus: result.httpStatus || null };
   return {
     ok: true,
@@ -57,10 +62,12 @@ async function sendWhatsAppMessage(phone, message) {
 // gateway client still only ever sends 'application/pdf' regardless (it
 // hard-codes the attachment's contentType) - unchanged, since that
 // gateway is being retired and has never sent anything but a PDF.
-async function sendWhatsAppDocument(phone, fileBuffer, filename, caption, mimeType) {
+// opts.idempotencyKey - same addition/reasoning as sendWhatsAppMessage
+// above.
+async function sendWhatsAppDocument(phone, fileBuffer, filename, caption, mimeType, opts) {
   if (!gatewayMode.isNewGatewayEnabled()) return whatsapp.sendWhatsAppDocument(phone, fileBuffer, filename, caption);
   const media = { base64: Buffer.from(fileBuffer).toString('base64'), mimeType: mimeType || 'application/pdf', fileName: filename };
-  const result = await gatewayV1.sendDocument(phone, media, caption || null);
+  const result = await gatewayV1.sendDocument(phone, media, caption || null, opts);
   if (!result.ok) return { ok: false, error: result.error, gatewayResponse: result.gatewayResponse || null, httpStatus: result.httpStatus || null, debugCode: result.debugCode, debugMessage: result.debugMessage };
   return {
     ok: true,
