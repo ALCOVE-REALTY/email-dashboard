@@ -3900,6 +3900,17 @@ body:not(.printing-org-chart) .org-chart-cards-row + .org-chart-branch-connector
   gap: 10px;
   margin-bottom: 18px;
 }
+/* UI fix (2026-12), direct instruction, item 1 - the close "x" moves to
+   the RIGHT of the sheet header, same size/style everywhere - title text
+   stays anchored left, the close button pinned to the far right edge.
+   Two shared rules flip all 20 sheets that use this exact head/close/
+   title markup (src/views/workforce.html) at once via `order` (visual
+   order only, DOM order/HTML/JS untouched). `flex-direction: row-reverse`
+   alone was considered and rejected - it also flips what
+   `justify-content: flex-start` means, bunching title+button together at
+   the right edge instead of anchoring the title left. */
+.wf-ai-sheet-title { order: 1; flex: 1; }
+.wf-ai-sheet-close { order: 2; }
 .wf-ai-sheet-close {
   width: 30px;
   height: 30px;

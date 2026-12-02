@@ -120,7 +120,7 @@ const DETERMINISTIC_SUITES = [
 // large file. check-subh-pages-open-speed.js is deliberately NOT in this
 // list (or anywhere in this gate) - see the GATE SCOPE comment above and
 // package.json's check:perf script.
-const UI_CHECKS = ['check-subh-panel-ui.js', 'check-integrations-ui.js', 'check-mail-compose-ui.js', 'check-hi-insurance-queue-ui.js', 'check-workflow-v2-lock-ui.js', 'check-workflow-v2-phase3-ui.js', 'check-workflow-v2-phase4-ui.js', 'check-workflow-v2-phase5-ui.js', 'check-workflow-v2-wa-mediator-guard-ui.js', 'check-workflow-v2-phase6-ui.js', 'check-workflow-v2-phase7-ui.js', 'check-sheet-link-reload.js', 'check-data-access-ui.js', 'check-whatsapp-document-send-ui.js'];
+const UI_CHECKS = ['check-subh-panel-ui.js', 'check-integrations-ui.js', 'check-mail-compose-ui.js', 'check-hi-insurance-queue-ui.js', 'check-workflow-v2-lock-ui.js', 'check-workflow-v2-phase3-ui.js', 'check-workflow-v2-phase4-ui.js', 'check-workflow-v2-phase5-ui.js', 'check-workflow-v2-wa-mediator-guard-ui.js', 'check-workflow-v2-phase6-ui.js', 'check-workflow-v2-phase7-ui.js', 'check-sheet-link-reload.js', 'check-data-access-ui.js', 'check-whatsapp-document-send-ui.js', 'check-sheet-close-button-position-ui.js'];
 
 // A non-zero exit does not always mean the suite's own checks failed - a
 // known, pre-existing, harmless Node/libuv issue on Windows

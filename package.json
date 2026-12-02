@@ -20,6 +20,7 @@
     "check:automation-nlu": "node scripts/check-automation-nlu.js",
     "check:mail-compose": "node scripts/check-mail-compose.js",
     "check:subh-panel-ui": "node scripts/check-subh-panel-ui.js",
+    "check:sheet-close-button-position-ui": "node scripts/check-sheet-close-button-position-ui.js",
     "check:company-details": "node scripts/check-company-details.js",
     "check:ai-usage-log": "node scripts/check-ai-usage-log.js",
     "check:letter-settings": "node scripts/check-letter-settings.js",
