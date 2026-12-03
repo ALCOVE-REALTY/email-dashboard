@@ -1670,6 +1670,15 @@ body { background: var(--wi-bg); }
 .wf-open-flows-btn-circle svg { width: 18px; height: 18px; }
 .wf-open-flows-btn:active .wf-open-flows-btn-circle { background: var(--wi-primary-ring); }
 .wf-open-flows-badge { position: absolute; top: 2px; right: 2px; }
+/* UI fix (2026-12), direct instruction, item 4 - gateway status pill
+   (green/amber/red dot). Default (no class yet, before the first poll
+   response lands) is a neutral grey, never defaulting to red/green. */
+.wf-gateway-status-dot {
+  width: 12px; height: 12px; border-radius: 50%; background: var(--wi-muted-300, #C7CCD6);
+}
+.wf-gateway-status-dot.green { background: var(--wi-green-600); }
+.wf-gateway-status-dot.amber { background: var(--wi-yellow); }
+.wf-gateway-status-dot.red { background: var(--wi-red-600); }
 .wf-comms-mail-card {
   border-radius: var(--wi-r-card); box-shadow: var(--wi-sh-card); background: var(--wi-surface);
   padding: 18px 14px; text-align: center; font-size: 0.78rem; font-weight: 600; color: var(--wi-muted);

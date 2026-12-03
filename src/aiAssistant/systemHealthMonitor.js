@@ -697,6 +697,187 @@ async function sendRecoveredAlert() {
   return sendToAlertRecipients(text, '✅ SUBH health check recovered');
 }
 
+// UI fix (2026-12), direct instruction, item 4 - the "gateway status
+// pill" on the Important WhatsApp page needs its OWN debounce/alert
+// track, deliberately separate from the general multi-check one above:
+// an unrelated KV/event-loop/AI-fallback blip must never redden a pill
+// labeled "gateway," and a real gateway outage must never get buried
+// inside a combined alert about several unrelated things. Same state
+// shape/discipline as the general debounce (durable in KV, in-memory
+// fallback, RECOVERY_CONFIRM_TICKS before clearing, RE_ALERT_INTERVAL_MS
+// between re-alerts) - plus recoveredAt, so the pill can show a brief
+// "Recovered" badge after a real (alerted) incident clears, which the
+// general alert has no UI surface for at all today.
+const GATEWAY_PILL_DEBOUNCE_KEY = 'wa-gateway-pill-debounce-state';
+let gwPillLastAlertSentAtMemory = 0;
+let gwPillWasFailingLastTickMemory = false;
+let gwPillConsecutiveHealthyTicksMemory = 0;
+let gwPillFailingSinceMemory = 0;
+let gwPillAlertSentForIncidentMemory = false;
+let gwPillRecoveredAtMemory = 0;
+// ownAlertSent (2026-12) - true only when THIS channel itself actually
+// sent the "down" message for the current incident (never when it was
+// merely suppressed - see updateGatewayPillState's own comment on
+// suppression). alertSentForIncident tracks "some channel has alerted
+// about this incident" (gates re-alert timing either way); ownAlertSent
+// additionally gates the "recovered" message specifically, so a
+// recovery is never announced twice (once from the general alert, once
+// from this one) for the same underlying gateway incident.
+let gwPillOwnAlertSentMemory = false;
+function gatewayPillDebounceDefaults() {
+  return { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, recoveredAt: 0, ownAlertSent: false };
+}
+function gatewayPillDebounceFromMemory() {
+  return {
+    lastAlertSentAt: gwPillLastAlertSentAtMemory, wasFailingLastTick: gwPillWasFailingLastTickMemory,
+    consecutiveHealthyTicks: gwPillConsecutiveHealthyTicksMemory, failingSince: gwPillFailingSinceMemory,
+    alertSentForIncident: gwPillAlertSentForIncidentMemory, recoveredAt: gwPillRecoveredAtMemory, ownAlertSent: gwPillOwnAlertSentMemory
+  };
+}
+async function getGatewayPillDebounceState() {
+  const redis = getRawRedisClient();
+  if (!redis) return gatewayPillDebounceFromMemory();
+  try {
+    const raw = await redis.get(GATEWAY_PILL_DEBOUNCE_KEY);
+    if (!raw) return gatewayPillDebounceDefaults();
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return {
+      lastAlertSentAt: Number(parsed.lastAlertSentAt) || 0,
+      wasFailingLastTick: Boolean(parsed.wasFailingLastTick),
+      consecutiveHealthyTicks: Number(parsed.consecutiveHealthyTicks) || 0,
+      failingSince: Number(parsed.failingSince) || 0,
+      alertSentForIncident: Boolean(parsed.alertSentForIncident),
+      recoveredAt: Number(parsed.recoveredAt) || 0,
+      ownAlertSent: Boolean(parsed.ownAlertSent)
+    };
+  } catch (err) {
+    return gatewayPillDebounceFromMemory();
+  }
+}
+async function setGatewayPillDebounceState(state) {
+  gwPillLastAlertSentAtMemory = state.lastAlertSentAt;
+  gwPillWasFailingLastTickMemory = state.wasFailingLastTick;
+  gwPillConsecutiveHealthyTicksMemory = state.consecutiveHealthyTicks || 0;
+  gwPillFailingSinceMemory = state.failingSince || 0;
+  gwPillAlertSentForIncidentMemory = Boolean(state.alertSentForIncident);
+  gwPillRecoveredAtMemory = state.recoveredAt || 0;
+  gwPillOwnAlertSentMemory = Boolean(state.ownAlertSent);
+  const redis = getRawRedisClient();
+  if (!redis) return;
+  try { await redis.set(GATEWAY_PILL_DEBOUNCE_KEY, JSON.stringify(state)); } catch (err) { /* best effort */ }
+}
+async function sendGatewayRecoveredAlert() {
+  const whatsappAssistant = require('./whatsappAssistant');
+  const text = '✅ WhatsApp gateway recovered at ' + whatsappAssistant.formatIstDateTime(Date.now());
+  return sendToAlertRecipients(text, '✅ SUBH: WhatsApp gateway recovered');
+}
+async function sendGatewayDownAlert(errorText) {
+  return sendToAlertRecipients('🚨 WhatsApp gateway problem: ' + errorText, '🚨 SUBH: WhatsApp gateway down');
+}
+// How long the pill keeps showing a "Recovered" badge after a real
+// (alerted) incident clears, before quietly reverting to a plain green
+// dot - purely a display courtesy window, never re-read for anything
+// else.
+const GATEWAY_PILL_RECOVERED_BADGE_MS = 10 * 60 * 1000;
+// Called once per runHealthCheck tick (same 2-minute cadence, no new
+// scheduler) with whichever gateway check is actually active - updates
+// the gateway-only debounce state and fires the gateway-specific
+// WhatsApp+email alert/recovery messages exactly like the general
+// debounce logic above, just scoped to this one signal.
+//
+// opts.suppressAlert (2026-12) - true when the GENERAL alert above is
+// ALSO about to fire this exact tick for a failure set that already
+// includes this gateway check (runHealthCheck passes this in) - a pure
+// gateway outage and "everything is down" are both common shapes where
+// the general and gateway-only debounces reach their own 5-minute gate
+// on the very same tick, which would otherwise mean the owner gets TWO
+// WhatsApp+email alerts (and later two "recovered" messages) for the
+// ONE real incident. All the bookkeeping below (failingSince,
+// consecutiveHealthyTicks, alertSentForIncident, re-alert timing) still
+// runs exactly as normal either way - this ONLY gates the two actual
+// send calls - so a gateway failure that starts independently of (or
+// outlasts) whatever the general alert already covered still gets its
+// own, un-suppressed alert/recovery exactly when it should.
+async function updateGatewayPillState(gatewayCheckResult, opts) {
+  const suppressAlert = Boolean(opts && opts.suppressAlert);
+  const isFailing = !gatewayCheckResult.ok;
+  const now = Date.now();
+  const debounce = await getGatewayPillDebounceState();
+  const RECOVERY_CONFIRM_TICKS = 2;
+  if (isFailing) debounce.consecutiveHealthyTicks = 0;
+  else debounce.consecutiveHealthyTicks = (debounce.consecutiveHealthyTicks || 0) + 1;
+  const trulyRecovered = !isFailing && debounce.consecutiveHealthyTicks >= RECOVERY_CONFIRM_TICKS;
+  const justStartedNewIncident = isFailing && !debounce.wasFailingLastTick;
+  if (justStartedNewIncident) {
+    debounce.failingSince = now;
+    debounce.alertSentForIncident = false;
+    debounce.ownAlertSent = false;
+  }
+  const persistedMs = isFailing ? (now - (debounce.failingSince || now)) : 0;
+  if (!isFailing && trulyRecovered && debounce.wasFailingLastTick) {
+    // Only this channel's OWN "down" send earns its OWN "recovered"
+    // message - a suppressed incident (the general channel alerted
+    // instead) is quietly cleared here with no send of its own, since
+    // the general channel's own recovery check already covers it.
+    if (debounce.ownAlertSent) {
+      await sendGatewayRecoveredAlert().catch(() => {});
+      debounce.recoveredAt = now;
+    }
+    debounce.alertSentForIncident = false;
+    debounce.ownAlertSent = false;
+  }
+  if (isFailing && persistedMs >= persistBeforeAlertMs() && (!debounce.alertSentForIncident || now - debounce.lastAlertSentAt > RE_ALERT_INTERVAL_MS)) {
+    if (!suppressAlert) {
+      await sendGatewayDownAlert(gatewayCheckResult.error || 'unknown problem').catch(() => {});
+      debounce.ownAlertSent = true;
+    }
+    debounce.lastAlertSentAt = now;
+    debounce.alertSentForIncident = true;
+  }
+  if (isFailing) debounce.wasFailingLastTick = true;
+  else if (trulyRecovered) debounce.wasFailingLastTick = false;
+  await setGatewayPillDebounceState(debounce);
+  return debounce;
+}
+// Read-only - never triggers a fresh gateway call itself, same "viewing
+// the pill never adds load" rule as getIncomingPipelineStatus/
+// getLatestGatewayV1Session above. Severity bands: green = healthy, no
+// note; amber = either a soft "note" (linking/confirm-window grace) or a
+// hard failure still under the 5-minute alert threshold; red = a hard
+// failure that has persisted past that threshold (the same point at
+// which the real alert fires/fired).
+async function getGatewayPillStatus() {
+  const activeCheck = gatewayModeV1.isNewGatewayEnabled()
+    ? latestGatewayV1Session
+    : (latestIncomingPipelineChecks ? latestIncomingPipelineChecks.gateway : null);
+  const debounce = await getGatewayPillDebounceState();
+  const now = Date.now();
+  let severity;
+  let note = null;
+  if (!activeCheck) {
+    severity = 'amber';
+    note = 'No health check has run yet';
+  } else if (activeCheck.ok && !activeCheck.note) {
+    severity = 'green';
+  } else if (activeCheck.ok && activeCheck.note) {
+    severity = 'amber';
+    note = activeCheck.note;
+  } else {
+    const persistedMs = now - (debounce.failingSince || now);
+    severity = persistedMs >= persistBeforeAlertMs() ? 'red' : 'amber';
+    note = activeCheck.error || null;
+  }
+  const recentlyRecovered = Boolean(debounce.recoveredAt) && (now - debounce.recoveredAt) < GATEWAY_PILL_RECOVERED_BADGE_MS;
+  return {
+    severity,
+    note,
+    sinceMs: (!activeCheck || activeCheck.ok) ? null : (debounce.failingSince || null),
+    recentlyRecovered,
+    recoveredAt: debounce.recoveredAt || null,
+    gatewayMode: gatewayModeV1.isNewGatewayEnabled() ? 'new' : 'old'
+  };
+}
+
 // Durable in KV (2026-11-24, direct instruction - see the module comment
 // above for why this changed from in-memory). Re-alerts at most once
 // every 30 minutes while a failure persists, instead of every single
@@ -861,6 +1042,17 @@ async function runHealthCheck() {
   // "this looks like a brand new incident" status mid-flap.
   if (isFailing) debounce.wasFailingLastTick = true;
   else if (trulyRecovered) debounce.wasFailingLastTick = false;
+  // UI fix (2026-12), direct instruction, item 4 - the gateway-only pill
+  // debounce/alert track, updated on the SAME tick/data this function
+  // already computed (never a second gateway call of its own). Run
+  // AFTER the general alert above so its own alertSent/failures are
+  // known - suppressAlert skips THIS channel's own send only when the
+  // general alert is ALSO firing this exact tick for a failure set that
+  // already includes this gateway check (see updateGatewayPillState's
+  // own comment) - a pure gateway outage or a whole-system outage would
+  // otherwise double-alert the owner for the one real incident.
+  const activeGatewayCheck = gatewayModeV1.isNewGatewayEnabled() ? gatewayV1Session : gateway;
+  await updateGatewayPillState(activeGatewayCheck, { suppressAlert: alertSent && !activeGatewayCheck.ok }).catch(() => {});
   await setAlertDebounceState(debounce);
 
   return { ok: !isFailing, failures, kv, gateway, replyPipeline, schedulerHeartbeat, sendFlushHeartbeat, failedSends, kvLatency, eventLoopLag, aiFallbackStreak, gatewayV1Session, alertSent };
@@ -870,5 +1062,6 @@ module.exports = {
   runHealthCheck, checkKv, checkGateway, checkReplyPipeline, checkSchedulerHeartbeat, checkSendFlushHeartbeat, checkFailedSends,
   checkKvLatency, checkEventLoopLag, checkAiFallbackStreak, checkGatewayV1Session, getLatestGatewayV1Session, getIncomingPipelineStatus, startMetricsLog, getLatestMetrics, recordKvLatency, kvLatencyP95Ms,
   getAlertDebounceState, setAlertDebounceState,
-  isGatewayConsecutivelyBad
+  isGatewayConsecutivelyBad,
+  getGatewayPillStatus, getGatewayPillDebounceState, setGatewayPillDebounceState, updateGatewayPillState, persistBeforeAlertMs
 };

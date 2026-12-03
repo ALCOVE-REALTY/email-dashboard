@@ -681,6 +681,123 @@ async function main() {
   })();
 
   console.log('='.repeat(70));
+  console.log('UI fix (2026-12), direct instruction, item 4 - gateway status pill: its OWN debounce/alert track, deliberately separate from the general multi-check one above');
+  console.log('='.repeat(70));
+  await (async () => {
+    const origGetConnectionStatus3 = whatsapp.getConnectionStatus;
+    const origListMessages3 = whatsapp.listMessages;
+    const origSendWhatsAppMessage3 = whatsapp.sendWhatsAppMessage;
+    const origSendMail3 = gmailService.sendMail;
+    const origFindOwnerEmployeeRecord3 = employeeService.findOwnerEmployeeRecord;
+    whatsapp.listMessages = async () => [];
+    employeeService.findOwnerEmployeeRecord = async () => null;
+    process.env.SUBH_OWNER_WHATSAPP_NUMBER = '919876543299';
+    process.env.HR_ADMIN_EMAIL = 'owner@gateway-pill-test.local';
+    const GW_PILL_DEFAULTS = { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, recoveredAt: 0, ownAlertSent: false };
+    try {
+      await checkAsync('updateGatewayPillState: a healthy check never sets failingSince/alertSentForIncident, never alerts anyone', async () => {
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
+        let calls = 0;
+        whatsapp.sendWhatsAppMessage = async () => { calls++; return { ok: true }; };
+        gmailService.sendMail = async () => { calls++; return { id: 'test' }; };
+        const debounce = await monitor.updateGatewayPillState({ ok: true });
+        return debounce.failingSince === 0 && debounce.alertSentForIncident === false && calls === 0;
+      });
+      await checkAsync('updateGatewayPillState: a brand-new failing tick starts the clock but does NOT alert yet (default 5-minute threshold, this tick is ~0ms in)', async () => {
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
+        let calls = 0;
+        whatsapp.sendWhatsAppMessage = async () => { calls++; return { ok: true }; };
+        gmailService.sendMail = async () => { calls++; return { id: 'test' }; };
+        const debounce = await monitor.updateGatewayPillState({ ok: false, error: 'simulated gateway problem' });
+        return debounce.failingSince > 0 && debounce.alertSentForIncident === false && calls === 0;
+      });
+      await checkAsync('updateGatewayPillState: once persisted past the (test-lowered) 5-minute gate, sends a GATEWAY-SPECIFIC alert exactly once (never the general "SUBH health check failed" wording)', async () => {
+        process.env.HEALTH_ALERT_PERSIST_MS = '0';
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState(Object.assign({}, GW_PILL_DEFAULTS, { wasFailingLastTick: true, failingSince: Date.now() - 100 }));
+        let calls = 0;
+        let sentText = null;
+        whatsapp.sendWhatsAppMessage = async (phone, text) => { calls++; sentText = text; return { ok: true }; };
+        gmailService.sendMail = async ({ text }) => { calls++; sentText = text; return { id: 'test' }; };
+        const debounce = await monitor.updateGatewayPillState({ ok: false, error: 'simulated gateway problem' });
+        delete process.env.HEALTH_ALERT_PERSIST_MS;
+        return debounce.alertSentForIncident === true && calls === 2 && /WhatsApp gateway problem/.test(sentText) && /simulated gateway problem/.test(sentText);
+      });
+      await checkAsync('updateGatewayPillState: after an alerted incident, 2 CONSECUTIVE healthy ticks send a GATEWAY-SPECIFIC "recovered" alert and set recoveredAt (a single healthy tick alone does not yet)', async () => {
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState(Object.assign({}, GW_PILL_DEFAULTS, { wasFailingLastTick: true, alertSentForIncident: true, ownAlertSent: true, failingSince: Date.now() - 100000 }));
+        let calls = 0;
+        let sentText = null;
+        whatsapp.sendWhatsAppMessage = async (phone, text) => { calls++; sentText = text; return { ok: true }; };
+        gmailService.sendMail = async ({ text }) => { calls++; sentText = text; return { id: 'test' }; };
+        const afterFirstHealthyTick = await monitor.updateGatewayPillState({ ok: true });
+        const notYetRecovered = calls === 0 && afterFirstHealthyTick.recoveredAt === 0;
+        const afterSecondHealthyTick = await monitor.updateGatewayPillState({ ok: true });
+        return notYetRecovered && calls === 2 && /WhatsApp gateway recovered/.test(sentText) && afterSecondHealthyTick.recoveredAt > 0 && afterSecondHealthyTick.alertSentForIncident === false;
+      });
+      await checkAsync('updateGatewayPillState: suppressAlert:true (the general alert already covers this exact gateway failure this tick) - never sends ITS OWN down alert, still marks the incident alerted for re-alert-timing purposes, never sets ownAlertSent', async () => {
+        process.env.HEALTH_ALERT_PERSIST_MS = '0';
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
+        let calls = 0;
+        whatsapp.sendWhatsAppMessage = async () => { calls++; return { ok: true }; };
+        gmailService.sendMail = async () => { calls++; return { id: 'test' }; };
+        const debounce = await monitor.updateGatewayPillState({ ok: false, error: 'simulated' }, { suppressAlert: true });
+        delete process.env.HEALTH_ALERT_PERSIST_MS;
+        return calls === 0 && debounce.alertSentForIncident === true && debounce.ownAlertSent === false;
+      });
+      await checkAsync('updateGatewayPillState: a suppressed incident\'s own recovery is ALSO silent (the general channel\'s own recovery message already covers it) - never a duplicate "recovered" message', async () => {
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState(Object.assign({}, GW_PILL_DEFAULTS, { wasFailingLastTick: true, alertSentForIncident: true, ownAlertSent: false, failingSince: Date.now() - 100000 }));
+        let calls = 0;
+        whatsapp.sendWhatsAppMessage = async () => { calls++; return { ok: true }; };
+        gmailService.sendMail = async () => { calls++; return { id: 'test' }; };
+        await monitor.updateGatewayPillState({ ok: true });
+        const afterSecondHealthyTick = await monitor.updateGatewayPillState({ ok: true });
+        return calls === 0 && afterSecondHealthyTick.recoveredAt === 0 && afterSecondHealthyTick.alertSentForIncident === false;
+      });
+      await checkAsync('getGatewayPillStatus: green (no note) once the active gateway check is genuinely healthy', async () => {
+        whatsapp.getConnectionStatus = async () => ({ connected: true, status: 'connected' });
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
+        await monitor.runHealthCheck();
+        const status = await monitor.getGatewayPillStatus();
+        return status.severity === 'green' && status.note === null && status.sinceMs === null;
+      });
+      await checkAsync('getGatewayPillStatus: amber (not yet red) while a fresh gateway failure sits under the 5-minute threshold', async () => {
+        whatsapp.getConnectionStatus = async () => ({ connected: false, status: 'disconnected' });
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
+        await monitor.runHealthCheck();
+        const status = await monitor.getGatewayPillStatus();
+        return status.severity === 'amber' && typeof status.sinceMs === 'number' && /gateway/i.test(status.note || '');
+      });
+      await checkAsync('getGatewayPillStatus: red once the SAME ongoing gateway failure has persisted past the (test-lowered) threshold', async () => {
+        process.env.HEALTH_ALERT_PERSIST_MS = '0';
+        whatsapp.getConnectionStatus = async () => ({ connected: false, status: 'disconnected' });
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
+        await monitor.runHealthCheck();
+        const status = await monitor.getGatewayPillStatus();
+        delete process.env.HEALTH_ALERT_PERSIST_MS;
+        return status.severity === 'red' && typeof status.sinceMs === 'number';
+      });
+    } finally {
+      whatsapp.getConnectionStatus = origGetConnectionStatus3;
+      whatsapp.listMessages = origListMessages3;
+      whatsapp.sendWhatsAppMessage = origSendWhatsAppMessage3;
+      gmailService.sendMail = origSendMail3;
+      employeeService.findOwnerEmployeeRecord = origFindOwnerEmployeeRecord3;
+      delete process.env.SUBH_OWNER_WHATSAPP_NUMBER;
+      delete process.env.HR_ADMIN_EMAIL;
+      delete process.env.HEALTH_ALERT_PERSIST_MS;
+      await freshMonitor().setGatewayPillDebounceState(GW_PILL_DEFAULTS).catch(() => {});
+    }
+  })();
+
+  console.log('='.repeat(70));
   console.log('listActionNeededItems - the real red card actually shows up');
   console.log('='.repeat(70));
   await checkAsync('once a health alert is set, listActionNeededItems surfaces it as its own kind with the real failure list intact', async () => {

@@ -3315,6 +3315,24 @@ router.get('/hr-assistant/system-health', async (req, res) => {
   try { incomingPipeline = systemHealthMonitor.getIncomingPipelineStatus(); } catch (err) { /* best effort */ }
   res.json({ metrics: systemHealthMonitor.getLatestMetrics(), processStart, recentShutdowns, recentPollSkips, jobHeartbeats: whatsappPollScheduler.getJobHeartbeats(), gatewayV1: gatewayV1Info, webhookDeadLetters, kvCommandStats, incomingPipeline });
 });
+// UI fix (2026-12), direct instruction, item 4 - the gateway status pill
+// on the Important WhatsApp page. Read-only, never triggers a fresh
+// gateway call of its own (same "viewing never adds load" rule as the
+// system-health route above) - same owner-only gate as every other
+// SUBH Assistant route, with a neutral/empty fallback for a non-owner
+// viewer rather than a hard 403, matching communications-summary's own
+// graceful-degradation convention for this same page.
+router.get('/hr-assistant/gateway-status', async (req, res) => {
+  if (!memoryService.isOwner(req.hrUser.email)) {
+    return res.json({ severity: null, note: null, sinceMs: null, recentlyRecovered: false, recoveredAt: null, gatewayMode: null });
+  }
+  try {
+    const status = await systemHealthMonitor.getGatewayPillStatus();
+    res.json(status);
+  } catch (err) {
+    res.json({ severity: null, note: null, sinceMs: null, recentlyRecovered: false, recoveredAt: null, gatewayMode: null, error: err.message });
+  }
+});
 // HARDENING (2026-11-24), direct instruction, point 1 - manual retry for
 // one dead-letter entry (identified by its position in the list the GET
 // route above just returned) - re-attempts it immediately; on a further
