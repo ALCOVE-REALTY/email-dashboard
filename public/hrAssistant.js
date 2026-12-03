@@ -330,6 +330,14 @@
   const gatewayDiagBackdrop = document.getElementById('hrGatewayDiagBackdrop');
   const gatewayDiagSheet = document.getElementById('hrGatewayDiagSheet');
   const gatewayDiagCloseBtn = document.getElementById('hrGatewayDiagCloseBtn');
+  // UI fix (2026-12), direct instruction, item 4 - gateway status pill
+  // on the Important WhatsApp page.
+  const gatewayStatusPill = document.getElementById('hrGatewayStatusPill');
+  const gatewayStatusDot = document.getElementById('hrGatewayStatusDot');
+  const gatewayStatusBackdrop = document.getElementById('hrGatewayStatusBackdrop');
+  const gatewayStatusSheet = document.getElementById('hrGatewayStatusSheet');
+  const gatewayStatusCloseBtn = document.getElementById('hrGatewayStatusCloseBtn');
+  const gatewayStatusDetail = document.getElementById('hrGatewayStatusDetail');
   const maintenanceJobsCard = document.getElementById('hrMaintenanceJobsCard');
   const maintenanceJobsSub = document.getElementById('hrMaintenanceJobsSub');
   const maintenanceJobsBackdrop = document.getElementById('hrMaintenanceJobsBackdrop');
@@ -1979,6 +1987,8 @@
     // Delivery log badge - same cadence, own small endpoint (not part of
     // communications-summary's own payload).
     refreshDeliveryLogBadge();
+    // Gateway status pill (item 4) - same cadence, own small endpoint.
+    loadGatewayStatus();
     if (panelView === 'deliveryLog') loadDeliveryLogPage(true);
   }
   // Prefetches the reminders list alongside the comms poll (same cadence,
@@ -3706,6 +3716,16 @@
         deliveryLogBadge.textContent = String(n);
       }
     } catch (err) { /* best effort - badge just stays at its last known value */ }
+  }
+  // UI fix (2026-12), direct instruction, item 4 - gateway status pill on
+  // the Important WhatsApp page, same cadence/own-small-endpoint
+  // convention as refreshDeliveryLogBadge above.
+  async function loadGatewayStatus() {
+    try {
+      const resp = await fetch('/api/workforce/hr-assistant/gateway-status');
+      const data = await resp.json();
+      renderGatewayStatusPill(data);
+    } catch (err) { /* best effort - pill just stays at its last known value */ }
   }
 
   // Task 2 (2026-10-28) - site aliases + new site detection.
@@ -5815,6 +5835,30 @@
     incomingPipelineSub.textContent = 'STUCK at ' + incomingPipeline.stage;
     setCardSubTone(incomingPipelineSub, 'danger');
   }
+  // UI fix (2026-12), direct instruction, item 4 - gateway status pill.
+  // severity comes straight from the server (systemHealthMonitor.js's
+  // getGatewayPillStatus - see that function's own comment for the
+  // green/amber/red band definitions); this only ever renders what it's
+  // given, never re-derives anything client-side.
+  function gatewayStatusDetailText(status) {
+    if (!status || !status.severity) return 'No health check has run yet.';
+    if (status.severity === 'green') {
+      return status.recentlyRecovered
+        ? '✅ Recovered - the WhatsApp gateway is healthy again.' + (status.recoveredAt ? (' (' + actionNeededAgeLabel(Date.now() - status.recoveredAt) + ' ago)') : '')
+        : 'The WhatsApp gateway is healthy.';
+    }
+    const lines = [(status.severity === 'red' ? '🔴 WhatsApp gateway problem' : '🟡 WhatsApp gateway degraded') + (status.note ? ': ' + status.note : '.')];
+    if (status.sinceMs) lines.push('Ongoing for ' + actionNeededAgeLabel(Date.now() - status.sinceMs) + '.');
+    if (status.severity === 'red') lines.push('An alert (WhatsApp + email) has been sent - it will send a "Recovered" message once this clears.');
+    return lines.join('\n');
+  }
+  function renderGatewayStatusPill(status) {
+    if (gatewayStatusDot) {
+      gatewayStatusDot.classList.remove('green', 'amber', 'red');
+      if (status && status.severity) gatewayStatusDot.classList.add(status.severity);
+    }
+    if (gatewayStatusDetail) gatewayStatusDetail.textContent = gatewayStatusDetailText(status);
+  }
   function renderMaintenanceJobsSummary(jobHeartbeats) {
     if (!maintenanceJobsSub) return;
     if (!jobHeartbeats || !jobHeartbeats.length) { maintenanceJobsSub.textContent = 'No sample yet.'; setCardSubTone(maintenanceJobsSub, null); return; }
@@ -5836,6 +5880,9 @@
   if (gatewayDiagCard) gatewayDiagCard.addEventListener('click', () => openReadOnlySheet(gatewayDiagBackdrop, gatewayDiagSheet));
   if (gatewayDiagCloseBtn) gatewayDiagCloseBtn.addEventListener('click', () => closeReadOnlySheet(gatewayDiagBackdrop, gatewayDiagSheet));
   if (gatewayDiagBackdrop) gatewayDiagBackdrop.addEventListener('click', () => closeReadOnlySheet(gatewayDiagBackdrop, gatewayDiagSheet));
+  if (gatewayStatusPill) gatewayStatusPill.addEventListener('click', () => openReadOnlySheet(gatewayStatusBackdrop, gatewayStatusSheet));
+  if (gatewayStatusCloseBtn) gatewayStatusCloseBtn.addEventListener('click', () => closeReadOnlySheet(gatewayStatusBackdrop, gatewayStatusSheet));
+  if (gatewayStatusBackdrop) gatewayStatusBackdrop.addEventListener('click', () => closeReadOnlySheet(gatewayStatusBackdrop, gatewayStatusSheet));
   if (maintenanceJobsCard) maintenanceJobsCard.addEventListener('click', () => openReadOnlySheet(maintenanceJobsBackdrop, maintenanceJobsSheet));
   if (maintenanceJobsCloseBtn) maintenanceJobsCloseBtn.addEventListener('click', () => closeReadOnlySheet(maintenanceJobsBackdrop, maintenanceJobsSheet));
   if (maintenanceJobsBackdrop) maintenanceJobsBackdrop.addEventListener('click', () => closeReadOnlySheet(maintenanceJobsBackdrop, maintenanceJobsSheet));

@@ -2292,34 +2292,54 @@ async function checkAsyncRealModel(label, fn) {
   });
 
   console.log('='.repeat(70));
-  console.log('LIVE REVIEW round 3, item 4 SAFETY: never a senior designation, never the never-auto list, setting toggle off, one pending per sender, mislabeled field never hard-coded elsewhere');
+  console.log('LIVE INCIDENT (2026-12), direct instruction - "no special treatment for Directors": the old isSenior/SENIOR_DESIGNATION_RE skip rule is REMOVED - a Director/MD/President/VP/CEO named as an approver gets the exact same manager-confirmation send as anyone else. Never-auto-list still blocks EVERYTHING for a listed contact (unchanged), now with the clear, specific reply/reason wording from the live Saurabh Baid incident, never the old vague "can\'t automatically message" text');
   console.log('='.repeat(70));
-  check('SENIOR_DESIGNATION_RE matches Director/MD/President/VP/CEO', ['DIRECTOR', 'MANAGING DIRECTOR', 'MD', 'PRESIDENT', 'VICE PRESIDENT', 'VP - SALES', 'CEO'].every((d) => whatsappAssistant.SENIOR_DESIGNATION_RE.test(d)));
-  check('SENIOR_DESIGNATION_RE does NOT match an ordinary designation', !whatsappAssistant.SENIOR_DESIGNATION_RE.test('ASSISTANT MANAGER') && !whatsappAssistant.SENIOR_DESIGNATION_RE.test('JR. ENGINEER'));
-  await checkAsync('a resolved third party at Director/MD/President/VP/CEO level is NEVER auto-messaged - escalated to the owner instead, sender gets the plain noted reply', async () => {
+  await checkAsync('a resolved third party with a senior designation (Director/MD/President/VP/CEO) is treated EXACTLY like any other approver - the manager-confirmation flow runs normally, never escalated to the owner just for their designation', async () => {
     const HR_SENDER_SENIOR = '910000000870';
     const mockSenior = { name: 'Big Boss', department: 'MANAGEMENT', designation: 'DIRECTOR', status: 'ACTIVE', contactNumber: '9999999999', employeeId: 'TESTDIR' };
     const result = await whatsappAssistant.finalizeHrNoteThirdParty({ phone: HR_SENDER_SENIOR, senderName: 'SenderDir', lang: 'banglish', candidate: mockSenior, summary: 'test', summaryLocalized: 'test', history: [] });
     const confirmations = (await whatsappAssistant.listAllHrConfirmations()).filter((c) => c.senderPhone === HR_SENDER_SENIOR);
-    // Called directly (not through decideAutoReply), so no disclosure-line
-    // prefix is expected here - that prepending only happens in the
-    // decideAutoReply wrapper, exercised by the full-flow tests above.
-    // OPEN FLOWS FIX: a blocked path now gets the tailored
-    // HR_NOTE_BLOCKED_GENERIC reply (never the old silent generic note),
-    // and always posts an owner notification - see the dedicated test below.
-    return result.replyText === 'Ami apnar bishoy-ta note kore nilam. Big Boss-ke ekhon automatically message kora jacche na, tai Subhodeep nijei dekhben ar apnake update debe.' && confirmations.length === 0;
+    const ok = confirmations.length === 1 && confirmations[0].status === 'awaiting_manager' && confirmations[0].thirdPartyName === 'Big Boss'
+      && result.case === 'acknowledged' && !/can't automatically message|automatically message kora jacche na/.test(result.replyText);
+    for (const c of confirmations) await whatsappAssistant.removeHrConfirmation(c.id).catch(() => {});
+    return ok;
   });
-  await checkAsync('a resolved third party on the owner\'s own never-auto list is NEVER auto-messaged', async () => {
+  await checkAsync('a resolved third party on the owner\'s own never-auto list is STILL never auto-messaged (unchanged) - gets the new clear reply ("...er confirmation HR sorasori niye nebe"), and the Attendance-request card\'s own reason names the real cause, never the old vague wording', async () => {
     const HR_SENDER_NA = '910000000871';
     await whatsappAssistant.addToNeverAuto(TANMOY_MONDAL_PHONE);
     try {
       await whatsappAssistant.decideAutoReply({ phone: HR_SENDER_NA, name: 'SenderNA', firstName: 'SenderNA', text: 'Ajke amake duty korte bola hoyechhe. Tar poriborte onno din chhutti nite bola hoyechhe.', isGroup: false, history: [] });
       const d = await whatsappAssistant.decideAutoReply({ phone: HR_SENDER_NA, name: 'SenderNA', firstName: 'SenderNA', text: 'Tanmoy Mondal bolechhen.', isGroup: false, history: [] });
       const confirmations = (await whatsappAssistant.listAllHrConfirmations()).filter((c) => c.senderPhone === HR_SENDER_NA);
-      return d.replyText.includes('note kore nilam') && confirmations.length === 0;
+      return d.replyText.includes('HR sorasori niye nebe') && !/can't automatically message|automatically message kora jacche na/.test(d.replyText) && confirmations.length === 0;
     } finally {
       await whatsappAssistant.removeFromNeverAuto(TANMOY_MONDAL_PHONE);
       await cleanupHrFlowArtifacts(HR_SENDER_NA);
+    }
+  });
+  await checkAsync('addToNeverAuto/removeFromNeverAuto now write a Settings-history entry (never-auto-list group) with a real label, not just the raw phone number', async () => {
+    const testPhone = '910000000899';
+    await whatsappAssistant.addToNeverAuto(testPhone, { name: 'Settings History Test Person', source: 'test' });
+    await whatsappAssistant.removeFromNeverAuto(testPhone, { name: 'Settings History Test Person', source: 'test' });
+    const settingsAuditLog = require('../src/aiAssistant/settingsAuditLog');
+    const entries = await settingsAuditLog.listSettingsAudit('never-auto-list', 20);
+    const added = entries.find((e) => e.action === 'added' && e.key === testPhone);
+    const removed = entries.find((e) => e.action === 'removed' && e.key === testPhone);
+    return Boolean(added) && added.label === 'Settings History Test Person' && Boolean(removed) && removed.label === 'Settings History Test Person';
+  });
+  await checkAsync('listNeverAutoWithNames: "tell me exactly who is on that list now" - resolves each phone to a real, CURRENT employee name where one exists, never just a bare number for a known contact', async () => {
+    const knownPhone = TANMOY_MONDAL_PHONE;
+    const unknownPhone = '910000000898';
+    await whatsappAssistant.addToNeverAuto(knownPhone, { name: 'test', source: 'test' });
+    await whatsappAssistant.addToNeverAuto(unknownPhone, { name: 'test', source: 'test' });
+    try {
+      const items = await whatsappAssistant.listNeverAutoWithNames();
+      const known = items.find((it) => it.phone === whatsapp.normalizePhone(knownPhone));
+      const unknown = items.find((it) => it.phone === whatsapp.normalizePhone(unknownPhone));
+      return Boolean(known) && known.name === 'Tanmoy Mondal' && Boolean(unknown) && unknown.name === null;
+    } finally {
+      await whatsappAssistant.removeFromNeverAuto(knownPhone, { name: 'test', source: 'test' });
+      await whatsappAssistant.removeFromNeverAuto(unknownPhone, { name: 'test', source: 'test' });
     }
   });
   await checkAsync('with the "HR confirmations" setting OFF, the manager is never messaged - sender still gets the plain noted reply', async () => {
@@ -2364,17 +2384,18 @@ async function checkAsyncRealModel(label, fn) {
     await cleanupHrFlowArtifacts(HR_SENDER_DIFF, TANMOY_MONDAL_PHONE);
     return ok;
   });
-  await checkAsync('a blocked path (senior designation) gets the new tailored HR_NOTE_BLOCKED_GENERIC reply (never the old silent generic note) and still posts an owner notification', async () => {
-    const HR_SENDER_SENIOR2 = '910000000881';
-    const mockSenior = { name: 'Big Boss Two', department: 'MANAGEMENT', designation: 'DIRECTOR', status: 'ACTIVE', contactNumber: '9999999998', employeeId: 'TESTDIR2' };
+  await checkAsync('a genuinely blocked path (no phone number on file) still gets the new clear reply (never the old vague "can\'t automatically message") and still posts an owner notification', async () => {
+    const HR_SENDER_NOPHONE = '910000000881';
+    const mockNoPhone = { name: 'No Phone Person', department: 'MANAGEMENT', designation: 'EXECUTIVE', status: 'ACTIVE', contactNumber: null, employeeId: 'TESTNOPHONE' };
     const before = await whatsappAssistant.listOwnerNotifications();
-    const result = await whatsappAssistant.finalizeHrNoteThirdParty({ phone: HR_SENDER_SENIOR2, senderName: 'SenderDir2', lang: 'banglish', candidate: mockSenior, summary: 'test blocked path', summaryLocalized: 'test blocked path', history: [] });
-    const confirmations = (await whatsappAssistant.listAllHrConfirmations()).filter((c) => c.senderPhone === HR_SENDER_SENIOR2);
+    const result = await whatsappAssistant.finalizeHrNoteThirdParty({ phone: HR_SENDER_NOPHONE, senderName: 'SenderNoPhone', lang: 'banglish', candidate: mockNoPhone, summary: 'test blocked path', summaryLocalized: 'test blocked path', history: [] });
+    const confirmations = (await whatsappAssistant.listAllHrConfirmations()).filter((c) => c.senderPhone === HR_SENDER_NOPHONE);
     const after = await whatsappAssistant.listOwnerNotifications();
-    const ok = result.replyText === 'Ami apnar bishoy-ta note kore nilam. Big Boss Two-ke ekhon automatically message kora jacche na, tai Subhodeep nijei dekhben ar apnake update debe.' && confirmations.length === 0 && after.length > before.length;
+    const ok = result.replyText === 'Apnar request note kore nilam. No Phone Person-er confirmation HR sorasori niye nebe.' && confirmations.length === 0 && after.length > before.length;
     await whatsappAssistant.clearOwnerNotifications();
     return ok;
   });
+  check('SENIOR_DESIGNATION_RE no longer exists (direct instruction - the Director/senior exemption is removed entirely, not just bypassed)', whatsappAssistant.SENIOR_DESIGNATION_RE === undefined);
   await checkAsync('listOpenHrFlowsForOwner returns both an open STEP1/2 flow and an open STEP3+ confirmation in one list, and closeOpenHrNoteFlow/closeOpenHrConfirmation each actually remove their target', async () => {
     const OF_NOTE_PHONE = '910000000882';
     const OF_CONF_SENDER = '910000000883';

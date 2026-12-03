@@ -39,13 +39,18 @@ const GROUP_LABELS = {
   'dept-alias': 'Department names',
   'reply-template': 'Saved reply templates',
   'holidays': 'Holidays', // PHASE 2 (2026-11), direct instruction
-  'data-access': 'Data access' // PART A phase 1 (2026-11), direct instruction
+  'data-access': 'Data access', // PART A phase 1 (2026-11), direct instruction
+  'never-auto-list': 'Never auto-reply list' // LIVE INCIDENT (2026-12), direct instruction
 };
 // The logo's audit entries only ever hold metadata (hadLogo,
 // contentType) - the actual image bytes are deliberately never kept in
 // history (to keep the log small), so there is genuinely nothing to
-// restore FROM for this one group.
-const NOT_RESTORABLE = new Set(['letter-logo']);
+// restore FROM for this one group. never-auto-list is a plain add/remove
+// toggle, not a before/after value change - restoring it would just mean
+// re-applying the opposite action, which the owner can already do
+// directly from the contact's own toggle (no dedicated restore path
+// needed).
+const NOT_RESTORABLE = new Set(['letter-logo', 'never-auto-list']);
 
 function groupLabel(group) { return GROUP_LABELS[group] || group; }
 function isRestorable(group) { return !NOT_RESTORABLE.has(group); }

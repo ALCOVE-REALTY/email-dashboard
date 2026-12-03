@@ -1542,8 +1542,8 @@ router.post('/hr-assistant/chat', async (req, res) => {
         } else {
           const phone = resolved.phone || resolved;
           const label = resolved.name || phone;
-          if (neverAutoAdd) { await whatsappAssistant.addToNeverAuto(phone); reply = '✓ ' + label + ' ekhon never-auto-reply list e - SUBH auto-send korbe na, draft + notification pabe.'; }
-          else { await whatsappAssistant.removeFromNeverAuto(phone); reply = '✓ ' + label + ' never-auto-reply list theke sorano holo.'; }
+          if (neverAutoAdd) { await whatsappAssistant.addToNeverAuto(phone, { name: label, source: 'owner-chat' }); reply = '✓ ' + label + ' ekhon never-auto-reply list e - SUBH auto-send korbe na, draft + notification pabe.'; }
+          else { await whatsappAssistant.removeFromNeverAuto(phone, { name: label, source: 'owner-chat' }); reply = '✓ ' + label + ' never-auto-reply list theke sorano holo.'; }
         }
         const savedConversationId = await chatHistoryService.appendTurn(req.hrUser.email, conversationId, { userText: message, assistantText: reply, card: null, actions: null }).catch(() => null);
         return res.json({ reply, card: null, actions: null, conversationId: savedConversationId });
@@ -4654,6 +4654,20 @@ router.post('/hr-assistant/whatsapp-dismiss', async (req, res) => {
   }
 });
 
+// LIVE INCIDENT (2026-12), direct instruction - "tell me exactly who is
+// on that list now" - read-only, the Important WhatsApp page's own
+// toolbar sheet. Removal reuses the EXISTING POST route right below
+// (same audit-logged addToNeverAuto/removeFromNeverAuto path), never a
+// second copy of that logic.
+router.get('/hr-assistant/never-auto-list', async (req, res) => {
+  if (!memoryService.isOwner(req.hrUser.email)) return res.status(403).json({ error: 'Not authorized.' });
+  try {
+    const items = await whatsappAssistant.listNeverAutoWithNames();
+    res.json({ items });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 router.post('/hr-assistant/whatsapp-never-auto', async (req, res) => {
   if (!memoryService.isOwner(req.hrUser.email)) return res.status(403).json({ error: 'Not authorized.' });
   try {
@@ -4661,7 +4675,9 @@ router.post('/hr-assistant/whatsapp-never-auto', async (req, res) => {
     if (!chatId || typeof enabled !== 'boolean') {
       return res.status(400).json({ error: 'chatId and a boolean enabled are required' });
     }
-    const ok = enabled ? await whatsappAssistant.addToNeverAuto(chatId) : await whatsappAssistant.removeFromNeverAuto(chatId);
+    const name = await whatsappAssistant.resolveSenderName(chatId).catch(() => null);
+    const auditOpts = { name: name || chatId, source: 'owner-ui' };
+    const ok = enabled ? await whatsappAssistant.addToNeverAuto(chatId, auditOpts) : await whatsappAssistant.removeFromNeverAuto(chatId, auditOpts);
     res.json({ ok, enabled });
   } catch (err) {
     res.status(500).json({ error: err.message });

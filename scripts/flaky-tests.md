@@ -143,8 +143,9 @@ dedicated look if it keeps recurring, though out of scope for this
 migration.)
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-02T09:08:03.319Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-03T05:35:16.437Z - failed once, passed on a lone solo retry.
 ```
+[ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
 [ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
 [ok] Settings history: its own top-level view (#settingsHistoryView) is visible
@@ -180,10 +181,9 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
 [ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-313/315 passed, 2 FAILED
+323/324 passed, 1 FAILED
 Failed checks:
  - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
- - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(235, 239, 253)"}
 ```
 
 ## check-whatsapp-engine.js
@@ -407,15 +407,27 @@ Failed checks:
 ```
 
 ## check-duplicate-send-incident.js
-Flaked on 2026-12-02T10:32:50.301Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-03T05:27:33.765Z - failed once, passed on a lone solo retry.
 ```
-Using a local in-memory fake Upstash store (http://127.0.0.1:59259) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+Using a local in-memory fake Upstash store (http://127.0.0.1:55915) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
 ======================================================================
 LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
 ======================================================================
+[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (2 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (6 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
 [ok] a message is processed exactly once across 3 poll ticks while KV writes are failing throughout (the local fallback keeps the dedup guarantee working)
 [FAIL] on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved 
-[redis] recovered after 14 failure(s)
+[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (9 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (11 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
+[redis] recovered after 12 failure(s)
 [ok] once KV recovers mid-incident, the message stays correctly marked (no re-send on recovery either)
 ======================================================================
 localDedupeStore - the fallback module itself
@@ -428,18 +440,4 @@ localDedupeStore - the fallback module itself
 Failed checks:
  - on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved
 ======================================================================
-[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (2 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (6 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (9 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (11 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (13 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (14 in a row): Unable to parse response body: simulated KV outage
 ```

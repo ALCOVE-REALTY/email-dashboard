@@ -264,6 +264,17 @@
         <div class="wf-comms-section-head" style="padding:0 2px">
           <span class="wf-comms-section-title">Conversations</span>
           <span class="wf-comms-section-actions">
+            <!-- UI fix (2026-12), direct instruction, item 4 - gateway
+                 status pill: green/amber/red dot, tap for a detail sheet.
+                 Read-only, same "never adds load" rule as the Data &
+                 Backups page's own health cards - polled on the SAME
+                 12s cadence as Action needed/comms-summary, never a
+                 separate poll loop (see pollCommsSummary). -->
+            <button type="button" class="wf-open-flows-btn" id="hrGatewayStatusPill" aria-label="WhatsApp gateway status" title="WhatsApp gateway status">
+              <span class="wf-open-flows-btn-circle">
+                <span class="wf-gateway-status-dot" id="hrGatewayStatusDot"></span>
+              </span>
+            </button>
             <button type="button" class="wf-open-flows-btn" id="hrActionNeededBtn" aria-label="Action needed" title="Action needed">
               <span class="wf-open-flows-btn-circle">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -324,6 +335,24 @@
           </button>
         </div>
         <div class="wf-comms-wa-list" id="hrCommsWaAllList"></div>
+      </div>
+
+      <!-- UI fix (2026-12), direct instruction, item 4 - the gateway
+           status pill's detail sheet, same read-only .wf-auto-preview-
+           sheet pattern as the Data & Backups page's own health-check
+           sheets (e.g. "Incoming pipeline"). -->
+      <div class="wf-ai-sheet-backdrop" id="hrGatewayStatusBackdrop" hidden></div>
+      <div class="wf-rem-sheet wf-auto-preview-sheet" id="hrGatewayStatusSheet" hidden role="dialog" aria-label="WhatsApp gateway status">
+        <div class="wf-ai-sheet-handle"></div>
+        <div class="wf-ai-sheet-head">
+          <button type="button" class="wf-ai-sheet-close" id="hrGatewayStatusCloseBtn" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+          <span class="wf-ai-sheet-title">WhatsApp gateway status</span>
+        </div>
+        <div class="wf-rem-sheet-body">
+          <div class="wf-auto-hint" id="hrGatewayStatusDetail" style="padding:0 4px 12px; white-space:pre-line"></div>
+        </div>
       </div>
 
       <!-- Owner visibility fix for the "stuck test confirmation silently

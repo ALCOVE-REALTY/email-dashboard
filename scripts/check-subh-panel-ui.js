@@ -898,6 +898,25 @@ async function checkTopLevelSettingsSubpageFrame(page, pageLabel, viewId, baseli
   await page.waitForTimeout(200);
   check('Delivery log: back button returns to Conversations without a blank page', await page.locator('#hrCommsWaAllPage').isVisible());
 
+  // UI fix (2026-12), direct instruction, item 4 - the gateway status
+  // pill on this same page. Its own color-band/severity logic is fully
+  // covered server-side (scripts/check-system-health-monitor.js's own
+  // getGatewayPillStatus tests) - this only confirms the pill is real,
+  // visible DOM wired to the real sheet-open/close functions, never a
+  // typo'd element id silently doing nothing.
+  const gatewayPillErrBefore = consoleErrors.length + pageErrors.length;
+  check('Gateway status pill is visible on the Important WhatsApp page toolbar', await page.locator('#hrGatewayStatusPill').isVisible());
+  await page.click('#hrGatewayStatusPill');
+  await page.waitForTimeout(400);
+  check('Gateway status pill: tapping it opens the detail sheet (.open on both the sheet and its backdrop)',
+    await page.locator('#hrGatewayStatusSheet').evaluate((el) => el.classList.contains('open'))
+    && await page.locator('#hrGatewayStatusBackdrop').evaluate((el) => el.classList.contains('open')));
+  await page.click('#hrGatewayStatusCloseBtn');
+  await page.waitForTimeout(400);
+  check('Gateway status pill: the close button closes the sheet again (.open removed)',
+    !(await page.locator('#hrGatewayStatusSheet').evaluate((el) => el.classList.contains('open'))));
+  check('Gateway status pill: no JS error thrown through the whole open/close cycle', consoleErrors.length + pageErrors.length === gatewayPillErrBefore);
+
   const actionNeededErrBefore = consoleErrors.length + pageErrors.length;
   await page.click('#hrActionNeededBtn');
   await page.waitForTimeout(300);

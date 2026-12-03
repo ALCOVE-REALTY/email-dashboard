@@ -654,15 +654,30 @@ async function resolvePersonToPhone(text) {
   const hit = employees.find((e) => e.status === 'ACTIVE' && e.contactNumber && employeeService.containsAllWords(e.name, text));
   return hit ? { phone: whatsapp.normalizePhone(hit.contactNumber), name: hit.name } : null;
 }
-async function addToNeverAuto(phone) {
+// opts.name/opts.source (2026-12, direct instruction) - "Never auto-
+// reply" list changes now show up on the Settings history page like
+// every other owner-settings change, with a real name where one's known
+// instead of just the raw phone number. Best-effort - a failed audit
+// write never blocks or reverses the real list change itself.
+async function addToNeverAuto(phone, opts) {
   const redis = getClient();
   if (!redis) return false;
-  try { await redis.sadd(NEVER_AUTO_KEY, whatsapp.normalizePhone(phone)); return true; } catch (err) { return false; }
+  const normalized = whatsapp.normalizePhone(phone);
+  try {
+    await redis.sadd(NEVER_AUTO_KEY, normalized);
+    await settingsAuditLog.logSettingsAudit('never-auto-list', { action: 'added', key: normalized, label: (opts && opts.name) || normalized, source: (opts && opts.source) || 'owner-ui' }).catch(() => {});
+    return true;
+  } catch (err) { return false; }
 }
-async function removeFromNeverAuto(phone) {
+async function removeFromNeverAuto(phone, opts) {
   const redis = getClient();
   if (!redis) return false;
-  try { await redis.srem(NEVER_AUTO_KEY, whatsapp.normalizePhone(phone)); return true; } catch (err) { return false; }
+  const normalized = whatsapp.normalizePhone(phone);
+  try {
+    await redis.srem(NEVER_AUTO_KEY, normalized);
+    await settingsAuditLog.logSettingsAudit('never-auto-list', { action: 'removed', key: normalized, label: (opts && opts.name) || normalized, source: (opts && opts.source) || 'owner-ui' }).catch(() => {});
+    return true;
+  } catch (err) { return false; }
 }
 // Task 1 (2026-10-29) - FAILS CLOSED, unlike every other best-effort Redis
 // helper in this file. This toggle's whole purpose is "never send to this
@@ -684,6 +699,20 @@ async function listNeverAuto() {
   const redis = getClient();
   if (!redis) return [];
   try { return (await redis.smembers(NEVER_AUTO_KEY)) || []; } catch (err) { return []; }
+}
+// LIVE INCIDENT (2026-12), direct instruction - "tell me exactly who is
+// on that list now" - a read-only view for the owner (the Important
+// WhatsApp page's own toolbar), resolving each raw phone to a real,
+// CURRENT employee name where one exists (resolveSenderName's own
+// ACTIVE-only rule - see its comment), so the owner can actually
+// recognize who they're looking at instead of a bare number.
+async function listNeverAutoWithNames() {
+  const phones = await listNeverAuto();
+  return Promise.all(phones.map(async (phone) => {
+    const normalized = whatsapp.normalizePhone(phone);
+    const name = await resolveSenderName(normalized).catch(() => null);
+    return { phone: normalized, name: name || null };
+  }));
 }
 
 // Task 5 (2026-11) - every distinct WhatsApp LID ever seen, so the owner
@@ -8570,10 +8599,6 @@ async function setHrConfirmationsEnabled(enabled) {
   try { await redis.set(HR_CONFIRMATIONS_SETTING_KEY, enabled ? '1' : '0'); } catch (err) { /* best effort */ }
 }
 
-// Safety (spec): never auto-message anyone at this level - escalate to
-// the owner instead, same treatment as the never-auto list below.
-const SENIOR_DESIGNATION_RE = /\b(director|managing\s*director|\bmd\b|president|vice[\s-]*president|\bvp\b|\bceo\b)\b/i;
-
 // Live review item 4 (found live: the flow lost its own note/summary
 // partway through a real multi-turn conversation - "not found"/retry
 // branches cleared state instead of keeping it, and the generic
@@ -9371,10 +9396,16 @@ async function resendPendingHrNoteFlowNudge(phone) {
 // already waiting on the same thing") got silently treated the same way
 // as a real error (senior designation, no phone number, etc). Each
 // reason now gets its own honest, reason-appropriate line.
+// LIVE INCIDENT (2026-12), direct instruction - replaces the old vague
+// "I can't automatically message X right now" wording (which read like a
+// technical failure, not a deliberate policy) with a clear, specific
+// statement of what's actually happening: HR is handling this approver's
+// confirmation directly, by design - never a vague "can't message right
+// now".
 const HR_NOTE_BLOCKED_GENERIC = {
-  banglish: (name) => 'Ami apnar bishoy-ta note kore nilam. ' + name + '-ke ekhon automatically message kora jacche na, tai Subhodeep nijei dekhben ar apnake update debe.',
-  hinglish: (name) => 'Maine aapki baat note kar li hai. ' + name + ' ko abhi automatically message nahi bheja ja sakta, isliye Subhodeep khud dekhenge aur aapko update denge.',
-  english: (name) => "I've noted this. I can't automatically message " + name + ' right now, so Subhodeep will look into it directly and get back to you.'
+  banglish: (name) => 'Apnar request note kore nilam. ' + name + '-er confirmation HR sorasori niye nebe.',
+  hinglish: (name) => 'Maine aapka request note kar liya hai. ' + name + ' ka confirmation HR seedhe handle karega.',
+  english: (name) => "I've noted your request. " + name + "'s confirmation will be handled directly by HR."
 };
 // A genuine duplicate - the sender's own prior message to the SAME
 // manager about the SAME matter is still awaiting a reply. Never starts
@@ -10275,13 +10306,19 @@ async function finalizeHrNoteThirdParty({ phone, senderName, lang, candidate, su
   // Purely additive - never affects this function's own return value.
   const attendanceRequestService = require('./attendanceRequestService');
   attendanceRequestService.recordStep2ApproverNamed(phone, candidate).catch(() => {});
-  const isSenior = SENIOR_DESIGNATION_RE.test(candidate.designation || '');
+  // LIVE INCIDENT (2026-12), direct instruction - "no special treatment
+  // for Directors: SUBH treats them exactly like every other employee."
+  // The old isSenior/SENIOR_DESIGNATION_RE check is REMOVED entirely - a
+  // Director/MD/President/VP/CEO named as an approver now gets the exact
+  // same manager-confirmation send as anyone else, unless they are ALSO
+  // on the "Never auto-reply" list (an explicit, owner-controlled choice
+  // about ONE specific contact, never an automatic designation-based
+  // rule).
   const onNeverAuto = candidate.contactNumber ? await isNeverAuto(candidate.contactNumber) : false;
   const confirmationsEnabled = await isHrConfirmationsEnabled();
-  if (!candidate.contactNumber || isSenior || onNeverAuto || !confirmationsEnabled) {
+  if (!candidate.contactNumber || onNeverAuto || !confirmationsEnabled) {
     const reason = !candidate.contactNumber ? 'onar phone number record-e nei'
-      : isSenior ? 'uni senior designation-e achen (Director/MD/President/VP/CEO)'
-      : onNeverAuto ? 'uni never-auto list-e achen'
+      : onNeverAuto ? 'Approver is on Never auto-reply — HR to confirm directly'
       : 'HR confirmations setting off ache';
     attendanceRequestService.recordBlockedAtApprover(phone, reason).catch(() => {});
     await postOwnerNotification(
@@ -18951,6 +18988,7 @@ module.exports = {
   removeFromNeverAuto,
   isNeverAuto,
   listNeverAuto,
+  listNeverAutoWithNames,
   sendWhatsAppChunked,
   checkOutgoingSendGuards,
   recordOutgoingSend,
@@ -19250,7 +19288,6 @@ module.exports = {
   fetchHolidayDateSet,
   extractPersonReference,
   HR_FLOW_CONTEXT_CLARIFY,
-  SENIOR_DESIGNATION_RE,
   queuePersonFieldApproval,
   tenureLabel,
   buildGeneralDetailsReply,
