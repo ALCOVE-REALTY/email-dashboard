@@ -3908,9 +3908,20 @@ body:not(.printing-org-chart) .org-chart-cards-row + .org-chart-branch-connector
    order only, DOM order/HTML/JS untouched). `flex-direction: row-reverse`
    alone was considered and rejected - it also flips what
    `justify-content: flex-start` means, bunching title+button together at
-   the right edge instead of anchoring the title left. */
-.wf-ai-sheet-title { order: 1; flex: 1; }
-.wf-ai-sheet-close { order: 2; }
+   the right edge instead of anchoring the title left.
+   LIVE BUG FIX (2026-12), direct instruction - .wf-ai-sheet-title/
+   .wf-ai-sheet-close are reused elsewhere purely for their typography/
+   icon styling, OUTSIDE a real .wf-ai-sheet-head (e.g. the Data & backups
+   page's "System health" card header, a plain title+runbook-link row,
+   no close button at all) - the original bare selectors applied `order`
+   to those too, visually reversing title+link since the link has no
+   explicit order (defaults to 0, same as this file's own margin-bottom
+   rule above, which is correctly scoped to .wf-ai-sheet-head itself).
+   Scoped to .wf-ai-sheet-head's own descendants only, matching every
+   other rule in this block - every other reuse of these two classes is
+   now completely unaffected, exactly as it was before this fix existed. */
+.wf-ai-sheet-head .wf-ai-sheet-title { order: 1; flex: 1; }
+.wf-ai-sheet-head .wf-ai-sheet-close { order: 2; }
 .wf-ai-sheet-close {
   width: 30px;
   height: 30px;

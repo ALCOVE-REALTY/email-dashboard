@@ -1677,7 +1677,16 @@ body { background: var(--wi-bg); }
    plus a small dot, never a NEW color system of its own. Default (no
    severity class yet, before the first poll response lands) is a neutral
    grey, never defaulting to red/green. */
-.wf-gateway-status-row { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+/* LIVE BUG FIX (2026-12), direct instruction - the pill touched the
+   "Important WhatsApp" header line above it (only 4px page padding-top +
+   2px margin-top = 6px) while the gap below it was too generous (2px
+   margin-bottom + .wf-comms-page's own 16px flex gap = 18px before
+   "Conversations"). Margin-top raised so the total above is ~12px
+   (4px padding + 8px margin); margin-bottom lowered (negative, pulling
+   against the parent's own flex gap, the standard way to trim a flex
+   gap for one specific pair of children without touching every other
+   sibling pairing in this page) so the total below is ~13px. */
+.wf-gateway-status-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 -3px; }
 .wf-gateway-status-pill {
   display: inline-flex; align-items: center; gap: 6px; border: none; cursor: pointer; font-family: inherit;
   background: var(--wi-surface-2); color: var(--wi-muted);
