@@ -15610,6 +15610,35 @@ const DOER_LIST_REQUEST_RE = /\bdoer\s*list\b|\breporting\s*doer\b|\bunder\s+who
 // loose, best-effort signal only, never itself forces routing the way
 // the override above does.
 const POSSIBLE_DATA_REQUEST_RE = /\b(list|report|roster|headcount|under\s+whom|doer|hod)\b/i;
+// Direct instruction (2026-12, revised) - "ask the sender to rephrase
+// once, in their language, with a short example; only escalate to the
+// owner if STILL unclear after that." Durable in KV (fail-open: no KV
+// just means the first clarify-ask is never remembered, so a later
+// message of the same kind simply asks again rather than ever wrongly
+// escalating - the safe direction to fail), short TTL since a real
+// sender reply almost always arrives within minutes, never hours.
+const AMBIGUOUS_REQUEST_CLARIFY_PREFIX = 'wa-ambiguous-clarify:';
+const AMBIGUOUS_REQUEST_CLARIFY_TTL_SECONDS = 2 * 60 * 60;
+async function getAmbiguousRequestClarifyMarker(phone) {
+  const redis = getClient();
+  if (!redis) return null;
+  try { return await redis.get(AMBIGUOUS_REQUEST_CLARIFY_PREFIX + whatsapp.normalizePhone(phone)); } catch (err) { return null; }
+}
+async function setAmbiguousRequestClarifyMarker(phone) {
+  const redis = getClient();
+  if (!redis) return;
+  try { await redis.set(AMBIGUOUS_REQUEST_CLARIFY_PREFIX + whatsapp.normalizePhone(phone), String(Date.now()), { ex: AMBIGUOUS_REQUEST_CLARIFY_TTL_SECONDS }); } catch (err) { /* best effort */ }
+}
+async function clearAmbiguousRequestClarifyMarker(phone) {
+  const redis = getClient();
+  if (!redis) return;
+  try { await redis.del(AMBIGUOUS_REQUEST_CLARIFY_PREFIX + whatsapp.normalizePhone(phone)); } catch (err) { /* best effort */ }
+}
+const AMBIGUOUS_REQUEST_CLARIFY_TEXT = {
+  banglish: "Dukkhito, apnar request-ta thik bujhte parlam na. Ektu spashto kore likhben? Jemon: 'Archana Shroff-er Doer list dao'.",
+  hinglish: "Maaf kijiye, aapka request samajh nahi aaya. Thoda aur spasht likh sakte hain? Jaise: 'Archana Shroff ka Doer list dijiye'.",
+  english: "Sorry, I didn't quite understand your request. Could you rephrase it a bit more clearly? For example: \"Give me Archana Shroff's Doer list\"."
+};
 async function decideAutoReplyCore({ phone, name, firstName, text, isGroup, history }) {
   // Checked before identity/disambiguation on purpose. Direct instruction
   // (2026-10-28) - REVERSES the earlier "reply-restoration" request ("a
@@ -16489,15 +16518,26 @@ async function decideAutoReplyCore({ phone, name, firstName, text, isGroup, hist
     const lang = classification.language || detectLang(text);
     // LIVE INCIDENT (2026-12), direct instruction - "the generic fallback
     // must never be used for a request SUBH can handle (lists, reports,
-    // counts, own data). When it is used, create a card with the
-    // reason." Structural safety net, independent of the DOER_LIST_
-    // REQUEST_RE override above (which already prevents the ONE reported
-    // shape from ever reaching this branch at all) - catches OTHER
-    // report/list/count-shaped wording this generic classifier might
-    // still misjudge as "informing", for owner visibility, never silently
-    // swallowed with no trace.
-    if (!isGroup && POSSIBLE_DATA_REQUEST_RE.test(text)) {
-      postOwnerNotification('⚠️ ' + senderNameAndPhone(senderLabel, phone) + ' message-ta data/report request mone hocche, kintu SUBH eta "informing" hisebe dhore generic reply diyeche (report pathay ni): "' + String(text || '').slice(0, 160) + '" - check kore dekhun jodi SUBH-er miss kora kono real request thake.').catch(() => {});
+    // counts, own data)." Structural safety net, independent of the
+    // DOER_LIST_REQUEST_RE override above (which already prevents the
+    // ONE reported shape from ever reaching this branch at all) - catches
+    // OTHER report/list/count-shaped wording this generic classifier
+    // might still misjudge as "informing". Direct instruction (2026-12,
+    // revised) - the FIRST time this happens for a sender, ask them to
+    // rephrase (in their own language, with a short example) instead of
+    // the generic fallback; only escalate to the owner (a card) if a
+    // SECOND message in a row ALSO looks data-shaped yet still reads as
+    // "informing" - a genuine ordinary informing message (no data/report
+    // wording at all) is completely unaffected and still gets the plain
+    // fixed fallback below, exactly as before.
+    if (!isGroup && phone && POSSIBLE_DATA_REQUEST_RE.test(text)) {
+      const alreadyAskedOnce = await getAmbiguousRequestClarifyMarker(phone).catch(() => null);
+      if (!alreadyAskedOnce) {
+        await setAmbiguousRequestClarifyMarker(phone).catch(() => {});
+        return { case: 'acknowledged', replyText: (AMBIGUOUS_REQUEST_CLARIFY_TEXT[lang] || AMBIGUOUS_REQUEST_CLARIFY_TEXT.english), summaryForOwner: null, intent: classification.intent, hrTopicArea: classification.hrTopicArea, lang };
+      }
+      await clearAmbiguousRequestClarifyMarker(phone).catch(() => {});
+      postOwnerNotification('⚠️ ' + senderNameAndPhone(senderLabel, phone) + ' message-ta data/report request mone hocche, kintu SUBH eta "informing" hisebe dhore generic reply diyeche (report pathay ni), ekbar spashto korte bola shotteo: "' + String(text || '').slice(0, 160) + '" - check kore dekhun jodi SUBH-er miss kora kono real request thake.').catch(() => {});
     }
     return { case: 'acknowledged', replyText: MODEL_REPLY_SAFE_FALLBACK[lang] || MODEL_REPLY_SAFE_FALLBACK.english, summaryForOwner: null, intent: classification.intent, hrTopicArea: classification.hrTopicArea, lang };
   }
@@ -19051,6 +19091,10 @@ module.exports = {
   PII_BLOCK_REPLY,
   DOER_LIST_REQUEST_RE,
   POSSIBLE_DATA_REQUEST_RE,
+  getAmbiguousRequestClarifyMarker,
+  setAmbiguousRequestClarifyMarker,
+  clearAmbiguousRequestClarifyMarker,
+  AMBIGUOUS_REQUEST_CLARIFY_TEXT,
   detectOwnSensitiveIdRequest,
   detectSensitiveIdFieldKeyword,
   detectOwnDerivedFactKeyword,

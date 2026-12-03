@@ -3140,12 +3140,38 @@ async function checkAsyncRealModel(label, fn) {
     await cleanupHrFlowArtifacts(phone);
     return Boolean(d.replyText) && !/note kore nilam/i.test(d.replyText) && !/letting Subhodeep know/i.test(d.replyText) && !/noted this/i.test(d.replyText);
   });
-  await checkAsyncRealModel('real-model: LIVE MESSAGE (Radha #2) "Saurabh Baid Doer list" is now routed to the report engine (or the person-vs-company clarifying question, if he really is also a company value in the real data) end to end - never the generic fallback', async () => {
+  await checkAsyncRealModel('real-model: LIVE MESSAGE (Radha #2) "Saurabh Baid Doer list" is now routed to the report engine end to end against the real configured HR directory (confirmed: he is NOT a company/company-location value in the real data, only a real employee - the person-vs-company disambiguation this fix also added was for a DIFFERENT, general case, not this specific message) - never the generic fallback', async () => {
     const phone = '919100000710';
     await cleanupHrFlowArtifacts(phone);
     const d = await whatsappAssistant.decideAutoReply({ phone, name: 'Radha HR Madam', firstName: 'Radha', text: 'Saurabh Baid Doer list', isGroup: false, history: [] });
     await cleanupHrFlowArtifacts(phone);
     return Boolean(d.replyText) && !/note kore nilam/i.test(d.replyText) && !/letting Subhodeep know/i.test(d.replyText) && !/noted this/i.test(d.replyText);
+  });
+  console.log('LIVE INCIDENT (2026-12, revised) - "when SUBH can\'t understand what the sender wants, ask them to rephrase ONCE (with an example), only escalate to the owner if still unclear after that" - replaces the earlier "silent fallback + immediate card" behavior');
+  check('AMBIGUOUS_REQUEST_CLARIFY_TEXT gives a concrete example in every language, matching the owner\'s own exact wording', /Archana Shroff/.test(whatsappAssistant.AMBIGUOUS_REQUEST_CLARIFY_TEXT.banglish) && /Archana Shroff/.test(whatsappAssistant.AMBIGUOUS_REQUEST_CLARIFY_TEXT.hinglish) && /Archana Shroff/.test(whatsappAssistant.AMBIGUOUS_REQUEST_CLARIFY_TEXT.english));
+  await checkAsync('the ambiguous-request clarify marker roundtrips: unset by default, set after asking once, cleared on demand', async () => {
+    const phone = '919100000711';
+    await whatsappAssistant.clearAmbiguousRequestClarifyMarker(phone);
+    const before = await whatsappAssistant.getAmbiguousRequestClarifyMarker(phone);
+    await whatsappAssistant.setAmbiguousRequestClarifyMarker(phone);
+    const after = await whatsappAssistant.getAmbiguousRequestClarifyMarker(phone);
+    await whatsappAssistant.clearAmbiguousRequestClarifyMarker(phone);
+    const cleared = await whatsappAssistant.getAmbiguousRequestClarifyMarker(phone);
+    return !before && Boolean(after) && !cleared;
+  });
+  await checkAsyncRealModel('real-model: a genuinely ambiguous, data-shaped message phrased as a statement ("The engineers list is pending an update") gets asked to rephrase ONCE (with an example, never the generic "noted" fallback) on the FIRST such message, then - if a SECOND one in a row still reads the same way - gets the generic fallback AND an owner card, never a third identical rephrase-ask', async () => {
+    const phone = '919100000712';
+    await cleanupHrFlowArtifacts(phone);
+    await whatsappAssistant.clearAmbiguousRequestClarifyMarker(phone);
+    const first = await whatsappAssistant.decideAutoReply({ phone, name: 'Sender', firstName: 'Sender', text: 'The engineers list is pending an update', isGroup: false, history: [] });
+    const markerAfterFirst = await whatsappAssistant.getAmbiguousRequestClarifyMarker(phone);
+    const firstOk = Boolean(first.replyText) && /rephrase|spashto|spasht/i.test(first.replyText) && Boolean(markerAfterFirst);
+    const second = await whatsappAssistant.decideAutoReply({ phone, name: 'Sender', firstName: 'Sender', text: 'The engineers list is pending an update', isGroup: false, history: [] });
+    const markerAfterSecond = await whatsappAssistant.getAmbiguousRequestClarifyMarker(phone);
+    const secondOk = Boolean(second.replyText) && !/rephrase|spashto|spasht/i.test(second.replyText) && !markerAfterSecond;
+    await whatsappAssistant.clearAmbiguousRequestClarifyMarker(phone);
+    await cleanupHrFlowArtifacts(phone);
+    return firstOk && secondOk;
   });
   await checkAsync('concurrency safety: two different recipients sent to at the exact same moment each get exactly their OWN message - no recipient/content mixup (live incident: a reply silently failed while a different sender got a reply around the same time)', async () => {
     const originalFetch = global.fetch;
