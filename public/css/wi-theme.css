@@ -1995,6 +1995,19 @@ body { background: var(--wi-bg); }
 .wf-confirm-text { margin: 0; font-size: 0.86rem; font-weight: 600; color: var(--wi-ink); line-height: 1.4; }
 .wf-confirm-row { display: flex; gap: 8px; }
 .wf-confirm-row .wf-convo-action-btn { padding: 10px; }
+/* LIVE INCIDENT (2026-12), direct instruction - "Add approver" picker
+   (see showApproverPickerDialog in hrAssistant.js), the same
+   .wf-confirm-overlay/.wf-confirm-box shell as above plus a search input
+   and a scrollable result list so a long fuzzy-match result set never
+   grows the dialog itself off-screen. */
+.wf-approver-picker-box { max-width: 340px; }
+.wf-approver-picker-input {
+  min-height: 42px; border-radius: var(--wi-r-input); background: var(--wi-surface-2);
+  border: 1.5px solid var(--wi-border-2); padding: 0 12px; font-size: 0.85rem; color: var(--wi-ink);
+}
+.wf-approver-picker-input:focus { outline: none; border-color: var(--wi-primary); }
+.wf-approver-picker-results { max-height: 220px; overflow-y: auto; gap: 8px; }
+.wf-approver-picker-results .wf-rem-row { padding: 10px 12px; font-size: 0.83rem; font-weight: 600; }
 
 /* ---------- Generic button-action feedback (speed/UX fix) ----------
    Shared by every action button across the SUBH panel - approval Send/

@@ -477,7 +477,62 @@ async function listForMonth(monthKey, { type, statusFilter } = {}) {
 
 // ---------------- Remind (owner-triggered, 24h cooldown) ----------------
 const REMIND_COOLDOWN_MS = 24 * 60 * 60 * 1000;
-async function remindRecord(id) {
+// LIVE INCIDENT (2026-12), direct instruction - Sanjoy Kumar's 2 Dec card
+// was blocked at the approver by the old Director rule (since removed -
+// see whatsappAssistant.js's own comment at finalizeHrNoteThirdParty)
+// before it ever reached a manager, so it has no linkedConfirmationId and
+// Remind could never recover it. Shares the exact same send path
+// (saveHrConfirmation + sendHrConfirmationMessageToManagerCombined)
+// finalizeHrNoteThirdParty itself uses, so the manager sees exactly the
+// normal confirmation ask it should have gotten originally - never a
+// special-cased message. `approverOverride` ({name, phone}) is the
+// owner's own "Add approver" pick, for a card that never had one named at
+// all; absent that, the already-recorded Step 2 approverName/approverPhone
+// is reused as-is.
+async function sendManagerConfirmationNow(id, record, approverOverride) {
+  const whatsapp = require('../whatsappService');
+  const whatsappAssistant = require('./whatsappAssistant');
+  let approverName = record.approverName;
+  let approverPhone = record.approverPhone;
+  if (approverOverride && approverOverride.phone) {
+    approverPhone = whatsapp.normalizePhone(approverOverride.phone);
+    approverName = approverOverride.name || approverName || approverPhone;
+  }
+  if (!approverPhone) return { ok: false, error: 'No approver on file for this request - add one first.' };
+  const onNeverAuto = await whatsappAssistant.isNeverAuto(approverPhone);
+  const confirmationsEnabled = await whatsappAssistant.isHrConfirmationsEnabled();
+  if (onNeverAuto || !confirmationsEnabled) {
+    const reason = onNeverAuto ? 'Approver is on Never auto-reply — HR to confirm directly' : 'HR confirmations setting off ache';
+    await updateRecord(id, { status: 'cancelled', cancelReason: reason, approverName, approverPhone, approverNamedAt: record.approverNamedAt || Date.now() });
+    return { ok: false, error: 'Could not send: ' + reason };
+  }
+  const found = await whatsappAssistant.findEmployeeByPhone(approverPhone).catch(() => null);
+  const department = (found && found.emp && found.emp.department) || null;
+  // resolveAttendanceTextFields (whatsappAssistant.js) always prefers THIS
+  // record's own requestType/period/requestDates once linkedConfirmationId
+  // points back here (see its own comment) - summary/topicLabel/datePhrase
+  // below are only ever used for logs/owner notifications, not what the
+  // manager actually reads, so a record with no original free-text summary
+  // on file (never stored by this service - see this file's own header)
+  // can still produce an accurate manager message built from its own
+  // already-classified fields.
+  const summaryText = (record.requestType || 'Attendance') + ' - ' + (record.requestDates || 'the requested date') + (record.period ? ' (' + record.period + ')' : '');
+  const confirmationId = await whatsappAssistant.saveHrConfirmation({
+    senderPhone: record.senderPhone, senderName: record.employeeName, summary: summaryText, summaryLocalized: summaryText, lang: 'english',
+    thirdPartyPhone: approverPhone, thirdPartyName: approverName, thirdPartyDepartment: department,
+    topicLabel: record.requestType || null, datePhrase: record.requestDates || null, originalMessageAt: record.receivedAt || Date.now(),
+    status: 'awaiting_manager', createdAt: Date.now(), remindedAt: null, reminder2At: null, escalatedAt: null, reminderId: null
+  });
+  await updateRecord(id, {
+    status: 'in_progress', cancelReason: null, approverName, approverPhone,
+    approverNamedAt: record.approverNamedAt || Date.now(), managerAskedAt: Date.now(), linkedConfirmationId: confirmationId
+  });
+  const redis = getClient();
+  if (redis) { try { await redis.set(BY_CONFIRMATION_PREFIX + confirmationId, id); } catch (err) { /* best effort */ } }
+  const sent = await whatsappAssistant.sendHrConfirmationMessageToManagerCombined(approverPhone, false).catch((err) => ({ ok: false, error: err.message }));
+  return sent || { ok: true };
+}
+async function remindRecord(id, approverOverride) {
   const record = await getRecord(id);
   if (!record) return { ok: false, error: 'That request no longer exists.' };
   if (record.lastReminderAt && Date.now() - record.lastReminderAt < REMIND_COOLDOWN_MS) {
@@ -485,6 +540,18 @@ async function remindRecord(id) {
   }
   const whatsappAssistant = require('./whatsappAssistant');
   const status = derivedStatus(record);
+  // Blocked at the approver stage (recordBlockedAtApprover's own shape -
+  // cancelReason set, never a merge/manual-close) and never reached a
+  // manager at all, OR the owner has just picked a first-ever approver via
+  // "Add approver" - either way, send the confirmation that never went
+  // out, rather than requiring a pre-existing linkedConfirmationId.
+  const neverReachedManager = !record.managerAskedAt && !record.linkedConfirmationId
+    && (approverOverride || (status === 'cancelled' && record.cancelReason));
+  if (neverReachedManager) {
+    const sent = await sendManagerConfirmationNow(id, record, approverOverride);
+    if (sent && sent.ok) await updateRecord(id, { lastReminderAt: Date.now() });
+    return sent;
+  }
   if (status !== 'in_progress') return { ok: false, error: 'This request is not waiting on anyone right now.' };
   const waiting = waitingOnLabel(record);
   let sent;

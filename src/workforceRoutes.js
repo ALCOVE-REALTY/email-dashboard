@@ -3489,6 +3489,11 @@ router.get('/hr-assistant/attendance-requests', async (req, res) => {
         waitingOn: attendanceRequestService.waitingOnLabel(r),
         managerDecision: r.managerDecision, managerDecisionAt: r.managerDecisionAt,
         employeeInformedAt: r.employeeInformedAt, approverName: r.approverName,
+        // "Remind" needs to tell a card blocked at the approver stage
+        // (cancelReason set by recordBlockedAtApprover) apart from a plain
+        // manual Close/merge (neither of which ever sets this field) - see
+        // the Remind click handler in hrAssistant.js.
+        cancelReason: r.cancelReason || null,
         senderPhone: r.senderPhone, lastReminderAt: r.lastReminderAt, escalatedAt,
         timeline: { receivedAt: r.receivedAt, approverNamedAt: r.approverNamedAt, managerAskedAt: r.managerAskedAt, managerDecisionAt: r.managerDecisionAt, employeeInformedAt: r.employeeInformedAt }
       };
@@ -3500,12 +3505,38 @@ router.get('/hr-assistant/attendance-requests', async (req, res) => {
   }
 });
 
+// LIVE INCIDENT (2026-12), direct instruction - approverPhone/approverName
+// (both optional) are the owner's own "Add approver" pick for a card that
+// never had one named at all; remindRecord itself decides whether this is
+// a normal reminder or a first-ever manager confirmation that never went
+// out (e.g. a card the old Director rule blocked before it reached a
+// manager - see attendanceRequestService.js's own comment).
 router.post('/hr-assistant/attendance-requests/:id/remind', async (req, res) => {
   if (!memoryService.isOwner(req.hrUser.email)) return res.status(403).json({ error: 'Not authorized.' });
   try {
-    const result = await attendanceRequestService.remindRecord(req.params.id);
+    const { approverPhone, approverName } = req.body || {};
+    const approverOverride = approverPhone ? { phone: approverPhone, name: approverName || null } : null;
+    const result = await attendanceRequestService.remindRecord(req.params.id, approverOverride);
     if (!result.ok) return res.status(400).json({ error: result.error });
     res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+// LIVE INCIDENT (2026-12), direct instruction - "Add approver" picker for
+// an Attendance request card that never had one named at all. Fuzzy name
+// match, same convention as employeeService's own name resolution
+// elsewhere - only employees with a contact number on file can be sent a
+// manager confirmation at all, so anyone without one is filtered out here
+// rather than failing later inside the send itself.
+router.get('/hr-assistant/employee-search', async (req, res) => {
+  if (!memoryService.isOwner(req.hrUser.email)) return res.status(403).json({ error: 'Not authorized.' });
+  try {
+    const q = String(req.query.q || '').trim();
+    if (!q) return res.json({ items: [] });
+    const { employees } = await employeeService.getEmployeeData();
+    const matches = employeeService.fuzzyMatchEmployeesByName(employees, q).filter((e) => e.contactNumber).slice(0, 8);
+    res.json({ items: matches.map((e) => ({ name: e.name, phone: e.contactNumber, department: e.department || null })) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

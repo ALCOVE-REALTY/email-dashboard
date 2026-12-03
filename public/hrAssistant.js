@@ -2969,7 +2969,16 @@
     if (!items.length) { attnList.innerHTML = '<div class="wf-rem-empty">No attendance requests for this filter.</div>'; return; }
     attnList.innerHTML = items.map((it) => {
       const badgeClass = { 'Leave': 'leave', 'Half-day': 'halfday', 'Late': 'late', 'WFH': 'wfh', 'Early leave': 'early', 'Comp-off': 'compoff', 'Duty change': 'duty', 'Other': 'other', 'Regularisation': 'reg' }[it.requestType] || 'other';
-      const canRemind = it.status === 'in_progress';
+      // LIVE INCIDENT (2026-12), direct instruction - Remind must also
+      // recover a card blocked at the approver stage BEFORE it ever
+      // reached a manager (cancelReason set by recordBlockedAtApprover,
+      // e.g. the old Director rule - since removed), not just a normal
+      // in-progress wait. "Add approver" is a SEPARATE, additional action
+      // for a card with no approver named at all yet (still waiting on the
+      // sender to name one) - the owner can pick one directly instead of
+      // waiting, alongside the existing Remind-the-sender nudge.
+      const canRemind = it.status === 'in_progress' || (it.status === 'cancelled' && it.cancelReason);
+      const canAddApprover = !it.approverName && it.status === 'in_progress';
       const canClose = it.status === 'in_progress' || it.status === 'expired';
       // Direct instruction (2026-11) - "HR to decide": the owner marks
       // Approved/Rejected directly here (manager never answered by the
@@ -2990,8 +2999,9 @@
         attnProgressHtml(it) +
         attnStatusLineHtml(it) +
         attnEscalatedPillHtml(it) +
-        (canRemind || canClose ? '<div class="wf-open-flow-actions">' +
+        (canRemind || canAddApprover || canClose ? '<div class="wf-open-flow-actions">' +
           (canRemind ? '<button type="button" class="wf-attn-action-btn wf-attn-remind-btn" data-id="' + escapeHtml(it.id) + '">Remind</button>' : '') +
+          (canAddApprover ? '<button type="button" class="wf-attn-action-btn outline wf-attn-add-approver-btn" data-id="' + escapeHtml(it.id) + '">Add approver</button>' : '') +
           (canClose ? '<button type="button" class="wf-attn-action-btn outline wf-attn-close-btn" data-id="' + escapeHtml(it.id) + '">Close</button>' : '') +
           '</div>' : '') +
         (canHrDecide ?
@@ -3009,8 +3019,28 @@
         try {
           await postJsonOrThrow('/api/workforce/hr-assistant/attendance-requests/' + encodeURIComponent(btn.dataset.id) + '/remind', {});
           showProToast({ title: 'Reminder sent' });
+          // A card blocked at the approver stage moves back to "in
+          // progress" once this succeeds (see attendanceRequestService.js's
+          // sendManagerConfirmationNow) - reload so its status/actions on
+          // screen reflect that straight away, not just on the next poll.
+          loadAttendanceRequests();
         } catch (err) {
           showProToast({ title: err.message || 'Could not send the reminder', type: 'error' });
+        }
+      });
+    });
+    attnList.querySelectorAll('.wf-attn-add-approver-btn').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const picked = await showApproverPickerDialog();
+        if (!picked) return;
+        if (!(await showConfirmDialog('Send the manager confirmation to ' + picked.name + '?'))) return;
+        try {
+          await postJsonOrThrow('/api/workforce/hr-assistant/attendance-requests/' + encodeURIComponent(btn.dataset.id) + '/remind', { approverPhone: picked.phone, approverName: picked.name });
+          showProToast({ title: 'Confirmation sent to ' + picked.name });
+          loadAttendanceRequests();
+        } catch (err) {
+          showProToast({ title: err.message || 'Could not send the confirmation', type: 'error' });
         }
       });
     });
@@ -7205,6 +7235,70 @@
       okBtn.onclick = () => cleanup(true);
       cancelBtn.onclick = () => cleanup(false);
       confirmOverlayEl.onclick = (e) => { if (e.target === confirmOverlayEl) cleanup(false); };
+    });
+  }
+
+  // LIVE INCIDENT (2026-12), direct instruction - "Add approver" picker
+  // for an Attendance request card with none named yet: type-to-search
+  // (debounced, server-side fuzzy match - see GET .../employee-search),
+  // tap a result to pick it. Resolves to {name, phone} or null (cancelled),
+  // same shape showConfirmDialog's own boolean result is read by its
+  // callers - never a separate modal-state variable the caller has to
+  // track itself.
+  let approverPickerOverlayEl = null;
+  function showApproverPickerDialog() {
+    if (!approverPickerOverlayEl) {
+      approverPickerOverlayEl = document.createElement('div');
+      approverPickerOverlayEl.className = 'wf-confirm-overlay';
+      approverPickerOverlayEl.innerHTML =
+        '<div class="wf-confirm-box wf-approver-picker-box">' +
+          '<p class="wf-confirm-text">Add approver</p>' +
+          '<input type="text" class="wf-approver-picker-input" placeholder="Type a name...">' +
+          '<div class="wf-approver-picker-results wf-rem-list"></div>' +
+          '<div class="wf-confirm-row">' +
+            '<button type="button" class="wf-convo-action-btn outline" data-picker-cancel>Cancel</button>' +
+          '</div>' +
+        '</div>';
+      document.body.appendChild(approverPickerOverlayEl);
+    }
+    const input = approverPickerOverlayEl.querySelector('.wf-approver-picker-input');
+    const results = approverPickerOverlayEl.querySelector('.wf-approver-picker-results');
+    const cancelBtn = approverPickerOverlayEl.querySelector('[data-picker-cancel]');
+    input.value = '';
+    results.innerHTML = '';
+    approverPickerOverlayEl.classList.add('open');
+    setTimeout(() => input.focus(), 0);
+    return new Promise((resolve) => {
+      let debounceTimer = null;
+      function cleanup(result) {
+        approverPickerOverlayEl.classList.remove('open');
+        input.oninput = null;
+        cancelBtn.onclick = null;
+        approverPickerOverlayEl.onclick = null;
+        clearTimeout(debounceTimer);
+        resolve(result);
+      }
+      cancelBtn.onclick = () => cleanup(null);
+      approverPickerOverlayEl.onclick = (e) => { if (e.target === approverPickerOverlayEl) cleanup(null); };
+      input.oninput = () => {
+        clearTimeout(debounceTimer);
+        const q = input.value.trim();
+        if (!q) { results.innerHTML = ''; return; }
+        debounceTimer = setTimeout(async () => {
+          let items = [];
+          try {
+            const resp = await fetch('/api/workforce/hr-assistant/employee-search?q=' + encodeURIComponent(q));
+            const data = await resp.json();
+            items = data.items || [];
+          } catch (err) { items = []; }
+          results.innerHTML = items.length
+            ? items.map((it) => '<div class="wf-rem-row wf-approver-picker-result" data-phone="' + escapeHtml(it.phone) + '" data-name="' + escapeHtml(it.name) + '">' + escapeHtml(it.name) + (it.department ? ' · ' + escapeHtml(it.department) : '') + '</div>').join('')
+            : '<div class="wf-rem-empty">No match.</div>';
+          results.querySelectorAll('.wf-approver-picker-result').forEach((row) => {
+            row.onclick = () => cleanup({ name: row.dataset.name, phone: row.dataset.phone });
+          });
+        }, 250);
+      };
     });
   }
 

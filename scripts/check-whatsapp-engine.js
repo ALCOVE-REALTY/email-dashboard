@@ -9652,6 +9652,52 @@ async function checkAsyncRealModel(label, fn) {
     const after = await attendanceRequestService.getRecord(record.id);
     return result.ok === true && attendanceRequestService.derivedStatus(after) === 'cancelled';
   });
+  // LIVE INCIDENT (2026-12), direct instruction - Sanjoy Kumar's 2 Dec
+  // card was blocked at the approver stage by the old Director rule
+  // (since removed) before ever reaching a manager, so Remind could never
+  // recover it (status !== 'in_progress', no linkedConfirmationId either).
+  await checkAsync('remindRecord recovers a card blocked at the approver stage (cancelReason set, e.g. the old Director rule): sends the normal manager confirmation using the already-recorded approver, moves the record back to in_progress with a real linked confirmation', async () => {
+    const phone = '919999008013';
+    await attendanceRequestService.recordStep1Received({ phone, senderName: 'Blocked Recovery Test', summary: 'official duty chai', topicLabel: 'duty', receivedAt: Date.now() });
+    await attendanceRequestService.recordStep2ApproverNamed(phone, { name: 'Blocked Recovery Manager', contactNumber: '919999008014' });
+    await attendanceRequestService.recordBlockedAtApprover(phone, 'Approver is on Never auto-reply — HR to confirm directly');
+    const before = (await attendanceRequestService.listAllRecords()).find((r) => r.senderPhone === phone);
+    if (attendanceRequestService.derivedStatus(before) !== 'cancelled' || !before.cancelReason) return false;
+    const result = await attendanceRequestService.remindRecord(before.id);
+    const after = await attendanceRequestService.getRecord(before.id);
+    if (!(result && result.ok)) return false;
+    if (attendanceRequestService.derivedStatus(after) !== 'in_progress') return false;
+    if (after.cancelReason) return false;
+    if (after.approverName !== 'Blocked Recovery Manager') return false;
+    if (!after.managerAskedAt || !after.linkedConfirmationId) return false;
+    const confirmation = await whatsappAssistant.getHrConfirmation(after.linkedConfirmationId);
+    return Boolean(confirmation) && confirmation.thirdPartyName === 'Blocked Recovery Manager' &&
+      whatsapp.normalizePhone(confirmation.thirdPartyPhone) === whatsapp.normalizePhone('919999008014') &&
+      confirmation.status === 'awaiting_manager';
+  });
+  await checkAsync('remindRecord with an approverOverride ("Add approver") sends the confirmation to the newly-picked approver even when the card never had one named at all', async () => {
+    const phone = '919999008015';
+    await attendanceRequestService.recordStep1Received({ phone, senderName: 'Add Approver Test', summary: 'half day chai', topicLabel: 'half day', receivedAt: Date.now() });
+    const before = (await attendanceRequestService.listAllRecords()).find((r) => r.senderPhone === phone);
+    if (before.approverName || attendanceRequestService.derivedStatus(before) !== 'in_progress') return false;
+    const result = await attendanceRequestService.remindRecord(before.id, { name: 'Freshly Picked Manager', phone: '919999008016' });
+    const after = await attendanceRequestService.getRecord(before.id);
+    if (!(result && result.ok)) return false;
+    if (after.approverName !== 'Freshly Picked Manager') return false;
+    if (!after.managerAskedAt || !after.linkedConfirmationId) return false;
+    const confirmation = await whatsappAssistant.getHrConfirmation(after.linkedConfirmationId);
+    return Boolean(confirmation) && confirmation.thirdPartyName === 'Freshly Picked Manager';
+  });
+  await checkAsync('remindRecord never fabricates a manager confirmation for a plain, manually-closed record (closeRecord - no cancelReason) - only a genuinely approver-blocked record (cancelReason set) is recovered this way', async () => {
+    const phone = '919999008017';
+    await attendanceRequestService.recordStep1Received({ phone, senderName: 'Manual Close Test', summary: 'leave chai', topicLabel: 'leave', receivedAt: Date.now() });
+    const before = (await attendanceRequestService.listAllRecords()).find((r) => r.senderPhone === phone);
+    await attendanceRequestService.closeRecord(before.id);
+    const closed = await attendanceRequestService.getRecord(before.id);
+    if (closed.cancelReason) return false; // closeRecord itself must never set this - precondition for the real assertion below
+    const result = await attendanceRequestService.remindRecord(before.id);
+    return result.ok === false && /not waiting on anyone/i.test(result.error || '');
+  });
   await checkAsync('WIRING CHECK: the REAL finalizeHrNoteThirdParty (not a mock) correctly advances a Step-1 record through Step 2 (approver named) and Step 3 (manager asked) when called exactly as handleHrNotificationStart would call it', async () => {
     const phone = '919999008009';
     await attendanceRequestService.recordStep1Received({ phone, senderName: 'Wiring Test', summary: 'half day chai', topicLabel: 'half day', receivedAt: Date.now() });
