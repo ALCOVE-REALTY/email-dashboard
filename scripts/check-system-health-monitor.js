@@ -106,43 +106,6 @@ async function main() {
   });
 
   console.log('='.repeat(70));
-  console.log('checkGateway - never assumes one exact field name, only fails on an EXPLICIT "disconnected"');
-  console.log('='.repeat(70));
-  const origGetConnectionStatus = whatsapp.getConnectionStatus;
-  await checkAsync('a connected-looking status reports ok:true', async () => {
-    whatsapp.getConnectionStatus = async () => ({ connected: true, status: 'connected' });
-    const monitor = freshMonitor();
-    const result = await monitor.checkGateway();
-    whatsapp.getConnectionStatus = origGetConnectionStatus;
-    return result.ok === true;
-  });
-  await checkAsync('an explicitly disconnected status reports ok:false', async () => {
-    whatsapp.getConnectionStatus = async () => ({ connected: false, status: 'disconnected' });
-    const monitor = freshMonitor();
-    const result = await monitor.checkGateway();
-    whatsapp.getConnectionStatus = origGetConnectionStatus;
-    return result.ok === false && /disconnected/.test(result.error);
-  });
-  await checkAsync('getConnectionStatus itself throwing (network failure) reports ok:false, never throws', async () => {
-    whatsapp.getConnectionStatus = async () => { throw new Error('simulated network failure'); };
-    const monitor = freshMonitor();
-    const result = await monitor.checkGateway();
-    whatsapp.getConnectionStatus = origGetConnectionStatus;
-    return result.ok === false && result.error === 'simulated network failure';
-  });
-  await checkAsync('LIVE INCIDENT (2026-11-23), direct instruction - with gateway=new, checkGateway is a true no-op (ok:true, never calls the gateway at all) - it used to silently always report ok:true here too, but by ACCIDENT (checking object fields on a bare string the facade returns for the new gateway, never actually detecting a real disconnect) - checkGatewayV1Session is the real check for this case now', async () => {
-    const savedGateway = process.env.WHATSAPP_GATEWAY;
-    process.env.WHATSAPP_GATEWAY = 'new';
-    let called = false;
-    whatsapp.getConnectionStatus = async () => { called = true; return { connected: false, status: 'disconnected' }; };
-    const monitor = freshMonitor();
-    const result = await monitor.checkGateway();
-    whatsapp.getConnectionStatus = origGetConnectionStatus;
-    if (savedGateway === undefined) delete process.env.WHATSAPP_GATEWAY; else process.env.WHATSAPP_GATEWAY = savedGateway;
-    return result.ok === true && called === false;
-  });
-
-  console.log('='.repeat(70));
   console.log('checkReplyPipeline - "an incoming message 15+ min old with no reply since" (the exact send-queue-hang shape already fixed once)');
   console.log('='.repeat(70));
   const origListMessages = whatsapp.listMessages;
@@ -467,9 +430,11 @@ async function main() {
   const origSendMail = gmailService.sendMail;
   const origFindOwnerEmployeeRecord = employeeService.findOwnerEmployeeRecord;
   await (async () => {
-    // Force all 3 checks to fail cleanly (no real network at all) and
-    // intercept the 2 alert channels.
-    whatsapp.getConnectionStatus = async () => ({ connected: false, status: 'disconnected' });
+    // Force checks to fail cleanly (no real network at all) and
+    // intercept the 2 alert channels. checkKv (via the deleted KV env
+    // vars below) is the lever for every failure in this block - the old
+    // checkGateway() this used to also force failing was removed entirely
+    // in the 2026-12 health-alerts overhaul.
     whatsapp.listMessages = async () => [];
     // Warms up whatsappAssistant.js's own lazily-cached Redis client
     // (still pointed at the fake store) BEFORE the env vars below are
@@ -526,10 +491,8 @@ async function main() {
       // reasonable stand-in for a small real fix, not just a test workaround.
       const debounceStateFromOutageMemory = await monitor.getAlertDebounceState();
       // Now simulate recovery - ALL THREE checks must pass, so the KV env
-      // vars need restoring too (not just the gateway mock) or checkKv
-      // alone would still correctly report ok:false and this would be
-      // testing the wrong thing.
-      whatsapp.getConnectionStatus = async () => ({ connected: true, status: 'connected' });
+      // vars need restoring, or checkKv alone would still correctly
+      // report ok:false and this would be testing the wrong thing.
       REDIS_ENV_VARS.forEach((k) => { if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k]; });
       await monitor.setAlertDebounceState(debounceStateFromOutageMemory);
       // checkSchedulerHeartbeat (added alongside the other 3 checks) needs
@@ -555,23 +518,33 @@ async function main() {
       // debounce)": a FLAPPING metric (bad -> briefly healthy -> bad again,
       // never reaching 2 CONSECUTIVE healthy ticks) must be treated as ONE
       // ongoing incident, never re-alerted as if each flap were a brand new
-      // problem. Uses the gateway check as the lever here (not KV) - a
-      // clean, simple on/off mock, no interaction with the real-KV-vs-
-      // in-memory-fallback nuance exercised above.
-      whatsapp.getConnectionStatus = async () => ({ connected: false, status: 'disconnected' });
+      // problem. Uses checkKv (REDIS_ENV_VARS) as the lever here - same
+      // one the rest of this block already uses, since the old gateway
+      // check this used to toggle instead was removed entirely in the
+      // 2026-12 health-alerts overhaul.
+      REDIS_ENV_VARS.forEach((k) => { delete process.env[k]; });
       const freshBreak = await monitor.runHealthCheck();
       await checkAsync('a genuinely NEW incident (after a confirmed recovery) IS re-alerted right away', async () =>
         freshBreak.ok === false && freshBreak.alertSent === true && whatsappAlertCalls === 3 && emailAlertCalls === 3);
-      whatsapp.getConnectionStatus = async () => ({ connected: true, status: 'connected' });
+      // Same gap/fix as the FIRST outage above (see its own long comment) -
+      // while REDIS_ENV_VARS is deleted, the debounce state only lives in
+      // this module's in-memory fallback; restoring the env vars alone
+      // would make the next read switch back to whatever STALE value the
+      // real (fake) KV store still holds from before this incident even
+      // started, silently losing the alertSentForIncident:true this
+      // incident just set. Captured here (still memory-backed, correct)
+      // and written through explicitly once KV is reachable again.
+      const debounceStateFromFreshBreakMemory = await monitor.getAlertDebounceState();
+      REDIS_ENV_VARS.forEach((k) => { if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k]; });
+      await monitor.setAlertDebounceState(debounceStateFromFreshBreakMemory);
       const oneHealthyTick = await monitor.runHealthCheck();
       await checkAsync('one lone healthy tick mid-incident does not yet count as recovered (consistent with the earlier recovery-confirm check), and does NOT yet send a recovered message either', async () =>
         oneHealthyTick.ok === true && Boolean(await whatsappAssistant.getSystemHealthAlert()) && whatsappAlertCalls === 3 && emailAlertCalls === 3);
-      whatsapp.getConnectionStatus = async () => ({ connected: false, status: 'disconnected' });
+      REDIS_ENV_VARS.forEach((k) => { delete process.env[k]; });
       const flapsBackBad = await monitor.runHealthCheck();
       await checkAsync('LIVE INCIDENT (2026-11-25), direct instruction, ROOT CAUSE reproduced and fixed - flapping back to bad BEFORE the recovery was ever confirmed does NOT re-send the alert (still the SAME ongoing incident, never bypasses the 30-min re-alert interval) - the exact gap that let a borderline/noisy metric alert on every single flap', async () =>
         flapsBackBad.ok === false && flapsBackBad.alertSent === false && whatsappAlertCalls === 3 && emailAlertCalls === 3);
     } finally {
-      whatsapp.getConnectionStatus = origGetConnectionStatus;
       whatsapp.listMessages = origListMessages;
       whatsapp.sendWhatsAppMessage = origSendWhatsAppMessage;
       gmailService.sendMail = origSendMail;
@@ -588,12 +561,15 @@ async function main() {
   console.log('HARDENING (2026-11-25, direct instruction), Part A point 2 - "Alert IT and me on BOTH email and WhatsApp... IT_ALERT_EMAIL... IT_ALERT_WHATSAPP" + the 5-minute persistence gate before the FIRST alert of a new incident');
   console.log('='.repeat(70));
   await (async () => {
-    const origGetConnectionStatus2 = whatsapp.getConnectionStatus;
     const origListMessages2 = whatsapp.listMessages;
     const origSendWhatsAppMessage2 = whatsapp.sendWhatsAppMessage;
     const origSendMail2 = gmailService.sendMail;
     const origFindOwnerEmployeeRecord2 = employeeService.findOwnerEmployeeRecord;
-    whatsapp.getConnectionStatus = async () => ({ connected: false, status: 'disconnected' }); // a clean, simple always-failing lever
+    // checkKv (via the deleted KV env vars) is a clean, simple
+    // always-failing lever - the old checkGateway() this used to use
+    // instead was removed entirely in the 2026-12 health-alerts overhaul.
+    const savedEnv2 = {};
+    REDIS_ENV_VARS.forEach((k) => { savedEnv2[k] = process.env[k]; delete process.env[k]; });
     whatsapp.listMessages = async () => [];
     employeeService.findOwnerEmployeeRecord = async () => null;
     try {
@@ -671,11 +647,11 @@ async function main() {
         return result.ok === false && result.alertSent === true && calls === 2; // 1 WhatsApp + 1 email
       });
     } finally {
-      whatsapp.getConnectionStatus = origGetConnectionStatus2;
       whatsapp.listMessages = origListMessages2;
       whatsapp.sendWhatsAppMessage = origSendWhatsAppMessage2;
       gmailService.sendMail = origSendMail2;
       employeeService.findOwnerEmployeeRecord = origFindOwnerEmployeeRecord2;
+      REDIS_ENV_VARS.forEach((k) => { if (savedEnv2[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv2[k]; });
       await freshMonitor().setAlertDebounceState({ lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false }).catch(() => {});
     }
   })();
@@ -684,7 +660,6 @@ async function main() {
   console.log('UI fix (2026-12), direct instruction, item 4 - gateway status pill: its OWN debounce/alert track, deliberately separate from the general multi-check one above');
   console.log('='.repeat(70));
   await (async () => {
-    const origGetConnectionStatus3 = whatsapp.getConnectionStatus;
     const origListMessages3 = whatsapp.listMessages;
     const origSendWhatsAppMessage3 = whatsapp.sendWhatsAppMessage;
     const origSendMail3 = gmailService.sendMail;
@@ -758,34 +733,61 @@ async function main() {
         const afterSecondHealthyTick = await monitor.updateGatewayPillState({ ok: true });
         return calls === 0 && afterSecondHealthyTick.recoveredAt === 0 && afterSecondHealthyTick.alertSentForIncident === false;
       });
-      await checkAsync('getGatewayPillStatus: green (no note) once the active gateway check is genuinely healthy', async () => {
-        whatsapp.getConnectionStatus = async () => ({ connected: true, status: 'connected' });
-        const monitor = freshMonitor();
-        await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
-        await monitor.runHealthCheck();
-        const status = await monitor.getGatewayPillStatus();
-        return status.severity === 'green' && status.note === null && status.sinceMs === null;
-      });
-      await checkAsync('getGatewayPillStatus: amber (not yet red) while a fresh gateway failure sits under the 5-minute threshold', async () => {
-        whatsapp.getConnectionStatus = async () => ({ connected: false, status: 'disconnected' });
-        const monitor = freshMonitor();
-        await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
-        await monitor.runHealthCheck();
-        const status = await monitor.getGatewayPillStatus();
-        return status.severity === 'amber' && typeof status.sinceMs === 'number' && /gateway/i.test(status.note || '');
-      });
-      await checkAsync('getGatewayPillStatus: red once the SAME ongoing gateway failure has persisted past the (test-lowered) threshold', async () => {
-        process.env.HEALTH_ALERT_PERSIST_MS = '0';
-        whatsapp.getConnectionStatus = async () => ({ connected: false, status: 'disconnected' });
-        const monitor = freshMonitor();
-        await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
-        await monitor.runHealthCheck();
-        const status = await monitor.getGatewayPillStatus();
-        delete process.env.HEALTH_ALERT_PERSIST_MS;
-        return status.severity === 'red' && typeof status.sinceMs === 'number';
-      });
+      // The gateway pill now tracks gatewayV1Session (the real new-gateway
+      // check), never the old checkGateway() this used to toggle via
+      // whatsapp.getConnectionStatus (removed entirely in the 2026-12
+      // health-alerts overhaul) - checkGatewayV1Session itself requires 3
+      // CONSECUTIVE bad readings before it reports ok:false (see its own
+      // "require several consecutive failures" tests further down this
+      // file), so these 3 tests drive runHealthCheck() that many times
+      // instead of once.
+      const gatewayV1ForPill = require('../src/whatsappGatewayV1');
+      const origPillGetNumberStatus = gatewayV1ForPill.getNumberStatus;
+      const origPillGetNumberHealth = gatewayV1ForPill.getNumberHealth;
+      const origPillGatewayEnv = process.env.WHATSAPP_GATEWAY;
+      process.env.WHATSAPP_GATEWAY = 'new';
+      const { Redis } = require('@upstash/redis');
+      const pillRedis = new Redis({ url: process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL, token: process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN });
+      try {
+        await checkAsync('getGatewayPillStatus: green (no note) once the active gateway check is genuinely healthy', async () => {
+          await pillRedis.del('wa-gatewayv1-consecutive-bad').catch(() => {});
+          gatewayV1ForPill.getNumberStatus = async () => ({ status: 'active', connected: true });
+          gatewayV1ForPill.getNumberHealth = async () => ({ lastHour: { decryptionFailures: 0, duplicatesSuppressed: 0 } });
+          const monitor = freshMonitor();
+          await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
+          await monitor.runHealthCheck();
+          const status = await monitor.getGatewayPillStatus();
+          return status.severity === 'green' && status.note === null && status.sinceMs === null;
+        });
+        await checkAsync('getGatewayPillStatus: amber (not yet red) while a fresh gateway failure sits under the 5-minute threshold', async () => {
+          await pillRedis.del('wa-gatewayv1-consecutive-bad').catch(() => {});
+          gatewayV1ForPill.getNumberStatus = async () => ({ status: 'relink_required', connected: false });
+          gatewayV1ForPill.getNumberHealth = async () => ({ lastHour: {} });
+          const monitor = freshMonitor();
+          await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
+          await monitor.runHealthCheck(); await monitor.runHealthCheck(); await monitor.runHealthCheck(); // 3 consecutive bad ticks to confirm the failure
+          const status = await monitor.getGatewayPillStatus();
+          return status.severity === 'amber' && typeof status.sinceMs === 'number' && /gateway/i.test(status.note || '');
+        });
+        await checkAsync('getGatewayPillStatus: red once the SAME ongoing gateway failure has persisted past the (test-lowered) threshold', async () => {
+          process.env.HEALTH_ALERT_PERSIST_MS = '0';
+          await pillRedis.del('wa-gatewayv1-consecutive-bad').catch(() => {});
+          gatewayV1ForPill.getNumberStatus = async () => ({ status: 'relink_required', connected: false });
+          gatewayV1ForPill.getNumberHealth = async () => ({ lastHour: {} });
+          const monitor = freshMonitor();
+          await monitor.setGatewayPillDebounceState(GW_PILL_DEFAULTS);
+          await monitor.runHealthCheck(); await monitor.runHealthCheck(); await monitor.runHealthCheck();
+          const status = await monitor.getGatewayPillStatus();
+          delete process.env.HEALTH_ALERT_PERSIST_MS;
+          return status.severity === 'red' && typeof status.sinceMs === 'number';
+        });
+      } finally {
+        gatewayV1ForPill.getNumberStatus = origPillGetNumberStatus;
+        gatewayV1ForPill.getNumberHealth = origPillGetNumberHealth;
+        if (origPillGatewayEnv === undefined) delete process.env.WHATSAPP_GATEWAY; else process.env.WHATSAPP_GATEWAY = origPillGatewayEnv;
+        await pillRedis.del('wa-gatewayv1-consecutive-bad').catch(() => {});
+      }
     } finally {
-      whatsapp.getConnectionStatus = origGetConnectionStatus3;
       whatsapp.listMessages = origListMessages3;
       whatsapp.sendWhatsAppMessage = origSendWhatsAppMessage3;
       gmailService.sendMail = origSendMail3;
@@ -866,12 +868,10 @@ async function main() {
   });
   await checkAsync('runHealthCheck includes the 3 new checks in its own result shape without breaking the existing failure/recovery behavior', async () => {
     const monitor = freshMonitor();
-    whatsapp.getConnectionStatus = async () => ({ connected: true, status: 'connected' });
     whatsapp.listMessages = async () => [];
     await whatsappAssistant.recordSchedulerHeartbeat('test-commit-2');
     await whatsappAssistant.recordSendFlushHeartbeat();
     const result = await monitor.runHealthCheck();
-    whatsapp.getConnectionStatus = origGetConnectionStatus;
     whatsapp.listMessages = origListMessages;
     await whatsappAssistant.clearSystemHealthAlert().catch(() => {});
     return result.ok === true && Boolean(result.kvLatency) && Boolean(result.eventLoopLag) && Boolean(result.aiFallbackStreak);
@@ -1032,16 +1032,156 @@ async function main() {
       return !since;
     } finally { restoreGatewayV1(); delete process.env.WHATSAPP_GATEWAY; await redis.del('wa-gatewayv1-linking-since').catch(() => {}); }
   });
-  await checkAsync('with 1+ decryption failures in the last hour, reports ok:false even though status itself looks fine - the exact alert requested', async () => {
+  await checkAsync('LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul - decryption failures no longer affect checkGatewayV1Session AT ALL (reports ok:true even with failures present) - they are their own independent check now (checkGatewayDecryptionFailures, tested below)', async () => {
     process.env.WHATSAPP_GATEWAY = 'new';
     gatewayV1.getNumberStatus = async () => ({ status: 'active', connected: true });
     gatewayV1.getNumberHealth = async () => ({ lastHour: { decryptionFailures: 2, duplicatesSuppressed: 0 } });
     try {
       const monitor = freshMonitor();
       const result = await monitor.checkGatewayV1Session();
-      return result.ok === false && /2 message decryption failure/.test(result.error);
+      return result.ok === true && result.decryptionFailures === 2;
     } finally { restoreGatewayV1(); delete process.env.WHATSAPP_GATEWAY; }
   });
+
+  console.log('='.repeat(70));
+  console.log('LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul - checkGatewayDecryptionFailures: its own 3+/hour OR one message undecryptable 10+ min threshold');
+  console.log('='.repeat(70));
+  await (async () => {
+    const { Redis } = require('@upstash/redis');
+    const decryptRedis = new Redis({ url: process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL, token: process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN });
+    async function freshDecryptCheck() {
+      await decryptRedis.del('wa-gatewayv1-decrypt-first-seen').catch(() => {});
+      return freshMonitor();
+    }
+    try {
+      await checkAsync('with WHATSAPP_GATEWAY not "new", reports ok:true without ever calling the gateway (true no-op)', async () => {
+        let called = false;
+        gatewayV1.getNumberHealth = async () => { called = true; return { lastHour: {} }; };
+        const monitor = await freshDecryptCheck();
+        const result = await monitor.checkGatewayDecryptionFailures();
+        return result.ok === true && called === false;
+      });
+      await checkAsync('zero decryption failures reports ok:true and clears the first-seen timer', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        gatewayV1.getNumberHealth = async () => ({ lastHour: { decryptionFailures: 0 } });
+        const monitor = await freshDecryptCheck();
+        const result = await monitor.checkGatewayDecryptionFailures();
+        const since = await decryptRedis.get('wa-gatewayv1-decrypt-first-seen');
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === true && result.decryptionFailures === 0 && !since;
+      });
+      await checkAsync('1-2 decryption failures, freshly seen (well under 10 min), stays ok:true (under both the count and duration threshold)', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        gatewayV1.getNumberHealth = async () => ({ lastHour: { decryptionFailures: 2 } });
+        const monitor = await freshDecryptCheck();
+        const result = await monitor.checkGatewayDecryptionFailures();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === true && result.decryptionFailures === 2;
+      });
+      await checkAsync('direct instruction - "3+ per hour": 3 decryption failures reports ok:false immediately, even freshly seen (count threshold alone is enough)', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        gatewayV1.getNumberHealth = async () => ({ lastHour: { decryptionFailures: 3 } });
+        const monitor = await freshDecryptCheck();
+        const result = await monitor.checkGatewayDecryptionFailures();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === false && /3 message decryption failure/.test(result.error);
+      });
+      await checkAsync('direct instruction - "one message undecryptable for 10+ minutes": a single failure (below the count threshold) that has persisted past 10 minutes reports ok:false, naming how long - simulated via a pre-seeded old first-seen timestamp', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        gatewayV1.getNumberHealth = async () => ({ lastHour: { decryptionFailures: 1 } });
+        await decryptRedis.set('wa-gatewayv1-decrypt-first-seen', String(Date.now() - 11 * 60 * 1000));
+        const monitor = freshMonitor();
+        const result = await monitor.checkGatewayDecryptionFailures();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === false && /1 message decryption failure/.test(result.error) && /ongoing 11\+ min/.test(result.error);
+      });
+      await checkAsync('a single failure well under 10 minutes stays ok:true (duration threshold not yet reached, count threshold not reached either)', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        gatewayV1.getNumberHealth = async () => ({ lastHour: { decryptionFailures: 1 } });
+        const monitor = await freshDecryptCheck();
+        const result = await monitor.checkGatewayDecryptionFailures();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === true && result.decryptionFailures === 1;
+      });
+    } finally {
+      restoreGatewayV1();
+      delete process.env.WHATSAPP_GATEWAY;
+      await decryptRedis.del('wa-gatewayv1-decrypt-first-seen').catch(() => {});
+    }
+  })();
+
+  console.log('='.repeat(70));
+  console.log('LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul - updateCheckAlertState: generic per-check debounce/incident engine (one alert + one Recovered per incident, owner-only vs owner+IT routing)');
+  console.log('='.repeat(70));
+  await (async () => {
+    const origSendWhatsAppMessage4 = whatsapp.sendWhatsAppMessage;
+    const origSendMail4 = gmailService.sendMail;
+    const origFindOwnerEmployeeRecord4 = employeeService.findOwnerEmployeeRecord;
+    process.env.SUBH_OWNER_WHATSAPP_NUMBER = '919876543298';
+    process.env.HR_ADMIN_EMAIL = 'owner@check-engine-test.local';
+    process.env.IT_ALERT_WHATSAPP = '919876500001';
+    process.env.IT_ALERT_EMAIL = 'it@check-engine-test.local';
+    process.env.HEALTH_ALERT_PERSIST_MS = '0';
+    employeeService.findOwnerEmployeeRecord = async () => null;
+    try {
+      await checkAsync('side: "owner" never includes IT on either channel, even with IT env vars configured', async () => {
+        const monitor = freshMonitor();
+        await monitor.setCheckDebounceState('test-owner-side', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
+        const whatsappRecipients = []; const emailRecipients = [];
+        whatsapp.sendWhatsAppMessage = async (phone) => { whatsappRecipients.push(phone); return { ok: true }; };
+        gmailService.sendMail = async ({ to }) => { emailRecipients.push(to); return { id: 'test' }; };
+        await monitor.updateCheckAlertState('test-owner-side', { ok: false, error: 'simulated our-side problem' }, { label: 'Test our-side check', side: 'owner' });
+        return whatsappRecipients.length === 1 && whatsappRecipients[0] === '919876543298' && emailRecipients.length === 1 && emailRecipients[0] === 'owner@check-engine-test.local';
+      });
+      await checkAsync('side: "both" includes IT on both channels alongside the owner', async () => {
+        const monitor = freshMonitor();
+        await monitor.setCheckDebounceState('test-both-side', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
+        const whatsappRecipients = []; const emailRecipients = [];
+        whatsapp.sendWhatsAppMessage = async (phone) => { whatsappRecipients.push(phone); return { ok: true }; };
+        gmailService.sendMail = async ({ to }) => { emailRecipients.push(to); return { id: 'test' }; };
+        await monitor.updateCheckAlertState('test-both-side', { ok: false, error: 'simulated gateway-side problem' }, { label: 'Test gateway-side check', side: 'both' });
+        return whatsappRecipients.includes('919876543298') && whatsappRecipients.includes('919876500001') && emailRecipients.includes('owner@check-engine-test.local') && emailRecipients.includes('it@check-engine-test.local');
+      });
+      await checkAsync('one alert per incident: a SECOND consecutive failing tick on the SAME check does not re-send, then one "Recovered" message once it clears - independent of every other check\'s own debounce', async () => {
+        const monitor = freshMonitor();
+        await monitor.setCheckDebounceState('test-one-per-incident', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
+        let calls = 0;
+        whatsapp.sendWhatsAppMessage = async () => { calls++; return { ok: true }; };
+        gmailService.sendMail = async () => { calls++; return { id: 'test' }; };
+        const first = await monitor.updateCheckAlertState('test-one-per-incident', { ok: false, error: 'x' }, { label: 'Test', side: 'owner' });
+        const second = await monitor.updateCheckAlertState('test-one-per-incident', { ok: false, error: 'x' }, { label: 'Test', side: 'owner' });
+        const healthyOnce = await monitor.updateCheckAlertState('test-one-per-incident', { ok: true }, { label: 'Test', side: 'owner' });
+        const healthyTwice = await monitor.updateCheckAlertState('test-one-per-incident', { ok: true }, { label: 'Test', side: 'owner' });
+        return first.alertSent === true && second.alertSent === false && calls === 4 /* 1 down (2 channels) + 1 recovered (2 channels) */
+          && healthyOnce.debounce.alertSentForIncident === true /* still true after only 1 healthy tick - not yet confirmed recovered */
+          && healthyTwice.debounce.alertSentForIncident === false;
+      });
+      await checkAsync('each check\'s debounce is fully independent of every other check (and of the legacy combined debounce) - a failing "test-independent-a" never affects a separately-tracked "test-independent-b"', async () => {
+        const monitor = freshMonitor();
+        await monitor.setCheckDebounceState('test-independent-a', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
+        await monitor.setCheckDebounceState('test-independent-b', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
+        await monitor.updateCheckAlertState('test-independent-a', { ok: false, error: 'a is down' }, { label: 'A', side: 'owner' });
+        const stateB = await monitor.getCheckDebounceState('test-independent-b');
+        return stateB.wasFailingLastTick === false && stateB.failingSince === 0;
+      });
+      await checkAsync('a recovered incident is recorded in the Alerts history log with its type, side, start/end time, and whether IT was included', async () => {
+        const monitor = freshMonitor();
+        await monitor.setCheckDebounceState('test-history', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
+        await monitor.updateCheckAlertState('test-history', { ok: false, error: 'x' }, { label: 'Test History Check', side: 'both' });
+        await monitor.updateCheckAlertState('test-history', { ok: true }, { label: 'Test History Check', side: 'both' });
+        await monitor.updateCheckAlertState('test-history', { ok: true }, { label: 'Test History Check', side: 'both' });
+        const history = await monitor.listHealthAlertsHistory();
+        const entry = history.find((h) => h.checkKey === 'test-history');
+        return Boolean(entry) && entry.label === 'Test History Check' && entry.side === 'both' && entry.sentToIt === true && Boolean(entry.startedAt) && Boolean(entry.endedAt);
+      });
+    } finally {
+      whatsapp.sendWhatsAppMessage = origSendWhatsAppMessage4;
+      gmailService.sendMail = origSendMail4;
+      employeeService.findOwnerEmployeeRecord = origFindOwnerEmployeeRecord4;
+      delete process.env.SUBH_OWNER_WHATSAPP_NUMBER; delete process.env.HR_ADMIN_EMAIL;
+      delete process.env.IT_ALERT_WHATSAPP; delete process.env.IT_ALERT_EMAIL; delete process.env.HEALTH_ALERT_PERSIST_MS;
+    }
+  })();
   await checkAsync('direct instruction - "a single 503/timeout must not flip to disconnected or send an alert": a thrown status/health error reports ok:true for the first 2 checks (within its own confirm window), never throws out of runHealthCheck, and only ok:false on the 3rd CONSECUTIVE one', async () => {
     process.env.WHATSAPP_GATEWAY = 'new';
     const { Redis } = require('@upstash/redis');

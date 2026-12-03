@@ -44,11 +44,12 @@ const { wrapRedisClient, getKvCommandStats } = require('../kvInstrumentation');
 // no-op below until WHATSAPP_GATEWAY=new. Webhook registration status is
 // a separate, cheap local Redis read done directly by the system-health
 // route (workforceRoutes.js), not here. whatsappSend (Commit 5) routes
-// checkGateway()'s own status read and the owner alert send through the
-// facade, so both correctly reflect/use the new gateway once enabled;
-// `whatsapp` above is kept only for listMessages (checkReplyPipeline,
-// old-gateway-specific, see Commit 7) and normalizePhone/isGroupChat
-// (pure, identical either way).
+// the owner alert send and listMessages through the facade, so both
+// correctly reflect/use the new gateway once enabled; `whatsapp` above
+// is kept only for normalizePhone/isGroupChat (pure, identical either
+// way). The old gateway's own health check (checkGateway) was removed
+// entirely in the 2026-12 health-alerts overhaul - see its own removal
+// comment further down.
 const gatewayModeV1 = require('../whatsappGatewayMode');
 const gatewayV1 = require('../whatsappGatewayV1');
 const whatsappSend = require('../whatsappGatewayFacade');
@@ -144,17 +145,16 @@ function getLatestGatewayV1Session() { return latestGatewayV1Session; }
 let latestIncomingPipelineChecks = null;
 function getIncomingPipelineStatus() {
   if (!latestIncomingPipelineChecks) return { ok: null, stage: null, error: null, sampleAt: null };
-  const { gateway, schedulerHeartbeat, replyPipeline, gatewayV1Session, ts } = latestIncomingPipelineChecks;
+  const { schedulerHeartbeat, replyPipeline, gatewayV1Session, ts } = latestIncomingPipelineChecks;
   // Order matches the real pipeline's own order (gateway receives ->
   // poll loop picks it up -> reply pipeline processes it) - the FIRST
   // failing stage is the one actually worth surfacing, not every stage a
   // genuine upstream failure would also make look bad.
   const stages = [
-    { stage: 'gateway connection', result: gateway },
     { stage: 'poll loop', result: schedulerHeartbeat },
     { stage: 'reply pipeline', result: replyPipeline }
   ];
-  if (gatewayV1Session) stages.push({ stage: 'gateway v1 session', result: gatewayV1Session });
+  if (gatewayV1Session) stages.unshift({ stage: 'gateway v1 session', result: gatewayV1Session });
   const failing = stages.find((s) => s.result && !s.result.ok);
   if (failing) return { ok: false, stage: failing.stage, error: failing.result.error, sampleAt: ts };
   return { ok: true, stage: null, error: null, sampleAt: ts };
@@ -245,35 +245,16 @@ async function checkAiFallbackStreak() {
   }
 }
 
-// LIVE INCIDENT (2026-11-23), direct instruction - "switch every old-
-// gateway status check to the new gateway's status when gateway=new."
-// Confirmed bug: whatsappGatewayFacade.getConnectionStatus() returns a
-// bare STRING ('connected'/'disconnected') for the new gateway (by
-// design - see its own comment), but this check was written for the OLD
-// gateway's own object shape and reads .connected/.status/.state off of
-// it - all undefined on a string, so explicitlyNotConnected was ALWAYS
-// false here for the new gateway, regardless of its real state (a silent
-// false-negative - this check could never actually alarm on a real new-
-// gateway disconnect). checkGatewayV1Session() below already is the
-// correct, dedicated new-gateway check (reads the real object fields
-// from gatewayV1.getNumberStatus()/getNumberHealth() directly, no lossy
-// facade translation) - this one is now the OLD-gateway-only check,
-// skipped entirely otherwise, exactly like every other new-gateway-aware
-// check in this file.
-async function checkGateway() {
-  if (gatewayModeV1.isNewGatewayEnabled()) return { ok: true, note: 'old gateway not enabled - see checkGatewayV1Session instead' };
-  try {
-    const status = await withTimeout(whatsappSend.getConnectionStatus(), HEALTH_CHECK_TIMEOUT_MS);
-    // Never assume one exact field name - this gateway's real response
-    // shape was never confirmed in writing (same caveat whatsappService.js
-    // itself already carries elsewhere); only treat it as a FAILURE when
-    // it explicitly says so, never when a field just happens to be absent.
-    const explicitlyNotConnected = status && (status.connected === false || status.status === 'disconnected' || status.state === 'disconnected');
-    return { ok: !explicitlyNotConnected, error: explicitlyNotConnected ? 'gateway reports disconnected' : null };
-  } catch (err) {
-    return { ok: false, error: err.message };
-  }
-}
+// LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul
+// item 1 - "remove the dead old-gateway check." The old checkGateway()
+// (whatsappSend.getConnectionStatus()-based) was already a true no-op
+// whenever gatewayModeV1.isNewGatewayEnabled() - this app has run on the
+// new gateway exclusively since the 2026-11 migration - and
+// checkGatewayV1Session() below is the real, dedicated new-gateway check
+// (reads gatewayV1.getNumberStatus()/getNumberHealth() directly). Removed
+// entirely rather than kept as a permanent no-op; if a future deployment
+// ever needs the old gateway again, restore from git history rather than
+// carrying dead code forward indefinitely.
 
 // New WhatsApp gateway (2026-11, direct instruction, Commit 3) - "show
 // decryption failures and duplicates suppressed (1h) on the System health
@@ -391,7 +372,11 @@ async function checkGatewayV1Session() {
       return { ok: false, error: 'WhatsApp v1 gateway session problem: ' + interpreted.reason, status, health, decryptionFailures, duplicatesSuppressed, callMs };
     }
     await resetGatewayV1BadCount();
-    if (decryptionFailures > 0) return { ok: false, error: decryptionFailures + ' message decryption failure(s) in the last hour on the v1 gateway', status, health, decryptionFailures, duplicatesSuppressed, callMs };
+    // LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul
+    // - decryption failures are now their OWN independent check
+    // (checkGatewayDecryptionFailures below), with their own threshold
+    // (3+/hour or 10+ min undecryptable) and alert/debounce track, never
+    // folded into this connection-status check's own ok/fail result.
     return { ok: true, status, health, decryptionFailures, duplicatesSuppressed, callMs };
   } catch (err) {
     // A thrown status/health call (network error, 503, the 10s
@@ -652,11 +637,22 @@ async function resolveOwnerContact() {
 // email and WhatsApp... IT_ALERT_EMAIL... IT_ALERT_WHATSAPP; my number as
 // today." The owner's own existing contact resolution is untouched; IT is
 // a SECOND, independent recipient on each channel, never a replacement.
-async function resolveAlertRecipients() {
+// LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul -
+// `side` ('owner' default, or 'both') decides whether IT is included at
+// all: "our-side problems (our software, KV, processing, reports, sending
+// logic) alert ONLY me, never IT; gateway-side problems alert me AND IT."
+// Every pre-existing caller (the legacy combined alert, the gateway-pill
+// track) keeps its own prior behavior exactly - sendAlert/
+// sendRecoveredAlert default to 'both' (their failures can include
+// gateway-side ones) and the gateway-down/recovered alerts stay 'both' -
+// only the NEW per-check engine (updateCheckAlertState) actually picks
+// 'owner' for our-side checks.
+async function resolveAlertRecipients(side) {
   const owner = await resolveOwnerContact();
+  const includeIt = side !== 'owner';
   return {
-    whatsappNumbers: [owner.phone, process.env.IT_ALERT_WHATSAPP || null].filter(Boolean),
-    emails: [owner.email, process.env.IT_ALERT_EMAIL || null].filter(Boolean)
+    whatsappNumbers: [owner.phone, includeIt ? (process.env.IT_ALERT_WHATSAPP || null) : null].filter(Boolean),
+    emails: [owner.email, includeIt ? (process.env.IT_ALERT_EMAIL || null) : null].filter(Boolean)
   };
 }
 
@@ -666,8 +662,8 @@ async function resolveAlertRecipients() {
 // gateway itself is down and a WhatsApp alert can't be sent, the email
 // still goes immediately" falls directly out of this: the email loop
 // below never awaits/depends on the WhatsApp loop's own outcome.
-async function sendToAlertRecipients(text, subject) {
-  const { whatsappNumbers, emails } = await resolveAlertRecipients();
+async function sendToAlertRecipients(text, subject, side) {
+  const { whatsappNumbers, emails } = await resolveAlertRecipients(side);
   const result = { whatsapp: [], email: [] };
   if (!whatsappNumbers.length) result.whatsapp.push({ ok: false, error: 'no WhatsApp recipient configured (SUBH_OWNER_WHATSAPP_NUMBER/IT_ALERT_WHATSAPP)' });
   for (const phone of whatsappNumbers) {
@@ -847,9 +843,7 @@ async function updateGatewayPillState(gatewayCheckResult, opts) {
 // failure that has persisted past that threshold (the same point at
 // which the real alert fires/fired).
 async function getGatewayPillStatus() {
-  const activeCheck = gatewayModeV1.isNewGatewayEnabled()
-    ? latestGatewayV1Session
-    : (latestIncomingPipelineChecks ? latestIncomingPipelineChecks.gateway : null);
+  const activeCheck = latestGatewayV1Session;
   const debounce = await getGatewayPillDebounceState();
   const now = Date.now();
   let severity;
@@ -876,6 +870,174 @@ async function getGatewayPillStatus() {
     recoveredAt: debounce.recoveredAt || null,
     gatewayMode: gatewayModeV1.isNewGatewayEnabled() ? 'new' : 'old'
   };
+}
+
+// ---------------- Health alerts overhaul (2026-12), direct instruction ----------------
+// "Thresholds instead of single blips, for every check... one alert per
+// incident, debounce in KV (survives restarts)... Our-side problems alert
+// ONLY to me, never IT; gateway-side problems alert to me AND IT." A
+// generic, per-check version of the gateway-pill debounce track above
+// (same shape: durable in KV, in-memory fallback, 2-consecutive-healthy-
+// ticks-before-recovered, re-alert at most every 30 min) - every check
+// migrated onto this engine (starting with gateway decryption failures
+// below) gets its own fully independent incident/alert lifecycle, never
+// sharing state with any other check or with the legacy combined alert
+// above. Also records each incident into a small, capped history log
+// (read by the new "Alerts" history page) - the one place that log is
+// ever written, so every check using this engine gets history for free.
+function checkDebounceDefaults() {
+  return { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null };
+}
+const checkDebounceMemory = new Map();
+async function getCheckDebounceState(checkKey) {
+  const redis = getRawRedisClient();
+  if (!redis) return checkDebounceMemory.get(checkKey) || checkDebounceDefaults();
+  try {
+    const raw = await redis.get('wa-health-debounce:' + checkKey);
+    if (!raw) return checkDebounceDefaults();
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return {
+      lastAlertSentAt: Number(parsed.lastAlertSentAt) || 0,
+      wasFailingLastTick: Boolean(parsed.wasFailingLastTick),
+      consecutiveHealthyTicks: Number(parsed.consecutiveHealthyTicks) || 0,
+      failingSince: Number(parsed.failingSince) || 0,
+      alertSentForIncident: Boolean(parsed.alertSentForIncident),
+      incidentId: parsed.incidentId || null
+    };
+  } catch (err) {
+    return checkDebounceMemory.get(checkKey) || checkDebounceDefaults();
+  }
+}
+async function setCheckDebounceState(checkKey, state) {
+  checkDebounceMemory.set(checkKey, state);
+  const redis = getRawRedisClient();
+  if (!redis) return;
+  try { await redis.set('wa-health-debounce:' + checkKey, JSON.stringify(state)); } catch (err) { /* best effort */ }
+}
+function newIncidentId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+function formatDurationShort(ms) {
+  const mins = Math.max(1, Math.round(ms / 60000));
+  if (mins < 60) return mins + ' min';
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return hours + 'h' + (remMins ? ' ' + remMins + 'm' : '');
+}
+const HEALTH_ALERTS_HISTORY_KEY = 'subh-health-alerts-history';
+const HEALTH_ALERTS_HISTORY_MAX = 200;
+async function recordHealthAlertIncident(entry) {
+  const redis = getRawRedisClient();
+  if (!redis) return;
+  try {
+    const raw = await redis.get(HEALTH_ALERTS_HISTORY_KEY);
+    const list = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : [];
+    list.unshift(entry);
+    await redis.set(HEALTH_ALERTS_HISTORY_KEY, JSON.stringify(list.slice(0, HEALTH_ALERTS_HISTORY_MAX)));
+  } catch (err) { /* best effort */ }
+}
+async function listHealthAlertsHistory() {
+  const redis = getRawRedisClient();
+  if (!redis) return [];
+  try {
+    const raw = await redis.get(HEALTH_ALERTS_HISTORY_KEY);
+    return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : [];
+  } catch (err) { return []; }
+}
+// `opts`: `label` (shown in alert text/history), `side` ('owner' or
+// 'both' - who to alert), `downText(checkResult, debounce)` /
+// `recoveredText(debounce)` (optional custom wording, default to a plain
+// generic sentence naming `label`). Returns `{debounce, alertSent}` -
+// callers that need the raw check result for their own combined-failures
+// list (none do yet; every check on this engine is independent) can read
+// it from what they already have.
+async function updateCheckAlertState(checkKey, checkResult, opts) {
+  const label = opts.label || checkKey;
+  const side = opts.side === 'both' ? 'both' : 'owner';
+  const isFailing = !checkResult.ok;
+  const now = Date.now();
+  const debounce = await getCheckDebounceState(checkKey);
+  const RECOVERY_CONFIRM_TICKS = 2;
+  if (isFailing) debounce.consecutiveHealthyTicks = 0;
+  else debounce.consecutiveHealthyTicks = (debounce.consecutiveHealthyTicks || 0) + 1;
+  const trulyRecovered = !isFailing && debounce.consecutiveHealthyTicks >= RECOVERY_CONFIRM_TICKS;
+  const justStartedNewIncident = isFailing && !debounce.wasFailingLastTick;
+  if (justStartedNewIncident) {
+    debounce.failingSince = now;
+    debounce.alertSentForIncident = false;
+    debounce.incidentId = newIncidentId();
+  }
+  const persistedMs = isFailing ? (now - (debounce.failingSince || now)) : 0;
+  let alertSent = false;
+  if (!isFailing && trulyRecovered && debounce.wasFailingLastTick) {
+    if (debounce.alertSentForIncident) {
+      const text = '✅ ' + (opts.recoveredText ? opts.recoveredText(debounce) : label + ' recovered') + ' (down ' + formatDurationShort(now - debounce.failingSince) + ')';
+      await sendToAlertRecipients(text, '✅ SUBH: ' + label + ' recovered', side).catch(() => {});
+      await recordHealthAlertIncident({ id: debounce.incidentId, checkKey, label, side, startedAt: debounce.failingSince, endedAt: now, sentToIt: side === 'both' }).catch(() => {});
+    }
+    debounce.alertSentForIncident = false;
+  }
+  if (isFailing && persistedMs >= persistBeforeAlertMs() && (!debounce.alertSentForIncident || now - debounce.lastAlertSentAt > RE_ALERT_INTERVAL_MS)) {
+    const text = opts.downText ? opts.downText(checkResult, debounce) : ('⚠️ ' + label + ': ' + (checkResult.error || 'unknown problem'));
+    await sendToAlertRecipients(text, '⚠️ SUBH: ' + label, side).catch(() => {});
+    debounce.lastAlertSentAt = now;
+    debounce.alertSentForIncident = true;
+    alertSent = true;
+  }
+  if (isFailing) debounce.wasFailingLastTick = true;
+  else if (trulyRecovered) debounce.wasFailingLastTick = false;
+  await setCheckDebounceState(checkKey, debounce);
+  return { debounce, alertSent };
+}
+
+// LIVE INCIDENT (2026-12), direct instruction - "decryption failures only
+// at 3+ per hour or a message undecryptable for 10+ minutes." Split out
+// of checkGatewayV1Session entirely (that check no longer fails on
+// decryption at all - see its own updated comment) into its own
+// independent check/alert, gateway-side (owner + IT). The gateway API
+// only ever gives a ROLLING "last hour" count, never a first-seen
+// timestamp, so persistence for the "10+ minutes" alternate trigger is
+// tracked the same durable-KV way GATEWAY_V1_LINKING_SINCE_KEY already
+// does: set once when the count first becomes positive, cleared the
+// moment it returns to zero.
+const GATEWAY_V1_DECRYPT_FIRST_SEEN_KEY = 'wa-gatewayv1-decrypt-first-seen';
+const DECRYPT_FAILURE_COUNT_THRESHOLD = 3;
+const DECRYPT_FAILURE_DURATION_MS = 10 * 60 * 1000;
+async function checkGatewayDecryptionFailures() {
+  if (!gatewayModeV1.isNewGatewayEnabled()) return { ok: true, note: 'new gateway not enabled' };
+  const redis = getRawRedisClient();
+  let health;
+  try {
+    health = await withTimeout(gatewayV1.getNumberHealth(), HEALTH_CHECK_TIMEOUT_MS);
+  } catch (err) {
+    // A transient health-call failure is the GATEWAY CONNECTION check's
+    // own concern (checkGatewayV1Session), never this one's - reporting
+    // ok:true here just means "nothing to say about decryption this
+    // tick", not "decryption is fine".
+    return { ok: true, note: 'health call failed (' + err.message + ') - see the gateway connection check instead' };
+  }
+  const decryptionFailures = readHealthCount(health, ['decryptionFailures', 'decryption_failures', 'decryptFailures']);
+  if (decryptionFailures <= 0) {
+    if (redis) await redis.del(GATEWAY_V1_DECRYPT_FIRST_SEEN_KEY).catch(() => {});
+    return { ok: true, decryptionFailures: 0 };
+  }
+  let since;
+  if (redis) {
+    const raw = await redis.get(GATEWAY_V1_DECRYPT_FIRST_SEEN_KEY).catch(() => null);
+    since = Number(raw) || 0;
+    if (!since) { since = Date.now(); await redis.set(GATEWAY_V1_DECRYPT_FIRST_SEEN_KEY, String(since)).catch(() => {}); }
+  } else {
+    since = Date.now(); // no durable tracking possible - never alarms on the very first sighting
+  }
+  const persistedMs = Date.now() - since;
+  if (decryptionFailures >= DECRYPT_FAILURE_COUNT_THRESHOLD || persistedMs >= DECRYPT_FAILURE_DURATION_MS) {
+    return {
+      ok: false,
+      error: decryptionFailures + ' message decryption failure(s) in the last hour on the v1 gateway' + (persistedMs >= DECRYPT_FAILURE_DURATION_MS ? ' (ongoing ' + Math.round(persistedMs / 60000) + '+ min)' : ''),
+      decryptionFailures
+    };
+  }
+  return { ok: true, decryptionFailures, note: decryptionFailures + ' decryption failure(s), under threshold (' + DECRYPT_FAILURE_COUNT_THRESHOLD + '/hr, 10+min)' };
 }
 
 // Durable in KV (2026-11-24, direct instruction - see the module comment
@@ -944,13 +1106,22 @@ async function setAlertDebounceState(state) {
 }
 
 async function runHealthCheck() {
-  const [kv, gateway, replyPipeline, schedulerHeartbeat, sendFlushHeartbeat, failedSends, kvLatency, eventLoopLag, aiFallbackStreak, gatewayV1Session] = await Promise.all([
-    checkKv(), checkGateway(), checkReplyPipeline(), checkSchedulerHeartbeat(), checkSendFlushHeartbeat(), checkFailedSends(),
-    checkKvLatency(), checkEventLoopLag(), checkAiFallbackStreak(), checkGatewayV1Session()
+  const [kv, replyPipeline, schedulerHeartbeat, sendFlushHeartbeat, failedSends, kvLatency, eventLoopLag, aiFallbackStreak, gatewayV1Session, gatewayDecryption] = await Promise.all([
+    checkKv(), checkReplyPipeline(), checkSchedulerHeartbeat(), checkSendFlushHeartbeat(), checkFailedSends(),
+    checkKvLatency(), checkEventLoopLag(), checkAiFallbackStreak(), checkGatewayV1Session(), checkGatewayDecryptionFailures()
   ]);
+  // LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul -
+  // gateway decryption failures are now a fully independent check/alert
+  // (updateCheckAlertState below, gateway-side/owner+IT, its own 3+/hour
+  // or 10+min threshold) - deliberately NEVER added to `failures`/
+  // `isFailing` below, so it never feeds the legacy combined alert.
+  await updateCheckAlertState('gateway-decryption', gatewayDecryption, {
+    label: 'WhatsApp gateway decryption failures', side: 'both',
+    downText: (r) => '⚠️ SUBH WhatsApp gateway decryption failures: ' + r.error + '. Gateway issue — inform IT.',
+    recoveredText: () => 'SUBH WhatsApp gateway decryption failures cleared'
+  }).catch(() => {});
   const failures = [];
   if (!kv.ok) failures.push('Data store (subh-store/KV) unreachable: ' + kv.error);
-  if (!gateway.ok) failures.push('WhatsApp gateway session problem: ' + gateway.error);
   if (!replyPipeline.ok) failures.push('Reply pipeline stuck: ' + replyPipeline.error);
   if (!schedulerHeartbeat.ok) failures.push('WhatsApp poll loop appears stopped: ' + schedulerHeartbeat.error);
   if (!sendFlushHeartbeat.ok) failures.push('WhatsApp fast send/delivery/events-poll tick appears stopped: ' + sendFlushHeartbeat.error);
@@ -960,7 +1131,7 @@ async function runHealthCheck() {
   if (!aiFallbackStreak.ok) failures.push(aiFallbackStreak.error);
   if (!gatewayV1Session.ok) failures.push(gatewayV1Session.error);
   latestGatewayV1Session = gatewayV1Session;
-  latestIncomingPipelineChecks = { gateway, schedulerHeartbeat, replyPipeline, gatewayV1Session, ts: Date.now() };
+  latestIncomingPipelineChecks = { schedulerHeartbeat, replyPipeline, gatewayV1Session, ts: Date.now() };
   const isFailing = failures.length > 0;
   const now = Date.now();
   const debounce = await getAlertDebounceState();
@@ -1051,17 +1222,17 @@ async function runHealthCheck() {
   // already includes this gateway check (see updateGatewayPillState's
   // own comment) - a pure gateway outage or a whole-system outage would
   // otherwise double-alert the owner for the one real incident.
-  const activeGatewayCheck = gatewayModeV1.isNewGatewayEnabled() ? gatewayV1Session : gateway;
-  await updateGatewayPillState(activeGatewayCheck, { suppressAlert: alertSent && !activeGatewayCheck.ok }).catch(() => {});
+  await updateGatewayPillState(gatewayV1Session, { suppressAlert: alertSent && !gatewayV1Session.ok }).catch(() => {});
   await setAlertDebounceState(debounce);
 
-  return { ok: !isFailing, failures, kv, gateway, replyPipeline, schedulerHeartbeat, sendFlushHeartbeat, failedSends, kvLatency, eventLoopLag, aiFallbackStreak, gatewayV1Session, alertSent };
+  return { ok: !isFailing, failures, kv, replyPipeline, schedulerHeartbeat, sendFlushHeartbeat, failedSends, kvLatency, eventLoopLag, aiFallbackStreak, gatewayV1Session, gatewayDecryption, alertSent };
 }
 
 module.exports = {
-  runHealthCheck, checkKv, checkGateway, checkReplyPipeline, checkSchedulerHeartbeat, checkSendFlushHeartbeat, checkFailedSends,
+  runHealthCheck, checkKv, checkReplyPipeline, checkSchedulerHeartbeat, checkSendFlushHeartbeat, checkFailedSends,
   checkKvLatency, checkEventLoopLag, checkAiFallbackStreak, checkGatewayV1Session, getLatestGatewayV1Session, getIncomingPipelineStatus, startMetricsLog, getLatestMetrics, recordKvLatency, kvLatencyP95Ms,
   getAlertDebounceState, setAlertDebounceState,
   isGatewayConsecutivelyBad,
-  getGatewayPillStatus, getGatewayPillDebounceState, setGatewayPillDebounceState, updateGatewayPillState, persistBeforeAlertMs
+  getGatewayPillStatus, getGatewayPillDebounceState, setGatewayPillDebounceState, updateGatewayPillState, persistBeforeAlertMs,
+  checkGatewayDecryptionFailures, getCheckDebounceState, setCheckDebounceState, updateCheckAlertState, listHealthAlertsHistory
 };
