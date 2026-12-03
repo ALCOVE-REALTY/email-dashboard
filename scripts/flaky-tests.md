@@ -143,7 +143,7 @@ dedicated look if it keeps recurring, though out of scope for this
 migration.)
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-03T06:09:06.360Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-03T09:09:33.681Z - failed once, passed on a lone solo retry.
 ```
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
 [ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
@@ -183,7 +183,7 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 317/319 passed, 2 FAILED
 Failed checks:
  - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
- - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(238, 240, 255)"}
+ - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(118, 205, 172)"}
 ```
 
 ## check-whatsapp-engine.js
@@ -407,14 +407,26 @@ Failed checks:
 ```
 
 ## check-duplicate-send-incident.js
-Flaked on 2026-12-03T07:52:10.136Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-03T09:51:52.884Z - failed once, passed on a lone solo retry.
 ```
-Using a local in-memory fake Upstash store (http://127.0.0.1:60263) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+Using a local in-memory fake Upstash store (http://127.0.0.1:50841) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
 ======================================================================
 LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
 ======================================================================
+[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (2 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (6 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
 [ok] a message is processed exactly once across 3 poll ticks while KV writes are failing throughout (the local fallback keeps the dedup guarantee working)
 [FAIL] on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved 
+[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (9 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (11 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
 [redis] recovered after 12 failure(s)
 [ok] once KV recovers mid-incident, the message stays correctly marked (no re-send on recovery either)
 ======================================================================
@@ -428,16 +440,4 @@ localDedupeStore - the fallback module itself
 Failed checks:
  - on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved
 ======================================================================
-[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (2 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (6 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (9 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (11 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
 ```

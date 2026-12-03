@@ -15598,6 +15598,18 @@ function isClearNonAttendanceDocumentRequest(text) {
 // the same as "no match found" would, since a safe generic holding
 // reply is always the correct fallback.
 // history: recent messages in THIS chat (1:1 AND groups, see pollOnce).
+// LIVE INCIDENT (2026-12), direct instruction - "'<person> Doer list'"
+// shapes, see decideAutoReplyCore's own override comment at its call
+// site. Module-level (not a local const inside the function) so tests
+// can exercise the exact pattern directly, never a re-implemented copy
+// that could silently drift from what the real override actually uses.
+const DOER_LIST_REQUEST_RE = /\bdoer\s*list\b|\breporting\s*doer\b|\bunder\s+whom\b|\bstaff\s+of\b/i;
+// Broader defense-in-depth pattern for the "informing" safety-net card
+// (deliberately wider than DOER_LIST_REQUEST_RE above, which already
+// prevents the ONE reported shape from ever reaching that branch) - a
+// loose, best-effort signal only, never itself forces routing the way
+// the override above does.
+const POSSIBLE_DATA_REQUEST_RE = /\b(list|report|roster|headcount|under\s+whom|doer|hod)\b/i;
 async function decideAutoReplyCore({ phone, name, firstName, text, isGroup, history }) {
   // Checked before identity/disambiguation on purpose. Direct instruction
   // (2026-10-28) - REVERSES the earlier "reply-restoration" request ("a
@@ -16207,6 +16219,20 @@ async function decideAutoReplyCore({ phone, name, firstName, text, isGroup, hist
   if (!isGroup) {
     classification = Object.assign({}, classification, { language: resolveStickyLang(text, history, classification.language) });
   }
+  // LIVE INCIDENT (2026-12), direct instruction - "'<person> Doer list'/
+  // '<person> updated/latest/new Doer list' must never be classified as
+  // informing just because a verb like 'updated' is present - that verb
+  // just means 'the CURRENT list', never an announcement." Deterministic
+  // override, never reliant on the model's own (here, wrong) intent/
+  // wantsData judgment for this one well-defined shape - a message
+  // naming "Doer list"/"reporting doer"/"under whom"/"staff of" is
+  // ALWAYS a data request, forced here BEFORE any of the branches below
+  // (isHrNotification/requiresRegisteredSender/wantsData) ever see it, so
+  // it flows into the EXISTING wantsData handling exactly like a request
+  // the model got right on its own.
+  if (!isGroup && !classification.wantsData && DOER_LIST_REQUEST_RE.test(text)) {
+    classification = Object.assign({}, classification, { wantsData: true, dataRequestSummary: classification.dataRequestSummary || 'Doer list / staff report' });
+  }
 
   // Task 1 - checked BEFORE the automated/spam check below on purpose: a
   // genuine job application often "reads like a template" to the general
@@ -16461,6 +16487,18 @@ async function decideAutoReplyCore({ phone, name, firstName, text, isGroup, hist
   // no fixed "right answer" needed there, unaffected by this).
   if (classification.intent === 'informing') {
     const lang = classification.language || detectLang(text);
+    // LIVE INCIDENT (2026-12), direct instruction - "the generic fallback
+    // must never be used for a request SUBH can handle (lists, reports,
+    // counts, own data). When it is used, create a card with the
+    // reason." Structural safety net, independent of the DOER_LIST_
+    // REQUEST_RE override above (which already prevents the ONE reported
+    // shape from ever reaching this branch at all) - catches OTHER
+    // report/list/count-shaped wording this generic classifier might
+    // still misjudge as "informing", for owner visibility, never silently
+    // swallowed with no trace.
+    if (!isGroup && POSSIBLE_DATA_REQUEST_RE.test(text)) {
+      postOwnerNotification('⚠️ ' + senderNameAndPhone(senderLabel, phone) + ' message-ta data/report request mone hocche, kintu SUBH eta "informing" hisebe dhore generic reply diyeche (report pathay ni): "' + String(text || '').slice(0, 160) + '" - check kore dekhun jodi SUBH-er miss kora kono real request thake.').catch(() => {});
+    }
     return { case: 'acknowledged', replyText: MODEL_REPLY_SAFE_FALLBACK[lang] || MODEL_REPLY_SAFE_FALLBACK.english, summaryForOwner: null, intent: classification.intent, hrTopicArea: classification.hrTopicArea, lang };
   }
   // greeting/thanks/document_sent are acknowledgement-only intents - a
@@ -19011,6 +19049,8 @@ module.exports = {
   pollOnce,
   getAutoReplyFallbackStreak,
   PII_BLOCK_REPLY,
+  DOER_LIST_REQUEST_RE,
+  POSSIBLE_DATA_REQUEST_RE,
   detectOwnSensitiveIdRequest,
   detectSensitiveIdFieldKeyword,
   detectOwnDerivedFactKeyword,

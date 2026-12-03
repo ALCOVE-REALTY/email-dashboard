@@ -1161,6 +1161,60 @@ async function main() {
   });
 
   console.log('='.repeat(70));
+  console.log('LIVE INCIDENT (2026-12), direct instruction - "<person> Doer list" name-form normalization (kr=Kumar) and person-vs-company disambiguation. Radha HR Madam\'s two messages fell through to the generic HR-notification fallback; ARS\'s identical-style request worked - all 3 real messages tested here against the same fixture.');
+  console.log('='.repeat(70));
+  const DOER_INCIDENT_FIXTURE = [
+    { employeeId: 'D001', name: 'Ajay Kumar Shroff', designation: 'Manager', department: 'Admin', location: 'HO', company: 'Alcove Developers LLP', reportingManager: 'Radha Biswas', reportingDoer: null, status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000201', doj: new Date('2020-01-01') },
+    { employeeId: 'D002', name: 'Staffer One', designation: 'Welder', department: 'Civil', location: 'HO', company: 'Alcove Developers LLP', reportingManager: 'Radha Biswas', reportingDoer: 'Ajay Kumar Shroff', status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000202', doj: new Date('2021-01-01') },
+    { employeeId: 'D003', name: 'Saurabh Baid', designation: 'Director', department: 'Admin', location: 'HO', company: 'Saurabh Baid', reportingManager: 'Radha Biswas', reportingDoer: null, status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000203', doj: new Date('2018-01-01') },
+    { employeeId: 'D004', name: 'Staffer Two', designation: 'Engineer', department: 'Civil', location: 'HO', company: 'Saurabh Baid', reportingManager: 'Radha Biswas', reportingDoer: 'Saurabh Baid', status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000204', doj: new Date('2021-06-01') },
+    { employeeId: 'D005', name: 'Archana Shroff', designation: 'Manager', department: 'Admin', location: 'HO', company: 'Alcove Developers LLP', reportingManager: 'Radha Biswas', reportingDoer: null, status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000205', doj: new Date('2019-01-01') },
+    { employeeId: 'D006', name: 'Staffer Three', designation: 'Engineer', department: 'Civil', location: 'HO', company: 'Alcove Developers LLP', reportingManager: 'Radha Biswas', reportingDoer: 'Archana Shroff', status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000206', doj: new Date('2021-09-01') },
+    { employeeId: 'D007', name: 'Radha Biswas', designation: 'HR Manager', department: 'HR Dept', location: 'HO', company: 'Alcove Developers LLP', reportingManager: null, reportingDoer: null, status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000207', doj: new Date('2017-01-01') }
+  ];
+  await checkAsync('LIVE MESSAGE (working, ARS): "Archana Shroff Doer List" - exact name, no collision - proceeds normally to the column question (never an error, never the person-vs-company question), and the real employee\'s roster is what got resolved', async () => {
+    const phone = '919000000210';
+    const result = await hrReportService.handleHrReportRequest({
+      phone, name: 'ARS Mam', lang: 'english', text: 'Archana Shroff Doer List', history: [],
+      senderEmployee: null, employees: DOER_INCIDENT_FIXTURE,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'Archana Shroff', columns: [], language: 'english' }) }
+    });
+    const pending = await hrReportService.getPendingColumnQuestion(phone);
+    return !result.pendingDocuments && /column/i.test(result.replyText || '') && !/matches both/i.test(result.replyText || '')
+      && Boolean(pending) && pending.targetsFilters[0].reportingDoer === 'Archana Shroff';
+  });
+  await checkAsync('LIVE MESSAGE (previously failing, Radha #1): "Ajay kr Shroff updated Doer list" - "kr"=Kumar and the word "updated" must NOT block the report - resolves to the real employee (Ajay Kumar Shroff) and proceeds to the column question', async () => {
+    const phone = '919000000211';
+    const result = await hrReportService.handleHrReportRequest({
+      phone, name: 'Radha HR Madam', lang: 'english', text: 'Ajay kr Shroff updated Doer list', history: [],
+      senderEmployee: null, employees: DOER_INCIDENT_FIXTURE,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'Ajay kr Shroff', columns: [], language: 'english' }) }
+    });
+    const pending = await hrReportService.getPendingColumnQuestion(phone);
+    return !result.pendingDocuments && /column/i.test(result.replyText || '') && !/matches both/i.test(result.replyText || '')
+      && Boolean(pending) && pending.targetsFilters[0].reportingDoer === 'Ajay Kumar Shroff';
+  });
+  await checkAsync('LIVE MESSAGE (previously failing, Radha #2): "Saurabh Baid Doer list" - he is ALSO a company value in the data (person-vs-company collision) - asks the exact numbered question instead of guessing either way, and generates nothing', async () => {
+    const result = await hrReportService.handleHrReportRequest({
+      phone: '919000000212', name: 'Radha HR Madam', lang: 'english', text: 'Saurabh Baid Doer list', history: [],
+      senderEmployee: null, employees: DOER_INCIDENT_FIXTURE,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'Saurabh Baid', columns: [], language: 'english' }) }
+    });
+    return !result.pendingDocuments && /matches both an employee and a company/i.test(result.replyText || '')
+      && /1\) Doer list of Saurabh Baid/.test(result.replyText) && /2\) Staff of company Saurabh Baid/.test(result.replyText);
+  });
+  await checkAsync('the SAME name resolution also applies to reportingManager/HOD hints, not just reportingDoer', async () => {
+    const phone = '919000000213';
+    const result = await hrReportService.handleHrReportRequest({
+      phone, name: 'Someone', lang: 'english', text: 'Radha biswas-er under-e kara achen', history: [],
+      senderEmployee: null, employees: DOER_INCIDENT_FIXTURE,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingManager: 'radha biswas', columns: [], language: 'english' }) }
+    });
+    const pending = await hrReportService.getPendingColumnQuestion(phone);
+    return !result.pendingDocuments && Boolean(pending) && pending.targetsFilters[0].reportingManager === 'Radha Biswas';
+  });
+
+  console.log('='.repeat(70));
   console.log(pass + '/' + (pass + fail) + ' passed');
   if (fail) { console.log('Failed checks:'); failures.forEach((f) => console.log(' - ' + f)); }
   console.log('='.repeat(70));

@@ -3130,6 +3130,23 @@ async function checkAsyncRealModel(label, fn) {
     await cleanupHrFlowArtifacts(phone);
     return ok;
   });
+  console.log('LIVE INCIDENT (2026-12) - "<person> Doer list" fallback fix: Radha HR Madam\'s two live messages, end to end against the real configured HR directory');
+  check('DOER_LIST_REQUEST_RE deterministically recognizes all 3 live message shapes (ARS working case + both of Radha\'s previously-failing ones)', whatsappAssistant.DOER_LIST_REQUEST_RE.test('Archana Shroff Doer List') && whatsappAssistant.DOER_LIST_REQUEST_RE.test('Ajay kr Shroff updated Doer list') && whatsappAssistant.DOER_LIST_REQUEST_RE.test('Saurabh Baid Doer list'));
+  check('POSSIBLE_DATA_REQUEST_RE (the broader informing-branch safety-net pattern) also matches all 3, for defense in depth', whatsappAssistant.POSSIBLE_DATA_REQUEST_RE.test('Archana Shroff Doer List') && whatsappAssistant.POSSIBLE_DATA_REQUEST_RE.test('Ajay kr Shroff updated Doer list') && whatsappAssistant.POSSIBLE_DATA_REQUEST_RE.test('Saurabh Baid Doer list'));
+  await checkAsyncRealModel('real-model: LIVE MESSAGE (Radha #1) "Ajay kr Shroff updated Doer list" is now routed to the report engine end to end against the real configured HR directory - never the generic "noted, letting Subhodeep know" fallback', async () => {
+    const phone = '919100000709';
+    await cleanupHrFlowArtifacts(phone);
+    const d = await whatsappAssistant.decideAutoReply({ phone, name: 'Radha HR Madam', firstName: 'Radha', text: 'Ajay kr Shroff updated Doer list', isGroup: false, history: [] });
+    await cleanupHrFlowArtifacts(phone);
+    return Boolean(d.replyText) && !/note kore nilam/i.test(d.replyText) && !/letting Subhodeep know/i.test(d.replyText) && !/noted this/i.test(d.replyText);
+  });
+  await checkAsyncRealModel('real-model: LIVE MESSAGE (Radha #2) "Saurabh Baid Doer list" is now routed to the report engine (or the person-vs-company clarifying question, if he really is also a company value in the real data) end to end - never the generic fallback', async () => {
+    const phone = '919100000710';
+    await cleanupHrFlowArtifacts(phone);
+    const d = await whatsappAssistant.decideAutoReply({ phone, name: 'Radha HR Madam', firstName: 'Radha', text: 'Saurabh Baid Doer list', isGroup: false, history: [] });
+    await cleanupHrFlowArtifacts(phone);
+    return Boolean(d.replyText) && !/note kore nilam/i.test(d.replyText) && !/letting Subhodeep know/i.test(d.replyText) && !/noted this/i.test(d.replyText);
+  });
   await checkAsync('concurrency safety: two different recipients sent to at the exact same moment each get exactly their OWN message - no recipient/content mixup (live incident: a reply silently failed while a different sender got a reply around the same time)', async () => {
     const originalFetch = global.fetch;
     const sentCalls = [];

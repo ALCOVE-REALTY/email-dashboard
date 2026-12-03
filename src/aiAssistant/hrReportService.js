@@ -651,7 +651,7 @@ function hrReportRequestTool() {
         properties: {
           matchesReportIntent: {
             type: 'boolean',
-            description: 'true only if the sender is asking for a report/list/roster/document of MULTIPLE employees, or a count/headcount of employees matching some filter. This INCLUDES "everyone/the list of people under/reporting to a named HOD or Doer" - e.g. "Archana Shroff er doer list dao" means every employee whose Reporting DOER is Archana Shroff, a ROSTER of (potentially many) employees, not a single answer - set this true and use reportingDoer/reportingManager below, never fall through to a different flow just because the phrasing mentions "Doer"/"HOD". false for anything that is genuinely a SINGLE answer about one thing: "who IS the HOD/Doer of department X" (the department\'s own one named manager, not a roster), one named person\'s own single field, a casual message, attendance, confirmations, etc. - those are handled by a separate existing flow. When false, every other field is ignored.'
+            description: 'true only if the sender is asking for a report/list/roster/document of MULTIPLE employees, or a count/headcount of employees matching some filter. This INCLUDES "everyone/the list of people under/reporting to a named HOD or Doer" - e.g. "Archana Shroff er doer list dao" means every employee whose Reporting DOER is Archana Shroff, a ROSTER of (potentially many) employees, not a single answer - set this true and use reportingDoer/reportingManager below, never fall through to a different flow just because the phrasing mentions "Doer"/"HOD". LIVE INCIDENT (2026-12) - "<name> updated Doer list"/"<name> latest Doer list"/"<name> new Doer list" is STILL this same report request, true exactly like the plain "<name> Doer list" form - "updated"/"latest"/"new" here only ever mean "the CURRENT list", never a statement that someone updated something; never read these words as turning this into an announcement/non-request. false for anything that is genuinely a SINGLE answer about one thing: "who IS the HOD/Doer of department X" (the department\'s own one named manager, not a roster), one named person\'s own single field, a casual message, attendance, confirmations, etc. - those are handled by a separate existing flow. When false, every other field is ignored.'
           },
           intent: { type: 'string', enum: ['count', 'list'], description: '"count" only when the sender wants just a number (e.g. "koto jon"/"how many") - never a document for this. "list" for an actual roster/report, even a short one.' },
           status: { type: 'string', description: 'The employment status to filter on, in the sender\'s own words if they named one (e.g. "Active", "Inactive", "Notice Period", or "all"/"sob" for every status) - omit entirely if status was not mentioned at all (code then defaults to Active).' },
@@ -943,6 +943,91 @@ const PLACE_HINT_UNRESOLVED_TEXT = {
   english: (hint) => 'Could not find any site/company location/department/company matching "' + hint + '" - please check the spelling or phrase it differently.'
 };
 const PLACE_FIELD_DISPLAY_NAME = { location: 'Location', companyLocation: 'Company Location', department: 'Department', company: 'Company' };
+// LIVE INCIDENT (2026-12), direct instruction - "<person> Doer list"/
+// "<person> updated Doer list" name forms: "kr"=Kumar, initials, case,
+// extra words - reuse the normalize + fuzzy + Approver short names rules
+// already built (employeeService.fuzzyMatchEmployeesByName/
+// resolveApproverShortName), never a second, separate fuzzy matcher. The
+// RAW "Reporting DOER" column value itself is never fuzzy-matched
+// directly (too permissive against free text) - the sender's hint is
+// resolved to a real ACTIVE employee first, and THAT employee's own
+// canonical name is what the existing matchesSubstring filter above
+// actually matches against.
+// "kr" for "Kumar" is a common Indian-name abbreviation (a consonant
+// skeleton, not a typo) - the shared fuzzyMatchEmployeesByName's own
+// edit-distance tolerance correctly does NOT treat this as a match (that
+// tolerance exists for typos, never for a word this much shorter than
+// the real one), so it is tried here as its own narrower pass, scoped
+// only to this Reporting DOER/HOD resolution - never broadening the
+// shared matcher's own behavior for every other caller in this app.
+// Letters of `shortWord` must appear, in order, within `fullWord`
+// (skipping over any others) - capped at 4 letters so this can never
+// casually match an ordinary short real name against an unrelated one.
+function isAbbreviationOf(shortWord, fullWord) {
+  if (!shortWord || !fullWord || shortWord.length > 4 || shortWord.length >= fullWord.length) return false;
+  let i = 0;
+  for (const ch of fullWord) {
+    if (ch === shortWord[i]) i++;
+    if (i === shortWord.length) return true;
+  }
+  return false;
+}
+function resolveNameHintToEmployee(hint, employees) {
+  if (!hint) return null;
+  const hintKey = normalizeKey(hint);
+  const exact = employees.find((e) => e.name && normalizeKey(e.name) === hintKey);
+  if (exact) return exact;
+  const fuzzy = employeeService.fuzzyMatchEmployeesByName(employees, hint);
+  if (fuzzy.length === 1) return fuzzy[0];
+  if (fuzzy.length === 0) {
+    const queryWords = hintKey.split(' ').filter(Boolean);
+    const abbrevMatches = employees.filter((e) => {
+      if (!e.name) return false;
+      const nameWords = normalizeKey(e.name).split(' ').filter(Boolean);
+      return queryWords.every((qw) => nameWords.some((nw) => nw === qw || isAbbreviationOf(qw, nw)));
+    });
+    if (abbrevMatches.length === 1) return abbrevMatches[0];
+  }
+  return null; // 0 or 2+ matches - leave the raw hint for the existing substring fallback rather than guess
+}
+// Direct instruction - "person vs company with the same name": a hint
+// naming someone who is ALSO a real company value (either this app's own
+// managed Company details list, or a literal Company column value in the
+// HR sheet itself - a sole-proprietorship/associate entity named after a
+// person is a real, existing shape in this data) is genuinely ambiguous
+// between "the person" and "the company" - asked once, numbered, never
+// guessed either way.
+async function findCompanyNameMatch(hint, employees) {
+  if (!hint) return null;
+  const hintKey = normalizeKey(hint);
+  const sheetCompany = employees.find((e) => e.company && normalizeKey(e.company) === hintKey);
+  if (sheetCompany) return sheetCompany.company;
+  const managedCompanies = await companyDetailsService.listCompanyDetails().catch(() => []);
+  const managed = managedCompanies.find((c) => c.company && normalizeKey(c.company) === hintKey);
+  return managed ? managed.company : null;
+}
+const DOER_PERSON_OR_COMPANY_TEXT = {
+  banglish: (name) => '"' + name + '" naam-e ekta employee AR ekta company - dutoi ache. Konta bolchhen?\n1) ' + name + '-er Doer list (employee)\n2) Staff of company ' + name,
+  hinglish: (name) => '"' + name + '" naam se ek employee AUR ek company - dono maujood hain. Kaunsa chahiye?\n1) ' + name + ' ka Doer list (employee)\n2) Staff of company ' + name,
+  english: (name) => '"' + name + '" matches both an employee and a company. Which do you mean?\n1) Doer list of ' + name + ' (the person)\n2) Staff of company ' + name
+};
+// Resolves a Reporting DOER/HOD name hint: real-employee fuzzy match ->
+// canonical name; person-vs-company collision -> the numbered question
+// above (no stored pending state - same "ask, let them re-ask more
+// specifically" pattern PLACE_HINT_UNRESOLVED_TEXT already uses just
+// below, never a new flow-continuation mechanism for this). Returns
+// `{resolvedHint}` to use as the filter value, or `{clarifyReplyText}`
+// to return to the sender instead of generating anything.
+async function resolveDoerOrManagerHint(hint, employees, lang) {
+  if (!hint) return { resolvedHint: hint };
+  const companyMatch = await findCompanyNameMatch(hint, employees);
+  const employeeMatch = resolveNameHintToEmployee(hint, employees);
+  if (companyMatch && employeeMatch) {
+    return { clarifyReplyText: (DOER_PERSON_OR_COMPANY_TEXT[lang] || DOER_PERSON_OR_COMPANY_TEXT.english)(employeeMatch.name) };
+  }
+  if (employeeMatch) return { resolvedHint: employeeMatch.name };
+  return { resolvedHint: hint };
+}
 // LIVE BUG FIX (2026-11), direct instruction - genuine remaining
 // ambiguity (now rare: the normalizeKey fix above already merges every
 // case/space/punctuation spelling variant, which was the common case)
@@ -1466,6 +1551,19 @@ async function continueAfterPlaceHints({ phone, name, lang, text, extracted, sen
   return withNote(await finalizeReports({ phone, name, lang, columnKeys: wantsAll ? resolveWantsAllColumns(targets, senderEmployee) : columnKeys, format, groupKeys, filterOnlyPersonalKeys, targets, senderEmployee }));
 }
 async function beginReportRequest({ phone, name, lang, text, extracted, senderEmployee, employees }) {
+  // LIVE INCIDENT (2026-12), direct instruction - resolve the Reporting
+  // DOER/HOD name hint (fuzzy/short-name match + person-vs-company
+  // disambiguation - see resolveDoerOrManagerHint's own comment) BEFORE
+  // it becomes a filter; a genuine person-vs-company collision asks the
+  // numbered question instead of generating anything.
+  const reportingDoerResolved = await resolveDoerOrManagerHint(extracted.reportingDoer, employees, lang);
+  if (reportingDoerResolved.clarifyReplyText) {
+    return { case: 'hr_report', replyText: reportingDoerResolved.clarifyReplyText, summaryForOwner: text.slice(0, 160), lang };
+  }
+  const reportingManagerResolved = await resolveDoerOrManagerHint(extracted.reportingManager, employees, lang);
+  if (reportingManagerResolved.clarifyReplyText) {
+    return { case: 'hr_report', replyText: reportingManagerResolved.clarifyReplyText, summaryForOwner: text.slice(0, 160), lang };
+  }
   const baseFilters = {
     status: extracted.status || null,
     designation: extracted.designation || null,
@@ -1479,8 +1577,8 @@ async function beginReportRequest({ phone, name, lang, text, extracted, senderEm
     dobYear: extracted.dobYear || null,
     ageFilter: extracted.ageFilter || null,
     yearsOfServiceFilter: extracted.yearsOfServiceFilter || null,
-    reportingDoer: extracted.reportingDoer || null,
-    reportingManager: extracted.reportingManager || null
+    reportingDoer: reportingDoerResolved.resolvedHint,
+    reportingManager: reportingManagerResolved.resolvedHint
   };
   const placeDisplayParts = [];
   const hints = extracted.placeHints || [];
@@ -1731,6 +1829,9 @@ module.exports = {
   buildReportPreviewText,
   extractHrReportRequest,
   hrReportRequestTool,
+  beginReportRequest,
+  resolveDoerOrManagerHint,
+  resolveNameHintToEmployee,
   extractColumnAnswer,
   columnAnswerTool,
   savePendingColumnQuestion,
