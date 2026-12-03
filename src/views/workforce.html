@@ -261,20 +261,28 @@
            (what the old "View All" page already showed), plus the owner
            toolbar (Action needed / Open flows / Templates / Site aliases). -->
       <div class="wf-comms-page" id="hrCommsWaAllPage" hidden>
+        <!-- UI fix (2026-12), direct instruction - gateway status pill
+             moved out of the Conversations icon row onto its own line,
+             left-aligned with the "Conversations" title below (same
+             padding:0 2px), styled like the Active/Resolved badge
+             elsewhere in this app (.wf-dlog-pill's own green/amber/red
+             tint variants, public/css/wi-theme.css) - dot + label, with a
+             grey "since <date, time>" note alongside once not connected.
+             Read-only, same "never adds load" rule as the Data & Backups
+             page's own health cards - polled on the SAME 12s cadence as
+             Action needed/comms-summary, never a separate poll loop (see
+             pollCommsSummary). Tap still opens the same detail sheet
+             (hrGatewayStatusSheet below) - only the trigger moved. -->
+        <div class="wf-gateway-status-row" style="padding:0 2px">
+          <button type="button" class="wf-dlog-pill wf-gateway-status-pill" id="hrGatewayStatusPill" aria-label="WhatsApp gateway status" title="WhatsApp gateway status">
+            <span class="wf-gateway-status-pill-dot" id="hrGatewayStatusDot"></span>
+            <span id="hrGatewayStatusLabel">Connected</span>
+          </button>
+          <span class="wf-gateway-status-since" id="hrGatewayStatusSince" hidden></span>
+        </div>
         <div class="wf-comms-section-head" style="padding:0 2px">
           <span class="wf-comms-section-title">Conversations</span>
           <span class="wf-comms-section-actions">
-            <!-- UI fix (2026-12), direct instruction, item 4 - gateway
-                 status pill: green/amber/red dot, tap for a detail sheet.
-                 Read-only, same "never adds load" rule as the Data &
-                 Backups page's own health cards - polled on the SAME
-                 12s cadence as Action needed/comms-summary, never a
-                 separate poll loop (see pollCommsSummary). -->
-            <button type="button" class="wf-open-flows-btn" id="hrGatewayStatusPill" aria-label="WhatsApp gateway status" title="WhatsApp gateway status">
-              <span class="wf-open-flows-btn-circle">
-                <span class="wf-gateway-status-dot" id="hrGatewayStatusDot"></span>
-              </span>
-            </button>
             <button type="button" class="wf-open-flows-btn" id="hrActionNeededBtn" aria-label="Action needed" title="Action needed">
               <span class="wf-open-flows-btn-circle">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

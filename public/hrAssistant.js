@@ -333,7 +333,8 @@
   // UI fix (2026-12), direct instruction, item 4 - gateway status pill
   // on the Important WhatsApp page.
   const gatewayStatusPill = document.getElementById('hrGatewayStatusPill');
-  const gatewayStatusDot = document.getElementById('hrGatewayStatusDot');
+  const gatewayStatusLabel = document.getElementById('hrGatewayStatusLabel');
+  const gatewayStatusSince = document.getElementById('hrGatewayStatusSince');
   const gatewayStatusBackdrop = document.getElementById('hrGatewayStatusBackdrop');
   const gatewayStatusSheet = document.getElementById('hrGatewayStatusSheet');
   const gatewayStatusCloseBtn = document.getElementById('hrGatewayStatusCloseBtn');
@@ -5882,10 +5883,27 @@
     if (status.severity === 'red') lines.push('An alert (WhatsApp + email) has been sent - it will send a "Recovered" message once this clears.');
     return lines.join('\n');
   }
+  // UI fix (2026-12), direct instruction - moved from a bare icon-row dot
+  // to a labeled pill (dot + "Connected"/"Reconnecting"/"Disconnected",
+  // tinted green/amber/red via the shared .wf-dlog-pill classes), with a
+  // grey "since <date, time>" note alongside once not connected. Same
+  // severity values the pill always had (green/amber/red/null) - only
+  // what's rendered from them changed, never the data itself.
+  const GATEWAY_STATUS_LABEL = { green: 'Connected', amber: 'Reconnecting', red: 'Disconnected' };
   function renderGatewayStatusPill(status) {
-    if (gatewayStatusDot) {
-      gatewayStatusDot.classList.remove('green', 'amber', 'red');
-      if (status && status.severity) gatewayStatusDot.classList.add(status.severity);
+    const severity = (status && status.severity) || null;
+    if (gatewayStatusPill) {
+      gatewayStatusPill.classList.remove('green', 'amber', 'red');
+      if (severity) gatewayStatusPill.classList.add(severity);
+    }
+    if (gatewayStatusLabel) gatewayStatusLabel.textContent = (severity && GATEWAY_STATUS_LABEL[severity]) || 'Connected';
+    if (gatewayStatusSince) {
+      if (severity && severity !== 'green' && status.sinceMs) {
+        gatewayStatusSince.textContent = 'since ' + attnDateTime(status.sinceMs);
+        gatewayStatusSince.hidden = false;
+      } else {
+        gatewayStatusSince.hidden = true;
+      }
     }
     if (gatewayStatusDetail) gatewayStatusDetail.textContent = gatewayStatusDetailText(status);
   }

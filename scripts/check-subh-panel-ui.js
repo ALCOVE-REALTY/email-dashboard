@@ -905,7 +905,11 @@ async function checkTopLevelSettingsSubpageFrame(page, pageLabel, viewId, baseli
   // visible DOM wired to the real sheet-open/close functions, never a
   // typo'd element id silently doing nothing.
   const gatewayPillErrBefore = consoleErrors.length + pageErrors.length;
-  check('Gateway status pill is visible on the Important WhatsApp page toolbar', await page.locator('#hrGatewayStatusPill').isVisible());
+  check('Gateway status pill is visible on the Important WhatsApp page, on its own row', await page.locator('#hrGatewayStatusPill').isVisible());
+  // UI fix (2026-12), direct instruction - moved out of the Conversations
+  // icon row onto its own line, left-aligned with "Conversations" - this
+  // guards against it ever silently drifting back into the icon row.
+  check('Gateway status pill is no longer inside the Conversations icon-row actions container', await page.locator('#hrGatewayStatusPill').evaluate((el) => !el.closest('.wf-comms-section-actions')));
   await page.click('#hrGatewayStatusPill');
   await page.waitForTimeout(400);
   check('Gateway status pill: tapping it opens the detail sheet (.open on both the sheet and its backdrop)',

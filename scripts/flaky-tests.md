@@ -407,26 +407,14 @@ Failed checks:
 ```
 
 ## check-duplicate-send-incident.js
-Flaked on 2026-12-03T09:51:52.884Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-03T10:59:45.215Z - failed once, passed on a lone solo retry.
 ```
-Using a local in-memory fake Upstash store (http://127.0.0.1:50841) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+Using a local in-memory fake Upstash store (http://127.0.0.1:61599) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
 ======================================================================
 LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
 ======================================================================
-[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (2 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (6 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
 [ok] a message is processed exactly once across 3 poll ticks while KV writes are failing throughout (the local fallback keeps the dedup guarantee working)
 [FAIL] on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved 
-[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (9 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (11 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
 [redis] recovered after 12 failure(s)
 [ok] once KV recovers mid-incident, the message stays correctly marked (no re-send on recovery either)
 ======================================================================
@@ -439,5 +427,61 @@ localDedupeStore - the fallback module itself
 5/6 passed, 1 FAILED
 Failed checks:
  - on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved
+======================================================================
+[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (2 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (6 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (9 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (11 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
+```
+
+## check-hr-report-service.js
+Flaked on 2026-12-03T10:59:40.438Z - failed once, passed on a lone solo retry.
+```
+[ok] a report that never mentions style at all still defaults to landscape:true, style:null (byte-identical to the pre-existing behavior) - the restyle feature is fully opt-in
+======================================================================
+HR reports fix (2026-11-25), direct instruction, Part B item 1 - "Archana Shroff er doer list dao" style requests (a roster under a named Doer/HOD) go through the report engine directly, never the old text-list-in-an-approval-card engine, and never hit a row-count cap
+======================================================================
+[ok] LIVE BUG, exact phrasing - "Archana Shroff er doer list dao" with 25 matching employees (well past the old engine's 20-row cap) sends DIRECTLY as a report (official columns only), never an approval card, never dropped/capped - this is the routing/cap fix itself (deterministic, via the deps.extract seam); the model's OWN classification of this exact phrasing is not yet covered by a real-model scenario
+[ok] a Doer-rostered report with a Personal column about others (e.g. Contact No) still correctly needs approval - the routing fix never bypasses the EXISTING access-tier rule, only the old engine's unrelated row-count cap
+[ok] LIVE BUG FIX (2026-11), direct instruction, item 3 - a lower-cased typed hint ("archana shroff") still produces a caption/filename in the PROPER display name ("Archana Shroff", matching the real HR data), never the sender's own raw typed casing
+[ok] LIVE BUG, exact phrasing - "Archana Shroff Sir er Doers dao sob column" (a roster of OTHER people, "sob column" in the SAME message) sends DIRECTLY with the 13 default columns, never approval - "sob" must mean what was actually listed, never the full ~24-column catalog (which silently pulled in Personal columns about OTHERS nobody asked for)
+[ok] "sob" as the FOLLOW-UP answer to the column question, for the SAME other-people roster, also resolves to the 13 default columns (not the full catalog) - the follow-up-answer path shares the identical fix
+======================================================================
+HR reports fix (2026-11-25), direct instruction, Part B item 3 - multi-field filter resolution: "The curve HO staff list dao" (Company Location AND Location combined) and "Amake duets site er list dao" (an unresolved filter must never be silently dropped)
+======================================================================
+[ok] classifyPlaceHint: a hint resolves via its own alias system when one is confirmed (Company Location), and via a direct substring match against REAL field values when no alias is registered at all (Location) - the exact two mechanisms both live bugs needed
+[ok] classifyPlaceHint: a word matching nothing anywhere (Location/Company Location/Department/Company) returns an empty array - the caller's cue to ask/fail honestly, never silently drop the filter
+[ok] classifyPlaceHint: a word matching MULTIPLE distinct values within one field (e.g. Civil is a department shared by several real departments in this fixture... using a word that matches 2 distinct locations instead) returns multiple values - the caller's cue to ask, never guess one
+[ok] LIVE BUG, exact phrasing - "The curve HO staff list dao": The Curve resolves as a Company Location AND HO resolves as a Location, combined with AND - only the ONE employee at both gets the report, caption uses the resolved display values ("The Curve Tower — HO"), never "Site (Curve)"
+[ok] LIVE BUG, exact phrasing - "Amake duets site er list dao": Duets does not resolve to anything real - an honest "could not find" reply, NEVER the old silent-drop bug (which used to send ALL 463 active staff, unfiltered)
+[ok] a placeHints word matching more than one real value asks ONE short clarifying question instead of guessing or sending an unfiltered report
+======================================================================
+LIVE BUG FIX (2026-11), direct instruction - a genuine remaining ambiguity (now rare: the normalizeKey fix already merges every spelling variant) gets NUMBERED options, accepts a number/"both"/free text, never repeats the identical question, and falls back to the best match after one retry
+======================================================================
+[ok] the ambiguous question numbers its options ("1)"/"2)"), one per real value
+[ok] replying with a number ("1") resolves to ONLY that option's rows - never the same question repeated
+[ok] LIVE BUG, exact phrasing - replying "both are the same" (the user's own reported reply) is accepted and resolves to BOTH options' rows combined, never the identical question repeated
+[ok] replying "same" (explicitly named in the direct instruction, distinct from "both") also resolves to BOTH options' rows combined
+[ok] an unparseable first reply re-asks the SAME question once (not a different one, not silently dropped)
+[ok] a SECOND unparseable reply falls back to the first option and SAYS plainly which one was used, rather than looping forever
+======================================================================
+LIVE INCIDENT (2026-12), direct instruction - "<person> Doer list" name-form normalization (kr=Kumar) and person-vs-company disambiguation. Radha HR Madam's two messages fell through to the generic HR-notification fallback; ARS's identical-style request worked - all 3 real messages tested here against the same fixture.
+======================================================================
+[ok] LIVE MESSAGE (working, ARS): "Archana Shroff Doer List" - exact name, no collision - proceeds normally to the column question (never an error, never the person-vs-company question), and the real employee's roster is what got resolved
+[ok] LIVE MESSAGE (previously failing, Radha #1): "Ajay kr Shroff updated Doer list" - "kr"=Kumar and the word "updated" must NOT block the report - resolves to the real employee (Ajay Kumar Shroff) and proceeds to the column question
+[FAIL] LIVE MESSAGE (previously failing, Radha #2): "Saurabh Baid Doer list" - he is ALSO a company value in the data (person-vs-company collision) - asks the exact numbered question instead of guessing either way, and generates nothing 
+[ok] the SAME name resolution also applies to reportingManager/HOD hints, not just reportingDoer
+======================================================================
+132/133 passed
+Failed checks:
+ - LIVE MESSAGE (previously failing, Radha #2): "Saurabh Baid Doer list" - he is ALSO a company value in the data (person-vs-company collision) - asks the exact numbered question instead of guessing either way, and generates nothing
 ======================================================================
 ```

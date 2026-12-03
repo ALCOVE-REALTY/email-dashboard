@@ -1670,15 +1670,23 @@ body { background: var(--wi-bg); }
 .wf-open-flows-btn-circle svg { width: 18px; height: 18px; }
 .wf-open-flows-btn:active .wf-open-flows-btn-circle { background: var(--wi-primary-ring); }
 .wf-open-flows-badge { position: absolute; top: 2px; right: 2px; }
-/* UI fix (2026-12), direct instruction, item 4 - gateway status pill
-   (green/amber/red dot). Default (no class yet, before the first poll
-   response lands) is a neutral grey, never defaulting to red/green. */
-.wf-gateway-status-dot {
-  width: 12px; height: 12px; border-radius: 50%; background: var(--wi-muted-300, #C7CCD6);
+/* UI fix (2026-12), direct instruction - gateway status pill, moved onto
+   its own row (left-aligned with "Conversations" below it) and restyled
+   to match the Active/Resolved badge look elsewhere in this app: the
+   existing .wf-dlog-pill tint classes (green/amber/red, defined above)
+   plus a small dot, never a NEW color system of its own. Default (no
+   severity class yet, before the first poll response lands) is a neutral
+   grey, never defaulting to red/green. */
+.wf-gateway-status-row { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+.wf-gateway-status-pill {
+  display: inline-flex; align-items: center; gap: 6px; border: none; cursor: pointer; font-family: inherit;
+  background: var(--wi-surface-2); color: var(--wi-muted);
 }
-.wf-gateway-status-dot.green { background: var(--wi-green-600); }
-.wf-gateway-status-dot.amber { background: var(--wi-yellow); }
-.wf-gateway-status-dot.red { background: var(--wi-red-600); }
+.wf-gateway-status-pill-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--wi-muted-300, #C7CCD6); flex-shrink: 0; }
+.wf-gateway-status-pill.green .wf-gateway-status-pill-dot { background: var(--wi-green-700); }
+.wf-gateway-status-pill.amber .wf-gateway-status-pill-dot { background: var(--wi-yellow-700); }
+.wf-gateway-status-pill.red .wf-gateway-status-pill-dot { background: var(--wi-red-700); }
+.wf-gateway-status-since { font-size: 0.72rem; font-weight: 600; color: var(--wi-muted); }
 .wf-comms-mail-card {
   border-radius: var(--wi-r-card); box-shadow: var(--wi-sh-card); background: var(--wi-surface);
   padding: 18px 14px; text-align: center; font-size: 0.78rem; font-weight: 600; color: var(--wi-muted);
