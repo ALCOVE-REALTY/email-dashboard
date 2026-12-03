@@ -1275,6 +1275,30 @@ async function main() {
   });
 
   console.log('='.repeat(70));
+  console.log('LIVE INCIDENT (2026-12), direct instruction - "add logging of built filters (field, raw, normalized, match count)... so the next no-match can be explained from logs alone"');
+  console.log('='.repeat(70));
+  await checkAsync('recordReportFilterTrace/listReportFilterTraces round-trip: field, raw, normalized, and match count are all preserved', async () => {
+    const phone = '919000000219';
+    await hrReportService.recordReportFilterTrace({ phone, text: 'test trace entry', filters: [{ field: 'reportingDoer', raw: 'Ajay Kr. Shroff', normalized: 'Ajay Kumar Shroff', matchCount: 932 }] });
+    const traces = await hrReportService.listReportFilterTraces(50);
+    const entry = traces.find((t) => t.phone === phone);
+    return Boolean(entry) && entry.text === 'test trace entry' && entry.filters.length === 1
+      && entry.filters[0].field === 'reportingDoer' && entry.filters[0].raw === 'Ajay Kr. Shroff' && entry.filters[0].normalized === 'Ajay Kumar Shroff' && entry.filters[0].matchCount === 932;
+  });
+  await checkAsync('a real report request (the exact live "Ajay Kr. Shroff" message) logs its own filter trace automatically - raw vs normalized vs match count all correct, so a future no-match is explainable from logs alone without needing to ask Claude to re-investigate', async () => {
+    const phone = '919000000220';
+    await hrReportService.handleHrReportRequest({
+      phone, name: 'Radha HR Madam', lang: 'english', text: 'Provide me updated Doer list of Ajay Kr. Shroff', history: [],
+      senderEmployee: null, employees: DOER_INCIDENT_FIXTURE,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'Ajay Kr. Shroff', columns: [], language: 'english' }) }
+    });
+    const traces = await hrReportService.listReportFilterTraces(50);
+    const entry = traces.find((t) => t.phone === phone);
+    const doerFilter = entry && entry.filters.find((f) => f.field === 'reportingDoer');
+    return Boolean(doerFilter) && doerFilter.raw === 'Ajay Kr. Shroff' && doerFilter.normalized === 'Ajay Kumar Shroff' && doerFilter.matchCount === 1;
+  });
+
+  console.log('='.repeat(70));
   console.log(pass + '/' + (pass + fail) + ' passed');
   if (fail) { console.log('Failed checks:'); failures.forEach((f) => console.log(' - ' + f)); }
   console.log('='.repeat(70));

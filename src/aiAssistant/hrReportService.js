@@ -861,6 +861,33 @@ async function listReportsSentLog(limit) {
   } catch (err) { return []; }
 }
 
+// ---------------- Filter trace log (2026-12), direct instruction ----------------
+// "If filters aren't logged today, add logging of built filters (field,
+// raw, normalized, match count) for every report request, so the next
+// no-match can be explained from logs alone." Same capped-list KV
+// convention as the reports-sent log just above - one entry per request,
+// one line per filter actually named (Reporting DOER/HOD/Company, the
+// 3 fields this incident is about), never silently invisible again.
+const REPORT_FILTER_TRACE_LOG_KEY = 'wa-report-filter-trace-log';
+const REPORT_FILTER_TRACE_LOG_CAP = 200;
+async function recordReportFilterTrace({ phone, text, filters }) {
+  if (!filters || !filters.length) return;
+  const redis = getClient();
+  if (!redis) return;
+  try {
+    await redis.lpush(REPORT_FILTER_TRACE_LOG_KEY, JSON.stringify({ at: Date.now(), phone, text: String(text || '').slice(0, 160), filters }));
+    await redis.ltrim(REPORT_FILTER_TRACE_LOG_KEY, 0, REPORT_FILTER_TRACE_LOG_CAP - 1);
+  } catch (err) { /* best effort - never blocks the real report */ }
+}
+async function listReportFilterTraces(limit) {
+  const redis = getClient();
+  if (!redis) return [];
+  try {
+    const raw = await redis.lrange(REPORT_FILTER_TRACE_LOG_KEY, 0, (limit || 50) - 1);
+    return raw.map((r) => { try { return typeof r === 'string' ? JSON.parse(r) : r; } catch (e) { return null; } }).filter(Boolean);
+  } catch (err) { return []; }
+}
+
 // ---------------- Reply text ----------------
 const GROUPED_COUNT_TOTAL_SUFFIX = {
   banglish: (n) => 'Mot ' + n + ' jon.',
@@ -1653,6 +1680,25 @@ async function beginReportRequest({ phone, name, lang, text, extracted, senderEm
     reportingDoer: reportingDoerResolved.resolvedHint,
     reportingManager: reportingManagerResolved.resolvedHint
   };
+  // LIVE INCIDENT (2026-12), direct instruction - "add logging of built
+  // filters (field, raw, normalized, match count)... so the next no-match
+  // can be explained from logs alone." One trace entry per request, one
+  // line per filter actually named - Reporting DOER/HOD/Company only
+  // (the 3 fields this incident is specifically about), never every
+  // filter field (status/department/etc. already have their own, older
+  // resolution paths and are not what this incident needs visibility
+  // into).
+  const filterTrace = [];
+  if (extracted.reportingDoer) {
+    filterTrace.push({ field: 'reportingDoer', raw: extracted.reportingDoer, normalized: baseFilters.reportingDoer, matchCount: employees.filter((e) => e.reportingDoer && matchesSubstring(e.reportingDoer, baseFilters.reportingDoer)).length });
+  }
+  if (extracted.reportingManager) {
+    filterTrace.push({ field: 'reportingManager', raw: extracted.reportingManager, normalized: baseFilters.reportingManager, matchCount: employees.filter((e) => e.reportingManager && matchesSubstring(e.reportingManager, baseFilters.reportingManager)).length });
+  }
+  if (extracted.company) {
+    filterTrace.push({ field: 'company', raw: extracted.company, normalized: baseFilters.company, matchCount: employees.filter((e) => e.company && matchesSubstring(e.company, baseFilters.company)).length });
+  }
+  recordReportFilterTrace({ phone, text, filters: filterTrace }).catch(() => {});
   const placeDisplayParts = [];
   const hints = extracted.placeHints || [];
   const resolved = await resolvePlaceHints({ hints, startIndex: 0, employees, baseFilters, placeDisplayParts });
@@ -1916,6 +1962,8 @@ module.exports = {
   getFormatPreference,
   recordReportSent,
   listReportsSentLog,
+  recordReportFilterTrace,
+  listReportFilterTraces,
   MAX_REPORT_DOCUMENT_BYTES,
   MAX_CONCURRENT_REPORT_DELIVERIES,
   sendOneReportDocument,
