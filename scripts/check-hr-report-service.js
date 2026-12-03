@@ -1170,7 +1170,15 @@ async function main() {
     { employeeId: 'D004', name: 'Staffer Two', designation: 'Engineer', department: 'Civil', location: 'HO', company: 'Saurabh Baid', reportingManager: 'Radha Biswas', reportingDoer: 'Saurabh Baid', status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000204', doj: new Date('2021-06-01') },
     { employeeId: 'D005', name: 'Archana Shroff', designation: 'Manager', department: 'Admin', location: 'HO', company: 'Alcove Developers LLP', reportingManager: 'Radha Biswas', reportingDoer: null, status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000205', doj: new Date('2019-01-01') },
     { employeeId: 'D006', name: 'Staffer Three', designation: 'Engineer', department: 'Civil', location: 'HO', company: 'Alcove Developers LLP', reportingManager: 'Radha Biswas', reportingDoer: 'Archana Shroff', status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000206', doj: new Date('2021-09-01') },
-    { employeeId: 'D007', name: 'Radha Biswas', designation: 'HR Manager', department: 'HR Dept', location: 'HO', company: 'Alcove Developers LLP', reportingManager: null, reportingDoer: null, status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000207', doj: new Date('2017-01-01') }
+    { employeeId: 'D007', name: 'Radha Biswas', designation: 'HR Manager', department: 'HR Dept', location: 'HO', company: 'Alcove Developers LLP', reportingManager: null, reportingDoer: null, status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000207', doj: new Date('2017-01-01') },
+    // LIVE INCIDENT (2026-12), direct instruction, follow-up - mirrors the
+    // REAL HR data shape confirmed for Ajay Kumar Shroff (checked against
+    // the real directory): he is ALSO a real Company value for OTHER,
+    // unrelated employees (8 real rows), while being the Reporting DOER
+    // for many others (932 real rows) - both collisions co-exist for the
+    // SAME name in production, unlike the earlier, simpler fixture above
+    // which only gave Saurabh Baid a company collision.
+    { employeeId: 'D008', name: 'Company Collision Staffer', designation: 'Welder', department: 'Civil', location: 'HO', company: 'Ajay Kumar Shroff', reportingManager: 'Radha Biswas', reportingDoer: null, status: 'ACTIVE', employmentType: 'Confirmed', contactNumber: '919000000208', doj: new Date('2021-02-01') }
   ];
   await checkAsync('LIVE MESSAGE (working, ARS): "Archana Shroff Doer List" - exact name, no collision - proceeds normally to the column question (never an error, never the person-vs-company question), and the real employee\'s roster is what got resolved', async () => {
     const phone = '919000000210';
@@ -1194,14 +1202,66 @@ async function main() {
     return !result.pendingDocuments && /column/i.test(result.replyText || '') && !/matches both/i.test(result.replyText || '')
       && Boolean(pending) && pending.targetsFilters[0].reportingDoer === 'Ajay Kumar Shroff';
   });
-  await checkAsync('LIVE MESSAGE (previously failing, Radha #2): "Saurabh Baid Doer list" - he is ALSO a company value in the data (person-vs-company collision) - asks the exact numbered question instead of guessing either way, and generates nothing', async () => {
+  await checkAsync('LIVE MESSAGE (3 Dec 15:22, previously failing, Radha #3): "Provide me updated Doer list of Ajay Kr. Shroff" - "Kr." with the dot, "updated" wording, AND the same company collision (Ajay Kumar Shroff is also a real Company value for OTHER staff) all at once - resolves straight to the column question, never "no employees matched"', async () => {
+    const phone = '919000000218';
+    const result = await hrReportService.handleHrReportRequest({
+      phone, name: 'Radha HR Madam', lang: 'english', text: 'Provide me updated Doer list of Ajay Kr. Shroff', history: [],
+      senderEmployee: null, employees: DOER_INCIDENT_FIXTURE,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'Ajay Kr. Shroff', columns: [], language: 'english' }) }
+    });
+    const pending = await hrReportService.getPendingColumnQuestion(phone);
+    return !result.pendingDocuments && /column/i.test(result.replyText || '') && !/matches both/i.test(result.replyText || '') && !/0 staff found/i.test(result.replyText || '')
+      && Boolean(pending) && pending.targetsFilters[0].reportingDoer === 'Ajay Kumar Shroff';
+  });
+  await checkAsync('LIVE MESSAGE (previously failing, Radha #2, REVISED): "Saurabh Baid Doer list" - he is ALSO a company value in the data, but the word "Doer" already says which one is meant - direct instruction (revised) - resolves straight to his roster, never asks the person-vs-company question for this wording', async () => {
     const result = await hrReportService.handleHrReportRequest({
       phone: '919000000212', name: 'Radha HR Madam', lang: 'english', text: 'Saurabh Baid Doer list', history: [],
       senderEmployee: null, employees: DOER_INCIDENT_FIXTURE,
       deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'Saurabh Baid', columns: [], language: 'english' }) }
     });
+    return !result.pendingDocuments && /column/i.test(result.replyText || '') && !/matches both/i.test(result.replyText || '');
+  });
+  await checkAsync('direct instruction - "ask person-vs-company only when the message gives no hint at all": the SAME "Saurabh Baid" collision, with NO "Doer"/"company"/"reporting to"/"under"/"team of" wording anywhere, still asks the numbered question (the escape hatch is for genuinely bare, hint-free wording only)', async () => {
+    const result = await hrReportService.handleHrReportRequest({
+      phone: '919000000214', name: 'Radha HR Madam', lang: 'english', text: 'Saurabh Baid list please', history: [],
+      senderEmployee: null, employees: DOER_INCIDENT_FIXTURE,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'Saurabh Baid', columns: [], language: 'english' }) }
+    });
     return !result.pendingDocuments && /matches both an employee and a company/i.test(result.replyText || '')
       && /1\) Doer list of Saurabh Baid/.test(result.replyText) && /2\) Staff of company Saurabh Baid/.test(result.replyText);
+  });
+  await checkAsync('direct instruction - "Ajay Kumar Shroff company staff list" (explicit company wording) filters COMPANY, never Reporting DOER, and never asks the person-vs-company question', async () => {
+    const phone = '919000000215';
+    const result = await hrReportService.handleHrReportRequest({
+      phone, name: 'Someone', lang: 'english', text: 'Ajay Kumar Shroff company staff list', history: [],
+      senderEmployee: null, employees: DOER_INCIDENT_FIXTURE,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', company: 'Ajay Kumar Shroff', columns: [], language: 'english' }) }
+    });
+    const pending = await hrReportService.getPendingColumnQuestion(phone);
+    return !result.pendingDocuments && !/matches both/i.test(result.replyText || '') && /column/i.test(result.replyText || '')
+      && Boolean(pending) && pending.targetsFilters[0].company === 'Ajay Kumar Shroff' && !pending.targetsFilters[0].reportingDoer;
+  });
+  await checkAsync('direct instruction - honorifics (Sir) + initials ("AKS") together resolve to the same person: "send the Doer list of AKS Sir"', async () => {
+    const phone = '919000000216';
+    const result = await hrReportService.handleHrReportRequest({
+      phone, name: 'Someone', lang: 'english', text: 'send the Doer list of AKS Sir', history: [],
+      senderEmployee: null, employees: DOER_INCIDENT_FIXTURE,
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'AKS Sir', columns: [], language: 'english' }) }
+    });
+    const pending = await hrReportService.getPendingColumnQuestion(phone);
+    return !result.pendingDocuments && /column/i.test(result.replyText || '')
+      && Boolean(pending) && pending.targetsFilters[0].reportingDoer === 'Ajay Kumar Shroff';
+  });
+  await checkAsync('direct instruction - "no match must never be a dead end": a resolved name with ZERO rows under Reporting DOER gets an honest "0 staff found" reply naming exactly what was searched, with close suggestions, never the generic unresolved-filter text', async () => {
+    const result = await hrReportService.handleHrReportRequest({
+      phone: '919000000217', name: 'Someone', lang: 'english', text: 'Radha Biswas Doer list', history: [],
+      senderEmployee: null, employees: DOER_INCIDENT_FIXTURE,
+      // Radha Biswas is a real, resolvable employee here, but nobody's
+      // Reporting DOER is actually set to her in this fixture - a genuine
+      // zero-rows-under-this-field case, distinct from "name not found".
+      deps: { extract: async () => ({ matchesReportIntent: true, intent: 'list', reportingDoer: 'Radha Biswas', columns: [], language: 'english' }) }
+    });
+    return !result.pendingDocuments && /Reporting DOER.*"Radha Biswas".*0 staff found/i.test(result.replyText || '');
   });
   await checkAsync('the SAME name resolution also applies to reportingManager/HOD hints, not just reportingDoer', async () => {
     const phone = '919000000213';

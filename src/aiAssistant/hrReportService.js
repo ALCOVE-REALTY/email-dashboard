@@ -972,19 +972,48 @@ function isAbbreviationOf(shortWord, fullWord) {
   }
   return false;
 }
+// LIVE INCIDENT (2026-12), direct instruction - "honorifics (Sir, Ji,
+// Mr.) ... resolve to the same person." Local to this one resolution
+// point (never broadening whatsappAssistant.js's own, narrower person-
+// lookup honorific list, which has no Mr/Mrs/Ms/Dr at all) - normalizeKey
+// already strips a trailing dot, so "Mr." and "Mr" are already the same
+// token by the time this runs.
+const DOER_HINT_HONORIFIC_RE = /\b(sir|madam|ji|mr|mrs|ms|dr)\b/gi;
+function stripDoerHintHonorifics(hint) {
+  const stripped = String(hint || '').replace(DOER_HINT_HONORIFIC_RE, ' ').replace(/\s+/g, ' ').trim();
+  return stripped || hint;
+}
+// LIVE INCIDENT (2026-12), direct instruction - "initials... resolve to
+// the same person" (e.g. "AKS" for Ajay Kumar Shroff). Same automatic-
+// initials-matching concept already built for approver short names
+// (resolveApproverShortName, whatsappAssistant.js) - only applied when
+// the stripped hint itself LOOKS like bare initials (every word a single
+// letter, or one 2-4 letter all-caps-shaped token), and only trusted when
+// it resolves to EXACTLY ONE active employee - an ambiguous initials
+// match is left unresolved rather than guessed.
+function nameInitials(fullName) {
+  return String(fullName || '').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').toUpperCase();
+}
 function resolveNameHintToEmployee(hint, employees) {
   if (!hint) return null;
-  const hintKey = normalizeKey(hint);
+  const strippedHint = stripDoerHintHonorifics(hint);
+  const hintKey = normalizeKey(strippedHint);
   const exact = employees.find((e) => e.name && normalizeKey(e.name) === hintKey);
   if (exact) return exact;
-  const fuzzy = employeeService.fuzzyMatchEmployeesByName(employees, hint);
+  const words = hintKey.split(' ').filter(Boolean);
+  const compact = hintKey.replace(/[^a-z]/g, '').toUpperCase();
+  const looksLikeInitials = compact.length >= 2 && compact.length <= 4 && (words.length > 1 ? words.every((w) => /^[a-z]$/.test(w)) : /^[a-z]{2,4}$/.test(hintKey));
+  if (looksLikeInitials) {
+    const initialsMatches = employees.filter((e) => e.name && e.status !== 'INACTIVE' && nameInitials(e.name) === compact);
+    if (initialsMatches.length === 1) return initialsMatches[0];
+  }
+  const fuzzy = employeeService.fuzzyMatchEmployeesByName(employees, strippedHint);
   if (fuzzy.length === 1) return fuzzy[0];
   if (fuzzy.length === 0) {
-    const queryWords = hintKey.split(' ').filter(Boolean);
     const abbrevMatches = employees.filter((e) => {
       if (!e.name) return false;
       const nameWords = normalizeKey(e.name).split(' ').filter(Boolean);
-      return queryWords.every((qw) => nameWords.some((nw) => nw === qw || isAbbreviationOf(qw, nw)));
+      return words.every((qw) => nameWords.some((nw) => nw === qw || isAbbreviationOf(qw, nw)));
     });
     if (abbrevMatches.length === 1) return abbrevMatches[0];
   }
@@ -1011,22 +1040,66 @@ const DOER_PERSON_OR_COMPANY_TEXT = {
   hinglish: (name) => '"' + name + '" naam se ek employee AUR ek company - dono maujood hain. Kaunsa chahiye?\n1) ' + name + ' ka Doer list (employee)\n2) Staff of company ' + name,
   english: (name) => '"' + name + '" matches both an employee and a company. Which do you mean?\n1) Doer list of ' + name + ' (the person)\n2) Staff of company ' + name
 };
-// Resolves a Reporting DOER/HOD name hint: real-employee fuzzy match ->
-// canonical name; person-vs-company collision -> the numbered question
-// above (no stored pending state - same "ask, let them re-ask more
-// specifically" pattern PLACE_HINT_UNRESOLVED_TEXT already uses just
-// below, never a new flow-continuation mechanism for this). Returns
-// `{resolvedHint}` to use as the filter value, or `{clarifyReplyText}`
+// LIVE INCIDENT (2026-12), direct instruction - "when the sender says
+// 'Doer'/'Doer list'/'reporting to'/'under'/'team of' X, filter ONLY
+// Reporting DOER = X (person). Never apply a Company filter and never
+// ask the person-vs-company question in that case, even if X also
+// exists as a company name... Ask person-vs-company only when the
+// message gives no hint at all." The wording itself already resolves the
+// ambiguity the person-vs-company check exists for - asking anyway would
+// be pedantic, not careful.
+const DOER_SIGNAL_RE = /\bdoer\b|\breporting\s*to\b|\bunder\b|\bteam\s*of\b/i;
+const COMPANY_SIGNAL_RE = /\bcompany\b|\bfirm\b/i;
+function buildNoDoerMatchText(lang, fieldLabel, searchedValue, suggestions) {
+  const suggestionLines = suggestions.length
+    ? '\n' + suggestions.map((s, i) => (i + 1) + ') ' + s).join('\n')
+    : '';
+  const templates = {
+    banglish: (f, v) => f + ' "' + v + '": 0 jon staff paowa gelo na.' + (suggestions.length ? ' Ei-gulor modhye kono ekta bolte chan?' + suggestionLines : ''),
+    hinglish: (f, v) => f + ' "' + v + '": 0 staff mile.' + (suggestions.length ? ' Inme se koi ek chahiye?' + suggestionLines : ''),
+    english: (f, v) => f + ' "' + v + '": 0 staff found.' + (suggestions.length ? ' Did you mean one of these?' + suggestionLines : '')
+  };
+  return (templates[lang] || templates.english)(fieldLabel, searchedValue);
+}
+// Resolves a Reporting DOER/HOD name hint: honorific-stripped + initials
+// + fuzzy + abbreviation match -> canonical name; person-vs-company
+// collision -> the numbered question above, UNLESS the sender's own
+// wording already signals which one they mean (DOER_SIGNAL_RE/
+// COMPANY_SIGNAL_RE - see their own comment); a resolved name that has
+// NO rows at all under this field gets an honest "0 staff found" reply
+// naming exactly what was searched, up to 3 close suggestions (other
+// real column values sharing a name-word with the search), and an owner
+// card - never a dead end. No stored pending state for the person-vs-
+// company question (same "ask, let them re-ask more specifically"
+// pattern PLACE_HINT_UNRESOLVED_TEXT already uses just below, never a
+// new flow-continuation mechanism for this). Returns `{resolvedHint}` to
+// use as the filter value, or `{clarifyReplyText}`/`{noMatchReplyText}`
 // to return to the sender instead of generating anything.
-async function resolveDoerOrManagerHint(hint, employees, lang) {
+async function resolveDoerOrManagerHint(hint, employees, lang, fieldKey, text) {
   if (!hint) return { resolvedHint: hint };
-  const companyMatch = await findCompanyNameMatch(hint, employees);
+  const hasDoerSignal = DOER_SIGNAL_RE.test(text || '');
+  const hasCompanySignal = COMPANY_SIGNAL_RE.test(text || '');
   const employeeMatch = resolveNameHintToEmployee(hint, employees);
-  if (companyMatch && employeeMatch) {
-    return { clarifyReplyText: (DOER_PERSON_OR_COMPANY_TEXT[lang] || DOER_PERSON_OR_COMPANY_TEXT.english)(employeeMatch.name) };
+  if (!hasDoerSignal && !hasCompanySignal) {
+    const companyMatch = await findCompanyNameMatch(hint, employees);
+    if (companyMatch && employeeMatch) {
+      return { clarifyReplyText: (DOER_PERSON_OR_COMPANY_TEXT[lang] || DOER_PERSON_OR_COMPANY_TEXT.english)(employeeMatch.name) };
+    }
   }
-  if (employeeMatch) return { resolvedHint: employeeMatch.name };
-  return { resolvedHint: hint };
+  const resolvedName = employeeMatch ? employeeMatch.name : hint;
+  const hasAnyRows = employees.some((e) => e[fieldKey] && matchesSubstring(e[fieldKey], resolvedName));
+  if (!hasAnyRows) {
+    const fieldLabel = fieldKey === 'reportingManager' ? 'HOD/Reporting Manager' : 'Reporting DOER';
+    const resolvedWords = normalizeKey(resolvedName).split(' ').filter(Boolean);
+    const distinctValues = Array.from(new Set(employees.map((e) => e[fieldKey]).filter(Boolean)));
+    const suggestions = distinctValues.filter((v) => {
+      const valueWords = normalizeKey(v).split(' ').filter(Boolean);
+      return resolvedWords.some((rw) => valueWords.includes(rw));
+    }).slice(0, 3);
+    getWhatsappAssistant().postOwnerNotification('⚠️ HR report: "' + resolvedName + '" ke ' + fieldLabel + ' hisebe search kora holo kintu 0 staff match korlo (original hint: "' + hint + '") - check kore dekhun ei naam-ta sheet-e thik ache ki na.').catch(() => {});
+    return { noMatchReplyText: buildNoDoerMatchText(lang, fieldLabel, resolvedName, suggestions) };
+  }
+  return { resolvedHint: resolvedName };
 }
 // LIVE BUG FIX (2026-11), direct instruction - genuine remaining
 // ambiguity (now rare: the normalizeKey fix above already merges every
@@ -1556,13 +1629,13 @@ async function beginReportRequest({ phone, name, lang, text, extracted, senderEm
   // disambiguation - see resolveDoerOrManagerHint's own comment) BEFORE
   // it becomes a filter; a genuine person-vs-company collision asks the
   // numbered question instead of generating anything.
-  const reportingDoerResolved = await resolveDoerOrManagerHint(extracted.reportingDoer, employees, lang);
-  if (reportingDoerResolved.clarifyReplyText) {
-    return { case: 'hr_report', replyText: reportingDoerResolved.clarifyReplyText, summaryForOwner: text.slice(0, 160), lang };
+  const reportingDoerResolved = await resolveDoerOrManagerHint(extracted.reportingDoer, employees, lang, 'reportingDoer', text);
+  if (reportingDoerResolved.clarifyReplyText || reportingDoerResolved.noMatchReplyText) {
+    return { case: 'hr_report', replyText: reportingDoerResolved.clarifyReplyText || reportingDoerResolved.noMatchReplyText, summaryForOwner: text.slice(0, 160), lang };
   }
-  const reportingManagerResolved = await resolveDoerOrManagerHint(extracted.reportingManager, employees, lang);
-  if (reportingManagerResolved.clarifyReplyText) {
-    return { case: 'hr_report', replyText: reportingManagerResolved.clarifyReplyText, summaryForOwner: text.slice(0, 160), lang };
+  const reportingManagerResolved = await resolveDoerOrManagerHint(extracted.reportingManager, employees, lang, 'reportingManager', text);
+  if (reportingManagerResolved.clarifyReplyText || reportingManagerResolved.noMatchReplyText) {
+    return { case: 'hr_report', replyText: reportingManagerResolved.clarifyReplyText || reportingManagerResolved.noMatchReplyText, summaryForOwner: text.slice(0, 160), lang };
   }
   const baseFilters = {
     status: extracted.status || null,
