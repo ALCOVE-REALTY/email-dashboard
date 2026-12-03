@@ -351,7 +351,15 @@ async function processEvent(evt) {
     console.error('[whatsapp-gateway-v1] ignored incoming message - chat.kind=' + (chat.kind === undefined ? '(missing)' : JSON.stringify(chat.kind)) + ', id=' + maskedId);
     return { kept: false, reason: 'ignored (chat.kind=' + (chat.kind === undefined ? '(missing)' : chat.kind) + ', id=' + maskedId + ')' };
   }
-  if (message.waKey) {
+  // Health-alerts overhaul (2026-12), direct instruction - an edit/delete/
+  // reaction (message.updated, data.change.kind) targets an ALREADY-
+  // RECORDED message, so it legitimately re-uses that message's own
+  // waKey. The "duplicate waKey" dedup right below exists to catch the
+  // SAME message.received event redelivered, never this, so it must not
+  // apply here - otherwise every edit/delete/reaction on a known message
+  // would be silently dropped before ever being recorded.
+  const updateKind = (evt && evt.event === 'message.updated' && evt.data && evt.data.change && evt.data.change.kind) || null;
+  if (!updateKind && message.waKey) {
     const dup = await isDuplicateMessage(message.waKey);
     if (dup) return { kept: false, reason: 'duplicate waKey' };
   }
@@ -365,11 +373,14 @@ async function processEvent(evt) {
   // (whatsappGatewayV1Feed.js), for pollOnce/catch-up/checkReplyPipeline.
   // Lazily required to avoid a require cycle (that module requires this
   // one, for downloadMedia). One write per kept message - never a scan,
-  // never a loop.
-  await require('./whatsappGatewayV1Feed').recordFromNormalizedMessage(message, { skipMediaDownload: !isMessageWithinFreshnessWindow(message) }).catch((err) => {
+  // never a loop. updateKind travels through to the feed entry (see that
+  // module's own comment) - this file still never calls into
+  // aiAssistant/whatsappAssistant.js directly, per this file's own header
+  // note; the poll loop there reads the entry's updateKind instead.
+  await require('./whatsappGatewayV1Feed').recordFromNormalizedMessage(message, { skipMediaDownload: !isMessageWithinFreshnessWindow(message), updateKind }).catch((err) => {
     console.error('[whatsapp-gateway-v1] failed to record feed entry for waKey ' + message.waKey + ': ' + err.message);
   });
-  return { kept: true, message };
+  return { kept: true, message, updateKind: updateKind || undefined };
 }
 
 // ---------------- Webhook hit log (LIVE INCIDENT, 2026-11-23, direct

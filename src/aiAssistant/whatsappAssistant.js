@@ -18165,7 +18165,7 @@ async function catchUpAfterGap(trigger) {
       // the durable handled-id set (never re-act on an id this file has
       // already acted on, by any path, ever).
       const candidates = allMessages
-        .filter((m) => m.direction === 'incoming' && m.id > lastSeenId && (!m.type || ['text', 'image', 'document', 'ptt', 'voice', 'audio', 'sticker'].includes(m.type)))
+        .filter((m) => m.direction === 'incoming' && m.id > lastSeenId && (!m.type || ['text', 'image', 'document', 'ptt', 'voice', 'audio', 'sticker', 'video', 'location', 'contact', 'poll'].includes(m.type)))
         .filter((m) => { const ts = catchupMessageTimestamp(m); return ts > gapWindow.start && ts <= gapWindow.end; })
         .sort((a, b) => a.id - b.id);
       // LIVE INCIDENT (2026-12), direct instruction - ROOT CAUSE of the
@@ -18215,6 +18215,40 @@ async function catchUpAfterGap(trigger) {
           break;
         }
         highestHandledId = m.id;
+        // Health-alerts overhaul (2026-12), direct instruction - same
+        // exclusion as pollOnce's own (see its comment just above the
+        // matching check): an edit/delete/reaction never belongs in
+        // `missed` (it would otherwise be combined into a reply turn as
+        // if it were new text, or counted as a media-only backlog with
+        // nothing to say).
+        if (m.updateKind) {
+          await logInboxEvent({
+            chatId: contactId, name: await resolveSenderName(contactId).catch(() => null) || contactId, isGroup: false,
+            messageSummary: '[' + m.updateKind + ' on an earlier message]',
+            aCase: null, sentText: null, outcome: 'automatic',
+            arrivedAt: catchupMessageTimestamp(m), seenAt: Date.now()
+          });
+          continue;
+        }
+        // Health-alerts overhaul (2026-12), direct instruction - these
+        // types were previously dropped by the filter above before ever
+        // reaching here (silently, no outcome recorded at all); now let
+        // through but deliberately NOT given a reply (that's the separate,
+        // larger "polite reply for video / card UI for location-contact"
+        // feature, not in scope here) - only a recorded outcome so they
+        // never look stuck, and an owner notification since nobody else
+        // will know to check them.
+        if (['video', 'location', 'contact', 'poll'].includes(m.type)) {
+          const resolvedCatchupName = await resolveSenderName(contactId).catch(() => null) || contactId;
+          await logInboxEvent({
+            chatId: contactId, name: resolvedCatchupName, isGroup: false,
+            messageSummary: '[' + m.type + ' message]',
+            aCase: null, sentText: null, outcome: 'automatic',
+            arrivedAt: catchupMessageTimestamp(m), seenAt: Date.now()
+          });
+          await postOwnerNotification(resolvedCatchupName + ' sent a ' + m.type + ' while SUBH was disconnected - SUBH cannot reply to this type yet, please check manually.').catch(() => {});
+          continue;
+        }
         missed.push(m);
       }
       if (highestHandledId !== null) await setLastSeenId(contactId, highestHandledId);
@@ -18305,7 +18339,7 @@ async function pollOnce() {
     // and handled the same as image/document (MEDIA_ACK_REPLY, no
     // document-request-specific handling since there's nothing to OCR/
     // read from audio).
-    if (msg.type && !['text', 'image', 'document', 'ptt', 'voice', 'audio', 'sticker'].includes(msg.type)) continue;
+    if (msg.type && !['text', 'image', 'document', 'ptt', 'voice', 'audio', 'sticker', 'video', 'location', 'contact', 'poll'].includes(msg.type)) continue;
     // Task 5 (2026-11) LIVE BUG FIX - status updates/broadcast lists/
     // channels are ignored completely: never stored, never auto-replied
     // to, never shown anywhere, same as a group's own system messages.
@@ -18574,6 +18608,39 @@ async function pollOnce() {
         }
         highestHandledId = msg.id;
         results.checked++;
+        // Health-alerts overhaul (2026-12), direct instruction - an edit/
+        // delete/reaction on an ALREADY-SENT message (see
+        // whatsappGatewayV1Feed.js's own comment on updateKind) is never a
+        // new message awaiting a reply. Logged with outcome 'automatic' so
+        // checkReplyPipeline's existing exclusion (a chat's latest inbox-
+        // log entry having outcome 'automatic') already keeps it from
+        // ever being mistaken for a stuck reply - no change needed there
+        // for this case, only this marker.
+        if (msg.updateKind) {
+          await logInboxEvent({
+            chatId: contactId, name, isGroup: false,
+            messageSummary: '[' + msg.updateKind + ' on an earlier message]',
+            aCase: null, sentText: null, outcome: 'automatic',
+            arrivedAt: catchupMessageTimestamp(msg), seenAt: Date.now()
+          });
+          continue;
+        }
+        // Health-alerts overhaul (2026-12), direct instruction - same
+        // reasoning as catchUpAfterGap's own matching branch just above:
+        // these types used to be dropped before ever reaching here with
+        // zero outcome recorded; now recorded (never stuck) but still not
+        // given a reply - that's the separate, larger "polite reply for
+        // video / card UI for location-contact" feature, not in scope.
+        if (['video', 'location', 'contact', 'poll'].includes(msg.type)) {
+          await logInboxEvent({
+            chatId: contactId, name, isGroup: false,
+            messageSummary: '[' + msg.type + ' message]',
+            aCase: null, sentText: null, outcome: 'automatic',
+            arrivedAt: catchupMessageTimestamp(msg), seenAt: Date.now()
+          });
+          await postOwnerNotification(name + ' sent a ' + msg.type + ' - SUBH cannot reply to this type yet, please check manually.').catch(() => {});
+          continue;
+        }
         if (['image', 'document', 'ptt', 'voice', 'audio', 'sticker'].includes(msg.type)) {
           // Task 16 (2026-11) - a bare .catch(() => {}) here used to swallow
           // a failed media reply with zero owner visibility, the same

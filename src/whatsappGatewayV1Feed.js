@@ -112,7 +112,18 @@ async function recordFromNormalizedMessage(message, opts) {
     // substitute" is never ambiguous downstream.
     waTimestamp: message.waTimestamp || null,
     message_id: message.id || message.waKey || null,
-    content: await buildOldShapeContent(message, opts)
+    content: await buildOldShapeContent(message, opts),
+    // Health-alerts overhaul (2026-12), direct instruction - an edit/
+    // delete/reaction on an EXISTING message (gateway event
+    // message.updated, change.kind 'edit'|'delete'|'reaction') is recorded
+    // as its own feed entry so it's inspectable, but it is never a new
+    // message awaiting a reply. whatsappGatewayV1Receive.js's own header
+    // comment forbids this module from calling into whatsappAssistant.js
+    // directly, so the entry itself carries this marker instead - the
+    // poll loop (pollOnce/catchUpAfterGap, which already legitimately
+    // owns that dependency) reads it and marks the entry handled/
+    // automatic without ever running it through AI classification.
+    updateKind: (opts && opts.updateKind) || null
   };
   const serialized = JSON.stringify(entry);
   const ttl = feedRetentionSeconds();

@@ -426,6 +426,39 @@ async function stuckExclusionReason(phone, whatsappAssistant) {
   } catch (err) { /* fail closed */ }
   return null;
 }
+// Health-alerts overhaul (2026-12), direct instruction - the stuck-reply
+// alert used to stringify the whole content object wholesale
+// (String(stuckMessage.content || '')), which for anything but a bare
+// text message just produced "[object Object]" - useless for telling the
+// owner what's actually sitting unanswered. Reuses the exact same
+// content.text/content.caption fallback this codebase's own
+// whatsappAssistant.js already relies on elsewhere (buildIncomingText
+// and friends), plus a short type label for media that carries neither.
+const STUCK_MESSAGE_TYPE_LABEL = {
+  image: '🖼 Image', document: '📎 Document', ptt: '🎤 Voice note', voice: '🎤 Voice note',
+  audio: '🎤 Audio', sticker: '😀 Sticker', video: '🎬 Video', location: '📍 Location',
+  contact: '👤 Contact card', poll: '📊 Poll'
+};
+function describeStuckMessageText(m) {
+  if (!m) return null;
+  const content = m.content;
+  // The old gateway's own feed can hand content over as a bare string
+  // (seen live, and covered by an existing test here) - kept working
+  // exactly as before for that shape. Only the new gateway's object shape
+  // ({text, caption, filename, url} - buildOldShapeContent's own output)
+  // needs the type-label fallback, since that's the shape that produced
+  // "[object Object]" in the first place.
+  if (typeof content === 'string') {
+    const text = content.trim().slice(0, 80);
+    if (text) return text;
+  } else if (content && typeof content === 'object') {
+    const text = String(content.text || content.caption || '').trim().slice(0, 80);
+    if (text) return text;
+    const label = STUCK_MESSAGE_TYPE_LABEL[m.type] || (m.type ? ('[' + m.type + ' message]') : '[message]');
+    return content.filename ? (label + ': ' + content.filename) : label;
+  }
+  return STUCK_MESSAGE_TYPE_LABEL[m.type] || (m.type ? ('[' + m.type + ' message]') : '[message]');
+}
 async function checkReplyPipeline() {
   try {
     // Read straight from the gateway's OWN feed, never the app's inbox
@@ -455,7 +488,7 @@ async function checkReplyPipeline() {
       const stuckMessage = incoming.find((m) => (m.created_at ? new Date(m.created_at).getTime() : 0) === lastIncomingAt);
       const stuckPhone = stuckMessage ? stuckMessage.recipient : null;
       stuckPhoneForError = stuckPhone;
-      stuckTextForError = stuckMessage ? String(stuckMessage.content || '').slice(0, 80) : null;
+      stuckTextForError = stuckMessage ? describeStuckMessageText(stuckMessage) : null;
       const hasManualReplyAfter = stuckPhone && feed.some((m) => m.direction === 'outgoing' && whatsapp.normalizePhone(m.recipient) === whatsapp.normalizePhone(stuckPhone) && (m.created_at ? new Date(m.created_at).getTime() : 0) > lastIncomingAt);
       if (hasManualReplyAfter) {
         stuck = false;

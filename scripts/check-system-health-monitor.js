@@ -144,6 +144,24 @@ async function main() {
     whatsapp.listMessages = origListMessages; whatsappAssistant.listInboxLog = origListInboxLog;
     return result.ok === false && result.error.includes('919999999999') && result.error.includes('Amar salary slip ta pathiye din please');
   });
+  await checkAsync('HEALTH-ALERTS OVERHAUL (2026-12), direct instruction - a stuck message whose content is the NEW gateway\'s object shape ({text, caption, filename, url}, buildOldShapeContent\'s own output) is described by its real text, never "[object Object]"', async () => {
+    const now = Date.now();
+    whatsapp.listMessages = async () => [{ direction: 'incoming', recipient: '919999999999', created_at: new Date(now - 20 * 60 * 1000).toISOString(), content: { text: 'Amar salary slip ta pathiye din please', caption: 'Amar salary slip ta pathiye din please' } }];
+    whatsappAssistant.listInboxLog = async () => [{ sentAt: now - 60 * 60 * 1000 }];
+    const monitor = freshMonitor();
+    const result = await monitor.checkReplyPipeline();
+    whatsapp.listMessages = origListMessages; whatsappAssistant.listInboxLog = origListInboxLog;
+    return result.ok === false && result.error.includes('Amar salary slip ta pathiye din please') && !result.error.includes('[object Object]');
+  });
+  await checkAsync('HEALTH-ALERTS OVERHAUL (2026-12), direct instruction - a stuck DOCUMENT message with no text/caption (the new gateway\'s object content shape) is described by a type label + filename, never "[object Object]"', async () => {
+    const now = Date.now();
+    whatsapp.listMessages = async () => [{ direction: 'incoming', recipient: '919999999999', created_at: new Date(now - 20 * 60 * 1000).toISOString(), type: 'document', content: { filename: 'offer-letter.pdf' } }];
+    whatsappAssistant.listInboxLog = async () => [{ sentAt: now - 60 * 60 * 1000 }];
+    const monitor = freshMonitor();
+    const result = await monitor.checkReplyPipeline();
+    whatsapp.listMessages = origListMessages; whatsappAssistant.listInboxLog = origListInboxLog;
+    return result.ok === false && result.error.includes('Document') && result.error.includes('offer-letter.pdf') && !result.error.includes('[object Object]');
+  });
   await checkAsync('an incoming message only 5 minutes old with no reply YET -> ok:true (too soon to call it stuck)', async () => {
     const now = Date.now();
     whatsapp.listMessages = async () => [{ direction: 'incoming', recipient: '919999999999', created_at: new Date(now - 5 * 60 * 1000).toISOString() }];

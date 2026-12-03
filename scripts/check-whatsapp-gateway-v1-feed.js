@@ -133,6 +133,67 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('message.updated / unsupported-type handling (health-alerts overhaul, 2026-12, direct instruction) - never a false "stuck, awaiting reply"');
+    console.log('='.repeat(70));
+    await checkAsync('recordFromNormalizedMessage stores opts.updateKind on the entry (null when not given)', async () => {
+      const e1 = await feed.recordFromNormalizedMessage({ waKey: 'k-upd-1', fromMe: false, type: 'text', text: 'edited text', chat: { phone: '919000005020' } }, { updateKind: 'edit' });
+      const e2 = await feed.recordFromNormalizedMessage({ waKey: 'k-upd-2', fromMe: false, type: 'text', text: 'plain', chat: { phone: '919000005020' } });
+      return e1.updateKind === 'edit' && e2.updateKind === null;
+    });
+    await checkAsync('processEvent: message.updated (change.kind) on an ALREADY-SEEN waKey is recorded (not dropped as duplicate) with updateKind set', async () => {
+      const waKey = 'true_updatekind_1';
+      const first = await receive.processEvent({ eventId: 'ev-upd-1a', event: 'message.received', data: { message: { waKey, fromMe: false, type: 'text', text: 'original', chat: { kind: 'user', phone: '919000005021' } } } });
+      const second = await receive.processEvent({ eventId: 'ev-upd-1b', event: 'message.updated', data: { message: { waKey, fromMe: false, type: 'text', text: 'original (edited)', chat: { kind: 'user', phone: '919000005021' } }, change: { kind: 'edit' } } });
+      const rows = await feed.listContactFeed('919000005021', 10);
+      return first.kept === true && second.kept === true && second.updateKind === 'edit' && rows.some((r) => r.updateKind === 'edit');
+    });
+    await checkAsync('processEvent: a GENUINE duplicate message.received (same waKey, no change.kind) is still dropped - the updateKind exemption never weakens the normal dedup', async () => {
+      const waKey = 'true_dup_regression_1';
+      const first = await receive.processEvent({ eventId: 'ev-dup-reg-1a', event: 'message.received', data: { message: { waKey, fromMe: false, type: 'text', text: 'dup test', chat: { kind: 'user', phone: '919000005022' } } } });
+      const second = await receive.processEvent({ eventId: 'ev-dup-reg-1b', event: 'message.received', data: { message: { waKey, fromMe: false, type: 'text', text: 'dup test', chat: { kind: 'user', phone: '919000005022' } } } });
+      return first.kept === true && second.kept === false && second.reason === 'duplicate waKey';
+    });
+    await checkAsync('pollOnce: an updateKind feed entry is logged with outcome "automatic" (never classified or replied to)', async () => {
+      process.env.WHATSAPP_GATEWAY = 'new';
+      const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
+      try {
+        const waKey = 'true_updatekind_poll_1';
+        const phone = '919000005023';
+        await receive.processEvent({ eventId: 'ev-upd-poll-1a', event: 'message.received', data: { message: { waKey, fromMe: false, type: 'text', text: 'hello before edit', waTimestamp: new Date(Date.now() - 9000).toISOString(), chat: { kind: 'user', phone } } } });
+        await whatsappAssistant.pollOnce();
+        await receive.processEvent({ eventId: 'ev-upd-poll-1b', event: 'message.updated', data: { message: { waKey, fromMe: false, type: 'text', text: 'hello before edit (edited)', waTimestamp: new Date(Date.now() - 5000).toISOString(), chat: { kind: 'user', phone } }, change: { kind: 'edit' } } });
+        await whatsappAssistant.pollOnce();
+        const log = await whatsappAssistant.listInboxLog(100);
+        return log.some((e) => e.chatId === phone && e.outcome === 'automatic' && /edit/.test(e.messageSummary || ''));
+      } finally { delete process.env.WHATSAPP_GATEWAY; }
+    });
+    await checkAsync('pollOnce: a location message (previously silently dropped by the type whitelist) is now recorded with outcome "automatic", never classified or replied to', async () => {
+      process.env.WHATSAPP_GATEWAY = 'new';
+      const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
+      try {
+        const waKey = 'true_loc_poll_1';
+        const phone = '919000005024';
+        await receive.processEvent({ eventId: 'ev-loc-poll-1', event: 'message.received', data: { message: { waKey, fromMe: false, type: 'location', waTimestamp: new Date(Date.now() - 9000).toISOString(), chat: { kind: 'user', phone } } } });
+        await whatsappAssistant.pollOnce();
+        const log = await whatsappAssistant.listInboxLog(100);
+        return log.some((e) => e.chatId === phone && e.outcome === 'automatic' && /location/.test(e.messageSummary || ''));
+      } finally { delete process.env.WHATSAPP_GATEWAY; }
+    });
+    await checkAsync('pollOnce: a poll/contact/video message is let through the type whitelist too (not silently dropped) and recorded with outcome "automatic"', async () => {
+      process.env.WHATSAPP_GATEWAY = 'new';
+      const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
+      try {
+        const cases = [{ waKey: 'true_poll_poll_1', phone: '919000005025', type: 'poll' }, { waKey: 'true_contact_poll_1', phone: '919000005026', type: 'contact' }, { waKey: 'true_video_poll_1', phone: '919000005027', type: 'video' }];
+        for (const c of cases) {
+          await receive.processEvent({ eventId: 'ev-' + c.type + '-poll-1', event: 'message.received', data: { message: { waKey: c.waKey, fromMe: false, type: c.type, waTimestamp: new Date(Date.now() - 9000).toISOString(), chat: { kind: 'user', phone: c.phone } } } });
+        }
+        await whatsappAssistant.pollOnce();
+        const log = await whatsappAssistant.listInboxLog(100);
+        return cases.every((c) => log.some((e) => e.chatId === c.phone && e.outcome === 'automatic' && e.messageSummary === '[' + c.type + ' message]'));
+      } finally { delete process.env.WHATSAPP_GATEWAY; }
+    });
+
+    console.log('='.repeat(70));
     console.log('whatsappGatewayFacade.listMessages/listChats - old passthrough, new translation');
     console.log('='.repeat(70));
     await checkAsync('old gateway (unset): listMessages delegates straight to whatsapp.listMessages', async () => {
