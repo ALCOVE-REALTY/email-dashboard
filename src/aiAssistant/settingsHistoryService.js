@@ -40,7 +40,8 @@ const GROUP_LABELS = {
   'reply-template': 'Saved reply templates',
   'holidays': 'Holidays', // PHASE 2 (2026-11), direct instruction
   'data-access': 'Data access', // PART A phase 1 (2026-11), direct instruction
-  'never-auto-list': 'Never auto-reply list' // LIVE INCIDENT (2026-12), direct instruction
+  'never-auto-list': 'Never auto-reply list', // LIVE INCIDENT (2026-12), direct instruction
+  'approver-short-names': 'Approver short names' // Direct instruction (2026-12), approver-report item 1
 };
 // The logo's audit entries only ever hold metadata (hadLogo,
 // contentType) - the actual image bytes are deliberately never kept in
@@ -50,7 +51,11 @@ const GROUP_LABELS = {
 // re-applying the opposite action, which the owner can already do
 // directly from the contact's own toggle (no dedicated restore path
 // needed).
-const NOT_RESTORABLE = new Set(['letter-logo', 'never-auto-list']);
+// approver-short-names (2026-12) - same reasoning as never-auto-list just
+// above: a chat-command-managed add/remove list the owner can already
+// re-add/re-remove directly (via the SAME "<alias> mane <name>"/"remove
+// alias <alias>" commands) - no dedicated restore path needed.
+const NOT_RESTORABLE = new Set(['letter-logo', 'never-auto-list', 'approver-short-names']);
 
 function groupLabel(group) { return GROUP_LABELS[group] || group; }
 function isRestorable(group) { return !NOT_RESTORABLE.has(group); }

@@ -2968,7 +2968,7 @@
     if (!attnList) return;
     if (!items.length) { attnList.innerHTML = '<div class="wf-rem-empty">No attendance requests for this filter.</div>'; return; }
     attnList.innerHTML = items.map((it) => {
-      const badgeClass = { 'Leave': 'leave', 'Half-day': 'halfday', 'Late': 'late', 'WFH': 'wfh', 'Early leave': 'early', 'Comp-off': 'compoff', 'Duty change': 'duty', 'Other': 'other', 'Regularisation': 'reg' }[it.requestType] || 'other';
+      const badgeClass = { 'Leave': 'leave', 'Half-day': 'halfday', 'Late': 'late', 'WFH': 'wfh', 'Early leave': 'early', 'Comp-off': 'compoff', 'Duty change': 'duty', 'Official duty': 'duty', 'Other': 'other', 'Regularisation': 'reg' }[it.requestType] || 'other';
       // LIVE INCIDENT (2026-12), direct instruction - Remind must also
       // recover a card blocked at the approver stage BEFORE it ever
       // reached a manager (cancelReason set by recordBlockedAtApprover,

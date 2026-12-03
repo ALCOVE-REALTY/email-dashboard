@@ -5480,6 +5480,147 @@ function resolveSiteAliasValues(hint) {
   return Array.from(values);
 }
 
+// ---------------- Approver short names (2026-12, direct instruction) ----------------
+// "Build an 'Approver short names' alias list... and auto-try name
+// initials, ignore honorifics." Same owner-curated store/cache/audit-log
+// shape as the site-alias list just above, but ONE alias per employee
+// (never grouped) - resolved via a dedicated chat command (add/remove/
+// list), same style as the never-auto-reply list's own chat command.
+const APPROVER_ALIAS_PREFIX = 'subh-approver-alias:';
+const APPROVER_ALIAS_IDS_KEY = 'subh-approver-alias-ids';
+function newApproverAliasId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+async function saveApproverAlias(data) {
+  const redis = getClient();
+  if (!redis) return null;
+  const id = data.id || newApproverAliasId();
+  const record = { id, alias: data.alias, employeeName: data.employeeName, contactNumber: data.contactNumber || null, createdAt: data.createdAt || Date.now() };
+  const before = await getApproverAlias(id);
+  try {
+    await redis.set(APPROVER_ALIAS_PREFIX + id, JSON.stringify(record));
+    await redis.sadd(APPROVER_ALIAS_IDS_KEY, id);
+  } catch (err) { return null; }
+  await settingsAuditLog.logSettingsAudit('approver-short-names', { action: 'saved', id, label: record.alias.toUpperCase() + ' = ' + record.employeeName, before, after: record, source: (data.source) || 'owner-chat' }).catch(() => {});
+  return record;
+}
+async function getApproverAlias(id) {
+  const redis = getClient();
+  if (!redis) return null;
+  try {
+    const raw = await redis.get(APPROVER_ALIAS_PREFIX + id);
+    return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+  } catch (err) { return null; }
+}
+async function listApproverAliases() {
+  const redis = getClient();
+  if (!redis) return [];
+  try {
+    const ids = await redis.smembers(APPROVER_ALIAS_IDS_KEY);
+    if (!ids || !ids.length) return [];
+    const records = await Promise.all(ids.map((id) => getApproverAlias(id)));
+    return records.filter(Boolean).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  } catch (err) { return []; }
+}
+async function deleteApproverAlias(id) {
+  const redis = getClient();
+  if (!redis) return false;
+  const before = await getApproverAlias(id);
+  try {
+    await redis.del(APPROVER_ALIAS_PREFIX + id);
+    await redis.srem(APPROVER_ALIAS_IDS_KEY, id);
+  } catch (err) { return false; }
+  await settingsAuditLog.logSettingsAudit('approver-short-names', { action: 'deleted', id, label: before ? (before.alias.toUpperCase() + ' = ' + before.employeeName) : id, before, after: null, source: 'owner-chat' }).catch(() => {});
+  return true;
+}
+// In-memory cache, same 30s-TTL/background-refresh shape as
+// siteAliasCache above - resolveApproverShortName is called synchronously
+// inline with every HR-note approver resolution, so it can never itself
+// await a Redis read.
+let approverAliasCache = [];
+let approverAliasCacheAt = 0;
+let approverAliasCacheRefreshing = false;
+const APPROVER_ALIAS_CACHE_TTL_MS = 30 * 1000;
+function refreshApproverAliasCacheIfStale() {
+  if (approverAliasCacheRefreshing || Date.now() - approverAliasCacheAt < APPROVER_ALIAS_CACHE_TTL_MS) return;
+  approverAliasCacheRefreshing = true;
+  listApproverAliases().then((all) => {
+    approverAliasCache = all;
+    approverAliasCacheAt = Date.now();
+  }).catch(() => {}).finally(() => { approverAliasCacheRefreshing = false; });
+}
+async function refreshApproverAliasCacheNow() {
+  const all = await listApproverAliases().catch(() => []);
+  approverAliasCache = all;
+  approverAliasCacheAt = Date.now();
+}
+async function addApproverAlias(alias, employeeNameOrPhone, opts) {
+  const cleanAlias = String(alias || '').trim();
+  if (!cleanAlias) return { ok: false, error: 'no_alias' };
+  const resolved = await resolvePersonToPhone(employeeNameOrPhone);
+  if (!resolved) return { ok: false, error: 'not_found' };
+  const phone = whatsapp.normalizePhone(resolved.phone || resolved);
+  const found = await findEmployeeByPhone(phone).catch(() => null);
+  const employeeName = (found && found.emp && found.emp.name) || resolved.name || String(employeeNameOrPhone).trim();
+  const saved = await saveApproverAlias({ alias: cleanAlias, contactNumber: phone, employeeName, source: (opts && opts.source) || 'owner-chat' });
+  if (!saved) return { ok: false, error: 'save_failed' };
+  await refreshApproverAliasCacheNow();
+  return { ok: true, item: saved };
+}
+async function removeApproverAliasByText(alias) {
+  const cleanAlias = String(alias || '').trim().toLowerCase();
+  const all = await listApproverAliases();
+  const match = all.find((a) => String(a.alias || '').trim().toLowerCase() === cleanAlias);
+  if (!match) return { ok: false, error: 'not_found' };
+  await deleteApproverAlias(match.id);
+  await refreshApproverAliasCacheNow();
+  return { ok: true };
+}
+// Honorifics commonly used specifically when NAMING AN APPROVER ("SB
+// Sir", "Saurabh Da") - a larger, dedicated list from PERSON_NAME_
+// HONORIFIC_RE's own smaller, shared one (used by every general person
+// lookup in this file, untouched here) - stripped ONLY for this alias/
+// initials resolution, never affecting the general name matcher.
+const APPROVER_HONORIFIC_RE = /\b(sir|madam|ma'?am|sahib|saheb|ji|da|dada|didi|boss|hr)\b/gi;
+function nameInitials(fullName) {
+  return String(fullName || '').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').toUpperCase();
+}
+// Tried BEFORE the general fuzzy/phonetic matcher (findPersonLookupMatches)
+// in resolveHrNoteThirdParty - bare initials ("SB", "S.B.") are too short
+// for that matcher's own edit-distance/phonetic tolerance to ever resolve
+// correctly, so without this they'd just fall straight into the zero-
+// match retry path. Two tiers: (1) the owner-curated alias list (exact
+// match, works for ANY short form the owner has explicitly saved, not
+// just true initials); (2) automatic initials-matching against the real
+// active directory, only when the stripped query itself LOOKS like bare
+// initials and resolves to EXACTLY ONE active employee (an ambiguous
+// initials match is left for the general matcher/zero-match retry to
+// surface normally, never auto-guessed).
+async function resolveApproverShortName(rawQuery) {
+  const stripped = String(rawQuery || '').replace(APPROVER_HONORIFIC_RE, ' ').replace(/[.\s]+/g, ' ').trim();
+  if (!stripped) return null;
+  refreshApproverAliasCacheIfStale();
+  const normalizedStripped = stripped.toLowerCase();
+  const compact = stripped.replace(/[^a-zA-Z]/g, '').toUpperCase();
+  for (const a of approverAliasCache) {
+    const aliasText = String(a.alias || '');
+    if (aliasText.toLowerCase().trim() === normalizedStripped || (compact && aliasText.replace(/[^a-zA-Z]/g, '').toUpperCase() === compact)) {
+      const found = a.contactNumber ? await findEmployeeByPhone(a.contactNumber).catch(() => null) : null;
+      if (found && found.emp) return { name: found.emp.name, contactNumber: a.contactNumber, department: found.emp.department || null, employeeId: found.emp.employeeId || null };
+      return { name: a.employeeName, contactNumber: a.contactNumber, department: null, employeeId: null };
+    }
+  }
+  if (!compact) return null;
+  const words = stripped.split(/\s+/).filter(Boolean);
+  const looksLikeInitials = words.length > 1 ? words.every((w) => /^[a-zA-Z]$/.test(w)) : /^[A-Z]{2,4}$/.test(compact);
+  if (!looksLikeInitials) return null;
+  const { employees } = await employeeService.getEmployeeData();
+  const matches = employees.filter((e) => e.status !== 'INACTIVE' && e.contactNumber && nameInitials(e.name) === compact);
+  if (matches.length !== 1) return null;
+  const e = matches[0];
+  return { name: e.name, contactNumber: e.contactNumber, department: e.department || null, employeeId: e.employeeId || null };
+}
+
 // ============================================================
 // Task 2 (2026-10-29), "AI understands, code computes" - general HR-data
 // query engine. The model (extractHrDataQuery below) only ever turns the
@@ -10207,7 +10348,7 @@ async function postHrConfirmationOwnerRecord(confirmation, outcome) {
 // handlePersonLookupRequest already uses - several matches ask the
 // sender which one, a first-name-only single match confirms once, no
 // match asks for the full name again.
-async function resolveHrNoteThirdParty({ phone, name, lang, personName, department, summary, summaryLocalized, topicLabel, actionPhrase, actionKind, createdAt, previousCandidateId, history, datePhrase }) {
+async function resolveHrNoteThirdParty({ phone, name, lang, personName, department, summary, summaryLocalized, topicLabel, actionPhrase, actionKind, createdAt, previousCandidateId, history, datePhrase, nameNotFoundAttempts }) {
   // `createdAt` is the SENDER'S ORIGINAL message timestamp for this flow,
   // set once in handleHrNotificationStart and threaded through every
   // re-save from here on - never reset to Date.now() on a re-save, since
@@ -10216,16 +10357,41 @@ async function resolveHrNoteThirdParty({ phone, name, lang, personName, departme
   // DOES update on every save and is used only for the 7-day TTL).
   const originalCreatedAt = createdAt || Date.now();
   const actionWord = hrFlowConfirmActionWord(actionKind);
+  // LIVE INCIDENT (2026-12), direct instruction - "Approver short names":
+  // tried BEFORE the general matcher below - bare initials ("SB", "S.B.
+  // Sir") are too short for that matcher's own fuzzy/phonetic tolerance to
+  // ever resolve, so without this they'd fall straight into the zero-
+  // match retry path. An owner-curated alias or a confident (single-
+  // match) automatic initials hit is trusted outright, same as a full
+  // exact name match - no extra confirm question.
+  const aliasMatch = await resolveApproverShortName(personName).catch(() => null);
+  if (aliasMatch) {
+    return finalizeHrNoteThirdParty({ phone, senderName: name, lang, candidate: aliasMatch, summary, summaryLocalized, topicLabel, createdAt: originalCreatedAt, history, datePhrase });
+  }
   const { matches: allMatches, hadTypo } = await findPersonLookupMatches(personName, department);
   const current = allMatches.filter((e) => e.status !== 'INACTIVE');
   if (!current.length) {
+    // LIVE INCIDENT (2026-12), direct instruction - "never repeat an
+    // identical 'couldn't find' twice... after one failed clarification
+    // create the card with raw text." The first miss still asks once more
+    // (Live review item 4 below - the sender may have simply misspelled
+    // it, and the flow must never be dropped over one bad attempt); if the
+    // retry ALSO comes back with zero matches, this finalizes with the raw
+    // typed name instead of asking a third/identical time -
+    // finalizeHrNoteThirdParty's own existing "no contact number on file"
+    // branch already creates the card and gives the sender a clear,
+    // specific reply, so this reuses that path rather than inventing a
+    // new one.
+    if (nameNotFoundAttempts) {
+      return finalizeHrNoteThirdParty({ phone, senderName: name, lang, candidate: { name: personName, contactNumber: null, department: null }, summary, summaryLocalized, topicLabel, createdAt: originalCreatedAt, history, datePhrase });
+    }
     // Live review item 4 (found live: this used to CLEAR the flow here,
     // losing the original note - "duty today instead of off day" - the
     // moment one attempted name wasn't found, so the sender's NEXT
     // message, a corrected name, had nothing left to continue and the
     // whole thing silently fell back to "no third party"). Re-saves the
     // SAME flow, still awaiting a name, instead of dropping it.
-    await savePendingHrNoteFlow(phone, { summary, summaryLocalized, topicLabel, actionPhrase, actionKind, lang, createdAt: originalCreatedAt, datePhrase, step: 'awaiting_name' });
+    await savePendingHrNoteFlow(phone, { summary, summaryLocalized, topicLabel, actionPhrase, actionKind, lang, createdAt: originalCreatedAt, datePhrase, step: 'awaiting_name', nameNotFoundAttempts: 1 });
     return { case: 'acknowledged', replyText: HR_NOTE_NAME_NOT_FOUND[lang] || HR_NOTE_NAME_NOT_FOUND.english, summaryForOwner: null, lang };
   }
   if (current.length > 1) {
@@ -10236,7 +10402,15 @@ async function resolveHrNoteThirdParty({ phone, name, lang, personName, departme
     return { case: 'acknowledged', replyText: note + fn(queryName, current, actionWord), summaryForOwner: null, lang };
   }
   const soleMatch = current[0];
-  if (isFirstNameOnly(personName, soleMatch.name)) {
+  // LIVE INCIDENT (2026-12), direct instruction - a same-word-count
+  // misspelling (e.g. "Sourov Baid" vs "Saurabh Baid" - hadTypo true,
+  // isFirstNameOnly false since the word count matches) used to skip this
+  // confirm question entirely and silently auto-correct straight to
+  // finalizeHrNoteThirdParty below. Any fuzzy/phonetic hit now asks once,
+  // same as the first-name-only case - reuses the exact same confirm-
+  // yes/no flow (including its own "don't re-ask the same candidate
+  // twice" and "No -> try a corrected name" handling just below).
+  if (isFirstNameOnly(personName, soleMatch.name) || hadTypo) {
     // Live review (917278793115, real incident) - found live: "Subhodeep"
     // -> confirm question -> "Subhadip HR" (a corrected spelling that
     // resolves to the SAME person) -> the IDENTICAL confirm question
@@ -10317,12 +10491,20 @@ async function finalizeHrNoteThirdParty({ phone, senderName, lang, candidate, su
   const onNeverAuto = candidate.contactNumber ? await isNeverAuto(candidate.contactNumber) : false;
   const confirmationsEnabled = await isHrConfirmationsEnabled();
   if (!candidate.contactNumber || onNeverAuto || !confirmationsEnabled) {
-    const reason = !candidate.contactNumber ? 'onar phone number record-e nei'
+    // LIVE INCIDENT (2026-12), direct instruction - a raw, never-matched
+    // name (resolveHrNoteThirdParty's own "ask once, then give up and
+    // create the card as-is" retry limit - candidate.employeeId is only
+    // ever absent for THIS synthetic case, never for a real directory
+    // match) gets its own distinct reason, so the owner sees "couldn't
+    // find this person at all" rather than the unrelated "found them, but
+    // no phone number on file" wording a real employee would get.
+    const reason = !candidate.contactNumber
+      ? (candidate.employeeId ? 'onar phone number record-e nei' : 'naam ta employee list-e match kora jayni')
       : onNeverAuto ? 'Approver is on Never auto-reply — HR to confirm directly'
       : 'HR confirmations setting off ache';
     attendanceRequestService.recordBlockedAtApprover(phone, reason).catch(() => {});
     await postOwnerNotification(
-      '⚠️ ' + senderNameAndPhone(senderName, phone) + ' HR-bishoy janiyechhen ("' + summary + '"). ' + candidate.name + ' (' + candidate.department + ')-ke confirm korte hobe, kintu ' + reason +
+      '⚠️ ' + senderNameAndPhone(senderName, phone) + ' HR-bishoy janiyechhen ("' + summary + '"). ' + candidate.name + ' (' + (candidate.department || 'department ojana') + ')-ke confirm korte hobe, kintu ' + reason +
       ' - tai automatically message kora hocche na. Apni direct handle korun.'
     );
     return { case: 'acknowledged', replyText: (HR_NOTE_BLOCKED_GENERIC[lang] || HR_NOTE_BLOCKED_GENERIC.english)(candidate.name), summaryForOwner: null, lang };
@@ -10944,7 +11126,7 @@ async function continueHrNoteFlow({ phone, name, text, history, hrFlow }) {
     } else if (hrFlow.actionKind === 'sudden') {
       summaryLocalized = fillHrNoteDatePlaceholder(enforceSuddenInformingVerb(await rephraseForThirdParty(hrFlow.summary, 'sudden', lang), lang), hrFlow.datePhrase);
     }
-    const resolved = await resolveHrNoteThirdParty({ phone, name, lang, personName, department: hint, summary: hrFlow.summary, summaryLocalized, topicLabel: hrFlow.topicLabel, actionPhrase: hrFlow.actionPhrase, actionKind: resolvedKindForConfirm, createdAt: hrFlow.createdAt, history, datePhrase: hrFlow.datePhrase });
+    const resolved = await resolveHrNoteThirdParty({ phone, name, lang, personName, department: hint, summary: hrFlow.summary, summaryLocalized, topicLabel: hrFlow.topicLabel, actionPhrase: hrFlow.actionPhrase, actionKind: resolvedKindForConfirm, createdAt: hrFlow.createdAt, history, datePhrase: hrFlow.datePhrase, nameNotFoundAttempts: hrFlow.nameNotFoundAttempts || 0 });
     // Case B.
     if (hasExtraInfo && resolved && resolved.replyText) {
       return Object.assign({}, resolved, { replyText: wrapWithExtraInfoNote(lang, resolved.replyText) });
@@ -19185,6 +19367,10 @@ module.exports = {
   getSiteAlias,
   listSiteAliases,
   deleteSiteAlias,
+  listApproverAliases,
+  addApproverAlias,
+  removeApproverAliasByText,
+  nameInitials,
   scanForNewSites,
   listNewSitesFound,
   confirmNewSite,

@@ -1549,6 +1549,33 @@ router.post('/hr-assistant/chat', async (req, res) => {
         return res.json({ reply, card: null, actions: null, conversationId: savedConversationId });
       }
 
+      // Approver short names (approver-report item 1, 2026-12 direct
+      // instruction) - "<alias> mane <employee name>" adds/updates an
+      // alias (so a sender writing "SB" or "S.B. Sir" as the approver
+      // resolves straight to that employee - see resolveApproverShortName
+      // in whatsappAssistant.js); "remove alias <alias>" removes one;
+      // "list aliases" lists them all - same chat-command style as the
+      // never-auto-reply list just above.
+      const aliasAdd = message.match(/^\s*([a-zA-Z][a-zA-Z.]{0,5})\s+mane\s+(.+)$/i);
+      const aliasRemove = message.match(/^\s*remove\s+alias\s+(.+?)\s*$/i);
+      const aliasList = /^\s*(list aliases|alias list dekhao|approver aliases?\s*list)\s*$/i.test(message);
+      if (aliasAdd || aliasRemove || aliasList) {
+        let reply;
+        if (aliasAdd) {
+          const [, alias, who] = aliasAdd;
+          const result = await whatsappAssistant.addApproverAlias(alias, who, { source: 'owner-chat' });
+          reply = result.ok ? ('✓ "' + alias.toUpperCase() + '" ekhon ' + result.item.employeeName + '-er jonno.') : ('"' + who + '" ke khuje pelam na (naam ba number check korun).');
+        } else if (aliasRemove) {
+          const result = await whatsappAssistant.removeApproverAliasByText(aliasRemove[1]);
+          reply = result.ok ? ('✓ "' + aliasRemove[1] + '" alias mucche gelo.') : ('"' + aliasRemove[1] + '" alias khuje pelam na.');
+        } else {
+          const items = await whatsappAssistant.listApproverAliases();
+          reply = items.length ? items.map((a) => a.alias.toUpperCase() + ' = ' + a.employeeName).join('\n') : 'Kono approver short name saved nei.';
+        }
+        const savedConversationId = await chatHistoryService.appendTurn(req.hrUser.email, conversationId, { userText: message, assistantText: reply, card: null, actions: null }).catch(() => null);
+        return res.json({ reply, card: null, actions: null, conversationId: savedConversationId });
+      }
+
       // Document request follow-through (spec item 5b/5d) - "<name>-er
       // document dekhechi"/"done" marks it resolved (stays in the daily
       // summary otherwise); "delete <name>-er document" removes the

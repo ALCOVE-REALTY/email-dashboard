@@ -3059,6 +3059,77 @@ async function checkAsyncRealModel(label, fn) {
     await cleanupHrFlowArtifacts(phone, SUBHODEEP_KC_PHONE);
     return ok;
   });
+  console.log('LIVE INCIDENT (2026-12) - approver short names: owner-curated alias + automatic initials, fuzzy-retry limit, raw-text fallback');
+  check('nameInitials builds the plain word-initials string from a full name', whatsappAssistant.nameInitials('Saurabh Baid') === 'SB' && whatsappAssistant.nameInitials('Subhodeep Kundu Chowdhury') === 'SKC');
+  await checkAsync('an owner-curated approver short name ("SKC mane Subhodeep Kundu Chowdhury") resolves personName "SKC" straight to that employee - no confirm question, no name-not-found reply (direct call, deterministic - never depends on the real model\'s own name extraction, which is covered separately under real-model scenarios)', async () => {
+    const phone = '919100000702';
+    await cleanupHrFlowArtifacts(phone, SUBHODEEP_KC_PHONE);
+    await whatsappAssistant.removeApproverAliasByText('SKC').catch(() => {});
+    const added = await whatsappAssistant.addApproverAlias('SKC', 'Subhodeep Kundu Chowdhury', { source: 'test' });
+    const setupOk = Boolean(added && added.ok);
+    const d = await whatsappAssistant.resolveHrNoteThirdParty({ phone, name: 'Sender', lang: 'banglish', personName: 'SKC', department: null, summary: 'told to work today instead of off day', summaryLocalized: 'ajke duty korte bola hoyechhe', history: [] });
+    const confirmations = (await whatsappAssistant.listAllHrConfirmations()).filter((c) => c.senderPhone === whatsapp.normalizePhone(phone));
+    const ok = setupOk && d.case === 'acknowledged' && d.replyText.includes('kotha bole joto taratari somvob apnake janacchi')
+      && confirmations.length === 1 && confirmations[0].thirdPartyName === 'Subhodeep Kundu Chowdhury';
+    await whatsappAssistant.removeApproverAliasByText('SKC').catch(() => {});
+    await cleanupHrFlowArtifacts(phone, SUBHODEEP_KC_PHONE);
+    return ok;
+  });
+  await checkAsync('automatic initials-matching (no alias saved) resolves personName "S K C" to Subhodeep Kundu Chowdhury when it is the ONLY active employee with those initials', async () => {
+    const phone = '919100000705';
+    await cleanupHrFlowArtifacts(phone, SUBHODEEP_KC_PHONE);
+    await whatsappAssistant.removeApproverAliasByText('SKC').catch(() => {});
+    const d = await whatsappAssistant.resolveHrNoteThirdParty({ phone, name: 'Sender', lang: 'banglish', personName: 'S K C', department: null, summary: 'told to work today instead of off day', summaryLocalized: 'ajke duty korte bola hoyechhe', history: [] });
+    const confirmations = (await whatsappAssistant.listAllHrConfirmations()).filter((c) => c.senderPhone === whatsapp.normalizePhone(phone));
+    const ok = d.case === 'acknowledged' && confirmations.length === 1 && confirmations[0].thirdPartyName === 'Subhodeep Kundu Chowdhury';
+    await cleanupHrFlowArtifacts(phone, SUBHODEEP_KC_PHONE);
+    return ok;
+  });
+  await checkAsync('a same-word-count misspelling of a real employee\'s name (hadTypo true, isFirstNameOnly false) still asks the confirm-once question instead of silently auto-correcting (direct call, deterministic)', async () => {
+    const phone = '919100000703';
+    await cleanupHrFlowArtifacts(phone, SUBHODEEP_KC_PHONE);
+    const d = await whatsappAssistant.resolveHrNoteThirdParty({ phone, name: 'Sender', lang: 'banglish', personName: 'Suvodip Kundu Choudhury', department: null, summary: 'told to work today instead of off day', summaryLocalized: 'ajke duty korte bola hoyechhe', history: [] });
+    const pending = await whatsappAssistant.getPendingHrNoteFlow(phone);
+    const ok = d.case === 'acknowledged' && d.replyText.includes('Apni ki Subhodeep Kundu Chowdhury') &&
+      Boolean(pending) && pending.step === 'awaiting_confirm_yes_no' && pending.candidate.name === 'Subhodeep Kundu Chowdhury';
+    await cleanupHrFlowArtifacts(phone, SUBHODEEP_KC_PHONE);
+    return ok;
+  });
+  await checkAsync('a name that never matches any employee asks once more (never a silent drop), then - if the retry ALSO fails - creates the card with the raw typed text instead of repeating the identical "couldn\'t find" reply a second time (direct call, deterministic)', async () => {
+    const phone = '919100000704';
+    await cleanupHrFlowArtifacts(phone, SUBHODEEP_KC_PHONE);
+    await attendanceRequestService.recordStep1Received({ phone, senderName: 'Sender', summary: 'told to work today instead of off day', topicLabel: 'duty', receivedAt: Date.now() });
+    const d1 = await whatsappAssistant.resolveHrNoteThirdParty({ phone, name: 'Sender', lang: 'banglish', personName: 'Xyzzyxqq Nonexistentperson', department: null, summary: 'told to work today instead of off day', summaryLocalized: 'ajke duty korte bola hoyechhe', history: [] });
+    const pendingAfterFirst = await whatsappAssistant.getPendingHrNoteFlow(phone);
+    const firstMissOk = d1.case === 'acknowledged' && Boolean(d1.replyText) && Boolean(pendingAfterFirst) && pendingAfterFirst.step === 'awaiting_name' && pendingAfterFirst.nameNotFoundAttempts === 1;
+    const d2 = await whatsappAssistant.resolveHrNoteThirdParty({ phone, name: 'Sender', lang: 'banglish', personName: 'Zzqqxxyy Alsononexistent', department: null, summary: 'told to work today instead of off day', summaryLocalized: 'ajke duty korte bola hoyechhe', history: [], nameNotFoundAttempts: pendingAfterFirst.nameNotFoundAttempts });
+    const pendingAfterSecond = await whatsappAssistant.getPendingHrNoteFlow(phone);
+    const record = (await attendanceRequestService.listAllRecords()).find((r) => r.senderPhone === whatsapp.normalizePhone(phone));
+    const secondMissOk = d2.case === 'acknowledged' && pendingAfterSecond === null && Boolean(record) && record.approverName === 'Zzqqxxyy Alsononexistent' &&
+      record.cancelReason === 'naam ta employee list-e match kora jayni' &&
+      // never the identical first-attempt "couldn't find" reply repeated
+      d2.replyText !== d1.replyText;
+    await cleanupHrFlowArtifacts(phone, SUBHODEEP_KC_PHONE);
+    return firstMissOk && secondMissOk;
+  });
+  console.log('REAL-MODEL SCENARIOS (direct instruction, 2026-12) - skipped by default, run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set. The tests above prove the deterministic resolution/classification logic by calling it directly; only the model\'s own extraction/classification judgment needs a real call, so each scenario here is kept to one real call where possible.');
+  await checkAsyncRealModel('real-model: extractPersonReference correctly pulls "SB Sir" out of "As advised by SB Sir, please mark me on duty today" as the approver name (single-name case - "SB Sir & AKS Sir" named together will be covered once the multi-approver commit ships)', async () => {
+    const r = await whatsappAssistant.extractPersonReference('As advised by SB Sir, please mark me on duty today', { pendingQuestionLabel: 'who told them to do this', history: [], lang: 'english' });
+    return Boolean(r.personName) && /\bSB\b/i.test(r.personName);
+  });
+  await checkAsyncRealModel('real-model: extractPersonReference correctly pulls a misspelled full name ("Sourav Baid") out of free text as the approver name, for the confirm-once fuzzy-match flow to then handle', async () => {
+    const r = await whatsappAssistant.extractPersonReference('Sourav Baid told me to come in late today', { pendingQuestionLabel: 'who told them to do this', history: [], lang: 'english' });
+    return Boolean(r.personName) && /sourav|baid/i.test(r.personName);
+  });
+  await checkAsyncRealModel('real-model: a brand-new "I am with official work at PCB on the same day, 02-12-2026" message is classified as a genuine HR attendance notification, and the resulting Attendance Request card is typed "Official duty" (not Other, not Leave)', async () => {
+    const phone = '919100000707';
+    await cleanupHrFlowArtifacts(phone);
+    await whatsappAssistant.decideAutoReply({ phone, name: 'Sender', firstName: 'Sender', text: 'I am with official work at PCB on the same day, 02-12-2026', isGroup: false, history: [] });
+    const record = (await attendanceRequestService.listAllRecords()).find((r2) => r2.senderPhone === whatsapp.normalizePhone(phone));
+    const ok = Boolean(record) && record.requestType === 'Official duty';
+    await cleanupHrFlowArtifacts(phone);
+    return ok;
+  });
   await checkAsync('concurrency safety: two different recipients sent to at the exact same moment each get exactly their OWN message - no recipient/content mixup (live incident: a reply silently failed while a different sender got a reply around the same time)', async () => {
     const originalFetch = global.fetch;
     const sentCalls = [];
@@ -9940,6 +10011,18 @@ async function checkAsyncRealModel(label, fn) {
   check('classifyRequestType recognizes "second half" joining as its own category, distinct from Half-day and Late', attendanceRequestService.classifyRequestType('second half-e join', 'will join from the second half of the day today') === 'Second-half joining');
   check('classifyRequestType still recognizes an ordinary half-day request as Half-day, unaffected by the new category', attendanceRequestService.classifyRequestType('half day', 'taking a half day today') === 'Half-day');
   check('classifyRequestType still recognizes ordinary late-coming as Late, unaffected by the new category', attendanceRequestService.classifyRequestType('deri kore asha', 'coming in late today') === 'Late');
+
+  console.log('LIVE INCIDENT (2026-12) - "official work at PCB" (no literal "duty" in it) must classify as its own Official duty category, never Other, never Leave');
+  check('classifyRequestType recognizes "official work at <place>" as Official duty, not Other', attendanceRequestService.classifyRequestType('duty', 'I am with official work at PCB on the same day') === 'Official duty');
+  check('classifyRequestType recognizes "outdoor duty" phrasing as Official duty too', attendanceRequestService.classifyRequestType(null, 'going on outdoor duty tomorrow') === 'Official duty');
+  check('classifyRequestType recognizes "site visit" phrasing as Official duty', attendanceRequestService.classifyRequestType(null, 'site visit at the new project tomorrow') === 'Official duty');
+  check('classifyRequestType still recognizes an ordinary duty change (no "official"/"outdoor"/"site visit" wording) as plain Duty change, unaffected by the new category', attendanceRequestService.classifyRequestType('duty', 'need to change my duty shift today') === 'Duty change');
+  check('classifyRequestType still recognizes plain leave as Leave, unaffected by the new Official duty category', attendanceRequestService.classifyRequestType(null, 'taking leave tomorrow') === 'Leave');
+  check('extractRequestDates/classifyRequestPeriod resolve the exact live case correctly on their own: "02-12-2026" as the date phrase, full day as the period (no half/1st/2nd wording present)', (() => {
+    const text = 'I am with official work at PCB on the same day, 02-12-2026';
+    return attendanceRequestService.extractRequestDates(text, Date.now()) === '02-12-2026' &&
+      attendanceRequestService.classifyRequestPeriod(null, text) === 'full day';
+  })());
 
   console.log('(d) Sourav Majumder incident, part 1: a matter already RESOLVED (confirmed/declined) and raised again by the SAME sender to the SAME manager never starts a second manager ask - replies with the EXISTING result');
   function installIsSameHrMatterStub(forceMatch) {

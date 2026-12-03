@@ -54,6 +54,13 @@ const REQUEST_TYPE_CATEGORIES = [
   { re: /\blate\b|deri/i, label: 'Late' },
   { re: /early[- ]?leav|early[- ]?out/i, label: 'Early leave' },
   { re: /regulari[sz]/i, label: 'Regularisation' },
+  // LIVE INCIDENT (2026-12), direct instruction - "official work at PCB"
+  // has no literal "duty" in it, so it fell all the way through to
+  // 'Other'. Checked BEFORE the generic 'Duty change' below - a company-
+  // sent reason (official work/visit, outdoor duty, site visit) is a
+  // distinct, more specific concept than an unspecified duty change,
+  // same reasoning Early leave/Late already get their own labels for.
+  { re: /official\s*(work|duty|visit)|outdoor\s*duty|site\s*visit/i, label: 'Official duty' },
   { re: /leave|chhutti|chuti/i, label: 'Leave' },
   { re: /duty/i, label: 'Duty change' }
 ];
