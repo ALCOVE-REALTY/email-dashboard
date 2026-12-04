@@ -779,6 +779,9 @@ function loadView(view, forceRefresh) {
   if (view === 'apLeave') return window.__apLoadLeaveRequests ? window.__apLoadLeaveRequests(forceRefresh) : Promise.resolve();
   if (view === 'apWfh') return window.__apLoadWfhRequests ? window.__apLoadWfhRequests(forceRefresh) : Promise.resolve();
   if (view === 'apOutdoor') return window.__apLoadOutdoor ? window.__apLoadOutdoor(forceRefresh) : Promise.resolve();
+  if (view === 'apOverview') return window.__apLoadOverview ? window.__apLoadOverview(forceRefresh) : Promise.resolve();
+  if (view === 'apReports') return window.__apLoadReports ? window.__apLoadReports(forceRefresh) : Promise.resolve();
+  if (view === 'apAudit') return window.__apLoadAudit ? window.__apLoadAudit(forceRefresh) : Promise.resolve();
   // exit / attrition are static "not available" panels — nothing to fetch.
   return Promise.resolve();
 }

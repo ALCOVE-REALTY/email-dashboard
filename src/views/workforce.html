@@ -3399,7 +3399,11 @@
         </button>
         <h2>Overview</h2>
       </div>
-      <div class="wf-auto-hint" style="padding:18px 4px">This page is being built in a later phase.</div>
+      <div class="wf-auto-hint" id="apOverviewDateLine" style="padding:4px 4px 10px"></div>
+      <div class="kpi-grid" id="apOverviewKpiGrid" style="padding:0 4px"></div>
+      <div class="wf-auto-hint" id="apOverviewPendingLine" style="padding:10px 4px"></div>
+      <div class="ap-section-title">Today, by employee</div>
+      <div class="wf-rem-list" id="apOverviewList"></div>
     </section>
     <section id="apLeaveView" class="wf-view" hidden>
       <div class="wf-page-head" data-wi-enter="block">
@@ -3826,7 +3830,33 @@
         </button>
         <h2>Reports</h2>
       </div>
-      <div class="wf-auto-hint" style="padding:18px 4px">This page is being built in a later phase.</div>
+      <div class="ap-section-title">Attendance report</div>
+      <div class="ap-form-grid" style="padding:0 4px">
+        <label class="wf-rem-field">
+          <span>Employee</span>
+          <select id="apReportEmpSelect"><option value="">Select…</option></select>
+        </label>
+        <label class="wf-rem-field"><span>From</span><input type="date" id="apReportFromInput" /></label>
+        <label class="wf-rem-field"><span>To</span><input type="date" id="apReportToInput" /></label>
+      </div>
+      <div class="wf-auto-err hidden" id="apReportErr" style="margin:6px 4px"></div>
+      <div style="padding:6px 4px 0">
+        <button type="button" class="wf-ai-action-btn download" id="apReportRunBtn"><span>Run report</span></button>
+      </div>
+      <div id="apReportSummaryLine" class="wf-auto-hint" style="padding:10px 4px"></div>
+      <div class="wf-rem-list" id="apReportDaysList"></div>
+
+      <div class="ap-section-title">Punch audit</div>
+      <div class="ap-form-grid" style="padding:0 4px">
+        <label class="wf-rem-field">
+          <span>Employee (optional)</span>
+          <select id="apPunchAuditEmpSelect"><option value="">All</option></select>
+        </label>
+      </div>
+      <div style="padding:6px 4px 0">
+        <button type="button" class="wf-ai-action-btn outline" id="apPunchAuditLoadBtn">Load</button>
+      </div>
+      <div class="wf-rem-list" id="apPunchAuditList"></div>
     </section>
     <section id="apOrgView" class="wf-view" hidden>
       <div class="wf-page-head" data-wi-enter="block">
@@ -3844,7 +3874,13 @@
         </button>
         <h2>Audit Trail</h2>
       </div>
-      <div class="wf-auto-hint" style="padding:18px 4px">This page is being built in a later phase.</div>
+      <div class="ap-form-grid" style="padding:0 4px">
+        <label class="wf-rem-field">
+          <span>Filter by area</span>
+          <select id="apAuditGroupSelect"><option value="">All</option></select>
+        </label>
+      </div>
+      <div class="wf-rem-list" id="apAuditList"></div>
     </section>
 
     <!-- Section Access - built for real in Phase 1 (foundational: every

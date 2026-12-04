@@ -114,7 +114,8 @@ const DETERMINISTIC_SUITES = [
   'check-attendance-payroll-phase1.js',
   'check-attendance-payroll-phase2.js',
   'check-attendance-payroll-phase3.js',
-  'check-attendance-payroll-phase4.js'
+  'check-attendance-payroll-phase4.js',
+  'check-attendance-payroll-phase5.js'
 ];
 // Headless Playwright UI checks (also deterministic/mocked - no real
 // Claude/Drive calls, no live data). check-integrations-ui.js (2026-11,

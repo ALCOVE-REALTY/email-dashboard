@@ -1034,6 +1034,109 @@
       }).catch(() => { errEl.textContent = 'Could not grant.'; errEl.hidden = false; });
   });
 
+  // ---------------- Overview (Phase 5) ----------------
+  const OVERVIEW_STATUS_LABELS = { P: 'Present', HD: 'Half Day', A: 'Absent', MP: 'Single punch', WO: 'Weekly off', H: 'Holiday', NA: 'Unassigned' };
+  function kpiTileHtml(label, value) {
+    return '<div class="kpi-card"><span class="kpi-body"><span class="kpi-label">' + escapeHtml(label) + '</span>' +
+      '<span class="kpi-num">' + value + '</span></span></div>';
+  }
+  async function loadOverview() {
+    const dateLine = document.getElementById('apOverviewDateLine');
+    const kpiGridEl = document.getElementById('apOverviewKpiGrid');
+    const listEl = document.getElementById('apOverviewList');
+    dateLine.textContent = 'Loading…';
+    kpiGridEl.innerHTML = ''; listEl.innerHTML = '';
+    try {
+      const res = await fetch('/api/attendance/overview');
+      const data = await res.json();
+      const s = data.summary;
+      dateLine.textContent = s.date + ' · ' + s.totalAssigned + ' employee(s) assigned a shift';
+      kpiGridEl.innerHTML = Object.keys(OVERVIEW_STATUS_LABELS).map((k) => kpiTileHtml(OVERVIEW_STATUS_LABELS[k], s.counts[k] || 0)).join('');
+      document.getElementById('apOverviewPendingLine').textContent =
+        'Pending: ' + s.pendingLeave + ' leave · ' + s.pendingWfh + ' WFH · ' + s.pendingOutdoor + ' outdoor';
+      listEl.innerHTML = s.rows.length ? s.rows.map((r) =>
+        '<div class="ap-row"><div class="ap-row-main">' + escapeHtml(r.empName) + '<div class="ap-row-sub">' + escapeHtml(OVERVIEW_STATUS_LABELS[r.status] || r.status) + (r.late ? ' · Late' : '') + '</div></div></div>'
+      ).join('') : '<div class="wf-rem-empty">No one is assigned a shift yet.</div>';
+    } catch (err) {
+      dateLine.textContent = 'Could not load.';
+    }
+  }
+
+  // ---------------- Reports (Phase 5) ----------------
+  async function loadReports() {
+    const employees = await fetchEmployeesLite();
+    document.getElementById('apReportEmpSelect').innerHTML = employeeOptionsHtml(employees, null);
+    document.getElementById('apPunchAuditEmpSelect').innerHTML = '<option value="">All</option>' +
+      employees.map((e) => '<option value="' + escapeHtml(e.employeeId) + '">' + escapeHtml(e.name) + ' (' + escapeHtml(e.employeeId) + ')</option>').join('');
+  }
+  function reportDayRowHtml(d) {
+    return '<div class="ap-row"><div class="ap-row-main">' + escapeHtml(d.date) + '<div class="ap-row-sub">' + escapeHtml(d.status) +
+      (d.work ? ' · ' + d.work.toFixed(1) + 'h' : '') + (d.late ? ' · Late' : '') + (d.co ? ' · +' + d.co + ' CO' : '') + '</div></div></div>';
+  }
+  const apReportRunBtn = document.getElementById('apReportRunBtn');
+  if (apReportRunBtn) apReportRunBtn.addEventListener('click', async () => {
+    const errEl = document.getElementById('apReportErr');
+    errEl.hidden = true;
+    const empCode = document.getElementById('apReportEmpSelect').value;
+    const from = document.getElementById('apReportFromInput').value;
+    const to = document.getElementById('apReportToInput').value;
+    if (!empCode || !from || !to) { errEl.textContent = 'Pick an employee and a date range.'; errEl.hidden = false; return; }
+    try {
+      const res = await fetch('/api/attendance/reports/attendance?empCode=' + encodeURIComponent(empCode) + '&from=' + from + '&to=' + to);
+      const data = await res.json();
+      if (!data.ok) { errEl.textContent = data.error || 'Could not run report.'; errEl.hidden = false; return; }
+      const s = data.report.summary;
+      document.getElementById('apReportSummaryLine').textContent =
+        'Payable: ' + s.payable + ' / ' + s.total + ' · LOP: ' + s.lop + ' · Present: ' + s.P + ' · Half Day: ' + s.HD + ' · Absent: ' + s.A + ' · Comp-off earned: ' + s.co + ' · Punctuality: ' + s.punct + '%';
+      const listEl = document.getElementById('apReportDaysList');
+      listEl.innerHTML = data.report.days.map(reportDayRowHtml).join('');
+    } catch (err) { errEl.textContent = 'Could not run report.'; errEl.hidden = false; }
+  });
+  function punchAuditRowHtml(p) {
+    const time = new Date(p.serverTs).toLocaleString();
+    return '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
+      '<span>' + escapeHtml(p.empCode) + ' · ' + escapeHtml(p.type) + ' · ' + escapeHtml(p.mode || '') + '</span><span>' + time + '</span></div>';
+  }
+  const apPunchAuditLoadBtn = document.getElementById('apPunchAuditLoadBtn');
+  if (apPunchAuditLoadBtn) apPunchAuditLoadBtn.addEventListener('click', async () => {
+    const empCode = document.getElementById('apPunchAuditEmpSelect').value;
+    const listEl = document.getElementById('apPunchAuditList');
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendance/punches' + (empCode ? '?empCode=' + encodeURIComponent(empCode) : ''));
+      const data = await res.json();
+      listEl.innerHTML = (data.items || []).slice(0, 100).map(punchAuditRowHtml).join('') || '<div class="wf-rem-empty">No punches yet.</div>';
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  });
+
+  // ---------------- Audit Trail (Phase 5) ----------------
+  async function loadAudit() {
+    const groupSelect = document.getElementById('apAuditGroupSelect');
+    try {
+      const groupsRes = await fetch('/api/attendance/audit-groups');
+      const groupsData = await groupsRes.json();
+      groupSelect.innerHTML = '<option value="">All</option>' + (groupsData.items || []).map((g) => '<option value="' + escapeHtml(g) + '">' + escapeHtml(g.replace('attendance-payroll-', '')) + '</option>').join('');
+    } catch (err) { /* keep the default "All" option */ }
+    await refreshAuditList();
+  }
+  function auditRowHtml(e) {
+    const time = new Date(e.at).toLocaleString();
+    return '<div class="ap-row"><div class="ap-row-main">' + escapeHtml((e.group || '').replace('attendance-payroll-', '')) + ' · ' + escapeHtml(e.action) +
+      '<div class="ap-row-sub">' + time + (e.source ? ' · ' + escapeHtml(e.source) : '') + '</div></div></div>';
+  }
+  async function refreshAuditList() {
+    const listEl = document.getElementById('apAuditList');
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const group = document.getElementById('apAuditGroupSelect').value;
+      const res = await fetch('/api/attendance/audit' + (group ? '?group=' + encodeURIComponent(group) : ''));
+      const data = await res.json();
+      listEl.innerHTML = (data.items || []).length ? data.items.map(auditRowHtml).join('') : '<div class="wf-rem-empty">No history yet.</div>';
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  const apAuditGroupSelect = document.getElementById('apAuditGroupSelect');
+  if (apAuditGroupSelect) apAuditGroupSelect.addEventListener('change', refreshAuditList);
+
   window.__apInitDrawerAccess = initDrawerAccess;
   window.__apLoadHub = loadHub;
   window.__apLoadSectionAccess = loadSectionAccess;
@@ -1046,4 +1149,7 @@
   window.__apLoadLeaveRequests = loadLeaveRequestsPage;
   window.__apLoadWfhRequests = loadWfhRequestsPage;
   window.__apLoadOutdoor = loadOutdoor;
+  window.__apLoadOverview = loadOverview;
+  window.__apLoadReports = loadReports;
+  window.__apLoadAudit = loadAudit;
 })();

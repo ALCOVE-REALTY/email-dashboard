@@ -31,6 +31,9 @@ const leaveRequestService = require('./attendancePayroll/leaveRequestService');
 const outdoorRequestService = require('./attendancePayroll/outdoorRequestService');
 const outdoorAccessService = require('./attendancePayroll/outdoorAccessService');
 const coLedgerService = require('./attendancePayroll/coLedgerService');
+const overviewService = require('./attendancePayroll/overviewService');
+const reportsService = require('./attendancePayroll/reportsService');
+const auditTrailService = require('./attendancePayroll/auditTrailService');
 const employeeService = require('./employeeService');
 
 // Resolves the caller's access; on no access, writes the 403 itself and
@@ -393,6 +396,34 @@ router.get('/comp-off/:empCode', async (req, res) => {
   const access = await gateView(req, res, 'apLeaveAssign');
   if (!access) return;
   res.json({ ok: true, ledger: await coLedgerService.buildLedger(req.params.empCode) });
+});
+
+// ---------------- Overview (apOverview) ----------------
+router.get('/overview', async (req, res) => {
+  const access = await gateView(req, res, 'apOverview');
+  if (!access) return;
+  res.json({ ok: true, summary: await overviewService.todaySummary() });
+});
+
+// ---------------- Reports (apReports) ----------------
+router.get('/reports/attendance', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const { empCode, from, to } = req.query;
+  if (!empCode || !from || !to) return res.status(400).json({ ok: false, error: 'empCode, from, and to are required.' });
+  res.json({ ok: true, report: await reportsService.employeeAttendanceReport(empCode, from, to) });
+});
+
+// ---------------- Audit Trail (apAudit) ----------------
+router.get('/audit', async (req, res) => {
+  const access = await gateView(req, res, 'apAudit');
+  if (!access) return;
+  res.json({ ok: true, items: await auditTrailService.listCombinedAudit({ group: req.query.group, limit: 200 }) });
+});
+router.get('/audit-groups', async (req, res) => {
+  const access = await gateView(req, res, 'apAudit');
+  if (!access) return;
+  res.json({ ok: true, items: await auditTrailService.listGroups() });
 });
 
 module.exports = router;
