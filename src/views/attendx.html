@@ -56,7 +56,40 @@
 
       <div class="ap-section-title" style="padding:0 16px">Recent punches</div>
       <div id="axPunchHistoryList" style="padding:0 16px 24px"></div>
+
+      <div style="padding:0 16px;display:flex;align-items:center;justify-content:space-between">
+        <span class="ap-section-title" style="padding:0;margin:0">My requests</span>
+        <button type="button" class="plain" id="axApplyBtn">+ Apply</button>
+      </div>
+      <div id="axMyRequestsList" style="padding:0 16px 24px"></div>
     </section>
+
+    <div id="axApplySheet" hidden>
+      <div class="ax-punch-modal-inner" style="text-align:left;max-width:380px">
+        <div class="wf-ai-sheet-title" style="margin-bottom:10px">Apply</div>
+        <label class="wf-rem-field">
+          <span>Type</span>
+          <select id="axApplyTypeSelect">
+            <option value="PL">PL - Privilege Leave</option>
+            <option value="CO">CO - Comp Off</option>
+            <option value="ML">ML - Marriage Leave</option>
+            <option value="BL">BL - Bereavement Leave</option>
+            <option value="WFH">WFH - Work From Home</option>
+          </select>
+        </label>
+        <label class="wf-rem-field"><span>From</span><input type="date" id="axApplyFromInput" /></label>
+        <label class="wf-rem-field"><span>To</span><input type="date" id="axApplyToInput" /></label>
+        <label class="wf-rem-field">
+          <span>Session</span>
+          <select id="axApplySessionSelect"><option value="full">Full day</option><option value="h1">First half</option><option value="h2">Second half</option></select>
+        </label>
+        <label class="wf-rem-field"><span>Reason</span><input type="text" id="axApplyReasonInput" /></label>
+        <label class="wf-rem-field" id="axApplyWorkPlanWrap" style="display:none"><span>Work plan (required for WFH)</span><input type="text" id="axApplyWorkPlanInput" /></label>
+        <div class="wf-auto-err hidden" id="axApplyErr"></div>
+        <button type="button" class="wf-ai-action-btn download" id="axApplySubmitBtn" style="width:100%;margin-top:8px"><span>Submit</span></button>
+        <button type="button" class="wf-ai-action-btn outline" id="axApplyCancelBtn" style="width:100%;margin-top:8px">Cancel</button>
+      </div>
+    </div>
 
     <div id="axPunchModal" hidden>
       <div class="ax-punch-modal-inner">

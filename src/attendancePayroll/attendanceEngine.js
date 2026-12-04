@@ -1,0 +1,206 @@
+// Attendance & Payroll (WI) - Phase 4: the attendance engine (handover
+// §6a/§6c). evalDay/summ are ported from the demo's own working
+// reference (WI_Attendance_Payroll_Console.html) - same logic, operating
+// on REAL ap_punches grouped into {i,o} minute-of-day session pairs per
+// shift-date instead of the demo's generated sample sessions. Minutes
+// are measured from 00:00 of the shift date, exactly like the demo - an
+// OUT at 06:00 the next day (overnight shift) is 1800 minutes, not 360,
+// so a single consistent scale handles overnight shifts with no special
+// casing anywhere in the actual day-evaluation logic.
+//
+// IMPORTANT, flagged to the user: holiday recognition here reads
+// apHolidaysService (the NEW ap_holidays store from Phase 2), which
+// starts EMPTY until the §6b migration is approved and run - only
+// Sundays (computed) are recognized as off-days from the holiday side
+// until then. This is deliberate: the engine must not quietly depend on
+// the OLD holidaysService store ahead of the explicitly-gated cutover.
+const ruleVersionEngine = require('./ruleVersionEngine');
+const punchService = require('./punchService');
+const apHolidaysService = require('./apHolidaysService');
+const payCycleService = require('./payCycleService');
+
+function t2m(hhmm) {
+  const [h, m] = String(hhmm).split(':').map(Number);
+  return h * 60 + m;
+}
+
+function minutesFromMidnight(shiftDate, serverTs) {
+  const midnight = new Date(shiftDate + 'T00:00:00').getTime();
+  return Math.round((serverTs - midnight) / 60000);
+}
+
+// Real ap_punches for one employee/shift-date -> {i,o} pairs (o:null if
+// the matching OUT hasn't happened yet - e.g. evaluating "today" live).
+async function getSessionsForDate(empCode, shiftDate) {
+  const rows = (await punchService.listForEmployee(empCode)).filter((r) => r.shiftDate === shiftDate).sort((a, b) => a.serverTs - b.serverTs);
+  const sessions = [];
+  let openIndex = -1;
+  for (const row of rows) {
+    const minutes = minutesFromMidnight(shiftDate, row.serverTs);
+    if (row.type === 'IN') {
+      sessions.push({ i: minutes, o: null });
+      openIndex = sessions.length - 1;
+    } else if (row.type === 'OUT' && openIndex !== -1) {
+      sessions[openIndex].o = minutes;
+      openIndex = -1;
+    }
+  }
+  return sessions;
+}
+
+// The shift effective for evalDay's own purposes, with the holiday
+// override applied on top of the roster's normal answer (handover §6 -
+// "Attendance engine: holiday = off day... work earns Comp-off as per
+// the group rule"), independent of whatever shift the roster would
+// otherwise assign that day.
+async function resolveShiftForEngine(empCode, ds) {
+  const shift = await ruleVersionEngine.shiftOf(empCode, ds);
+  if (!shift) return null;
+  if (await apHolidaysService.isHoliday(ds)) {
+    return Object.assign({}, shift, { off: true, holiday: true });
+  }
+  return shift;
+}
+
+// Ported from the demo's own evalDay (see this file's header). `ctx`
+// ({graceUsed}) is threaded across a whole cycle's worth of calls by the
+// caller (summ/coLedger) so grace occasions are capped per CYCLE, not
+// per day, exactly like the demo. `sessionsOverride` is a testing seam
+// only (the §6a calculation table drives evalDay directly against known
+// {i,o} session fixtures, never real punches/assignments) - every real
+// call site omits it and gets the real getSessionsForDate(empCode, ds).
+async function evalDay(empCode, ds, ctx, sessionsOverride) {
+  ctx = ctx || { graceUsed: 0 };
+  const shift = await resolveShiftForEngine(empCode, ds);
+  const policy = await ruleVersionEngine.policyOf(empCode, ds);
+  const r = { date: ds, status: 'NA', work: 0, late: false, lateMin: 0, grace: false, lateMark: false, ot: 0, co: 0, coWhy: '', reqOut: null, why: [] };
+  if (!shift || !policy) { r.why.push('No shift/policy assigned for this date.'); return r; }
+
+  const ses = sessionsOverride || await getSessionsForDate(empCode, ds);
+  const done = ses.filter((x) => x.o != null && x.o > x.i);
+  const open = ses.filter((x) => x.o == null);
+
+  if (shift.off) {
+    const w = done.reduce((a, x) => a + (x.o - x.i), 0) / 60;
+    r.work = w;
+    r.status = shift.holiday ? 'H' : 'WO';
+    if (w > 0) {
+      r.co = w >= policy.offFull ? 1 : w >= policy.offHalf ? 0.5 : 0;
+      r.coWhy = 'Worked ' + w.toFixed(1) + 'h on ' + (shift.holiday ? 'a holiday' : 'the weekly off');
+      r.why.push((shift.holiday ? 'Holiday' : 'Weekly off') + ' - no present marking. Worked ' + w.toFixed(1) + 'h -> ' +
+        (r.co ? r.co + ' Comp-off earned' : 'below ' + policy.offHalf + 'h, no Comp-off') +
+        ' (rule: >=' + policy.offHalf + 'h = 0.5, >=' + policy.offFull + 'h = 1)');
+    } else if (open.length) {
+      r.why.push('Single punch on an off day - no hours, no Comp-off');
+    }
+    return r;
+  }
+
+  const sMin = t2m(shift.s);
+  let eMin = t2m(shift.e);
+  if (eMin <= sMin) eMin += 24 * 60; // overnight shift (e.g. S2) - end time wraps past midnight on the same minute scale
+
+  if (!ses.length) { r.status = 'A'; r.why.push('No punch and no approved leave -> Absent'); return r; }
+  const firstIn = ses[0].i;
+  if (!done.length) {
+    r.status = 'MP';
+    r.why.push('Only IN punch - OUT missing -> counted as ' + ((policy.pxLop == null ? 1 : policy.pxLop) === 0.5 ? 'Half Day (0.5 LOP)' : 'Absent (1 LOP)') + ' as per policy (no regularization)');
+    return r;
+  }
+  r.work = done.reduce((a, x) => a + Math.max(0, x.o - Math.max(x.i, sMin)), 0) / 60;
+  r.reqOut = Math.max(firstIn, sMin) + shift.req * 60;
+  if (open.length) r.why.push('A later IN has no OUT - only completed IN->OUT pairs are counted');
+
+  const base = shift.maxIn ? t2m(shift.maxIn) : sMin;
+  const gEnd = base + (shift.graceMin || 0);
+  let lateHD = false;
+  if (shift.lateAct === 'NONE') {
+    r.why.push('No late rule for this shift');
+  } else if (firstIn <= base) {
+    r.why.push('On time');
+  } else {
+    let excused = false;
+    if (shift.graceMin && firstIn <= gEnd) {
+      if (!shift.graceDays) { excused = true; r.why.push('Within the ' + shift.graceMin + '-min grace window'); }
+      else if (ctx.graceUsed < shift.graceDays) {
+        ctx.graceUsed++; r.grace = true; excused = true;
+        r.why.push('Within grace - occasion ' + ctx.graceUsed + ' of ' + shift.graceDays + ' this cycle');
+      } else {
+        r.why.push('All ' + shift.graceDays + ' grace occasions this cycle are used');
+      }
+    }
+    if (!excused) {
+      r.late = true;
+      r.lateMin = Math.round(firstIn - base);
+      if (shift.lateAct === 'MARK') { r.lateMark = true; r.why.push('Late by ' + r.lateMin + ' min -> 1 late mark'); }
+      else { lateHD = true; r.why.push('Late by ' + r.lateMin + ' min -> Half Day'); }
+    }
+  }
+
+  if (r.work < shift.half) { r.status = 'A'; r.why.push('Worked ' + r.work.toFixed(1) + 'h < ' + shift.half + 'h -> Absent'); }
+  else if (lateHD) { r.status = 'HD'; }
+  else if (r.work < shift.req) { r.status = 'HD'; r.why.push('Worked ' + r.work.toFixed(1) + 'h (>= ' + shift.half + 'h, < ' + shift.req + 'h) -> Half Day'); }
+  else { r.status = 'P'; r.why.push('Worked ' + r.work.toFixed(1) + 'h >= ' + shift.req + 'h -> Full Day'); }
+
+  if (policy.otCO) {
+    r.ot = done.reduce((a, x) => a + Math.max(0, x.o - Math.max(x.i, eMin)), 0) / 60;
+    if (r.ot > 0) {
+      r.co = r.ot >= policy.otFull ? 1 : r.ot >= policy.otHalf ? 0.5 : 0;
+      r.coWhy = 'OT ' + r.ot.toFixed(1) + 'h after shift end';
+      r.why.push('OT after shift end: ' + r.ot.toFixed(1) + 'h -> ' + (r.co ? r.co + ' Comp-off' : 'below ' + policy.otHalf + 'h, no Comp-off') +
+        ' (rule: >=' + policy.otHalf + 'h = 0.5, >=' + policy.otFull + 'h = 1)');
+    }
+  }
+  return r;
+}
+
+// Every calendar date in [fromYmd, toYmd] inclusive, ascending.
+function dateRange(fromYmd, toYmd) {
+  const out = [];
+  let d = new Date(fromYmd + 'T00:00:00');
+  const end = new Date(toYmd + 'T00:00:00');
+  while (d <= end) { out.push(payCycleService.ymd(d)); d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1); }
+  return out;
+}
+
+// evalDay for every date in a range, threading ONE grace-occasion
+// counter across the whole range (a cycle, normally) - handover §6c's
+// own "graceDays per cycle" semantics.
+async function evalRange(empCode, fromYmd, toYmd) {
+  const ctx = { graceUsed: 0 };
+  const dates = dateRange(fromYmd, toYmd);
+  const out = [];
+  for (const ds of dates) out.push(await evalDay(empCode, ds, ctx));
+  return out;
+}
+
+// Ported from the demo's own summ(days) (handover §5/§6 - LOP formula,
+// punctuality %, attendance %). `days` here are plain evalDay results
+// (no leave-status overlay or coAdj - see coLedgerService.js for the
+// comp-off-adjustment layer this feeds into).
+function summ(empCode, days, policy) {
+  const s = {
+    total: days.length, P: 0, HD: 0, A: 0, MP: 0, WO: 0, H: 0, NA: 0,
+    late: 0, lateMin: 0, lateMarks: 0, graceUsed: 0, ot: 0, co: 0, coAdj: 0
+  };
+  days.forEach((d) => {
+    s[d.status] = (s[d.status] || 0) + 1;
+    if (d.late) { s.late++; s.lateMin += d.lateMin; }
+    if (d.lateMark) s.lateMarks++;
+    if (d.grace) s.graceUsed++;
+    s.ot += d.ot; s.co += d.co; s.coAdj += d.coAdj || 0;
+  });
+  const latePer = policy ? (policy.latePer || 0) : 0;
+  const lateDed = latePer ? Math.floor(s.lateMarks / latePer) : 0;
+  const pxLop = policy && policy.pxLop != null ? policy.pxLop : 1;
+  s.mpLop = s.MP * pxLop;
+  s.lop = Math.max(0, s.A + s.mpLop - s.coAdj) + s.HD * 0.5 + lateDed;
+  s.payable = s.total - s.lop;
+  s.worked = s.P + s.HD + s.MP;
+  const base = s.total - s.WO - s.H;
+  s.attPct = base ? Math.round(((s.P + s.HD * 0.5) / base) * 100) : 100;
+  s.punct = s.worked ? Math.round(((s.worked - s.late) / s.worked) * 100) : 100;
+  return s;
+}
+
+module.exports = { t2m, minutesFromMidnight, getSessionsForDate, resolveShiftForEngine, evalDay, dateRange, evalRange, summ };

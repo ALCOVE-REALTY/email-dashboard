@@ -27,6 +27,10 @@ const ruleVersionEngine = require('./attendancePayroll/ruleVersionEngine');
 const payCycleService = require('./attendancePayroll/payCycleService');
 const employeeAuthService = require('./attendancePayroll/employeeAuthService');
 const punchService = require('./attendancePayroll/punchService');
+const leaveRequestService = require('./attendancePayroll/leaveRequestService');
+const outdoorRequestService = require('./attendancePayroll/outdoorRequestService');
+const outdoorAccessService = require('./attendancePayroll/outdoorAccessService');
+const coLedgerService = require('./attendancePayroll/coLedgerService');
 const employeeService = require('./employeeService');
 
 // Resolves the caller's access; on no access, writes the 403 itself and
@@ -51,6 +55,17 @@ async function gateView(req, res, viewId, { write } = {}) {
   const access = await gateOrReject(req, res);
   if (!access) return null;
   if (!access.allowedViews.includes(viewId)) { res.status(403).json({ error: 'No access to this page' }); return null; }
+  if (write && access.readOnly) { res.status(403).json({ error: 'View only - no changes allowed' }); return null; }
+  return access;
+}
+
+// Same as gateView, but passes if the caller has ANY of several views -
+// a couple of HR pages (e.g. the leave-requests list) serve more than
+// one hub tile's worth of data filtered by query param.
+async function gateAnyView(req, res, viewIds, { write } = {}) {
+  const access = await gateOrReject(req, res);
+  if (!access) return null;
+  if (!viewIds.some((v) => access.allowedViews.includes(v))) { res.status(403).json({ error: 'No access to this page' }); return null; }
   if (write && access.readOnly) { res.status(403).json({ error: 'View only - no changes allowed' }); return null; }
   return access;
 }
@@ -319,6 +334,65 @@ router.get('/punches', async (req, res) => {
   if (!access) return;
   const items = req.query.empCode ? await punchService.listForEmployee(req.query.empCode) : await punchService.listRecords();
   res.json({ ok: true, items });
+});
+
+// ---------------- Leave / WFH requests (apLeave + apWfh) ----------------
+router.get('/leave-requests', async (req, res) => {
+  const access = await gateAnyView(req, res, ['apLeave', 'apWfh']);
+  if (!access) return;
+  const all = await leaveRequestService.listRecords();
+  const type = req.query.type;
+  const items = type ? all.filter((r) => (type === 'WFH' ? r.type === 'WFH' : r.type !== 'WFH')) : all;
+  res.json({ ok: true, items });
+});
+router.post('/leave-requests/:id/decide', async (req, res) => {
+  const access = await gateAnyView(req, res, ['apLeave', 'apWfh'], { write: true });
+  if (!access) return;
+  const result = await leaveRequestService.decideRequest(req.params.id, (req.body || {}).decision, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// ---------------- Outdoor Duty (apOutdoor) ----------------
+router.get('/outdoor-requests', async (req, res) => {
+  const access = await gateView(req, res, 'apOutdoor');
+  if (!access) return;
+  res.json({ ok: true, items: await outdoorRequestService.listRecords() });
+});
+router.post('/outdoor-requests/:id/decide', async (req, res) => {
+  const access = await gateView(req, res, 'apOutdoor', { write: true });
+  if (!access) return;
+  const { decision, approvedFrom, approvedTo, remark } = req.body || {};
+  const result = await outdoorRequestService.decideRequest(req.params.id, decision, { approvedFrom, approvedTo, remark, by: req.hrUser.email });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.get('/outdoor-access', async (req, res) => {
+  const access = await gateView(req, res, 'apOutdoor');
+  if (!access) return;
+  res.json({ ok: true, items: await outdoorAccessService.listRecords() });
+});
+router.post('/outdoor-access', async (req, res) => {
+  const access = await gateView(req, res, 'apOutdoor', { write: true });
+  if (!access) return;
+  const { empCode, from, to, duty, place, ref } = req.body || {};
+  const result = await outdoorAccessService.grantAccess({ empCode, from, to, duty, place, ref, by: req.hrUser.email });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.post('/outdoor-access/:id/revoke', async (req, res) => {
+  const access = await gateView(req, res, 'apOutdoor', { write: true });
+  if (!access) return;
+  const result = await outdoorAccessService.revokeAccess(req.params.id, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// ---------------- Comp-off ledger detail (apLeaveAssign) ----------------
+router.get('/comp-off/:empCode', async (req, res) => {
+  const access = await gateView(req, res, 'apLeaveAssign');
+  if (!access) return;
+  res.json({ ok: true, ledger: await coLedgerService.buildLedger(req.params.empCode) });
 });
 
 module.exports = router;

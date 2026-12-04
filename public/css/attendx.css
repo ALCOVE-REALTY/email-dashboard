@@ -44,10 +44,11 @@ html, body {
 .ax-punch-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .ax-punch-btn.ax-out { background: linear-gradient(145deg, #FF5B37, #C7431F); box-shadow: 0 10px 30px rgba(255, 91, 55, 0.35); }
 
-#axPunchModal {
+#axPunchModal, #axApplySheet {
   position: fixed; inset: 0; z-index: 500;
   background: rgba(3, 2, 41, 0.75);
   display: flex; align-items: center; justify-content: center;
+  overflow-y: auto; padding: 20px 0;
 }
 .ax-punch-modal-inner {
   background: var(--wi-surface, #fff); border-radius: var(--wi-r-modal, 26px);

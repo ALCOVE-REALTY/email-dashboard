@@ -1,19 +1,29 @@
-// Attendance & Payroll (WI) - ap_leave_requests (handover §5). Phase 3
-// only needs a READ query (does an approved WFH cover this employee
-// today?) for the punch flow's mode resolution - the full apply/HOD-
-// approval workflow (creating and deciding these records) is a later
-// phase's own scope, built on this SAME store/shape so nothing here is
-// thrown away, only added to.
+// Attendance & Payroll (WI) - ap_leave_requests (handover §5/§7/§8). The
+// Phase 3 read query (isWfhApprovedToday) plus, from Phase 4, the real
+// apply/approve workflow: PL/ML/BL/CO/WFH requests, a pay-cycle closed-
+// date lock (handover §8.5), and a balance check at BOTH apply and
+// approve time (handover §9 - "Comp-off balance never goes below zero",
+// and the same discipline for PL/ML/BL).
 const { Redis } = require('@upstash/redis');
+const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
+const employeeService = require('../employeeService');
+const ruleVersionEngine = require('./ruleVersionEngine');
+const payCycleService = require('./payCycleService');
 
 const PREFIX = 'ap-leave-request:';
 const IDS_KEY = 'ap-leave-request-ids';
+const AUDIT_GROUP = 'attendance-payroll-leave-requests';
+const REQUEST_TYPES = ['PL', 'ML', 'BL', 'CO', 'WFH'];
+const BALANCE_CHECKED_TYPES = ['PL', 'ML', 'BL', 'CO']; // WFH is capacity-capped elsewhere, not a day-balance type
 
 function getClient() {
   const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
   if (!url || !token) return null;
   return new Redis({ url, token });
+}
+function newId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
 async function listRecords() {
@@ -23,8 +33,28 @@ async function listRecords() {
     const ids = (await redis.smembers(IDS_KEY)) || [];
     if (!ids.length) return [];
     const raws = await redis.mget(...ids.map((id) => PREFIX + id));
-    return raws.map((raw) => { try { return typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (err) { return null; } }).filter(Boolean);
+    return raws.map((raw) => { try { return typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (err) { return null; } }).filter(Boolean)
+      .sort((a, b) => b.appliedAt - a.appliedAt);
   } catch (err) { return []; }
+}
+async function getRecord(id) {
+  const redis = getClient();
+  if (!redis) return null;
+  try {
+    const raw = await redis.get(PREFIX + id);
+    if (!raw) return null;
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch (err) { return null; }
+}
+async function saveRecord(record) {
+  const redis = getClient();
+  if (!redis) return null;
+  await redis.set(PREFIX + record.id, JSON.stringify(record));
+  await redis.sadd(IDS_KEY, record.id);
+  return record;
+}
+async function listForEmployee(empCode) {
+  return (await listRecords()).filter((r) => r.empCode === empCode);
 }
 
 // True if empCode has an Approved WFH request covering dateStr.
@@ -33,4 +63,110 @@ async function isWfhApprovedToday(empCode, dateStr) {
   return all.some((r) => r.empCode === empCode && r.type === 'WFH' && r.status === 'Approved' && r.from <= dateStr && dateStr <= r.to);
 }
 
-module.exports = { PREFIX, IDS_KEY, listRecords, isWfhApprovedToday };
+// Working days (per the employee's own roster, non-off days) in
+// [from, to] inclusive - "days = working days of the employee's own
+// shift roster (no sandwich rule)" per the handover's Leave section.
+async function workingDaysCount(empCode, from, to) {
+  let count = 0;
+  let d = new Date(from + 'T00:00:00');
+  const end = new Date(to + 'T00:00:00');
+  while (d <= end) {
+    const ds = payCycleService.ymd(d);
+    const shift = await ruleVersionEngine.shiftOf(empCode, ds);
+    if (shift && !shift.off) count++;
+    d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  }
+  return count;
+}
+
+// This employee's own already Approved/Pending requests of `type`,
+// EXCLUDING `excludeId` - used to compute "available minus what's
+// already spoken for" at apply/approve time, without double-booking.
+async function committedDaysExcluding(empCode, type, excludeId) {
+  const all = await listForEmployee(empCode);
+  return all.filter((r) => r.type === type && r.id !== excludeId && ['Approved', 'Pending'].includes(r.status))
+    .reduce((a, r) => a + r.days, 0);
+}
+
+async function availableBalanceFor(empCode, type, excludeId) {
+  const committed = await committedDaysExcluding(empCode, type, excludeId);
+  if (type === 'CO') {
+    const coLedgerService = require('./coLedgerService');
+    return (await coLedgerService.availableBalance(empCode)) - committed;
+  }
+  const leaveService = require('./leaveService');
+  const balances = await leaveService.balancesFor(empCode);
+  return (balances[type] || 0) - committed;
+}
+
+function anyDateInClosedCycle(from, to) {
+  let d = new Date(from + 'T00:00:00');
+  const end = new Date(to + 'T00:00:00');
+  while (d <= end) {
+    if (payCycleService.isDateInClosedCycle(payCycleService.ymd(d))) return true;
+    d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  }
+  return false;
+}
+
+async function createRequest({ empCode, type, session, from, to, reason, workPlan, by }) {
+  if (!REQUEST_TYPES.includes(type)) return { ok: false, error: 'Unknown leave type.' };
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  const emp = (employees || []).find((e) => e.employeeId === empCode);
+  if (!emp) return { ok: false, error: 'Unknown employee code.' };
+  if (!from || !to || from > to) return { ok: false, error: 'Enter a valid date range.' };
+  const sess = session || 'full';
+  if (sess !== 'full' && from !== to) return { ok: false, error: 'A half-day session is only valid for a single date.' };
+  // handover §8.5 - a date in a closed pay cycle is locked, no new
+  // application against it is ever accepted.
+  if (anyDateInClosedCycle(from, to)) return { ok: false, error: 'One or more of these dates are in a closed pay cycle and can no longer be applied for.' };
+  if (type === 'WFH' && !workPlan) return { ok: false, error: 'A work plan is required for WFH.' };
+
+  const workingDays = await workingDaysCount(empCode, from, to);
+  const days = sess === 'full' ? workingDays : 0.5;
+  if (days <= 0) return { ok: false, error: 'No working day falls in this date range.' };
+
+  if (BALANCE_CHECKED_TYPES.includes(type)) {
+    const available = await availableBalanceFor(empCode, type, null);
+    if (days > available) {
+      return { ok: false, error: type === 'CO' ? 'No valid approved Comp-off credit covers this request.' : 'Insufficient ' + type + ' balance for this request.' };
+    }
+  }
+
+  const record = {
+    id: newId(), empCode, empName: emp.name, type, session: sess, from, to, days,
+    reason: reason || '', workPlan: workPlan || '',
+    status: 'Pending', trail: [{ s: 'Applied', at: Date.now(), by: by || empCode }],
+    appliedAt: Date.now()
+  };
+  await saveRecord(record);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'applied', before: null, after: record, source: by || empCode });
+  return { ok: true, record };
+}
+
+async function decideRequest(id, decision, by) {
+  if (decision !== 'Approved' && decision !== 'Rejected') return { ok: false, error: 'Invalid decision.' };
+  const record = await getRecord(id);
+  if (!record) return { ok: false, error: 'That request no longer exists.' };
+  if (record.status !== 'Pending') return { ok: false, error: 'That request has already been decided.' };
+  if (anyDateInClosedCycle(record.from, record.to)) return { ok: false, error: 'This request\'s dates are now in a closed pay cycle and can no longer be decided.' };
+  if (decision === 'Approved' && BALANCE_CHECKED_TYPES.includes(record.type)) {
+    const available = await availableBalanceFor(record.empCode, record.type, record.id);
+    if (record.days > available) {
+      return { ok: false, error: record.type === 'CO' ? 'No valid approved Comp-off credit covers this request.' : 'Insufficient ' + record.type + ' balance to approve this.' };
+    }
+  }
+  const updated = Object.assign({}, record, {
+    status: decision,
+    trail: record.trail.concat([{ s: decision, at: Date.now(), by: by || null }])
+  });
+  await saveRecord(updated);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'decided', before: record, after: updated, source: by || null });
+  return { ok: true, record: updated };
+}
+
+module.exports = {
+  PREFIX, IDS_KEY, REQUEST_TYPES,
+  listRecords, listForEmployee, getRecord, isWfhApprovedToday,
+  workingDaysCount, availableBalanceFor, createRequest, decideRequest
+};

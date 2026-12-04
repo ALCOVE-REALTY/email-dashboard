@@ -3408,7 +3408,11 @@
         </button>
         <h2>Leave Applications</h2>
       </div>
-      <div class="wf-auto-hint" style="padding:18px 4px">This page is being built in a later phase.</div>
+      <div class="wf-rem-chips" id="apLeaveStatusChips" style="padding:0 4px 8px">
+        <button type="button" class="wf-rem-chip" data-ap-leave-filter="Pending" aria-pressed="true">Pending</button>
+        <button type="button" class="wf-rem-chip" data-ap-leave-filter="all" aria-pressed="false">All</button>
+      </div>
+      <div class="wf-rem-list" id="apLeaveRequestsList"></div>
     </section>
     <section id="apWfhView" class="wf-view" hidden>
       <div class="wf-page-head" data-wi-enter="block">
@@ -3417,7 +3421,11 @@
         </button>
         <h2>WFH Applications</h2>
       </div>
-      <div class="wf-auto-hint" style="padding:18px 4px">This page is being built in a later phase.</div>
+      <div class="wf-rem-chips" id="apWfhStatusChips" style="padding:0 4px 8px">
+        <button type="button" class="wf-rem-chip" data-ap-wfh-filter="Pending" aria-pressed="true">Pending</button>
+        <button type="button" class="wf-rem-chip" data-ap-wfh-filter="all" aria-pressed="false">All</button>
+      </div>
+      <div class="wf-rem-list" id="apWfhRequestsList"></div>
     </section>
     <section id="apOutdoorView" class="wf-view" hidden>
       <div class="wf-page-head" data-wi-enter="block">
@@ -3426,7 +3434,27 @@
         </button>
         <h2>Outdoor Duty Requests</h2>
       </div>
-      <div class="wf-auto-hint" style="padding:18px 4px">This page is being built in a later phase.</div>
+      <div class="ap-section-title">Requests</div>
+      <div class="wf-rem-list" id="apOutdoorRequestsList"></div>
+
+      <div class="ap-section-title">Grant access directly</div>
+      <div class="ap-form-grid" style="padding:0 4px">
+        <label class="wf-rem-field">
+          <span>Employee</span>
+          <select id="apOutdoorGrantEmpSelect"><option value="">Select…</option></select>
+        </label>
+        <label class="wf-rem-field"><span>From</span><input type="date" id="apOutdoorGrantFromInput" /></label>
+        <label class="wf-rem-field"><span>To</span><input type="date" id="apOutdoorGrantToInput" /></label>
+        <label class="wf-rem-field"><span>Duty</span><input type="text" id="apOutdoorGrantDutyInput" placeholder="e.g. Official Work" /></label>
+        <label class="wf-rem-field"><span>Place</span><input type="text" id="apOutdoorGrantPlaceInput" /></label>
+      </div>
+      <div class="wf-auto-err hidden" id="apOutdoorGrantErr" style="margin:6px 4px"></div>
+      <div style="padding:6px 4px 0">
+        <button type="button" class="wf-ai-action-btn download" id="apOutdoorGrantBtn"><span>Grant access</span></button>
+      </div>
+
+      <div class="ap-section-title">Access register</div>
+      <div class="wf-rem-list" id="apOutdoorAccessList"></div>
     </section>
     <section id="apHodsView" class="wf-view" hidden>
       <div class="wf-page-head" data-wi-enter="block">
@@ -3688,6 +3716,9 @@
 
       <div class="ap-section-title">Ledger history</div>
       <div class="wf-rem-list" id="apLeaveLedgerList"></div>
+
+      <div class="ap-section-title">Comp-off register</div>
+      <div id="apCompOffLine" class="wf-auto-hint" style="padding:0 4px">Pick an employee above to see their Comp-off register.</div>
     </section>
     <section id="apLocationsView" class="wf-view" hidden>
       <div class="wf-page-head" data-wi-enter="block">

@@ -378,6 +378,7 @@
     const listEl = document.getElementById('apLeaveLedgerList');
     const empCode = document.getElementById('apLeaveLedgerEmpSelect').value;
     listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    const compOffLine = document.getElementById('apCompOffLine');
     try {
       const url = '/api/attendance/leave-ledger' + (empCode ? '?empCode=' + encodeURIComponent(empCode) : '');
       const res = await fetch(url);
@@ -389,8 +390,13 @@
         const balData = await balRes.json();
         const b = balData.balances || {};
         balancesLine.textContent = 'PL: ' + (b.PL || 0) + ' · ML: ' + (b.ML || 0) + ' · BL: ' + (b.BL || 0);
+        const coRes = await fetch('/api/attendance/comp-off/' + encodeURIComponent(empCode));
+        const coData = await coRes.json();
+        const l = coData.ledger || {};
+        compOffLine.textContent = 'Available: ' + (l.avail || 0) + ' · Lapsed: ' + (l.lapsed || 0) + ' · Earned (last 90 days): ' + (l.earned || 0);
       } else {
         balancesLine.textContent = 'Pick an employee above to see their balance.';
+        compOffLine.textContent = 'Pick an employee above to see their Comp-off register.';
       }
     } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
   }
@@ -897,6 +903,137 @@
     }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
   });
 
+  // ---------------- Leave / WFH applications (Phase 4) ----------------
+  function leaveRequestRowHtml(r) {
+    const range = r.from === r.to ? r.from : (r.from + ' → ' + r.to);
+    const sess = r.session && r.session !== 'full' ? ' (' + r.session + ')' : '';
+    const actions = r.status === 'Pending'
+      ? '<button type="button" class="plain" data-ap-decide-leave="' + escapeHtml(r.id) + '" data-ap-decision="Approved" style="margin-right:6px">Approve</button>' +
+        '<button type="button" class="plain" data-ap-decide-leave="' + escapeHtml(r.id) + '" data-ap-decision="Rejected">Reject</button>'
+      : '<em>' + escapeHtml(r.status) + '</em>';
+    return '<div class="ap-row">' +
+      '<div class="ap-row-main">' + escapeHtml(r.empName || r.empCode) + ' · ' + escapeHtml(r.type) + sess + '<div class="ap-row-sub">' + escapeHtml(range) + ' · ' + r.days + ' day(s)' + (r.reason ? ' — ' + escapeHtml(r.reason) : '') + '</div></div>' +
+      '<div>' + actions + '</div>' +
+    '</div>';
+  }
+  async function loadLeaveRequestsGeneric(listElId, isWfh, filter) {
+    const listEl = document.getElementById(listElId);
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendance/leave-requests?type=' + (isWfh ? 'WFH' : 'OTHER'));
+      const data = await res.json();
+      let items = data.items || [];
+      if (filter && filter !== 'all') items = items.filter((r) => r.status === filter);
+      listEl.innerHTML = items.length ? items.map(leaveRequestRowHtml).join('') : '<div class="wf-rem-empty">Nothing here.</div>';
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  let apLeaveFilter = 'Pending', apWfhFilter = 'Pending';
+  async function loadLeaveRequestsPage() { await loadLeaveRequestsGeneric('apLeaveRequestsList', false, apLeaveFilter); }
+  async function loadWfhRequestsPage() { await loadLeaveRequestsGeneric('apWfhRequestsList', true, apWfhFilter); }
+  document.querySelectorAll('#apLeaveStatusChips [data-ap-leave-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      apLeaveFilter = btn.dataset.apLeaveFilter;
+      document.querySelectorAll('#apLeaveStatusChips [data-ap-leave-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      loadLeaveRequestsPage();
+    });
+  });
+  document.querySelectorAll('#apWfhStatusChips [data-ap-wfh-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      apWfhFilter = btn.dataset.apWfhFilter;
+      document.querySelectorAll('#apWfhStatusChips [data-ap-wfh-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      loadWfhRequestsPage();
+    });
+  });
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ap-decide-leave]');
+    if (!btn) return;
+    fetch('/api/attendance/leave-requests/' + encodeURIComponent(btn.dataset.apDecideLeave) + '/decide', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: btn.dataset.apDecision })
+    }).then((r) => r.json()).then((result) => {
+      if (!result.ok) { alert(result.error || 'Could not save.'); return; }
+      loadLeaveRequestsPage(); loadWfhRequestsPage();
+    }).catch(() => alert('Could not save.'));
+  });
+
+  // ---------------- Outdoor Duty (Phase 4) ----------------
+  function outdoorRequestRowHtml(r) {
+    const actions = r.status === 'Pending'
+      ? '<button type="button" class="plain" data-ap-decide-outdoor="' + escapeHtml(r.id) + '" data-ap-decision="Approved" style="margin-right:6px">Approve</button>' +
+        '<button type="button" class="plain" data-ap-decide-outdoor="' + escapeHtml(r.id) + '" data-ap-decision="Rejected">Reject</button>'
+      : '<em>' + escapeHtml(r.status) + '</em>';
+    return '<div class="ap-row"><div class="ap-row-main">' + escapeHtml(r.empName || r.empCode) +
+      '<div class="ap-row-sub">' + escapeHtml(r.from) + ' → ' + escapeHtml(r.to) + ' · ' + escapeHtml(r.duty) + ' · ' + escapeHtml(r.place) + '</div></div>' +
+      '<div>' + actions + '</div></div>';
+  }
+  function outdoorAccessRowHtml(a) {
+    const today = new Date().toISOString().slice(0, 10);
+    const state = a.revoked ? 'Revoked' : (a.to < today ? 'Expired' : (a.from > today ? 'Scheduled' : 'Active'));
+    return '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
+      '<span>' + escapeHtml(a.empCode) + ' · ' + escapeHtml(a.from) + ' → ' + escapeHtml(a.to) + ' · ' + escapeHtml(a.duty) + ' (' + state + ')</span>' +
+      (a.revoked || state !== 'Active' && state !== 'Scheduled' ? '' : '<button type="button" class="plain" data-ap-revoke-access="' + escapeHtml(a.id) + '">Revoke</button>') +
+    '</div>';
+  }
+  async function loadOutdoor() {
+    const employees = await fetchEmployeesLite();
+    const sel = document.getElementById('apOutdoorGrantEmpSelect');
+    if (sel) sel.innerHTML = employeeOptionsHtml(employees, null);
+    await Promise.all([refreshOutdoorRequests(), refreshOutdoorAccess()]);
+  }
+  async function refreshOutdoorRequests() {
+    const listEl = document.getElementById('apOutdoorRequestsList');
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendance/outdoor-requests');
+      const data = await res.json();
+      listEl.innerHTML = (data.items || []).length ? data.items.map(outdoorRequestRowHtml).join('') : '<div class="wf-rem-empty">No requests.</div>';
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  async function refreshOutdoorAccess() {
+    const listEl = document.getElementById('apOutdoorAccessList');
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendance/outdoor-access');
+      const data = await res.json();
+      listEl.innerHTML = (data.items || []).length ? data.items.map(outdoorAccessRowHtml).join('') : '<div class="wf-rem-empty">No access grants.</div>';
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  document.addEventListener('click', (e) => {
+    const decideBtn = e.target.closest('[data-ap-decide-outdoor]');
+    if (decideBtn) {
+      fetch('/api/attendance/outdoor-requests/' + encodeURIComponent(decideBtn.dataset.apDecideOutdoor) + '/decide', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: decideBtn.dataset.apDecision })
+      }).then((r) => r.json()).then((result) => {
+        if (!result.ok) { alert(result.error || 'Could not save.'); return; }
+        loadOutdoor();
+      }).catch(() => alert('Could not save.'));
+      return;
+    }
+    const revokeBtn = e.target.closest('[data-ap-revoke-access]');
+    if (revokeBtn) {
+      if (!confirm('Revoke this outdoor access grant?')) return;
+      fetch('/api/attendance/outdoor-access/' + encodeURIComponent(revokeBtn.dataset.apRevokeAccess) + '/revoke', { method: 'POST' })
+        .then((r) => r.json()).then((result) => { if (result.ok) refreshOutdoorAccess(); else alert(result.error || 'Could not revoke.'); })
+        .catch(() => alert('Could not revoke.'));
+    }
+  });
+  const apOutdoorGrantBtn = document.getElementById('apOutdoorGrantBtn');
+  if (apOutdoorGrantBtn) apOutdoorGrantBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apOutdoorGrantErr');
+    errEl.hidden = true;
+    const body = {
+      empCode: document.getElementById('apOutdoorGrantEmpSelect').value,
+      from: document.getElementById('apOutdoorGrantFromInput').value,
+      to: document.getElementById('apOutdoorGrantToInput').value,
+      duty: document.getElementById('apOutdoorGrantDutyInput').value,
+      place: document.getElementById('apOutdoorGrantPlaceInput').value
+    };
+    fetch('/api/attendance/outdoor-access', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => {
+        if (!result.ok) { errEl.textContent = result.error || 'Could not grant.'; errEl.hidden = false; return; }
+        refreshOutdoorAccess();
+      }).catch(() => { errEl.textContent = 'Could not grant.'; errEl.hidden = false; });
+  });
+
   window.__apInitDrawerAccess = initDrawerAccess;
   window.__apLoadHub = loadHub;
   window.__apLoadSectionAccess = loadSectionAccess;
@@ -906,4 +1043,7 @@
   window.__apLoadLeaveAssign = loadLeaveAssign;
   window.__apLoadShifts = loadShifts;
   window.__apLoadFaces = loadFaces;
+  window.__apLoadLeaveRequests = loadLeaveRequestsPage;
+  window.__apLoadWfhRequests = loadWfhRequestsPage;
+  window.__apLoadOutdoor = loadOutdoor;
 })();

@@ -274,5 +274,59 @@
     startPunch(document.getElementById('axPunchBtn').textContent.trim() === 'OUT' ? 'OUT' : 'IN');
   });
 
-  checkSession();
+  // ---------------- Apply (leave / WFH / outdoor) ----------------
+  function myRequestRowHtml(r) {
+    const range = r.from === r.to ? r.from : (r.from + ' → ' + r.to);
+    const label = r.kind === 'outdoor' ? 'Outdoor (' + escapeHtml(r.duty || '') + ')' : escapeHtml(r.type);
+    return '<div class="ax-history-row"><span>' + label + '</span><span>' + escapeHtml(range) + '</span><span>' + escapeHtml(r.status) + '</span></div>';
+  }
+  async function refreshMyRequests() {
+    const listEl = document.getElementById('axMyRequestsList');
+    try {
+      const [leaveRes, outdoorRes] = await Promise.all([
+        fetch('/api/attendx/leave-requests').then((r) => r.json()),
+        fetch('/api/attendx/outdoor-requests').then((r) => r.json())
+      ]);
+      const rows = (leaveRes.items || []).map((r) => Object.assign({ kind: 'leave' }, r))
+        .concat((outdoorRes.items || []).map((r) => Object.assign({ kind: 'outdoor' }, r)))
+        .sort((a, b) => (b.appliedAt || b.reqOn || 0) - (a.appliedAt || a.reqOn || 0));
+      listEl.innerHTML = rows.length ? rows.map(myRequestRowHtml).join('') : '<div class="wf-rem-empty">No requests yet.</div>';
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+
+  function openApplySheet() { document.getElementById('axApplyErr').hidden = true; document.getElementById('axApplySheet').hidden = false; }
+  function closeApplySheet() { document.getElementById('axApplySheet').hidden = true; }
+  document.getElementById('axApplyBtn').addEventListener('click', openApplySheet);
+  document.getElementById('axApplyCancelBtn').addEventListener('click', closeApplySheet);
+  document.getElementById('axApplyTypeSelect').addEventListener('change', (e) => {
+    document.getElementById('axApplyWorkPlanWrap').style.display = e.target.value === 'WFH' ? '' : 'none';
+  });
+  document.getElementById('axApplySubmitBtn').addEventListener('click', async () => {
+    const errEl = document.getElementById('axApplyErr');
+    errEl.hidden = true;
+    const type = document.getElementById('axApplyTypeSelect').value;
+    const from = document.getElementById('axApplyFromInput').value;
+    const to = document.getElementById('axApplyToInput').value;
+    const session = document.getElementById('axApplySessionSelect').value;
+    const reason = document.getElementById('axApplyReasonInput').value;
+    const workPlan = document.getElementById('axApplyWorkPlanInput').value;
+    const endpoint = type === 'OUTDOOR' ? '/api/attendx/outdoor-requests' : '/api/attendx/leave-requests';
+    const body = type === 'OUTDOOR'
+      ? { from, to, duty: reason, place: workPlan, reason }
+      : { type, session, from, to, reason, workPlan };
+    try {
+      const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const data = await res.json();
+      if (!data.ok) { errEl.textContent = data.error || 'Could not submit.'; errEl.hidden = false; return; }
+      closeApplySheet();
+      await refreshMyRequests();
+    } catch (err) { errEl.textContent = 'Could not submit.'; errEl.hidden = false; }
+  });
+
+  const origCheckSession = checkSession;
+  async function checkSessionAndRequests() {
+    await origCheckSession();
+    if (!document.getElementById('axMainView').hidden) await refreshMyRequests();
+  }
+  checkSessionAndRequests();
 })();
