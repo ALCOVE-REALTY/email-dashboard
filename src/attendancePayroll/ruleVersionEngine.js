@@ -1,0 +1,310 @@
+// Attendance & Payroll (WI) - Phase 2: Shift Rules engine (handover §6c
+// "everything configurable, versioned"). Ported from the demo's own
+// RV/rv()/rvAt()/applyRV()/applyObj() (WI_Attendance_Payroll_Console.html,
+// the user's own working reference) - this is proven logic, re-derived
+// here only to the extent needed to persist it to Redis instead of an
+// in-memory array. One version = one full snapshot of every shift,
+// policy, and employee assignment in force from its own effective date
+// onward, so a closed pay cycle's figures never change even after a
+// later rule edit (handover §6c/§9 acceptance checklist).
+//
+// HO/SALES/SITE below are SEED DATA ONLY (handover's own explicit rule -
+// "No rule is hard-coded... only seed data"), copied from the HO/Site/
+// Sales shift-rule docs: every number here is simply the version-1 ROW,
+// changeable by HR afterward through the normal save path with no code
+// change, exactly like every other version.
+const { Redis } = require('@upstash/redis');
+const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
+const employeeService = require('../employeeService');
+
+const PREFIX = 'ap-rule-version:';
+const IDS_KEY = 'ap-rule-version-ids';
+const AUDIT_GROUP = 'attendance-payroll-shift-rules';
+const SEED_FROM = '2000-01-01'; // always in force until HR's first real edit creates a later version
+
+const SEED_SHIFTS = {
+  HO1: { name: 'General Shift', s: '09:00', e: '18:30', req: 8.5, half: 4.5, maxIn: '10:00', graceMin: 10, graceDays: 5, lateAct: 'HD' },
+  HO2: { name: 'Saturday Shift', s: '09:00', e: '16:30', req: 6.5, half: 3.5, maxIn: '10:00', graceMin: 10, graceDays: 5, lateAct: 'HD' },
+  HO3: { name: 'Weekly Off / Comp Off Shift', off: true },
+  SALES1: { name: 'General Shift', s: '09:30', e: '19:00', req: 8.5, half: 4.5, maxIn: '10:30', graceMin: 0, graceDays: 0, lateAct: 'HD' },
+  SALES2: { name: 'Weekly Off / Comp Off Shift', off: true },
+  S1: { name: 'General Day Shift', s: '08:00', e: '18:00', req: 10, half: 5, maxIn: '', graceMin: 10, graceDays: 0, lateAct: 'MARK' },
+  S2: { name: 'Night Shift', s: '20:00', e: '06:00', req: 10, half: 5, maxIn: '', graceMin: 0, graceDays: 0, lateAct: 'NONE' },
+  WO: { name: 'Weekly Off', off: true }
+};
+const SEED_POLICIES = {
+  HO: { name: 'Head Office', days: ['HO3', 'HO1', 'HO1', 'HO1', 'HO1', 'HO1', 'HO2'], pxLop: 1, latePer: 0, multi: false, otCO: false, otHalf: 5, otFull: 10, offHalf: 4.5, offFull: 8.5, coValid: 'month', coAutoAdj: false },
+  SALES: { name: 'Site - Sales & Marketing', days: ['SALES2', 'SALES1', 'SALES1', 'SALES1', 'SALES1', 'SALES1', 'SALES1'], pxLop: 1, latePer: 0, multi: false, otCO: false, otHalf: 5, otFull: 10, offHalf: 4.5, offFull: 8.5, coValid: 'month', coAutoAdj: false },
+  SITE: { name: 'Site', days: ['WO', 'S1', 'S1', 'S1', 'S1', 'S1', 'S1'], pxLop: 1, latePer: 3, multi: true, otCO: true, otHalf: 5, otFull: 10, offHalf: 5, offFull: 10, coValid: 30, coAutoAdj: true }
+};
+
+function getClient() {
+  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) return null;
+  return new Redis({ url, token });
+}
+function newId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+function t2m(hhmm) {
+  if (!hhmm) return null;
+  const [h, m] = String(hhmm).split(':').map(Number);
+  return h * 60 + m;
+}
+
+async function saveVersionRecord(record) {
+  const redis = getClient();
+  if (!redis) return null;
+  await redis.set(PREFIX + record.id, JSON.stringify(record));
+  await redis.sadd(IDS_KEY, record.id);
+  return record;
+}
+
+async function listVersionsRaw() {
+  const redis = getClient();
+  if (!redis) return [];
+  try {
+    const ids = (await redis.smembers(IDS_KEY)) || [];
+    if (!ids.length) return [];
+    const raws = await redis.mget(...ids.map((id) => PREFIX + id));
+    return raws.map((raw) => { try { return typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (err) { return null; } }).filter(Boolean)
+      .sort((a, b) => a.from.localeCompare(b.from));
+  } catch (err) { return []; }
+}
+
+// Guarantees at least the version-1 seed exists, and returns every
+// version sorted by effective-from.
+async function listVersions() {
+  const existing = await listVersionsRaw();
+  if (existing.length) return existing;
+  const seed = { id: newId(), from: SEED_FROM, shifts: clone(SEED_SHIFTS), policies: clone(SEED_POLICIES), assignments: {}, changedBy: 'System', changedAt: Date.now() };
+  await saveVersionRecord(seed);
+  return [seed];
+}
+
+function todayLocalYmd() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+// The version in force on a given date - the latest one whose own
+// effective-from is <= that date (handover §6c rv()). Local wall-clock
+// date, never toISOString() (UTC) - see apHolidaysService's own
+// isValidDateString comment for why that silently shifts a day in any
+// positive-offset timezone like IST.
+function pickVersionInForce(versions, dateStr) {
+  const ds = dateStr || todayLocalYmd();
+  for (let i = versions.length - 1; i >= 0; i--) {
+    if (versions[i].from <= ds) return versions[i];
+  }
+  return versions[0];
+}
+
+async function versionInForce(dateStr) {
+  const versions = await listVersions();
+  return pickVersionInForce(versions, dateStr);
+}
+
+// Ensures a version starting exactly at `from` exists (cloning the
+// nearest earlier version if not), per handover §6c "This pay cycle /
+// Next pay cycle" effective-from mechanic.
+async function rvAt(from) {
+  const versions = await listVersions();
+  const exact = versions.find((v) => v.from === from);
+  if (exact) return exact;
+  const base = pickVersionInForce(versions, from);
+  const created = { id: newId(), from, shifts: clone(base.shifts), policies: clone(base.policies), assignments: clone(base.assignments), changedBy: null, changedAt: Date.now() };
+  await saveVersionRecord(created);
+  return created;
+}
+
+// Applies `mutateFn` to the version starting at `from` AND every later,
+// already-scheduled version (a change always cascades forward - handover
+// §6c), persisting each one back to Redis. Returns the mutated versions.
+async function applyRV(from, mutateFn, by) {
+  await rvAt(from);
+  const versions = await listVersions();
+  const forward = versions.filter((v) => v.from >= from);
+  for (const v of forward) {
+    mutateFn(v);
+    v.changedBy = by || null;
+    v.changedAt = Date.now();
+    await saveVersionRecord(v);
+  }
+  return forward;
+}
+
+// Saves one shift/policy/assignment object: the target version gets the
+// full new value; any LATER, already-scheduled version gets only the
+// fields that actually changed (field-level diff-merge, handover §6c
+// applyObj) so an unrelated future edit to the same code isn't clobbered.
+async function applyObj(from, coll, code, newVal, by) {
+  const versions = await listVersions();
+  const base = pickVersionInForce(versions, from);
+  const baseObj = base[coll][code];
+  const changedKeys = baseObj ? Object.keys(newVal).filter((k) => JSON.stringify(baseObj[k]) !== JSON.stringify(newVal[k])) : null;
+  const goneKeys = baseObj ? Object.keys(baseObj).filter((k) => !(k in newVal)) : [];
+  await applyRV(from, (v) => {
+    if (v.from === from || !v[coll][code] || !changedKeys) {
+      v[coll][code] = clone(newVal);
+    } else {
+      changedKeys.forEach((k) => { v[coll][code][k] = clone(newVal[k]); });
+      goneKeys.forEach((k) => { delete v[coll][code][k]; });
+    }
+  }, by);
+}
+
+async function deleteFromVersion(from, coll, code, by) {
+  await applyRV(from, (v) => { delete v[coll][code]; }, by);
+}
+
+// ---------------- Shift CRUD (handover §6c shiftForm/saveShift) ----------------
+
+function validateShift({ code, name, off, s, e, req, half, maxIn, graceMin, graceDays }) {
+  if (!/^[A-Z0-9_-]{1,10}$/.test(code || '')) return 'Shift code: 1-10 letters/numbers.';
+  if (!String(name || '').trim()) return 'Shift name is required.';
+  if (off) return null;
+  if (!s || !e || s === e) return 'Enter a valid start and end time.';
+  const reqNum = Number(req), halfNum = Number(half);
+  if (!(reqNum > 0 && reqNum <= 24)) return 'Full-day hours must be between 0 and 24.';
+  if (!(halfNum > 0 && halfNum < reqNum)) return 'Half-day hours must be more than 0 and less than full-day hours.';
+  if (maxIn && t2m(maxIn) < t2m(s)) return 'Last on-time IN cannot be before the start time.';
+  const graceMinNum = Number(graceMin) || 0, graceDaysNum = Math.round(Number(graceDays) || 0);
+  if (graceMinNum < 0 || graceMinNum > 120 || graceDaysNum < 0) return 'Grace must be 0-120 minutes, grace occasions must be 0 or more.';
+  return null;
+}
+
+async function saveShift({ effectiveFrom, isNew, code, name, off, s, e, req, half, maxIn, graceMin, graceDays, lateAct, by }) {
+  const upperCode = String(code || '').trim().toUpperCase();
+  const error = validateShift({ code: upperCode, name, off, s, e, req, half, maxIn, graceMin, graceDays });
+  if (error) return { ok: false, error };
+  const version = await versionInForce(effectiveFrom);
+  if (isNew && version.shifts[upperCode]) return { ok: false, error: 'Shift code ' + upperCode + ' already exists.' };
+  if (!isNew && off && version.shifts[upperCode] && !version.shifts[upperCode].off) {
+    const versions = await listVersions();
+    const stillUsedAsOverride = versions.some((v) => v.from >= effectiveFrom && Object.values(v.assignments || {}).some((a) => a.shiftOverride === upperCode));
+    if (stillUsedAsOverride) return { ok: false, error: upperCode + ' is an employee override - remove the override first.' };
+  }
+  const value = off ? { name: String(name).trim(), off: true } : {
+    name: String(name).trim(), s, e, req: Number(req), half: Number(half),
+    maxIn: maxIn || '', graceMin: Number(graceMin) || 0, graceDays: Math.round(Number(graceDays) || 0), lateAct: lateAct || 'HD'
+  };
+  await applyObj(effectiveFrom, 'shifts', upperCode, value, by);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'shift-saved', before: version.shifts[upperCode] || null, after: value, source: by || null });
+  return { ok: true, code: upperCode };
+}
+
+async function deleteShift(effectiveFrom, code, by) {
+  const version = await versionInForce(effectiveFrom);
+  const usedByPolicy = Object.entries(version.policies).filter(([, g]) => g.days.includes(code)).map(([k]) => k);
+  const usedByAssignment = Object.entries(version.assignments || {}).filter(([, a]) => a.shiftOverride === code).map(([k]) => k);
+  if (usedByPolicy.length || usedByAssignment.length) {
+    return { ok: false, error: code + ' is in use (policy roster and/or an employee override) - change those first.' };
+  }
+  await deleteFromVersion(effectiveFrom, 'shifts', code, by);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'shift-deleted', before: version.shifts[code] || null, after: null, source: by || null });
+  return { ok: true };
+}
+
+// ---------------- Policy (shift group) CRUD (handover §6c grpForm/saveGrp) ----------------
+
+function validatePolicy({ code, name, days, otHalf, otFull, offHalf, offFull, coValid }, shiftsInVersion) {
+  if (!/^[A-Z0-9_-]{1,12}$/.test(code || '')) return 'Policy code: 1-12 letters/numbers.';
+  if (!String(name || '').trim()) return 'Policy name is required.';
+  if (!Array.isArray(days) || days.length !== 7) return 'A full 7-day roster is required.';
+  const hasWorkingDay = days.some((d) => shiftsInVersion[d] && !shiftsInVersion[d].off);
+  if (!hasWorkingDay) return 'Roster needs at least one working day.';
+  const oh = Number(otHalf), of = Number(otFull), wh = Number(offHalf), wf = Number(offFull);
+  if (!(oh > 0 && of > oh)) return 'Comp-off hours: the "1 Comp-off" OT value must be more than the "0.5" value.';
+  if (!(wh > 0 && wf > wh)) return 'Comp-off hours: the "1 Comp-off" off-day value must be more than the "0.5" value.';
+  if (coValid !== 'month' && coValid !== 'cycle' && !(Number.isFinite(Number(coValid)) && Number(coValid) >= 1)) {
+    return 'Comp-off validity must be "month", "cycle", or a number of days.';
+  }
+  return null;
+}
+
+async function savePolicy({ effectiveFrom, isNew, code, name, days, pxLop, latePer, multi, otCO, otHalf, otFull, offHalf, offFull, coValid, coAutoAdj, by }) {
+  const upperCode = String(code || '').trim().toUpperCase();
+  const version = await versionInForce(effectiveFrom);
+  const error = validatePolicy({ code: upperCode, name, days, otHalf, otFull, offHalf, offFull, coValid }, version.shifts);
+  if (error) return { ok: false, error };
+  if (isNew && version.policies[upperCode]) return { ok: false, error: 'Policy ' + upperCode + ' already exists.' };
+  const value = {
+    name: String(name).trim(), days: days.slice(),
+    pxLop: Number(pxLop) === 0.5 ? 0.5 : 1,
+    latePer: Math.max(0, Math.round(Number(latePer) || 0)),
+    multi: Boolean(multi), otCO: Boolean(otCO),
+    otHalf: Number(otHalf), otFull: Number(otFull),
+    offHalf: Number(offHalf), offFull: Number(offFull),
+    coValid: (coValid === 'month' || coValid === 'cycle') ? coValid : Math.max(1, Math.round(Number(coValid))),
+    coAutoAdj: Boolean(coAutoAdj)
+  };
+  await applyObj(effectiveFrom, 'policies', upperCode, value, by);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'policy-saved', before: version.policies[upperCode] || null, after: value, source: by || null });
+  return { ok: true, code: upperCode };
+}
+
+async function deletePolicy(effectiveFrom, code, by) {
+  const version = await versionInForce(effectiveFrom);
+  const assignedCount = Object.values(version.assignments || {}).filter((a) => a.policyCode === code).length;
+  if (assignedCount) return { ok: false, error: assignedCount + ' employee(s) are on this policy - move them first.' };
+  if (Object.keys(version.policies).length < 2) return { ok: false, error: 'At least one policy is required.' };
+  await deleteFromVersion(effectiveFrom, 'policies', code, by);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'policy-deleted', before: version.policies[code] || null, after: null, source: by || null });
+  return { ok: true };
+}
+
+// ---------------- Employee assignment (handover §5 ap_shift_assign) ----------------
+// Deliberately NO automatic "default policy by department" inference -
+// the handover names this as a fallback but never specifies which real
+// department maps to which policy, and guessing a business rule here
+// would risk silently mis-paying someone. Every employee is unassigned
+// (no shift resolves, engine treats the day as not evaluable) until HR
+// explicitly assigns them - individually or via bulkAssign below, which
+// is an explicit HR action, not a hidden default. Flagged to the user.
+
+async function setAssignment({ effectiveFrom, empCode, policyCode, shiftOverride, by }) {
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  if (!(employees || []).some((e) => e.employeeId === empCode)) return { ok: false, error: 'Unknown employee code.' };
+  const version = await versionInForce(effectiveFrom);
+  if (policyCode && !version.policies[policyCode]) return { ok: false, error: 'Unknown policy code.' };
+  if (shiftOverride && !version.shifts[shiftOverride]) return { ok: false, error: 'Unknown shift code.' };
+  const value = { policyCode: policyCode || null, shiftOverride: shiftOverride || null };
+  await applyObj(effectiveFrom, 'assignments', empCode, value, by);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'assignment-saved', before: version.assignments[empCode] || null, after: value, source: by || null });
+  return { ok: true };
+}
+
+async function bulkAssign({ effectiveFrom, empCodes, policyCode, shiftOverride, by }) {
+  const results = [];
+  for (const empCode of empCodes || []) {
+    results.push(Object.assign({ empCode }, await setAssignment({ effectiveFrom, empCode, policyCode, shiftOverride, by })));
+  }
+  return results;
+}
+
+// Resolves which shift (code + full definition) applies to an employee
+// on a given date - null if unassigned (see the no-default note above).
+async function shiftOf(empCode, dateStr) {
+  const version = await versionInForce(dateStr);
+  const asg = version.assignments[empCode];
+  if (!asg) return null;
+  if (asg.shiftOverride && version.shifts[asg.shiftOverride]) {
+    return Object.assign({ code: asg.shiftOverride }, version.shifts[asg.shiftOverride]);
+  }
+  if (!asg.policyCode || !version.policies[asg.policyCode]) return null;
+  const policy = version.policies[asg.policyCode];
+  const dow = new Date(dateStr + 'T00:00:00').getDay();
+  const code = policy.days[dow];
+  if (!version.shifts[code]) return null;
+  return Object.assign({ code, grp: asg.policyCode }, version.shifts[code]);
+}
+
+module.exports = {
+  SEED_SHIFTS, SEED_POLICIES,
+  listVersions, versionInForce, rvAt, applyRV, applyObj,
+  saveShift, deleteShift, savePolicy, deletePolicy,
+  setAssignment, bulkAssign, shiftOf
+};

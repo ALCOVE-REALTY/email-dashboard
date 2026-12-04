@@ -37,7 +37,7 @@ const PERMISSIONS = ['Owner', 'Full access', 'Approvals only', 'Payroll only', '
 const GRANTABLE_PERMISSIONS = PERMISSIONS.filter((p) => p !== 'Owner');
 const ALL_VIEW_IDS = [
   'apOverview', 'apLeave', 'apWfh', 'apOutdoor', 'apHods', 'apShifts', 'apLeaveAssign',
-  'apLocations', 'apHolidays', 'apPolicy', 'apPayroll', 'apReports', 'apOrg', 'apAudit', 'apSectionAccess'
+  'apLocations', 'apHolidays', 'apFaces', 'apPolicy', 'apPayroll', 'apReports', 'apOrg', 'apAudit', 'apSectionAccess'
 ];
 const PERMISSION_VIEWS = {
   'Owner': 'all',

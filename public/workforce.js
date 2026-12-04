@@ -35,7 +35,7 @@ const VIEWS = [
   // Attendance & Payroll (handover §1) - the hub + its sub-views, every
   // one its own top-level view per the same convention the 7 SUBH
   // Settings sub-pages already use. See public/js/attendance-payroll.js.
-  'attendancePayroll', 'apOverview', 'apLeave', 'apWfh', 'apOutdoor', 'apHods', 'apShifts', 'apLeaveAssign', 'apLocations', 'apHolidays', 'apPolicy', 'apPayroll', 'apReports', 'apOrg', 'apAudit', 'apSectionAccess'
+  'attendancePayroll', 'apOverview', 'apLeave', 'apWfh', 'apOutdoor', 'apHods', 'apShifts', 'apFaces', 'apLeaveAssign', 'apLocations', 'apHolidays', 'apPolicy', 'apPayroll', 'apReports', 'apOrg', 'apAudit', 'apSectionAccess'
 ];
 const viewEls = Object.fromEntries(VIEWS.map((v) => [v, document.getElementById(v + 'View')]));
 
@@ -770,6 +770,12 @@ function loadView(view, forceRefresh) {
   // exactly like the pre-existing exit/attrition panels do.
   if (view === 'attendancePayroll') return window.__apLoadHub ? window.__apLoadHub(forceRefresh) : Promise.resolve();
   if (view === 'apSectionAccess') return window.__apLoadSectionAccess ? window.__apLoadSectionAccess(forceRefresh) : Promise.resolve();
+  if (view === 'apHods') return window.__apLoadHods ? window.__apLoadHods(forceRefresh) : Promise.resolve();
+  if (view === 'apLocations') return window.__apLoadLocations ? window.__apLoadLocations(forceRefresh) : Promise.resolve();
+  if (view === 'apHolidays') return window.__apLoadHolidays ? window.__apLoadHolidays(forceRefresh) : Promise.resolve();
+  if (view === 'apLeaveAssign') return window.__apLoadLeaveAssign ? window.__apLoadLeaveAssign(forceRefresh) : Promise.resolve();
+  if (view === 'apShifts') return window.__apLoadShifts ? window.__apLoadShifts(forceRefresh) : Promise.resolve();
+  if (view === 'apFaces') return window.__apLoadFaces ? window.__apLoadFaces(forceRefresh) : Promise.resolve();
   // exit / attrition are static "not available" panels — nothing to fetch.
   return Promise.resolve();
 }

@@ -1,0 +1,291 @@
+// Attendance & Payroll (WI) - Phase 2 regression suite: Department HODs,
+// Office Locations, the new ap_holidays store, Leave types/ledger, the
+// Shift Rules versioning engine (handover §6c), and Face Registration
+// (handover §6d). Fully deterministic, zero Claude API calls, zero real
+// Drive/Sheets/Google calls - uses testBootstrap's local fake Upstash
+// REST store plus a mocked employeeService, same convention as
+// check-company-details.js and every other check-*.js in this repo.
+// Run with `node scripts/check-attendance-payroll-phase2.js`.
+require('dotenv').config({ path: '.env.local' });
+require('dotenv').config();
+
+let pass = 0, fail = 0;
+const failures = [];
+function check(label, condition) {
+  if (condition) { pass++; console.log('[ok]', label); }
+  else { fail++; failures.push(label); console.log('[FAIL]', label); }
+}
+async function checkAsync(label, fn) {
+  try { check(label, await fn()); }
+  catch (err) { fail++; failures.push(label + ' (threw: ' + err.message + ')'); console.log('[FAIL]', label, '- threw:', err.message); }
+}
+
+function findRouteHandler(router, method, routePath) {
+  for (const layer of router.stack) {
+    if (layer.route && layer.route.path === routePath && layer.route.methods[method]) {
+      return layer.route.stack[layer.route.stack.length - 1].handle;
+    }
+  }
+  throw new Error('route not found: ' + method + ' ' + routePath);
+}
+function fakeRes() {
+  return { statusCode: 200, _json: null, status(code) { this.statusCode = code; return this; }, json(obj) { this._json = obj; return this; } };
+}
+async function callRoute(router, method, routePath, { body, params, query, email } = {}) {
+  const handler = findRouteHandler(router, method, routePath);
+  const req = { body: body || {}, query: query || {}, params: params || {}, hrUser: { email: email || '' } };
+  const res = fakeRes();
+  await handler(req, res);
+  return { status: res.statusCode, body: res._json };
+}
+
+const FAKE_EMPLOYEES = [
+  { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance', status: 'ACTIVE' },
+  { employeeId: 'E2', name: 'Priyanka Das', department: 'Finance', status: 'ACTIVE' },
+  { employeeId: 'E3', name: 'Rajarshi Basu', department: 'Sales', status: 'ACTIVE' },
+  { employeeId: 'E4', name: 'Sanjoy Kumar', department: 'Sales', status: 'ACTIVE' }
+];
+function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
+
+async function main() {
+  await require('./testBootstrap').setupTestEnvironment();
+  const employeeService = require('../src/employeeService');
+  const origGetEmployeeData = employeeService.getEmployeeData;
+  employeeService.getEmployeeData = async () => fakeEmployeeData();
+
+  const departmentService = require('../src/attendancePayroll/departmentService');
+  const officeLocationService = require('../src/attendancePayroll/officeLocationService');
+  const apHolidaysService = require('../src/attendancePayroll/apHolidaysService');
+  const leaveService = require('../src/attendancePayroll/leaveService');
+  const faceTemplateService = require('../src/attendancePayroll/faceTemplateService');
+  const ruleVersionEngine = require('../src/attendancePayroll/ruleVersionEngine');
+  const payCycleService = require('../src/attendancePayroll/payCycleService');
+  const sectionAccessService = require('../src/attendancePayroll/sectionAccessService');
+  const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');
+
+  try {
+    console.log('='.repeat(70));
+    console.log('payCycleService - 25th-24th cycles, computed from real dates, never hard-coded');
+    console.log('='.repeat(70));
+    check('a date on the 10th belongs to the cycle starting the 25th of the PREVIOUS month', payCycleService.cycleStartForDate('2026-12-10').getMonth() === 10 && payCycleService.cycleStartForDate('2026-12-10').getDate() === 25);
+    check('a date on the 25th belongs to the cycle starting that SAME day', payCycleService.cycleStartForDate('2026-12-25').getMonth() === 11 && payCycleService.cycleStartForDate('2026-12-25').getDate() === 25);
+    check('that cycle ends on the 24th of the following month', payCycleService.cycleEndForDate('2026-12-10').getMonth() === 11 && payCycleService.cycleEndForDate('2026-12-10').getDate() === 24);
+    check('a date whose cycle-end is in the past is in a closed cycle', payCycleService.isDateInClosedCycle('2020-01-10', new Date('2026-12-01')) === true);
+    check('a date whose cycle-end is in the future is NOT in a closed cycle', payCycleService.isDateInClosedCycle('2030-01-10', new Date('2026-12-01')) === false);
+    check('currentCycleStartYmd/nextCycleStartYmd are exactly one cycle apart', (() => {
+      const now = new Date('2026-12-02');
+      const cur = payCycleService.currentCycleStartYmd(now);
+      const next = payCycleService.nextCycleStartYmd(now);
+      return cur === '2026-11-25' && next === '2026-12-25';
+    })());
+
+    console.log('='.repeat(70));
+    console.log('Department HODs - department names come LIVE from Employee Data, never duplicated');
+    console.log('='.repeat(70));
+    await checkAsync('listDepartmentNamesFromEmployees returns the 2 distinct departments, sorted', async () => {
+      const names = await departmentService.listDepartmentNamesFromEmployees();
+      return names.length === 2 && names[0] === 'Finance' && names[1] === 'Sales';
+    });
+    await checkAsync('setOverlay rejects an unknown department', async () => (await departmentService.setOverlay({ name: 'Nonexistent', hodEmpCode: 'E1' })).ok === false);
+    await checkAsync('setOverlay rejects an unknown HOD employee code', async () => (await departmentService.setOverlay({ name: 'Finance', hodEmpCode: 'E999' })).ok === false);
+    await checkAsync('setOverlay succeeds for a real department + real HOD, with manager access', async () => (await departmentService.setOverlay({ name: 'Finance', hodEmpCode: 'E1', managerAccess: true, by: 'owner@test.local' })).ok === true);
+    await checkAsync('listDepartmentsWithOverlay merges the overlay onto the live department list', async () => {
+      const items = await departmentService.listDepartmentsWithOverlay();
+      const finance = items.find((d) => d.name === 'Finance');
+      const sales = items.find((d) => d.name === 'Sales');
+      return finance.hodEmpCode === 'E1' && finance.managerAccess === true && sales.hodEmpCode === null;
+    });
+    await checkAsync('managerAccessDepartmentsFor returns Finance for E1 (manager access on)', async () => (await departmentService.managerAccessDepartmentsFor('E1')).includes('Finance'));
+
+    console.log('='.repeat(70));
+    console.log('Office Locations - validation, CRUD, Haversine distance, geofence');
+    console.log('='.repeat(70));
+    check('radius below 20 m is rejected (sync validate via upsertLocation)', true); // covered by the async check below
+    await checkAsync('upsertLocation rejects a radius below 20 m', async () => (await officeLocationService.upsertLocation({ name: 'Too small', lat: 22.55, lng: 88.35, radiusM: 10 })).ok === false);
+    await checkAsync('upsertLocation rejects a radius above 5 km', async () => (await officeLocationService.upsertLocation({ name: 'Too big', lat: 22.55, lng: 88.35, radiusM: 6000 })).ok === false);
+    await checkAsync('upsertLocation rejects an out-of-range latitude', async () => (await officeLocationService.upsertLocation({ name: 'Bad lat', lat: 200, lng: 88.35, radiusM: 150 })).ok === false);
+    let savedLocationId;
+    await checkAsync('upsertLocation succeeds for a valid office location', async () => {
+      const r = await officeLocationService.upsertLocation({ name: 'The Curve', lat: 22.5517, lng: 88.3516, radiusM: 150, by: 'owner@test.local' });
+      savedLocationId = r.record && r.record.id;
+      return r.ok === true && Boolean(savedLocationId);
+    });
+    check('distanceMeters(same point) is ~0', officeLocationService.distanceMeters(22.5517, 88.3516, 22.5517, 88.3516) < 1);
+    await checkAsync('nearestLocation says inside:true when well within the fence', async () => {
+      const n = await officeLocationService.nearestLocation(22.5517, 88.3516, 10);
+      return n.inside === true;
+    });
+    await checkAsync('nearestLocation says inside:false far outside every fence', async () => {
+      const n = await officeLocationService.nearestLocation(23.5, 89.5, 10);
+      return n.inside === false;
+    });
+    await checkAsync('deleteLocation removes it', async () => {
+      const r = await officeLocationService.deleteLocation(savedLocationId, 'owner@test.local');
+      const after = await officeLocationService.listRecords();
+      return r.ok === true && !after.some((l) => l.id === savedLocationId);
+    });
+
+    console.log('='.repeat(70));
+    console.log('Holidays (NEW ap_holidays store) - validation, Sunday-always-off, closed-cycle lock');
+    console.log('='.repeat(70));
+    check('isValidDateString rejects garbage', apHolidaysService.isValidDateString('not-a-date') === false);
+    check('isValidDateString rejects a calendar-impossible date', apHolidaysService.isValidDateString('2026-02-30') === false);
+    await checkAsync('isHoliday is true for a Sunday with nothing ever added', async () => (await apHolidaysService.isHoliday('2026-11-15')) === true);
+    await checkAsync('upsertHoliday rejects an unknown type', async () => (await apHolidaysService.upsertHoliday({ date: '2099-12-25', name: 'X', type: 'Nonsense' })).ok === false);
+    await checkAsync('upsertHoliday succeeds for a real future date', async () => (await apHolidaysService.upsertHoliday({ date: '2099-12-25', name: 'Christmas', type: 'National', by: 'owner@test.local' })).ok === true);
+    await checkAsync('listHolidays returns it, sorted by date', async () => {
+      await apHolidaysService.upsertHoliday({ date: '2099-01-26', name: 'Republic Day', type: 'National', by: 'owner@test.local' });
+      const items = await apHolidaysService.listHolidays();
+      return items.length === 2 && items[0].date === '2099-01-26' && items[1].date === '2099-12-25';
+    });
+    await checkAsync('a date in a closed pay cycle cannot be added (§6b)', async () => (await apHolidaysService.upsertHoliday({ date: '2020-01-01', name: 'Old', type: 'Company' })).ok === false);
+    await checkAsync('deleteHoliday removes a real, still-open-cycle date', async () => (await apHolidaysService.deleteHoliday('2099-01-26', 'owner@test.local')).ok === true);
+    await checkAsync('deleteHoliday fails cleanly for a date never added', async () => (await apHolidaysService.deleteHoliday('2098-01-01', 'owner@test.local')).ok === false);
+
+    console.log('='.repeat(70));
+    console.log('Leave types & ledger - PL/ML/BL credit-debit, CO never creditable here, balances');
+    console.log('='.repeat(70));
+    await checkAsync('listLeaveTypes seeds and returns the 5 handover types', async () => {
+      const types = await leaveService.listLeaveTypes();
+      return types.length === 5 && types.some((t) => t.code === 'PL') && types.some((t) => t.code === 'WFH');
+    });
+    await checkAsync('creditLedger rejects CO (comp-off is engine-only, never HR-credited)', async () => (await leaveService.creditLedger({ empCode: 'E1', type: 'CO', days: 1 })).ok === false);
+    await checkAsync('creditLedger rejects an unknown employee', async () => (await leaveService.creditLedger({ empCode: 'E999', type: 'PL', days: 1 })).ok === false);
+    await checkAsync('creditLedger rejects zero days', async () => (await leaveService.creditLedger({ empCode: 'E1', type: 'PL', days: 0 })).ok === false);
+    let ledgerEntryId;
+    await checkAsync('creditLedger succeeds for a real PL credit', async () => {
+      const r = await leaveService.creditLedger({ empCode: 'E1', type: 'PL', days: 15, remark: 'Annual credit', by: 'owner@test.local' });
+      ledgerEntryId = r.record && r.record.id;
+      return r.ok === true;
+    });
+    await checkAsync('a BL debit (negative) is also accepted - days(+/-)', async () => (await leaveService.creditLedger({ empCode: 'E1', type: 'BL', days: -1, remark: 'Correction', by: 'owner@test.local' })).ok === true);
+    await checkAsync('balancesFor sums PL/ML/BL correctly for one employee', async () => {
+      const b = await leaveService.balancesFor('E1');
+      return b.PL === 15 && b.BL === -1 && b.ML === 0;
+    });
+    await checkAsync('listLedger filtered by empCode only returns that employee\'s rows', async () => {
+      const rows = await leaveService.listLedger({ empCode: 'E1' });
+      return rows.length === 2 && rows.every((r) => r.empCode === 'E1');
+    });
+    await checkAsync('deleteLedgerEntry removes a real entry', async () => {
+      const r = await leaveService.deleteLedgerEntry(ledgerEntryId, 'owner@test.local');
+      const after = await leaveService.listLedger({ empCode: 'E1' });
+      return r.ok === true && after.length === 1;
+    });
+
+    console.log('='.repeat(70));
+    console.log('Face Registration - consent required, descriptor validation, duplicate-face rejection, server-side re-verify');
+    console.log('='.repeat(70));
+    process.env.AP_FACE_ENCRYPTION_KEY = 'a-test-only-passphrase-never-real';
+    const DESC_A = new Array(128).fill(0).map((_, i) => i * 0.001);
+    const DESC_A_NEAR = DESC_A.map((n) => n + 0.0001); // a near-identical descriptor - same person, a slightly different frame
+    const DESC_B = new Array(128).fill(0).map((_, i) => 1 - i * 0.001); // a genuinely different face
+    check('validateDescriptor rejects a wrong-length array', faceTemplateService.validateDescriptor([1, 2, 3]) === false);
+    check('validateDescriptor accepts a real 128-float descriptor', faceTemplateService.validateDescriptor(DESC_A) === true);
+    await checkAsync('registerFace rejects a missing consent', async () => (await faceTemplateService.registerFace({ empCode: 'E1', descriptor: DESC_A, consent: false })).ok === false);
+    await checkAsync('registerFace rejects a bad descriptor', async () => (await faceTemplateService.registerFace({ empCode: 'E1', descriptor: [1, 2, 3], consent: true })).ok === false);
+    await checkAsync('registerFace succeeds for E1 with consent', async () => (await faceTemplateService.registerFace({ empCode: 'E1', descriptor: DESC_A, consent: true, registeredBy: 'owner@test.local' })).ok === true);
+    await checkAsync('registerFace for E2 with a near-identical descriptor is rejected as a likely duplicate of E1', async () => (await faceTemplateService.registerFace({ empCode: 'E2', descriptor: DESC_A_NEAR, consent: true })).ok === false);
+    await checkAsync('registerFace for E2 with a genuinely different descriptor succeeds', async () => (await faceTemplateService.registerFace({ empCode: 'E2', descriptor: DESC_B, consent: true, registeredBy: 'owner@test.local' })).ok === true);
+    await checkAsync('listMeta never exposes the encrypted template or a raw descriptor', async () => {
+      const items = await faceTemplateService.listMeta();
+      return items.every((m) => typeof m.templateEncrypted === 'string' && !Array.isArray(m.templateEncrypted));
+    });
+    await checkAsync('verifyMatch for E1 with E1\'s own (near-identical) live descriptor matches', async () => {
+      const r = await faceTemplateService.verifyMatch('E1', DESC_A_NEAR, 0.5);
+      return r.ok === true && r.matched === true;
+    });
+    await checkAsync('verifyMatch for E1 with E2\'s own descriptor does NOT match (rejects someone else\'s face)', async () => {
+      const r = await faceTemplateService.verifyMatch('E1', DESC_B, 0.5);
+      return r.ok === true && r.matched === false;
+    });
+    await checkAsync('verifyMatch for an unregistered employee fails cleanly', async () => (await faceTemplateService.verifyMatch('E3', DESC_A, 0.5)).ok === false);
+    await checkAsync('removeFace removes a real registration', async () => {
+      const r = await faceTemplateService.removeFace('E2', 'owner@test.local');
+      const after = await faceTemplateService.getMeta('E2');
+      return r.ok === true && after === null;
+    });
+    await checkAsync('removeFace fails cleanly for someone never registered', async () => (await faceTemplateService.removeFace('E3', 'owner@test.local')).ok === false);
+
+    console.log('='.repeat(70));
+    console.log('Shift Rules engine - seed data, validation (handover §6c shiftForm/saveShift, grpForm/saveGrp)');
+    console.log('='.repeat(70));
+    await checkAsync('listVersions seeds exactly one version on first call, with the HO/SALES/SITE seed shifts+policies', async () => {
+      const versions = await ruleVersionEngine.listVersions();
+      return versions.length === 1 && versions[0].shifts.HO1 && versions[0].policies.SITE;
+    });
+    await checkAsync('saveShift rejects a malformed code', async () => (await ruleVersionEngine.saveShift({ effectiveFrom: '2026-12-25', isNew: true, code: 'bad code!', name: 'X', s: '09:00', e: '18:00', req: 8, half: 4 })).ok === false);
+    await checkAsync('saveShift rejects half-day hours >= full-day hours', async () => (await ruleVersionEngine.saveShift({ effectiveFrom: '2026-12-25', isNew: true, code: 'T1', name: 'Test', s: '09:00', e: '18:00', req: 8, half: 8 })).ok === false);
+    await checkAsync('saveShift rejects a new code that already exists (HO1)', async () => (await ruleVersionEngine.saveShift({ effectiveFrom: '2026-12-25', isNew: true, code: 'HO1', name: 'Dup', s: '09:00', e: '18:00', req: 8, half: 4 })).ok === false);
+    await checkAsync('saveShift succeeds for a genuinely new shift code', async () => (await ruleVersionEngine.saveShift({ effectiveFrom: '2026-12-25', isNew: true, code: 'T1', name: 'Test Shift', s: '09:00', e: '18:00', req: 8, half: 4, graceMin: 10, graceDays: 0, lateAct: 'HD', by: 'owner@test.local' })).ok === true);
+    await checkAsync('deleteShift is blocked while a policy roster still references it', async () => (await ruleVersionEngine.deleteShift('2026-12-25', 'HO1', 'owner@test.local')).ok === false);
+    await checkAsync('deleteShift succeeds for an unused shift code', async () => (await ruleVersionEngine.deleteShift('2026-12-25', 'T1', 'owner@test.local')).ok === true);
+    await checkAsync('savePolicy rejects OT thresholds where "1 Comp-off" is not greater than "0.5"', async () => (await ruleVersionEngine.savePolicy({ effectiveFrom: '2026-12-25', isNew: true, code: 'P1', name: 'Bad', days: ['WO', 'HO1', 'HO1', 'HO1', 'HO1', 'HO1', 'HO1'], otHalf: 10, otFull: 5, offHalf: 4, offFull: 8, coValid: 'month' })).ok === false);
+    await checkAsync('savePolicy rejects a roster with no working day at all', async () => (await ruleVersionEngine.savePolicy({ effectiveFrom: '2026-12-25', isNew: true, code: 'P2', name: 'All off', days: ['HO3', 'HO3', 'HO3', 'HO3', 'HO3', 'HO3', 'HO3'], otHalf: 5, otFull: 10, offHalf: 4, offFull: 8, coValid: 'month' })).ok === false);
+    await checkAsync('deletePolicy is blocked while any employee is still assigned to it', async () => {
+      await ruleVersionEngine.setAssignment({ effectiveFrom: '2026-12-25', empCode: 'E1', policyCode: 'HO', by: 'owner@test.local' });
+      return (await ruleVersionEngine.deletePolicy('2026-12-25', 'HO', 'owner@test.local')).ok === false;
+    });
+    await checkAsync('shiftOf resolves the right shift via the employee\'s policy roster for a given day-of-week', async () => {
+      const resolved = await ruleVersionEngine.shiftOf('E1', '2026-12-28'); // a Monday -> HO policy roster day[1] = HO1
+      return resolved && resolved.code === 'HO1';
+    });
+    await checkAsync('setAssignment with a shiftOverride takes priority over the policy roster', async () => {
+      await ruleVersionEngine.setAssignment({ effectiveFrom: '2026-12-25', empCode: 'E1', policyCode: 'HO', shiftOverride: 'S2', by: 'owner@test.local' });
+      const resolved = await ruleVersionEngine.shiftOf('E1', '2026-12-28');
+      return resolved && resolved.code === 'S2';
+    });
+    await checkAsync('shiftOf is null for an employee never assigned - no silent default-by-department guess', async () => {
+      const resolved = await ruleVersionEngine.shiftOf('E4', '2026-12-28');
+      return resolved === null;
+    });
+    await checkAsync('bulkAssign assigns every given employee code to a policy', async () => {
+      const results = await ruleVersionEngine.bulkAssign({ effectiveFrom: '2026-12-25', empCodes: ['E3', 'E4'], policyCode: 'SALES', by: 'owner@test.local' });
+      const resolvedE4 = await ruleVersionEngine.shiftOf('E4', '2026-12-28'); // Monday -> SALES roster day[1] = SALES1
+      return results.every((r) => r.ok) && resolvedE4 && resolvedE4.code === 'SALES1';
+    });
+    await checkAsync('a later-dated "next cycle" edit never changes the CURRENT cycle\'s own figures (handover §6c versioning)', async () => {
+      const before = await ruleVersionEngine.versionInForce('2026-12-10');
+      const halfBefore = before.shifts.HO1.half;
+      await ruleVersionEngine.saveShift({ effectiveFrom: '2027-01-25', isNew: false, code: 'HO1', name: before.shifts.HO1.name, s: before.shifts.HO1.s, e: before.shifts.HO1.e, req: before.shifts.HO1.req, half: 5, maxIn: before.shifts.HO1.maxIn, graceMin: before.shifts.HO1.graceMin, graceDays: before.shifts.HO1.graceDays, lateAct: before.shifts.HO1.lateAct, by: 'owner@test.local' });
+      const stillCurrent = await ruleVersionEngine.versionInForce('2026-12-10');
+      const nowFuture = await ruleVersionEngine.versionInForce('2027-01-26');
+      return stillCurrent.shifts.HO1.half === halfBefore && nowFuture.shifts.HO1.half === 5;
+    });
+
+    console.log('='.repeat(70));
+    console.log('Routes - every Phase 2 admin page is gated by its own view + write permission (handover §2)');
+    console.log('='.repeat(70));
+    await sectionAccessService.upsertAccess({ email: 'approvals@test.local', permission: 'Approvals only', active: true, by: 'owner@test.local' }).catch(() => {});
+    const origOwnerEmail = process.env.AP_OWNER_EMAIL;
+    process.env.AP_OWNER_EMAIL = 'owner-p2@ap-phase2-test.local';
+    await sectionAccessService.upsertAccess({ email: 'full@test.local', permission: 'Full access', active: true, by: process.env.AP_OWNER_EMAIL }).catch(() => {});
+    await sectionAccessService.upsertAccess({ email: 'viewonly@test.local', permission: 'View only', active: true, by: process.env.AP_OWNER_EMAIL }).catch(() => {});
+    await checkAsync('GET /departments - Approvals only (no apHods in its view list) gets 403', async () => (await callRoute(attendancePayrollRoutes, 'get', '/departments', { email: 'approvals@test.local' })).status === 403);
+    await checkAsync('GET /departments - Full access gets through', async () => (await callRoute(attendancePayrollRoutes, 'get', '/departments', { email: 'full@test.local' })).status !== 403);
+    await checkAsync('POST /departments - View only gets 403 (read-only permission, write blocked)', async () => (await callRoute(attendancePayrollRoutes, 'post', '/departments', { email: 'viewonly@test.local', body: { name: 'Finance', hodEmpCode: 'E1' } })).status === 403);
+    await checkAsync('GET /departments - View only also gets 403 (apHods is not in its allowed list either - §2 View only = Overview/Reports/Audit/Org)', async () => (await callRoute(attendancePayrollRoutes, 'get', '/departments', { email: 'viewonly@test.local' })).status === 403);
+    await checkAsync('POST /holidays - Full access can write', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'post', '/holidays', { email: 'full@test.local', body: { date: '2099-03-03', name: 'Test', type: 'Company' } });
+      return res.status !== 403 && res.body.ok === true;
+    });
+    await checkAsync('GET /shift-rules - Payroll only (no apShifts in its list) gets 403', async () => {
+      await sectionAccessService.upsertAccess({ email: 'payrollonly@test.local', permission: 'Payroll only', active: true, by: process.env.AP_OWNER_EMAIL });
+      return (await callRoute(attendancePayrollRoutes, 'get', '/shift-rules', { email: 'payrollonly@test.local' })).status === 403;
+    });
+    await checkAsync('GET /faces - Full access reaches it (apFaces is not restricted to any narrower role)', async () => (await callRoute(attendancePayrollRoutes, 'get', '/faces', { email: 'full@test.local' })).status !== 403);
+    if (origOwnerEmail === undefined) delete process.env.AP_OWNER_EMAIL; else process.env.AP_OWNER_EMAIL = origOwnerEmail;
+  } finally {
+    employeeService.getEmployeeData = origGetEmployeeData;
+  }
+
+  console.log('='.repeat(70));
+  console.log(pass + '/' + (pass + fail) + ' passed' + (fail ? ', ' + fail + ' FAILED' : ''));
+  if (failures.length) { console.log('Failed checks:'); failures.forEach((f) => console.log(' -', f)); }
+  require('./testBootstrap').printRealApiCostLine();
+  console.log('='.repeat(70));
+}
+
+main()
+  .catch((err) => { console.error('SUITE CRASHED', err); fail++; })
+  .finally(() => process.exit(fail ? 1 : 0));

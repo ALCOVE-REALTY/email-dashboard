@@ -18,6 +18,14 @@
 const express = require('express');
 const router = express.Router();
 const sectionAccessService = require('./attendancePayroll/sectionAccessService');
+const departmentService = require('./attendancePayroll/departmentService');
+const officeLocationService = require('./attendancePayroll/officeLocationService');
+const apHolidaysService = require('./attendancePayroll/apHolidaysService');
+const leaveService = require('./attendancePayroll/leaveService');
+const faceTemplateService = require('./attendancePayroll/faceTemplateService');
+const ruleVersionEngine = require('./attendancePayroll/ruleVersionEngine');
+const payCycleService = require('./attendancePayroll/payCycleService');
+const employeeService = require('./employeeService');
 
 // Resolves the caller's access; on no access, writes the 403 itself and
 // returns null (the caller returns immediately). On access, returns the
@@ -30,6 +38,18 @@ async function gateOrReject(req, res) {
     access = { permission: null, active: false, isOwner: false, readOnly: false, allowedViews: [] };
   }
   if (!access.active) { res.status(403).json({ error: 'No access to Attendance & Payroll' }); return null; }
+  return access;
+}
+
+// Resolves access AND checks it covers a specific sub-view (handover §2
+// per-permission view lists); `write: true` additionally rejects a
+// read-only permission (View only). Writes the right error itself and
+// returns null on any failure, same contract as gateOrReject.
+async function gateView(req, res, viewId, { write } = {}) {
+  const access = await gateOrReject(req, res);
+  if (!access) return null;
+  if (!access.allowedViews.includes(viewId)) { res.status(403).json({ error: 'No access to this page' }); return null; }
+  if (write && access.readOnly) { res.status(403).json({ error: 'View only - no changes allowed' }); return null; }
   return access;
 }
 
@@ -62,6 +82,209 @@ router.delete('/section-access/:email', async (req, res) => {
   if (!access) return;
   if (!access.isOwner) return res.status(403).json({ error: 'Owner only' });
   const result = await sectionAccessService.deleteAccess(req.params.email, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// ---------------- Shared employee picker (any active access) ----------------
+// A minimal, non-PII field subset for pickers across Phase 2's pages
+// (HOD select, Leave ledger employee, Shift assignment) - reuses
+// employeeService directly, never a second employee store.
+router.get('/employees-lite', async (req, res) => {
+  const access = await gateOrReject(req, res);
+  if (!access) return;
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  res.json({ ok: true, items: (employees || []).map((e) => ({ employeeId: e.employeeId, name: e.name, department: e.department })) });
+});
+
+// ---------------- Department HODs (apHods) ----------------
+router.get('/departments', async (req, res) => {
+  const access = await gateView(req, res, 'apHods');
+  if (!access) return;
+  res.json({ ok: true, items: await departmentService.listDepartmentsWithOverlay() });
+});
+router.post('/departments', async (req, res) => {
+  const access = await gateView(req, res, 'apHods', { write: true });
+  if (!access) return;
+  const { name, hodEmpCode, managerAccess } = req.body || {};
+  const result = await departmentService.setOverlay({ name, hodEmpCode: hodEmpCode || null, managerAccess, by: req.hrUser.email });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// ---------------- Office Locations (apLocations) ----------------
+router.get('/office-locations', async (req, res) => {
+  const access = await gateView(req, res, 'apLocations');
+  if (!access) return;
+  res.json({ ok: true, items: await officeLocationService.listRecords() });
+});
+router.post('/office-locations', async (req, res) => {
+  const access = await gateView(req, res, 'apLocations', { write: true });
+  if (!access) return;
+  const { id, name, lat, lng, radiusM } = req.body || {};
+  const result = await officeLocationService.upsertLocation({ id, name, lat, lng, radiusM, by: req.hrUser.email });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.delete('/office-locations/:id', async (req, res) => {
+  const access = await gateView(req, res, 'apLocations', { write: true });
+  if (!access) return;
+  const result = await officeLocationService.deleteLocation(req.params.id, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// ---------------- Holidays - the NEW ap_holidays store (apHolidays) ----------------
+// Standalone for now - NOT yet wired as the single master (see §6b
+// migration note in apHolidaysService.js's own header); that cutover is
+// its own explicitly-approved step.
+router.get('/holidays', async (req, res) => {
+  const access = await gateView(req, res, 'apHolidays');
+  if (!access) return;
+  res.json({ ok: true, items: await apHolidaysService.listHolidays() });
+});
+router.post('/holidays', async (req, res) => {
+  const access = await gateView(req, res, 'apHolidays', { write: true });
+  if (!access) return;
+  const { date, name, type } = req.body || {};
+  const result = await apHolidaysService.upsertHoliday({ date, name, type, by: req.hrUser.email });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.delete('/holidays/:date', async (req, res) => {
+  const access = await gateView(req, res, 'apHolidays', { write: true });
+  if (!access) return;
+  const result = await apHolidaysService.deleteHoliday(req.params.date, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// ---------------- Leave types & ledger (apLeaveAssign) ----------------
+router.get('/leave-types', async (req, res) => {
+  const access = await gateView(req, res, 'apLeaveAssign');
+  if (!access) return;
+  res.json({ ok: true, items: await leaveService.listLeaveTypes() });
+});
+router.get('/leave-ledger', async (req, res) => {
+  const access = await gateView(req, res, 'apLeaveAssign');
+  if (!access) return;
+  res.json({ ok: true, items: await leaveService.listLedger({ empCode: req.query.empCode || null }) });
+});
+router.get('/leave-balances/:empCode', async (req, res) => {
+  const access = await gateView(req, res, 'apLeaveAssign');
+  if (!access) return;
+  res.json({ ok: true, balances: await leaveService.balancesFor(req.params.empCode) });
+});
+router.post('/leave-ledger', async (req, res) => {
+  const access = await gateView(req, res, 'apLeaveAssign', { write: true });
+  if (!access) return;
+  const { empCode, type, days, remark } = req.body || {};
+  const result = await leaveService.creditLedger({ empCode, type, days, remark, by: req.hrUser.email });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.delete('/leave-ledger/:id', async (req, res) => {
+  const access = await gateView(req, res, 'apLeaveAssign', { write: true });
+  if (!access) return;
+  const result = await leaveService.deleteLedgerEntry(req.params.id, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// ---------------- Shift Rules (apShifts) ----------------
+router.get('/shift-rules', async (req, res) => {
+  const access = await gateView(req, res, 'apShifts');
+  if (!access) return;
+  const current = payCycleService.currentCycleStartYmd();
+  const next = payCycleService.nextCycleStartYmd();
+  const versions = await ruleVersionEngine.listVersions();
+  const wantNext = req.query.view === 'next';
+  const effectiveFrom = wantNext ? next : current;
+  const version = await ruleVersionEngine.versionInForce(effectiveFrom);
+  res.json({
+    ok: true,
+    effectiveFrom,
+    currentCycleStart: current,
+    nextCycleStart: next,
+    hasNext: versions.some((v) => v.from >= next),
+    shifts: version.shifts,
+    policies: version.policies,
+    assignments: version.assignments
+  });
+});
+router.get('/shift-rules/versions', async (req, res) => {
+  const access = await gateView(req, res, 'apShifts');
+  if (!access) return;
+  const versions = await ruleVersionEngine.listVersions();
+  res.json({ ok: true, items: versions.map((v) => ({ id: v.id, from: v.from, changedBy: v.changedBy, changedAt: v.changedAt })) });
+});
+router.post('/shift-rules/shifts', async (req, res) => {
+  const access = await gateView(req, res, 'apShifts', { write: true });
+  if (!access) return;
+  const { effectiveFrom, isNew, code, name, off, s, e, req: reqHrs, half, maxIn, graceMin, graceDays, lateAct } = req.body || {};
+  const result = await ruleVersionEngine.saveShift({ effectiveFrom, isNew, code, name, off, s, e, req: reqHrs, half, maxIn, graceMin, graceDays, lateAct, by: req.hrUser.email });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.delete('/shift-rules/shifts/:code', async (req, res) => {
+  const access = await gateView(req, res, 'apShifts', { write: true });
+  if (!access) return;
+  const effectiveFrom = req.query.effectiveFrom || payCycleService.currentCycleStartYmd();
+  const result = await ruleVersionEngine.deleteShift(effectiveFrom, req.params.code, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.post('/shift-rules/policies', async (req, res) => {
+  const access = await gateView(req, res, 'apShifts', { write: true });
+  if (!access) return;
+  const { effectiveFrom, isNew, code, name, days, pxLop, latePer, multi, otCO, otHalf, otFull, offHalf, offFull, coValid, coAutoAdj } = req.body || {};
+  const result = await ruleVersionEngine.savePolicy({ effectiveFrom, isNew, code, name, days, pxLop, latePer, multi, otCO, otHalf, otFull, offHalf, offFull, coValid, coAutoAdj, by: req.hrUser.email });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.delete('/shift-rules/policies/:code', async (req, res) => {
+  const access = await gateView(req, res, 'apShifts', { write: true });
+  if (!access) return;
+  const effectiveFrom = req.query.effectiveFrom || payCycleService.currentCycleStartYmd();
+  const result = await ruleVersionEngine.deletePolicy(effectiveFrom, req.params.code, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.post('/shift-rules/assignment', async (req, res) => {
+  const access = await gateView(req, res, 'apShifts', { write: true });
+  if (!access) return;
+  const { effectiveFrom, empCode, policyCode, shiftOverride } = req.body || {};
+  const result = await ruleVersionEngine.setAssignment({ effectiveFrom, empCode, policyCode: policyCode || null, shiftOverride: shiftOverride || null, by: req.hrUser.email });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.post('/shift-rules/bulk-assign', async (req, res) => {
+  const access = await gateView(req, res, 'apShifts', { write: true });
+  if (!access) return;
+  const { effectiveFrom, empCodes, policyCode, shiftOverride } = req.body || {};
+  const results = await ruleVersionEngine.bulkAssign({ effectiveFrom, empCodes: empCodes || [], policyCode: policyCode || null, shiftOverride: shiftOverride || null, by: req.hrUser.email });
+  res.json({ ok: true, results });
+});
+
+// ---------------- Face Registration (apFaces) ----------------
+router.get('/faces', async (req, res) => {
+  const access = await gateView(req, res, 'apFaces');
+  if (!access) return;
+  const items = await faceTemplateService.listMeta();
+  res.json({ ok: true, items: items.map((m) => ({ empCode: m.empCode, thumbnail: m.thumbnail, registeredAt: m.registeredAt, registeredBy: m.registeredBy })) });
+});
+router.post('/faces', async (req, res) => {
+  const access = await gateView(req, res, 'apFaces', { write: true });
+  if (!access) return;
+  const { empCode, descriptor, thumbnailDataUrl, quality, consent } = req.body || {};
+  const result = await faceTemplateService.registerFace({ empCode, descriptor, thumbnailDataUrl, quality, consent, registeredBy: req.hrUser.email });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.delete('/faces/:empCode', async (req, res) => {
+  const access = await gateView(req, res, 'apFaces', { write: true });
+  if (!access) return;
+  const result = await faceTemplateService.removeFace(req.params.empCode, req.hrUser.email);
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });

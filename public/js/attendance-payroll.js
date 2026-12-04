@@ -152,7 +152,729 @@
     }).catch(() => { if (errEl) { errEl.textContent = 'Could not save.'; errEl.hidden = false; } });
   });
 
+  // ---------------- Shared: employee picker (Phase 2) ----------------
+  let employeesLiteCache = null;
+  async function fetchEmployeesLite() {
+    if (employeesLiteCache) return employeesLiteCache;
+    try {
+      const res = await fetch('/api/attendance/employees-lite');
+      const data = await res.json();
+      employeesLiteCache = data.items || [];
+    } catch (err) { employeesLiteCache = []; }
+    return employeesLiteCache;
+  }
+  function employeeOptionsHtml(employees, selectedId, placeholder) {
+    return '<option value="">' + escapeHtml(placeholder || 'Select…') + '</option>' + employees.map((e) =>
+      '<option value="' + escapeHtml(e.employeeId) + '"' + (e.employeeId === selectedId ? ' selected' : '') + '>' +
+      escapeHtml(e.name) + ' (' + escapeHtml(e.employeeId) + ')' + (e.department ? ' — ' + escapeHtml(e.department) : '') + '</option>'
+    ).join('');
+  }
+
+  // ---------------- Department HODs (Phase 2) ----------------
+  async function loadHods(forceRefresh) {
+    const listEl = document.getElementById('apHodsList');
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const [deptRes, employees] = await Promise.all([
+        fetch('/api/attendance/departments').then((r) => r.json()),
+        fetchEmployeesLite()
+      ]);
+      renderHodsList(deptRes.items || [], employees);
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  function renderHodsList(depts, employees) {
+    const listEl = document.getElementById('apHodsList');
+    if (!depts.length) { listEl.innerHTML = '<div class="wf-rem-empty">No departments found in Employee Data.</div>'; return; }
+    listEl.innerHTML = depts.map((d) =>
+      '<div class="ap-row" data-dept="' + escapeHtml(d.name) + '">' +
+        '<div class="ap-row-main">' + escapeHtml(d.name) + '</div>' +
+        '<label class="wf-rem-field"><span>HOD</span><select class="ap-hod-select">' + employeeOptionsHtml(employees, d.hodEmpCode, '(none)') + '</select></label>' +
+        '<label class="ap-inline-check"><input type="checkbox" class="ap-hod-mgr-checkbox"' + (d.managerAccess ? ' checked' : '') + ' /> Manager access</label>' +
+        '<button type="button" class="wf-ai-action-btn download ap-hod-save-btn"><span>Save</span></button>' +
+      '</div>'
+    ).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('.ap-hod-save-btn');
+    if (!btn) return;
+    const row = btn.closest('.ap-row');
+    const name = row.dataset.dept;
+    const hodEmpCode = row.querySelector('.ap-hod-select').value || null;
+    const managerAccess = row.querySelector('.ap-hod-mgr-checkbox').checked;
+    fetch('/api/attendance/departments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, hodEmpCode, managerAccess }) })
+      .then((r) => r.json()).then((result) => { if (!result.ok) alert(result.error || 'Could not save.'); })
+      .catch(() => alert('Could not save.'));
+  });
+
+  // ---------------- Office Locations (Phase 2) ----------------
+  let apLocationsCache = [];
+  async function loadLocations() {
+    const listEl = document.getElementById('apLocationsList');
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendance/office-locations');
+      const data = await res.json();
+      apLocationsCache = data.items || [];
+      renderLocationsList();
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  function renderLocationsList() {
+    const listEl = document.getElementById('apLocationsList');
+    if (!apLocationsCache.length) { listEl.innerHTML = '<div class="wf-rem-empty">No office locations added yet.</div>'; return; }
+    listEl.innerHTML = apLocationsCache.map((loc) =>
+      '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
+        '<span>' + escapeHtml(loc.name) + ' — ' + loc.radiusM + ' m</span>' +
+        '<span>' +
+          '<button type="button" class="plain" data-ap-edit-location="' + escapeHtml(loc.id) + '" style="margin-right:6px">Edit</button>' +
+          '<button type="button" class="wf-site-alias-chip-delete" data-ap-delete-location="' + escapeHtml(loc.id) + '" aria-label="Delete">' +
+            '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+          '</button>' +
+        '</span>' +
+      '</div>'
+    ).join('');
+  }
+  function openLocationSheet(loc) {
+    document.getElementById('apLocationSheetTitle').textContent = loc ? 'Edit office location' : 'Add office location';
+    document.getElementById('apLocationIdInput').value = loc ? loc.id : '';
+    document.getElementById('apLocationNameInput').value = loc ? loc.name : '';
+    document.getElementById('apLocationLatInput').value = loc ? loc.lat : '';
+    document.getElementById('apLocationLngInput').value = loc ? loc.lng : '';
+    document.getElementById('apLocationRadiusInput').value = loc ? loc.radiusM : '';
+    document.getElementById('apLocationSheetErr').hidden = true;
+    document.getElementById('apLocationSheetBackdrop').hidden = false;
+    document.getElementById('apLocationSheet').hidden = false;
+  }
+  function closeLocationSheet() {
+    document.getElementById('apLocationSheetBackdrop').hidden = true;
+    document.getElementById('apLocationSheet').hidden = true;
+  }
+  const apLocationAddBtn = document.getElementById('apLocationAddBtn');
+  if (apLocationAddBtn) apLocationAddBtn.addEventListener('click', () => openLocationSheet(null));
+  const apLocationSheetCloseBtn = document.getElementById('apLocationSheetCloseBtn');
+  if (apLocationSheetCloseBtn) apLocationSheetCloseBtn.addEventListener('click', closeLocationSheet);
+  const apLocationSheetCancelBtn = document.getElementById('apLocationSheetCancelBtn');
+  if (apLocationSheetCancelBtn) apLocationSheetCancelBtn.addEventListener('click', closeLocationSheet);
+  const apLocationSheetBackdrop = document.getElementById('apLocationSheetBackdrop');
+  if (apLocationSheetBackdrop) apLocationSheetBackdrop.addEventListener('click', closeLocationSheet);
+  const apLocationUseMyLocationBtn = document.getElementById('apLocationUseMyLocationBtn');
+  if (apLocationUseMyLocationBtn) apLocationUseMyLocationBtn.addEventListener('click', () => {
+    if (!navigator.geolocation) return;
+    apLocationUseMyLocationBtn.disabled = true;
+    navigator.geolocation.getCurrentPosition((pos) => {
+      document.getElementById('apLocationLatInput').value = pos.coords.latitude.toFixed(6);
+      document.getElementById('apLocationLngInput').value = pos.coords.longitude.toFixed(6);
+      apLocationUseMyLocationBtn.disabled = false;
+    }, () => { apLocationUseMyLocationBtn.disabled = false; }, { enableHighAccuracy: true, timeout: 15000 });
+  });
+  const apLocationSheetSaveBtn = document.getElementById('apLocationSheetSaveBtn');
+  if (apLocationSheetSaveBtn) apLocationSheetSaveBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apLocationSheetErr');
+    errEl.hidden = true;
+    const body = {
+      id: document.getElementById('apLocationIdInput').value || undefined,
+      name: document.getElementById('apLocationNameInput').value,
+      lat: document.getElementById('apLocationLatInput').value,
+      lng: document.getElementById('apLocationLngInput').value,
+      radiusM: document.getElementById('apLocationRadiusInput').value
+    };
+    fetch('/api/attendance/office-locations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => {
+        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
+        closeLocationSheet();
+        loadLocations();
+      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+  });
+  document.addEventListener('click', (e) => {
+    const editBtn = e.target.closest('[data-ap-edit-location]');
+    if (editBtn) { openLocationSheet(apLocationsCache.find((l) => l.id === editBtn.dataset.apEditLocation)); return; }
+    const delBtn = e.target.closest('[data-ap-delete-location]');
+    if (delBtn) {
+      if (!confirm('Delete this office location?')) return;
+      fetch('/api/attendance/office-locations/' + encodeURIComponent(delBtn.dataset.apDeleteLocation), { method: 'DELETE' })
+        .then((r) => r.json()).then((result) => { if (result.ok) loadLocations(); else alert(result.error || 'Could not delete.'); })
+        .catch(() => alert('Could not delete.'));
+    }
+  });
+
+  // ---------------- Holidays - new ap_holidays store (Phase 2) ----------------
+  async function loadHolidays() {
+    const listEl = document.getElementById('apHolidaysList');
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendance/holidays');
+      const data = await res.json();
+      renderHolidaysList(data.items || []);
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  function renderHolidaysList(items) {
+    const listEl = document.getElementById('apHolidaysList');
+    if (!items.length) { listEl.innerHTML = '<div class="wf-rem-empty">No holidays added yet.</div>'; return; }
+    listEl.innerHTML = items.map((h) =>
+      '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
+        '<span>' + escapeHtml(h.date) + (h.name ? ' - ' + escapeHtml(h.name) : '') + ' <em>(' + escapeHtml(h.type) + ')</em></span>' +
+        '<button type="button" class="wf-site-alias-chip-delete" data-ap-delete-holiday="' + escapeHtml(h.date) + '" aria-label="Delete">' +
+          '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+        '</button>' +
+      '</div>'
+    ).join('');
+  }
+  function openHolidaySheet() {
+    document.getElementById('apHolidayDateInput').value = '';
+    document.getElementById('apHolidayNameInput').value = '';
+    document.getElementById('apHolidayTypeInput').value = 'National';
+    document.getElementById('apHolidaySheetErr').hidden = true;
+    document.getElementById('apHolidaySheetBackdrop').hidden = false;
+    document.getElementById('apHolidaySheet').hidden = false;
+  }
+  function closeHolidaySheet() {
+    document.getElementById('apHolidaySheetBackdrop').hidden = true;
+    document.getElementById('apHolidaySheet').hidden = true;
+  }
+  const apHolidayAddBtn = document.getElementById('apHolidayAddBtn');
+  if (apHolidayAddBtn) apHolidayAddBtn.addEventListener('click', openHolidaySheet);
+  const apHolidaySheetCloseBtn = document.getElementById('apHolidaySheetCloseBtn');
+  if (apHolidaySheetCloseBtn) apHolidaySheetCloseBtn.addEventListener('click', closeHolidaySheet);
+  const apHolidaySheetCancelBtn = document.getElementById('apHolidaySheetCancelBtn');
+  if (apHolidaySheetCancelBtn) apHolidaySheetCancelBtn.addEventListener('click', closeHolidaySheet);
+  const apHolidaySheetBackdrop = document.getElementById('apHolidaySheetBackdrop');
+  if (apHolidaySheetBackdrop) apHolidaySheetBackdrop.addEventListener('click', closeHolidaySheet);
+  const apHolidaySheetSaveBtn = document.getElementById('apHolidaySheetSaveBtn');
+  if (apHolidaySheetSaveBtn) apHolidaySheetSaveBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apHolidaySheetErr');
+    errEl.hidden = true;
+    const body = {
+      date: document.getElementById('apHolidayDateInput').value,
+      name: document.getElementById('apHolidayNameInput').value,
+      type: document.getElementById('apHolidayTypeInput').value
+    };
+    fetch('/api/attendance/holidays', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => {
+        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
+        closeHolidaySheet();
+        loadHolidays();
+      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+  });
+  document.addEventListener('click', (e) => {
+    const delBtn = e.target.closest('[data-ap-delete-holiday]');
+    if (!delBtn) return;
+    if (!confirm('Delete this holiday?')) return;
+    fetch('/api/attendance/holidays/' + encodeURIComponent(delBtn.dataset.apDeleteHoliday), { method: 'DELETE' })
+      .then((r) => r.json()).then((result) => { if (result.ok) loadHolidays(); else alert(result.error || 'Could not delete.'); })
+      .catch(() => alert('Could not delete.'));
+  });
+
+  // ---------------- Leave Assignment (Phase 2) ----------------
+  async function loadLeaveAssign() {
+    const empSelect = document.getElementById('apLeaveLedgerEmpSelect');
+    if (!empSelect) return;
+    const employees = await fetchEmployeesLite();
+    empSelect.innerHTML = employeeOptionsHtml(employees, null);
+    await refreshLeaveLedgerList();
+  }
+  async function refreshLeaveLedgerList() {
+    const listEl = document.getElementById('apLeaveLedgerList');
+    const empCode = document.getElementById('apLeaveLedgerEmpSelect').value;
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const url = '/api/attendance/leave-ledger' + (empCode ? '?empCode=' + encodeURIComponent(empCode) : '');
+      const res = await fetch(url);
+      const data = await res.json();
+      renderLeaveLedgerList(data.items || []);
+      const balancesLine = document.getElementById('apLeaveBalancesLine');
+      if (empCode) {
+        const balRes = await fetch('/api/attendance/leave-balances/' + encodeURIComponent(empCode));
+        const balData = await balRes.json();
+        const b = balData.balances || {};
+        balancesLine.textContent = 'PL: ' + (b.PL || 0) + ' · ML: ' + (b.ML || 0) + ' · BL: ' + (b.BL || 0);
+      } else {
+        balancesLine.textContent = 'Pick an employee above to see their balance.';
+      }
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  function renderLeaveLedgerList(items) {
+    const listEl = document.getElementById('apLeaveLedgerList');
+    if (!items.length) { listEl.innerHTML = '<div class="wf-rem-empty">No ledger entries yet.</div>'; return; }
+    listEl.innerHTML = items.map((r) =>
+      '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
+        '<span>' + escapeHtml(r.empName || r.empCode) + ' · ' + escapeHtml(r.type) + ' ' + (r.days > 0 ? '+' : '') + r.days + (r.remark ? ' — ' + escapeHtml(r.remark) : '') + '</span>' +
+        '<button type="button" class="wf-site-alias-chip-delete" data-ap-delete-ledger="' + escapeHtml(r.id) + '" aria-label="Delete">' +
+          '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+        '</button>' +
+      '</div>'
+    ).join('');
+  }
+  const apLeaveLedgerEmpSelect = document.getElementById('apLeaveLedgerEmpSelect');
+  if (apLeaveLedgerEmpSelect) apLeaveLedgerEmpSelect.addEventListener('change', refreshLeaveLedgerList);
+  const apLeaveLedgerSaveBtn = document.getElementById('apLeaveLedgerSaveBtn');
+  if (apLeaveLedgerSaveBtn) apLeaveLedgerSaveBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apLeaveLedgerErr');
+    errEl.hidden = true;
+    const body = {
+      empCode: document.getElementById('apLeaveLedgerEmpSelect').value,
+      type: document.getElementById('apLeaveLedgerTypeSelect').value,
+      days: document.getElementById('apLeaveLedgerDaysInput').value,
+      remark: document.getElementById('apLeaveLedgerRemarkInput').value
+    };
+    fetch('/api/attendance/leave-ledger', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => {
+        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
+        document.getElementById('apLeaveLedgerDaysInput').value = '';
+        document.getElementById('apLeaveLedgerRemarkInput').value = '';
+        refreshLeaveLedgerList();
+      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+  });
+  document.addEventListener('click', (e) => {
+    const delBtn = e.target.closest('[data-ap-delete-ledger]');
+    if (!delBtn) return;
+    if (!confirm('Delete this ledger entry?')) return;
+    fetch('/api/attendance/leave-ledger/' + encodeURIComponent(delBtn.dataset.apDeleteLedger), { method: 'DELETE' })
+      .then((r) => r.json()).then((result) => { if (result.ok) refreshLeaveLedgerList(); else alert(result.error || 'Could not delete.'); })
+      .catch(() => alert('Could not delete.'));
+  });
+
+  // ---------------- Shift Rules (Phase 2) ----------------
+  let apShiftsData = null;
+  let apShiftsCycleView = 'current';
+
+  async function loadShifts() {
+    try {
+      const [data, versionsRes, employees, deptRes] = await Promise.all([
+        fetch('/api/attendance/shift-rules?view=' + apShiftsCycleView).then((r) => r.json()),
+        fetch('/api/attendance/shift-rules/versions').then((r) => r.json()),
+        fetchEmployeesLite(),
+        fetch('/api/attendance/departments').then((r) => r.json())
+      ]);
+      apShiftsData = data;
+      renderShiftsEffectiveLine();
+      renderShiftsList();
+      renderPoliciesList();
+      populateAssignmentSelects(employees, deptRes.items || []);
+      renderShiftVersionsList(versionsRes.items || []);
+    } catch (err) {
+      const listEl = document.getElementById('apShiftsList');
+      if (listEl) listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>';
+    }
+  }
+  function renderShiftsEffectiveLine() {
+    const el = document.getElementById('apShiftsEffectiveLine');
+    if (!el || !apShiftsData) return;
+    el.textContent = 'Effective from ' + apShiftsData.effectiveFrom +
+      (apShiftsCycleView === 'next' && !apShiftsData.hasNext ? ' (no changes scheduled yet - saving here creates one)' : '');
+  }
+  function renderShiftsList() {
+    const listEl = document.getElementById('apShiftsList');
+    const codes = Object.keys(apShiftsData.shifts).sort();
+    if (!codes.length) { listEl.innerHTML = '<div class="wf-rem-empty">No shifts yet.</div>'; return; }
+    listEl.innerHTML = codes.map((code) => {
+      const sh = apShiftsData.shifts[code];
+      const timing = sh.off ? 'Weekly off / Comp-off' : (sh.s + '–' + sh.e + ' · full ' + sh.req + 'h / half ' + sh.half + 'h');
+      return '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
+        '<span><strong>' + escapeHtml(code) + '</strong> — ' + escapeHtml(sh.name) + ' · ' + escapeHtml(timing) + '</span>' +
+        '<span><button type="button" class="plain" data-ap-edit-shift="' + escapeHtml(code) + '" style="margin-right:6px">Edit</button>' +
+        '<button type="button" class="wf-site-alias-chip-delete" data-ap-delete-shift="' + escapeHtml(code) + '" aria-label="Delete">' +
+          '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></span>' +
+      '</div>';
+    }).join('');
+  }
+  function renderPoliciesList() {
+    const listEl = document.getElementById('apPoliciesList');
+    const codes = Object.keys(apShiftsData.policies).sort();
+    if (!codes.length) { listEl.innerHTML = '<div class="wf-rem-empty">No policies yet.</div>'; return; }
+    listEl.innerHTML = codes.map((code) => {
+      const g = apShiftsData.policies[code];
+      return '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
+        '<span><strong>' + escapeHtml(code) + '</strong> — ' + escapeHtml(g.name) + ' · roster ' + g.days.join('/') + '</span>' +
+        '<span><button type="button" class="plain" data-ap-edit-policy="' + escapeHtml(code) + '" style="margin-right:6px">Edit</button>' +
+        '<button type="button" class="wf-site-alias-chip-delete" data-ap-delete-policy="' + escapeHtml(code) + '" aria-label="Delete">' +
+          '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></span>' +
+      '</div>';
+    }).join('');
+  }
+  function renderShiftVersionsList(versions) {
+    const listEl = document.getElementById('apShiftVersionsList');
+    if (!versions.length) { listEl.innerHTML = '<div class="wf-rem-empty">No versions yet.</div>'; return; }
+    listEl.innerHTML = versions.slice().reverse().map((v) =>
+      '<div class="wf-site-alias-chip" style="width:100%"><span>From ' + escapeHtml(v.from) + ' · by ' + escapeHtml(v.changedBy || 'System') + ' · ' + new Date(v.changedAt).toLocaleString() + '</span></div>'
+    ).join('');
+  }
+  function populateAssignmentSelects(employees, depts) {
+    document.getElementById('apAssignEmpSelect').innerHTML = employeeOptionsHtml(employees, null);
+    const policyCodes = Object.keys(apShiftsData.policies).sort();
+    const policyOptions = '<option value="">(none)</option>' + policyCodes.map((c) => '<option value="' + escapeHtml(c) + '">' + escapeHtml(c) + ' - ' + escapeHtml(apShiftsData.policies[c].name) + '</option>').join('');
+    document.getElementById('apAssignPolicySelect').innerHTML = policyOptions;
+    document.getElementById('apBulkPolicySelect').innerHTML = '<option value="">Select…</option>' + policyCodes.map((c) => '<option value="' + escapeHtml(c) + '">' + escapeHtml(c) + ' - ' + escapeHtml(apShiftsData.policies[c].name) + '</option>').join('');
+    const shiftCodes = Object.keys(apShiftsData.shifts).sort();
+    document.getElementById('apAssignShiftOverrideSelect').innerHTML = '<option value="">(none)</option>' + shiftCodes.map((c) => '<option value="' + escapeHtml(c) + '">' + escapeHtml(c) + '</option>').join('');
+    document.getElementById('apBulkDeptSelect').innerHTML = '<option value="">Select…</option>' + (depts || []).map((d) => '<option value="' + escapeHtml(d.name) + '">' + escapeHtml(d.name) + '</option>').join('');
+  }
+  function populateEffFromSelect(id) {
+    const sel = document.getElementById(id);
+    sel.innerHTML =
+      '<option value="' + apShiftsData.currentCycleStart + '">This pay cycle (' + apShiftsData.currentCycleStart + ')</option>' +
+      '<option value="' + apShiftsData.nextCycleStart + '">Next pay cycle (' + apShiftsData.nextCycleStart + ')</option>';
+    sel.value = apShiftsCycleView === 'next' ? apShiftsData.nextCycleStart : apShiftsData.currentCycleStart;
+  }
+
+  function toggleShiftWorkFields() {
+    document.getElementById('apShiftWorkFields').style.display = document.getElementById('apShiftTypeSelect').value === 'off' ? 'none' : 'flex';
+  }
+  const apShiftTypeSelect = document.getElementById('apShiftTypeSelect');
+  if (apShiftTypeSelect) apShiftTypeSelect.addEventListener('change', toggleShiftWorkFields);
+
+  function openShiftSheet(code) {
+    const sh = code ? apShiftsData.shifts[code] : null;
+    document.getElementById('apShiftSheetTitle').textContent = code ? 'Edit shift' : 'Add shift';
+    document.getElementById('apShiftIsNewInput').value = code ? '' : '1';
+    const codeInput = document.getElementById('apShiftCodeInput');
+    codeInput.value = code || '';
+    codeInput.disabled = Boolean(code);
+    document.getElementById('apShiftNameInput').value = sh ? sh.name : '';
+    document.getElementById('apShiftTypeSelect').value = sh && sh.off ? 'off' : 'work';
+    document.getElementById('apShiftStartInput').value = (sh && sh.s) || '';
+    document.getElementById('apShiftEndInput').value = (sh && sh.e) || '';
+    document.getElementById('apShiftReqInput').value = sh ? (sh.req || '') : '';
+    document.getElementById('apShiftHalfInput').value = sh ? (sh.half || '') : '';
+    document.getElementById('apShiftMaxInInput').value = (sh && sh.maxIn) || '';
+    document.getElementById('apShiftGraceMinInput').value = sh ? (sh.graceMin || 0) : 0;
+    document.getElementById('apShiftGraceDaysInput').value = sh ? (sh.graceDays || 0) : 0;
+    document.getElementById('apShiftLateActSelect').value = sh ? (sh.lateAct || 'HD') : 'HD';
+    toggleShiftWorkFields();
+    populateEffFromSelect('apShiftEffFromSelect');
+    document.getElementById('apShiftSheetErr').hidden = true;
+    document.getElementById('apShiftSheetBackdrop').hidden = false;
+    document.getElementById('apShiftSheet').hidden = false;
+  }
+  function closeShiftSheet() {
+    document.getElementById('apShiftSheetBackdrop').hidden = true;
+    document.getElementById('apShiftSheet').hidden = true;
+  }
+  const apShiftAddBtn = document.getElementById('apShiftAddBtn');
+  if (apShiftAddBtn) apShiftAddBtn.addEventListener('click', () => openShiftSheet(null));
+  const apShiftSheetCloseBtn = document.getElementById('apShiftSheetCloseBtn');
+  if (apShiftSheetCloseBtn) apShiftSheetCloseBtn.addEventListener('click', closeShiftSheet);
+  const apShiftSheetCancelBtn = document.getElementById('apShiftSheetCancelBtn');
+  if (apShiftSheetCancelBtn) apShiftSheetCancelBtn.addEventListener('click', closeShiftSheet);
+  const apShiftSheetBackdrop = document.getElementById('apShiftSheetBackdrop');
+  if (apShiftSheetBackdrop) apShiftSheetBackdrop.addEventListener('click', closeShiftSheet);
+  const apShiftSheetSaveBtn = document.getElementById('apShiftSheetSaveBtn');
+  if (apShiftSheetSaveBtn) apShiftSheetSaveBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apShiftSheetErr');
+    errEl.hidden = true;
+    const body = {
+      effectiveFrom: document.getElementById('apShiftEffFromSelect').value,
+      isNew: document.getElementById('apShiftIsNewInput').value === '1',
+      off: document.getElementById('apShiftTypeSelect').value === 'off',
+      code: document.getElementById('apShiftCodeInput').value,
+      name: document.getElementById('apShiftNameInput').value,
+      s: document.getElementById('apShiftStartInput').value,
+      e: document.getElementById('apShiftEndInput').value,
+      req: document.getElementById('apShiftReqInput').value,
+      half: document.getElementById('apShiftHalfInput').value,
+      maxIn: document.getElementById('apShiftMaxInInput').value,
+      graceMin: document.getElementById('apShiftGraceMinInput').value,
+      graceDays: document.getElementById('apShiftGraceDaysInput').value,
+      lateAct: document.getElementById('apShiftLateActSelect').value
+    };
+    fetch('/api/attendance/shift-rules/shifts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => {
+        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
+        closeShiftSheet(); loadShifts();
+      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+  });
+
+  function openPolicySheet(code) {
+    const g = code ? apShiftsData.policies[code] : null;
+    document.getElementById('apPolicySheetTitle').textContent = code ? 'Edit policy' : 'Add policy';
+    document.getElementById('apPolicyIsNewInput').value = code ? '' : '1';
+    const codeInput = document.getElementById('apPolicyCodeInput');
+    codeInput.value = code || '';
+    codeInput.disabled = Boolean(code);
+    document.getElementById('apPolicyNameInput').value = g ? g.name : '';
+    const shiftCodes = Object.keys(apShiftsData.shifts).sort();
+    const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    document.getElementById('apPolicyRosterRow').innerHTML = dayLabels.map((lbl, i) => {
+      const current = g ? g.days[i] : shiftCodes[0];
+      return '<label class="wf-rem-field"><span>' + lbl + '</span><select class="ap-roster-day-select">' +
+        shiftCodes.map((c) => '<option value="' + escapeHtml(c) + '"' + (c === current ? ' selected' : '') + '>' + escapeHtml(c) + '</option>').join('') +
+        '</select></label>';
+    }).join('');
+    document.getElementById('apPolicyPxLopSelect').value = g ? String(g.pxLop) : '1';
+    document.getElementById('apPolicyLatePerInput').value = g ? (g.latePer || 0) : 0;
+    document.getElementById('apPolicyMultiInput').checked = g ? Boolean(g.multi) : false;
+    document.getElementById('apPolicyOtCoInput').checked = g ? Boolean(g.otCO) : false;
+    document.getElementById('apPolicyOtHalfInput').value = g ? (g.otHalf || 5) : 5;
+    document.getElementById('apPolicyOtFullInput').value = g ? (g.otFull || 10) : 10;
+    document.getElementById('apPolicyOffHalfInput').value = g ? (g.offHalf || 4.5) : 4.5;
+    document.getElementById('apPolicyOffFullInput').value = g ? (g.offFull || 8.5) : 8.5;
+    const coValid = g ? g.coValid : 'month';
+    if (coValid === 'month' || coValid === 'cycle') {
+      document.getElementById('apPolicyCoValidSelect').value = coValid;
+      document.getElementById('apPolicyCoValidDaysWrap').style.display = 'none';
+    } else {
+      document.getElementById('apPolicyCoValidSelect').value = 'days';
+      document.getElementById('apPolicyCoValidDaysWrap').style.display = '';
+      document.getElementById('apPolicyCoValidDaysInput').value = coValid || 30;
+    }
+    document.getElementById('apPolicyCoAutoAdjInput').checked = g ? Boolean(g.coAutoAdj) : false;
+    populateEffFromSelect('apPolicyEffFromSelect');
+    document.getElementById('apPolicySheetErr').hidden = true;
+    document.getElementById('apPolicySheetBackdrop').hidden = false;
+    document.getElementById('apPolicySheet').hidden = false;
+  }
+  function closePolicySheet() {
+    document.getElementById('apPolicySheetBackdrop').hidden = true;
+    document.getElementById('apPolicySheet').hidden = true;
+  }
+  const apPolicyAddBtn = document.getElementById('apPolicyAddBtn');
+  if (apPolicyAddBtn) apPolicyAddBtn.addEventListener('click', () => openPolicySheet(null));
+  const apPolicySheetCloseBtn = document.getElementById('apPolicySheetCloseBtn');
+  if (apPolicySheetCloseBtn) apPolicySheetCloseBtn.addEventListener('click', closePolicySheet);
+  const apPolicySheetCancelBtn = document.getElementById('apPolicySheetCancelBtn');
+  if (apPolicySheetCancelBtn) apPolicySheetCancelBtn.addEventListener('click', closePolicySheet);
+  const apPolicySheetBackdrop = document.getElementById('apPolicySheetBackdrop');
+  if (apPolicySheetBackdrop) apPolicySheetBackdrop.addEventListener('click', closePolicySheet);
+  const apPolicyCoValidSelect = document.getElementById('apPolicyCoValidSelect');
+  if (apPolicyCoValidSelect) apPolicyCoValidSelect.addEventListener('change', (e) => {
+    document.getElementById('apPolicyCoValidDaysWrap').style.display = e.target.value === 'days' ? '' : 'none';
+  });
+  const apPolicySheetSaveBtn = document.getElementById('apPolicySheetSaveBtn');
+  if (apPolicySheetSaveBtn) apPolicySheetSaveBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apPolicySheetErr');
+    errEl.hidden = true;
+    const days = Array.from(document.querySelectorAll('#apPolicyRosterRow .ap-roster-day-select')).map((s) => s.value);
+    const coValidSel = document.getElementById('apPolicyCoValidSelect').value;
+    const coValid = coValidSel === 'days' ? document.getElementById('apPolicyCoValidDaysInput').value : coValidSel;
+    const body = {
+      effectiveFrom: document.getElementById('apPolicyEffFromSelect').value,
+      isNew: document.getElementById('apPolicyIsNewInput').value === '1',
+      code: document.getElementById('apPolicyCodeInput').value,
+      name: document.getElementById('apPolicyNameInput').value,
+      days,
+      pxLop: document.getElementById('apPolicyPxLopSelect').value,
+      latePer: document.getElementById('apPolicyLatePerInput').value,
+      multi: document.getElementById('apPolicyMultiInput').checked,
+      otCO: document.getElementById('apPolicyOtCoInput').checked,
+      otHalf: document.getElementById('apPolicyOtHalfInput').value,
+      otFull: document.getElementById('apPolicyOtFullInput').value,
+      offHalf: document.getElementById('apPolicyOffHalfInput').value,
+      offFull: document.getElementById('apPolicyOffFullInput').value,
+      coValid,
+      coAutoAdj: document.getElementById('apPolicyCoAutoAdjInput').checked
+    };
+    fetch('/api/attendance/shift-rules/policies', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => {
+        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
+        closePolicySheet(); loadShifts();
+      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+  });
+
+  const apAssignSaveBtn = document.getElementById('apAssignSaveBtn');
+  if (apAssignSaveBtn) apAssignSaveBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apAssignErr');
+    errEl.hidden = true;
+    const body = {
+      effectiveFrom: apShiftsData.effectiveFrom,
+      empCode: document.getElementById('apAssignEmpSelect').value,
+      policyCode: document.getElementById('apAssignPolicySelect').value || null,
+      shiftOverride: document.getElementById('apAssignShiftOverrideSelect').value || null
+    };
+    fetch('/api/attendance/shift-rules/assignment', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => {
+        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
+        loadShifts();
+      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+  });
+  const apBulkAssignBtn = document.getElementById('apBulkAssignBtn');
+  if (apBulkAssignBtn) apBulkAssignBtn.addEventListener('click', async () => {
+    const errEl = document.getElementById('apBulkAssignErr');
+    errEl.hidden = true;
+    const deptName = document.getElementById('apBulkDeptSelect').value;
+    const policyCode = document.getElementById('apBulkPolicySelect').value;
+    if (!deptName || !policyCode) { errEl.textContent = 'Pick a department and a policy.'; errEl.hidden = false; return; }
+    const employees = await fetchEmployeesLite();
+    const empCodes = employees.filter((e) => e.department === deptName).map((e) => e.employeeId);
+    fetch('/api/attendance/shift-rules/bulk-assign', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ effectiveFrom: apShiftsData.effectiveFrom, empCodes, policyCode })
+    }).then((r) => r.json()).then(() => loadShifts())
+      .catch(() => { errEl.textContent = 'Could not assign.'; errEl.hidden = false; });
+  });
+
+  document.querySelectorAll('#apShiftsCycleChips [data-ap-cycle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      apShiftsCycleView = btn.dataset.apCycle;
+      document.querySelectorAll('#apShiftsCycleChips [data-ap-cycle]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      loadShifts();
+    });
+  });
+
+  document.addEventListener('click', (e) => {
+    const editShiftBtn = e.target.closest('[data-ap-edit-shift]');
+    if (editShiftBtn) { openShiftSheet(editShiftBtn.dataset.apEditShift); return; }
+    const delShiftBtn = e.target.closest('[data-ap-delete-shift]');
+    if (delShiftBtn) {
+      if (!confirm('Delete shift ' + delShiftBtn.dataset.apDeleteShift + '?')) return;
+      fetch('/api/attendance/shift-rules/shifts/' + encodeURIComponent(delShiftBtn.dataset.apDeleteShift) + '?effectiveFrom=' + encodeURIComponent(apShiftsData.effectiveFrom), { method: 'DELETE' })
+        .then((r) => r.json()).then((result) => { if (result.ok) loadShifts(); else alert(result.error || 'Could not delete.'); });
+      return;
+    }
+    const editPolicyBtn = e.target.closest('[data-ap-edit-policy]');
+    if (editPolicyBtn) { openPolicySheet(editPolicyBtn.dataset.apEditPolicy); return; }
+    const delPolicyBtn = e.target.closest('[data-ap-delete-policy]');
+    if (delPolicyBtn) {
+      if (!confirm('Delete policy ' + delPolicyBtn.dataset.apDeletePolicy + '?')) return;
+      fetch('/api/attendance/shift-rules/policies/' + encodeURIComponent(delPolicyBtn.dataset.apDeletePolicy) + '?effectiveFrom=' + encodeURIComponent(apShiftsData.effectiveFrom), { method: 'DELETE' })
+        .then((r) => r.json()).then((result) => { if (result.ok) loadShifts(); else alert(result.error || 'Could not delete.'); });
+    }
+  });
+
+  // ---------------- Face Registration (Phase 2, handover §6d) ----------------
+  // Upload-photo flow only (the demo's second "Live camera" tab is left
+  // for a later pass if wanted) - face-api.js is loaded lazily from its
+  // CDN only when this page actually needs it.
+  const FACE_CDN = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15';
+  let faceApiLoadPromise = null;
+  function loadFaceApi() {
+    if (faceApiLoadPromise) return faceApiLoadPromise;
+    faceApiLoadPromise = new Promise((resolve) => {
+      const go = async () => {
+        try {
+          const fa = window.faceapi;
+          await Promise.all([
+            fa.nets.tinyFaceDetector.loadFromUri(FACE_CDN + '/model'),
+            fa.nets.faceLandmark68TinyNet.loadFromUri(FACE_CDN + '/model'),
+            fa.nets.faceRecognitionNet.loadFromUri(FACE_CDN + '/model')
+          ]);
+          resolve(true);
+        } catch (err) { faceApiLoadPromise = null; resolve(false); }
+      };
+      if (window.faceapi) { go(); return; }
+      const script = document.createElement('script');
+      script.src = FACE_CDN + '/dist/face-api.js';
+      script.onload = go;
+      script.onerror = () => { faceApiLoadPromise = null; resolve(false); };
+      document.head.appendChild(script);
+    });
+    return faceApiLoadPromise;
+  }
+
+  let apFacePendingDescriptor = null;
+  let apFacePendingThumb = null;
+
+  async function loadFaces() {
+    const employees = await fetchEmployeesLite();
+    const empSelect = document.getElementById('apFaceEmpSelect');
+    if (empSelect) empSelect.innerHTML = employeeOptionsHtml(employees, null);
+    await refreshFacesList();
+  }
+  async function refreshFacesList() {
+    const listEl = document.getElementById('apFacesList');
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendance/faces');
+      const data = await res.json();
+      renderFacesList(data.items || []);
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  function renderFacesList(items) {
+    const listEl = document.getElementById('apFacesList');
+    if (!items.length) { listEl.innerHTML = '<div class="wf-rem-empty">No one registered yet.</div>'; return; }
+    listEl.innerHTML = items.map((m) =>
+      '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
+        '<span>' + escapeHtml(m.empCode) + ' · registered ' + new Date(m.registeredAt).toLocaleDateString() + '</span>' +
+        '<button type="button" class="wf-site-alias-chip-delete" data-ap-remove-face="' + escapeHtml(m.empCode) + '" aria-label="Remove">' +
+          '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+        '</button>' +
+      '</div>'
+    ).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const delBtn = e.target.closest('[data-ap-remove-face]');
+    if (!delBtn) return;
+    if (!confirm('Remove face registration for ' + delBtn.dataset.apRemoveFace + '?')) return;
+    fetch('/api/attendance/faces/' + encodeURIComponent(delBtn.dataset.apRemoveFace), { method: 'DELETE' })
+      .then((r) => r.json()).then((result) => { if (result.ok) refreshFacesList(); else alert(result.error || 'Could not remove.'); })
+      .catch(() => alert('Could not remove.'));
+  });
+
+  const apFacePhotoInput = document.getElementById('apFacePhotoInput');
+  if (apFacePhotoInput) apFacePhotoInput.addEventListener('change', async () => {
+    const file = apFacePhotoInput.files[0];
+    if (!file) return;
+    const statusEl = document.getElementById('apFaceDetectStatus');
+    const registerBtn = document.getElementById('apFaceRegisterBtn');
+    registerBtn.disabled = true;
+    apFacePendingDescriptor = null;
+    statusEl.textContent = 'Loading face engine…';
+    const ok = await loadFaceApi();
+    if (!ok) { statusEl.textContent = 'Face engine could not load.'; return; }
+    const img = new Image();
+    img.onload = async () => {
+      statusEl.textContent = 'Checking photo…';
+      let detections = [];
+      try {
+        detections = await window.faceapi.detectAllFaces(img, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }))
+          .withFaceLandmarks(true).withFaceDescriptors();
+      } catch (err) { /* falls through to the empty-detections message below */ }
+      if (!detections.length) { statusEl.textContent = 'No face found in this photo.'; return; }
+      if (detections.length > 1) { statusEl.textContent = detections.length + ' faces found - the photo must show only this employee.'; return; }
+      const r = detections[0];
+      const box = r.detection.box;
+      const minSide = Math.min(img.naturalWidth, img.naturalHeight);
+      if (box.width / minSide < 0.18) { statusEl.textContent = 'Face is too small in the photo.'; return; }
+      if (r.detection.score < 0.6) { statusEl.textContent = 'Photo quality is too low (blur / dark / side face).'; return; }
+      const canvas = document.getElementById('apFaceCanvas');
+      canvas.width = 96; canvas.height = 96;
+      const pad = box.width * 0.35;
+      const sx = Math.max(0, box.x - pad), sy = Math.max(0, box.y - pad);
+      const sz = Math.min(box.width + pad * 2, img.naturalWidth - sx, img.naturalHeight - sy);
+      canvas.getContext('2d').drawImage(img, sx, sy, sz, sz, 0, 0, 96, 96);
+      apFacePendingThumb = canvas.toDataURL('image/jpeg', 0.7);
+      apFacePendingDescriptor = Array.from(r.descriptor).map((n) => +n.toFixed(4));
+      const preview = document.getElementById('apFaceThumbPreview');
+      preview.src = apFacePendingThumb; preview.hidden = false;
+      statusEl.textContent = '✓ One clear face found · quality ' + Math.round(r.detection.score * 100) + '% · ready to save.';
+      registerBtn.disabled = false;
+    };
+    img.onerror = () => { statusEl.textContent = 'Could not read that image.'; };
+    img.src = URL.createObjectURL(file);
+  });
+
+  const apFaceRegisterBtn = document.getElementById('apFaceRegisterBtn');
+  if (apFaceRegisterBtn) apFaceRegisterBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apFaceErr');
+    errEl.hidden = true;
+    const empCode = document.getElementById('apFaceEmpSelect').value;
+    const consent = document.getElementById('apFaceConsentInput').checked;
+    if (!empCode) { errEl.textContent = 'Pick an employee.'; errEl.hidden = false; return; }
+    if (!apFacePendingDescriptor) { errEl.textContent = 'Detect a face from a photo first.'; errEl.hidden = false; return; }
+    if (!consent) { errEl.textContent = "Tick the employee's consent box first."; errEl.hidden = false; return; }
+    fetch('/api/attendance/faces', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ empCode, descriptor: apFacePendingDescriptor, thumbnailDataUrl: apFacePendingThumb, quality: 90, consent })
+    }).then((r) => r.json()).then((result) => {
+      if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
+      apFacePendingDescriptor = null; apFacePendingThumb = null;
+      document.getElementById('apFaceThumbPreview').hidden = true;
+      document.getElementById('apFaceDetectStatus').textContent = 'Registered.';
+      document.getElementById('apFaceConsentInput').checked = false;
+      apFacePhotoInput.value = '';
+      apFaceRegisterBtn.disabled = true;
+      refreshFacesList();
+    }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+  });
+
   window.__apInitDrawerAccess = initDrawerAccess;
   window.__apLoadHub = loadHub;
   window.__apLoadSectionAccess = loadSectionAccess;
+  window.__apLoadHods = loadHods;
+  window.__apLoadLocations = loadLocations;
+  window.__apLoadHolidays = loadHolidays;
+  window.__apLoadLeaveAssign = loadLeaveAssign;
+  window.__apLoadShifts = loadShifts;
+  window.__apLoadFaces = loadFaces;
 })();

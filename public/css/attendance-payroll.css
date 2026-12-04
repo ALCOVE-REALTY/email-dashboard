@@ -1,8 +1,60 @@
-/* Attendance & Payroll (WI) - Phase 1. Every rule here is scoped under
-   #attendancePayrollView or its sub-view ids (handover rule 4) - it never
-   touches any existing selector. Loaded after wi-theme.css (workforce.html)
-   so its --wi-* tokens are already defined. Phase 1 reuses existing
-   components (.wf-hub-tile, .wf-dash-section-label, .wf-rem-list,
-   .wf-rem-field, .wf-ai-action-btn, .wf-auto-hint/.wf-auto-err) with no
-   new rules needed yet - this file is the home for Attendance & Payroll-
-   only CSS added by later phases. */
+/* Attendance & Payroll (WI). Every rule here is scoped under an ap*View
+   id (handover rule 4) - it never touches any existing selector. Loaded
+   after wi-theme.css (workforce.html) so its --wi-* tokens are already
+   defined. Phase 2 adds a few small, LAYOUT-ONLY helper classes (flex
+   rows/gaps) reused across its new list/form pages - every real
+   component (buttons, inputs, chips, sheets) still comes from WI's
+   existing classes, nothing here re-styles them. */
+
+.ap-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--wi-border, #EDEDF3);
+}
+.ap-row:last-child { border-bottom: none; }
+.ap-row-main {
+  flex: 1 1 160px;
+  min-width: 0;
+  font-weight: 700;
+  font-size: 0.86rem;
+  color: var(--wi-text, #1E1D3A);
+}
+.ap-row-sub {
+  font-size: 0.74rem;
+  color: var(--wi-muted, #5F5E73);
+  font-weight: 500;
+}
+.ap-row label.wf-rem-field {
+  flex: 1 1 140px;
+  min-width: 0;
+  margin: 0;
+}
+.ap-row .wf-ai-action-btn { flex: 0 0 auto; }
+.ap-inline-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--wi-text, #1E1D3A);
+  flex: 0 0 auto;
+}
+.ap-form-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ap-form-grid > label.wf-rem-field { flex: 1 1 140px; min-width: 0; }
+.ap-section-title {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--wi-text, #1E1D3A);
+  margin: 18px 4px 6px;
+}
+@media (max-width: 480px) {
+  .ap-row { flex-direction: column; align-items: stretch; }
+  .ap-row label.wf-rem-field { flex-basis: auto; }
+}
