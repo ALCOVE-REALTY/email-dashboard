@@ -725,7 +725,13 @@ async function main() {
         gmailService.sendMail = async ({ text }) => { calls++; sentText = text; return { id: 'test' }; };
         const debounce = await monitor.updateGatewayPillState({ ok: false, error: 'simulated gateway problem' });
         delete process.env.HEALTH_ALERT_PERSIST_MS;
-        return debounce.alertSentForIncident === true && calls === 2 && /WhatsApp gateway problem/.test(sentText) && /simulated gateway problem/.test(sentText);
+        // Commit 5, direct instruction - exact wording: "SUBH WhatsApp
+        // gateway Reconnecting/Disconnected since <time>. SUBH replies
+        // are paused. Last message received <time>." No status field on
+        // this check result -> "Disconnected" (gatewayStatusWord's own
+        // default for anything that isn't a confirmed "linking" status).
+        return debounce.alertSentForIncident === true && calls === 2
+          && /SUBH WhatsApp gateway Disconnected since/.test(sentText) && /SUBH replies are paused/.test(sentText) && /Last message received/.test(sentText);
       });
       await checkAsync('updateGatewayPillState: after an alerted incident, 2 CONSECUTIVE healthy ticks send a GATEWAY-SPECIFIC "recovered" alert and set recoveredAt (a single healthy tick alone does not yet)', async () => {
         const monitor = freshMonitor();
@@ -737,7 +743,10 @@ async function main() {
         const afterFirstHealthyTick = await monitor.updateGatewayPillState({ ok: true });
         const notYetRecovered = calls === 0 && afterFirstHealthyTick.recoveredAt === 0;
         const afterSecondHealthyTick = await monitor.updateGatewayPillState({ ok: true });
-        return notYetRecovered && calls === 2 && /WhatsApp gateway recovered/.test(sentText) && afterSecondHealthyTick.recoveredAt > 0 && afterSecondHealthyTick.alertSentForIncident === false;
+        // Commit 5, direct instruction - exact wording: "SUBH WhatsApp
+        // gateway connected again at <time> (down <duration>)."
+        return notYetRecovered && calls === 2 && /SUBH WhatsApp gateway connected again at/.test(sentText) && /\(down /.test(sentText)
+          && afterSecondHealthyTick.recoveredAt > 0 && afterSecondHealthyTick.alertSentForIncident === false;
       });
       await checkAsync('updateGatewayPillState: suppressAlert:true (the general alert already covers this exact gateway failure this tick) - never sends ITS OWN down alert, still marks the incident alerted for re-alert-timing purposes, never sets ownAlertSent', async () => {
         process.env.HEALTH_ALERT_PERSIST_MS = '0';
@@ -1134,6 +1143,106 @@ async function main() {
       restoreGatewayV1();
       delete process.env.WHATSAPP_GATEWAY;
       await decryptRedis.del('wa-gatewayv1-decrypt-first-seen').catch(() => {});
+    }
+  })();
+
+  console.log('='.repeat(70));
+  console.log('Health-alerts overhaul (2026-12), commit 5, direct instruction - checkGatewayEventsPoll: "events-not-delivered" (the /events backup poller used to swallow its own failures with only a console.error)');
+  console.log('='.repeat(70));
+  await (async () => {
+    const receiveForEventsPollTest = require('../src/whatsappGatewayV1Receive');
+    const origGetPollDiagnostics = receiveForEventsPollTest.getPollDiagnostics;
+    try {
+      await checkAsync('with WHATSAPP_GATEWAY not "new", reports ok:true without ever reading poll diagnostics (true no-op)', async () => {
+        let called = false;
+        receiveForEventsPollTest.getPollDiagnostics = async () => { called = true; return null; };
+        const monitor = freshMonitor();
+        const result = await monitor.checkGatewayEventsPoll();
+        return result.ok === true && called === false;
+      });
+      await checkAsync('a fresh, successful poll (recorded moments ago) reports ok:true', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        receiveForEventsPollTest.getPollDiagnostics = async () => ({ ok: true, at: Date.now() - 1000, totalSeen: 2, totalKept: 2 });
+        const monitor = freshMonitor();
+        const result = await monitor.checkGatewayEventsPoll();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === true;
+      });
+      await checkAsync('direct instruction - "events-not-delivered": the last recorded poll attempt itself failed (fresh, but ok:false) reports ok:false, naming the real error', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        receiveForEventsPollTest.getPollDiagnostics = async () => ({ ok: false, at: Date.now() - 1000, error: 'GET /v1/numbers/{id}/events failed: 503 (210ms)' });
+        const monitor = freshMonitor();
+        const result = await monitor.checkGatewayEventsPoll();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === false && /events poll is failing/.test(result.error) && /503/.test(result.error);
+      });
+      await checkAsync('the poll has gone stale (last recorded attempt is old, whether or not it once succeeded) reports ok:false - polling may have stopped entirely, not just failing', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        receiveForEventsPollTest.getPollDiagnostics = async () => ({ ok: true, at: Date.now() - 10 * 60 * 1000 });
+        const monitor = freshMonitor();
+        const result = await monitor.checkGatewayEventsPoll();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === false && /last ran 10 min ago/.test(result.error);
+      });
+      await checkAsync('no poll diagnostics ever recorded, but within the startup grace period -> ok:true, never a false alarm on a fresh deploy', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        receiveForEventsPollTest.getPollDiagnostics = async () => null;
+        const monitor = freshMonitor();
+        const result = await monitor.checkGatewayEventsPoll();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === true;
+      });
+      await checkAsync('getPollDiagnostics itself throwing reports ok:false, never throws out of this check', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        receiveForEventsPollTest.getPollDiagnostics = async () => { throw new Error('simulated KV read failure'); };
+        const monitor = freshMonitor();
+        const result = await monitor.checkGatewayEventsPoll();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === false && /simulated KV read failure/.test(result.error);
+      });
+    } finally {
+      receiveForEventsPollTest.getPollDiagnostics = origGetPollDiagnostics;
+      delete process.env.WHATSAPP_GATEWAY;
+    }
+  })();
+
+  console.log('='.repeat(70));
+  console.log('Health-alerts overhaul (2026-12), commit 5, direct instruction - gateway down/recovered alert EXACT wording and Reconnecting-vs-Disconnected');
+  console.log('='.repeat(70));
+  await (async () => {
+    const origSendWhatsAppMessage6 = whatsapp.sendWhatsAppMessage;
+    const origSendMail6 = gmailService.sendMail;
+    const origFindOwnerEmployeeRecord6 = employeeService.findOwnerEmployeeRecord;
+    process.env.SUBH_OWNER_WHATSAPP_NUMBER = '919876543217';
+    process.env.HR_ADMIN_EMAIL = 'owner@gateway-wording-test.local';
+    process.env.HEALTH_ALERT_PERSIST_MS = '0';
+    employeeService.findOwnerEmployeeRecord = async () => null;
+    try {
+      await checkAsync('a "linking" status reads as "Reconnecting" in the down alert, with "Last message received <time>" naming the passed-through lastIncomingAt', async () => {
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState({ lastAlertSentAt: 0, wasFailingLastTick: true, consecutiveHealthyTicks: 0, failingSince: Date.now() - 100, alertSentForIncident: false, recoveredAt: 0, ownAlertSent: false });
+        let sentText = null;
+        whatsapp.sendWhatsAppMessage = async (phone, text) => { sentText = text; return { ok: true }; };
+        gmailService.sendMail = async ({ text }) => { sentText = text; return { id: 'test' }; };
+        const lastIncomingAt = Date.now() - 20 * 60 * 1000;
+        await monitor.updateGatewayPillState({ ok: false, error: 'x', status: { status: 'linking' } }, { lastIncomingAt });
+        return /SUBH WhatsApp gateway Reconnecting since/.test(sentText) && /Last message received/.test(sentText) && !/Disconnected/.test(sentText);
+      });
+      await checkAsync('no lastIncomingAt available (e.g. no incoming messages at all) reads as "Last message received never", never throws or omits the sentence', async () => {
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState({ lastAlertSentAt: 0, wasFailingLastTick: true, consecutiveHealthyTicks: 0, failingSince: Date.now() - 100, alertSentForIncident: false, recoveredAt: 0, ownAlertSent: false });
+        let sentText = null;
+        whatsapp.sendWhatsAppMessage = async (phone, text) => { sentText = text; return { ok: true }; };
+        gmailService.sendMail = async ({ text }) => { sentText = text; return { id: 'test' }; };
+        await monitor.updateGatewayPillState({ ok: false, error: 'x', status: { status: 'disabled' } }, {});
+        return /SUBH WhatsApp gateway Disconnected since/.test(sentText) && /Last message received never/.test(sentText);
+      });
+    } finally {
+      whatsapp.sendWhatsAppMessage = origSendWhatsAppMessage6;
+      gmailService.sendMail = origSendMail6;
+      employeeService.findOwnerEmployeeRecord = origFindOwnerEmployeeRecord6;
+      delete process.env.SUBH_OWNER_WHATSAPP_NUMBER; delete process.env.HR_ADMIN_EMAIL; delete process.env.HEALTH_ALERT_PERSIST_MS;
+      await freshMonitor().setGatewayPillDebounceState({ lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, recoveredAt: 0, ownAlertSent: false }).catch(() => {});
     }
   })();
 

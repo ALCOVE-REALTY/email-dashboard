@@ -143,7 +143,7 @@ dedicated look if it keeps recurring, though out of scope for this
 migration.)
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-04T05:10:40.653Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-04T05:57:29.430Z - failed once, passed on a lone solo retry.
 ```
 [ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
@@ -187,8 +187,12 @@ Failed checks:
 ```
 
 ## check-whatsapp-engine.js
-Flaked on 2026-12-02T10:23:54.874Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-04T05:44:25.731Z - failed once, passed on a lone solo retry.
 ```
+[ok] recordOutgoingSend: with NO opts, never records anything into the local dedupe/frequency store at all (confirmed via the automaticSend:true guard seeing zero prior sends right after)
+— opt-in guards, with automaticSend:true (the ONLY way a caller can reach them) —
+[whatsapp] blocked a duplicate automatic send to 910000007002 - the exact same content was already sent within the last 6 hours
+[ok] checkOutgoingSendGuards: automaticSend:true - the SAME content to the SAME recipient IS blocked within the 6h window (genuine automatic repeats, e.g. a retry/restart, still caught)
 [ok] checkOutgoingSendGuards: automaticSend:true - DIFFERENT content to the SAME recipient is never blocked by the content guard
 [ok] checkOutgoingSendGuards: automaticSend:true - the SAME content to a DIFFERENT recipient is never blocked by the content guard
 [whatsapp] send-frequency circuit breaker tripped for 910000007005 - pausing auto-sends, alerting owner
@@ -217,15 +221,11 @@ Flaked on 2026-12-02T10:23:54.874Z - failed once, passed on a lone solo retry.
 [ok] dismissBlockedSend: removes it from the pending list for good
 [whatsapp] send-frequency circuit breaker tripped for 910000007015 - pausing auto-sends, alerting owner
 [ok] sendBlockedSendAnyway: sends the EXACT held-back text (owner's own override) and then clears the card
-1053/1059 passed, 6 FAILED
+1081/1083 passed, 2 FAILED
 Failed checks:
- - THE EXACT SPEC TEST: a simulated gap (heartbeat 10 min ago) with 3 senders (one already answered manually, one with 2 missed messages, one far outside the gap/stale) - the manual one is skipped, the 2-message one is combined into ONE reply, the stale one is flagged needs-you with a reminder, and every last-seen id advances so nothing is re-processed later
- - Part A point 3, direct instruction - "confirm that after a gateway outage we catch up every missed message... with no duplicates": a REAL 3-hour gateway outage then recovery - a message near the start of the outage (well past the 30-min cutoff, correctly becomes a needs-you card) and one near the very end (fresh enough to auto-reply) both get found and answered/advanced exactly once, nothing lost, nothing duplicated
- - a reply to a backlog whose oldest message is a 10-30 min delay (correction: exact wording, never under 10 min) opens with a short apology in the sender's own language, never mixed into the classified text itself
- - CORRECTION: a backlog delayed under 10 minutes gets NO apology at all - the 10-minute floor is a hard boundary, not "the sooner the better"
- - LIVE INCIDENT (2026-11), direct instruction, point 5 (forward-looking only) - "after any outage/restart, a backlog of unreplied messages is handled with the existing freshness rules" - a SECOND catch-up pass for the SAME still-unresolved stale sender (simulating a second restart before the owner has acted on the first one) never creates a second reminder/owner-alert for the same backlog - the message id is already marked handled after the first pass, so it is never re-flagged
- - LIVE INCIDENT FIX: the auto-reply cutoff is now 30 minutes (lowered from 12h) - a 45-minute-old backlog NEVER auto-replies any more, only ever goes to the "missed while disconnected" review queue
-Skipped 159 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
+ - findOwnerEmployeeRecord resolves to the owner's OWN record (Subhodeep Kundu Chowdhury), never a different employee - even though a plain exact-match on the LOGIN email (manager.hr@alcoverealty.in) would hit Radha Biswas Bhattacharjee's own "Email ID- Official" column instead (TIMED OUT after 15s)
+ - REGRESSION GUARD: confirms the live incident's own root cause is still real data, not a stale assumption - a plain exact-match on the shared login email still resolves to the OTHER employee, proving findOwnerEmployeeRecord's own resolveAdminEmail-based approach is doing real, necessary work here (TIMED OUT after 15s)
+Skipped 165 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
 Real API calls: 0 · cost $0.0000
 ======================================================================
 ```
