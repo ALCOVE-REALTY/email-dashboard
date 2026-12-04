@@ -1310,6 +1310,39 @@ async function main() {
         const entry = history.find((h) => h.checkKey === 'test-history');
         return Boolean(entry) && entry.label === 'Test History Check' && entry.side === 'both' && entry.sentToIt === true && Boolean(entry.startedAt) && Boolean(entry.endedAt);
       });
+      await checkAsync('commit 6, direct instruction - a STILL-ACTIVE incident (down-alert sent, not yet recovered) appears in the Alerts history log with endedAt:null; recovery UPDATES that same row (same id) rather than adding a second one', async () => {
+        const monitor = freshMonitor();
+        await monitor.setCheckDebounceState('test-history-active', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
+        await monitor.updateCheckAlertState('test-history-active', { ok: false, error: 'x' }, { label: 'Test Active Check', side: 'owner' });
+        const historyWhileActive = await monitor.listHealthAlertsHistory();
+        const activeEntry = historyWhileActive.find((h) => h.checkKey === 'test-history-active');
+        const stillActiveCorrect = Boolean(activeEntry) && activeEntry.endedAt === null && Boolean(activeEntry.startedAt) && activeEntry.sentToIt === false;
+        const activeEntryId = activeEntry && activeEntry.id;
+        await monitor.updateCheckAlertState('test-history-active', { ok: true }, { label: 'Test Active Check', side: 'owner' });
+        await monitor.updateCheckAlertState('test-history-active', { ok: true }, { label: 'Test Active Check', side: 'owner' });
+        const historyAfterRecovery = await monitor.listHealthAlertsHistory();
+        const matchingRows = historyAfterRecovery.filter((h) => h.checkKey === 'test-history-active');
+        const recoveredEntry = matchingRows[0];
+        return stillActiveCorrect && matchingRows.length === 1 && recoveredEntry.id === activeEntryId && Boolean(recoveredEntry.endedAt);
+      });
+      await checkAsync('commit 6, direct instruction - a gateway connection incident (the pill track, separate from updateCheckAlertState) also appears in the Alerts history log, labeled "WhatsApp gateway: Reconnecting/Disconnected", sentToIt:true', async () => {
+        process.env.HEALTH_ALERT_PERSIST_MS = '0';
+        const monitor = freshMonitor();
+        await monitor.setGatewayPillDebounceState({ lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, recoveredAt: 0, ownAlertSent: false, incidentId: null });
+        await monitor.updateGatewayPillState({ ok: false, error: 'x', status: { status: 'relink_required' } });
+        delete process.env.HEALTH_ALERT_PERSIST_MS;
+        const history = await monitor.listHealthAlertsHistory();
+        const entry = history.find((h) => h.checkKey === 'gateway-connection');
+        // Clean slate - left failing (ownAlertSent:true) would otherwise
+        // fire a stray "gateway recovered" WhatsApp/email send the NEXT
+        // time ANY runHealthCheck() call anywhere later in this file
+        // happens to see 2 healthy gateway ticks in a row (every
+        // runHealthCheck() call updates this same pill track regardless
+        // of which check that OTHER test is actually about) - found live
+        // while writing this test, breaking an unrelated later test.
+        await monitor.setGatewayPillDebounceState({ lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, recoveredAt: 0, ownAlertSent: false, incidentId: null }).catch(() => {});
+        return Boolean(entry) && entry.label === 'WhatsApp gateway: Disconnected' && entry.sentToIt === true && entry.endedAt === null;
+      });
     } finally {
       whatsapp.sendWhatsAppMessage = origSendWhatsAppMessage4;
       gmailService.sendMail = origSendMail4;

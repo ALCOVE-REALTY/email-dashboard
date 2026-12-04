@@ -740,14 +740,20 @@ let gwPillRecoveredAtMemory = 0;
 // recovery is never announced twice (once from the general alert, once
 // from this one) for the same underlying gateway incident.
 let gwPillOwnAlertSentMemory = false;
+// incidentId (commit 6, direct instruction) - same role as the generic
+// engine's own debounce.incidentId: a stable id for this ONE incident,
+// so its Alerts history row can be upserted (active -> recovered) rather
+// than creating a fresh row every re-alert.
+let gwPillIncidentIdMemory = null;
 function gatewayPillDebounceDefaults() {
-  return { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, recoveredAt: 0, ownAlertSent: false };
+  return { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, recoveredAt: 0, ownAlertSent: false, incidentId: null };
 }
 function gatewayPillDebounceFromMemory() {
   return {
     lastAlertSentAt: gwPillLastAlertSentAtMemory, wasFailingLastTick: gwPillWasFailingLastTickMemory,
     consecutiveHealthyTicks: gwPillConsecutiveHealthyTicksMemory, failingSince: gwPillFailingSinceMemory,
-    alertSentForIncident: gwPillAlertSentForIncidentMemory, recoveredAt: gwPillRecoveredAtMemory, ownAlertSent: gwPillOwnAlertSentMemory
+    alertSentForIncident: gwPillAlertSentForIncidentMemory, recoveredAt: gwPillRecoveredAtMemory, ownAlertSent: gwPillOwnAlertSentMemory,
+    incidentId: gwPillIncidentIdMemory
   };
 }
 async function getGatewayPillDebounceState() {
@@ -764,7 +770,8 @@ async function getGatewayPillDebounceState() {
       failingSince: Number(parsed.failingSince) || 0,
       alertSentForIncident: Boolean(parsed.alertSentForIncident),
       recoveredAt: Number(parsed.recoveredAt) || 0,
-      ownAlertSent: Boolean(parsed.ownAlertSent)
+      ownAlertSent: Boolean(parsed.ownAlertSent),
+      incidentId: parsed.incidentId || null
     };
   } catch (err) {
     return gatewayPillDebounceFromMemory();
@@ -778,6 +785,7 @@ async function setGatewayPillDebounceState(state) {
   gwPillAlertSentForIncidentMemory = Boolean(state.alertSentForIncident);
   gwPillRecoveredAtMemory = state.recoveredAt || 0;
   gwPillOwnAlertSentMemory = Boolean(state.ownAlertSent);
+  gwPillIncidentIdMemory = state.incidentId || null;
   const redis = getRawRedisClient();
   if (!redis) return;
   try { await redis.set(GATEWAY_PILL_DEBOUNCE_KEY, JSON.stringify(state)); } catch (err) { /* best effort */ }
@@ -855,6 +863,7 @@ async function updateGatewayPillState(gatewayCheckResult, opts) {
     debounce.failingSince = now;
     debounce.alertSentForIncident = false;
     debounce.ownAlertSent = false;
+    debounce.incidentId = newIncidentId();
   }
   const persistedMs = isFailing ? (now - (debounce.failingSince || now)) : 0;
   if (!isFailing && trulyRecovered && debounce.wasFailingLastTick) {
@@ -865,6 +874,12 @@ async function updateGatewayPillState(gatewayCheckResult, opts) {
     if (debounce.ownAlertSent) {
       await sendGatewayRecoveredAlert(debounce.failingSince, now).catch(() => {});
       debounce.recoveredAt = now;
+      // Alerts history (commit 6, direct instruction) - only when THIS
+      // channel actually alerted (ownAlertSent), matching the recovered
+      // MESSAGE's own gating just above - a suppressed incident has no
+      // "active" row of its own to recover here either (the general
+      // alert's own history entry, if any, covers it).
+      await recordHealthAlertIncident({ id: debounce.incidentId, checkKey: 'gateway-connection', label: 'WhatsApp gateway: ' + gatewayStatusWord(gatewayCheckResult), side: 'both', startedAt: debounce.failingSince, endedAt: now, sentToIt: true }).catch(() => {});
     }
     debounce.alertSentForIncident = false;
     debounce.ownAlertSent = false;
@@ -873,6 +888,7 @@ async function updateGatewayPillState(gatewayCheckResult, opts) {
     if (!suppressAlert) {
       await sendGatewayDownAlert(gatewayCheckResult, debounce.failingSince, opts && opts.lastIncomingAt).catch(() => {});
       debounce.ownAlertSent = true;
+      await recordHealthAlertIncident({ id: debounce.incidentId, checkKey: 'gateway-connection', label: 'WhatsApp gateway: ' + gatewayStatusWord(gatewayCheckResult), side: 'both', startedAt: debounce.failingSince, endedAt: null, sentToIt: true }).catch(() => {});
     }
     debounce.lastAlertSentAt = now;
     debounce.alertSentForIncident = true;
@@ -973,14 +989,34 @@ function formatDurationShort(ms) {
 }
 const HEALTH_ALERTS_HISTORY_KEY = 'subh-health-alerts-history';
 const HEALTH_ALERTS_HISTORY_MAX = 200;
+// Direct instruction, commit 6 - "keep 90 days." A pure count cap alone
+// could keep a quiet month's handful of incidents around indefinitely;
+// pruned by age on every write, independent of the count cap above.
+const HEALTH_ALERTS_HISTORY_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+// Health-alerts overhaul (2026-12), commit 6, direct instruction - the
+// Alerts history page shows BOTH still-active and recovered incidents
+// (its own design explicitly has a "Still active" row), so this is now
+// an upsert by `entry.id` (the same incidentId end to end) rather than a
+// pure append: the FIRST call (when the down-alert actually fires) writes
+// the row with endedAt:null; a later RE-alert for the same ongoing
+// incident harmlessly re-writes the same row (same id, same startedAt);
+// the recovery call updates that SAME row in place with a real endedAt,
+// never leaving a stray "still active" row behind once it's resolved.
+// Re-sorted by startedAt (newest first) after every write, since an
+// update-in-place doesn't naturally move an old row to the front.
 async function recordHealthAlertIncident(entry) {
   const redis = getRawRedisClient();
   if (!redis) return;
   try {
     const raw = await redis.get(HEALTH_ALERTS_HISTORY_KEY);
     const list = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : [];
-    list.unshift(entry);
-    await redis.set(HEALTH_ALERTS_HISTORY_KEY, JSON.stringify(list.slice(0, HEALTH_ALERTS_HISTORY_MAX)));
+    const idx = list.findIndex((e) => e.id === entry.id);
+    if (idx >= 0) list[idx] = Object.assign({}, list[idx], entry);
+    else list.unshift(entry);
+    list.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+    const cutoff = Date.now() - HEALTH_ALERTS_HISTORY_MAX_AGE_MS;
+    const pruned = list.filter((e) => (e.startedAt || 0) >= cutoff);
+    await redis.set(HEALTH_ALERTS_HISTORY_KEY, JSON.stringify(pruned.slice(0, HEALTH_ALERTS_HISTORY_MAX)));
   } catch (err) { /* best effort */ }
 }
 async function listHealthAlertsHistory() {
@@ -988,7 +1024,13 @@ async function listHealthAlertsHistory() {
   if (!redis) return [];
   try {
     const raw = await redis.get(HEALTH_ALERTS_HISTORY_KEY);
-    return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : [];
+    const list = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : [];
+    // Direct instruction, commit 6 - "newest first." recordHealthAlertIncident
+    // already sorts on every write, but entries written before this commit
+    // (the old append-only version, never sorted) may still be sitting in
+    // the same KV list - sorted again here on read so "newest first" holds
+    // for old and new data alike, regardless of write-time history.
+    return list.slice().sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
   } catch (err) { return []; }
 }
 // `opts`: `label` (shown in alert text/history), `side` ('owner' or
@@ -1030,6 +1072,15 @@ async function updateCheckAlertState(checkKey, checkResult, opts) {
     debounce.lastAlertSentAt = now;
     debounce.alertSentForIncident = true;
     alertSent = true;
+    // Alerts history (commit 6, direct instruction) - "Still active" row,
+    // written the moment this incident becomes a real, alerted one (not
+    // on every failing tick before the persist gate - a transient blip
+    // under 5 min never shows up here either, same as it never alerts).
+    // endedAt:null is the "still active" marker the history UI reads.
+    // `label` doubles as "what happened" (already a short, UI-friendly
+    // phrase - every downText above is the longer WhatsApp/email wording,
+    // not meant for a compact list row).
+    await recordHealthAlertIncident({ id: debounce.incidentId, checkKey, label, side, startedAt: debounce.failingSince, endedAt: null, sentToIt: side === 'both' }).catch(() => {});
   }
   if (isFailing) debounce.wasFailingLastTick = true;
   else if (trulyRecovered) debounce.wasFailingLastTick = false;

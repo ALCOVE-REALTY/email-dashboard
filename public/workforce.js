@@ -711,6 +711,10 @@ function setView(view, opts = {}) {
     // badge convention as Site/Department names above, for pending "new
     // head found" cards.
     if (window.__hrAssistantRefreshDataAccessBadge) window.__hrAssistantRefreshDataAccessBadge();
+    // Alerts history overhaul (2026-12), commit 6, direct instruction -
+    // same "pending count" badge convention as Site/Department names and
+    // Data access above, for the Data & backups tile's active-alerts count.
+    if (window.__hrAssistantRefreshAlertsBadge) window.__hrAssistantRefreshAlertsBadge();
   }
   if (view === 'integrations') {
     // Item 4(a) (2026-11), direct instruction - "Integrations opens a LIST

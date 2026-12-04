@@ -1696,6 +1696,64 @@ body { background: var(--wi-bg); }
 .wf-gateway-status-pill.amber .wf-gateway-status-pill-dot { background: var(--wi-yellow-700); }
 .wf-gateway-status-pill.red .wf-gateway-status-pill-dot { background: var(--wi-red-700); }
 .wf-gateway-status-since { font-size: 0.72rem; font-weight: 600; color: var(--wi-muted); }
+
+/* ---------- Alerts history (2026-12), commit 6, direct instruction ----------
+   "N active alert(s): <what> since <time>" line on the System health card
+   (amber for an owner-only check, red for a gateway-side/both one - same
+   severity convention the list entries below use), the "Alerts history"
+   row + "N this week" badge, the side sheet's filter chips, and each
+   entry's severity dot/tags/status pill. Mobile-friendly by default (no
+   fixed widths, chips wrap if ever needed) - this sheet reuses the exact
+   same .wf-rem-sheet/.wf-ai-sheet-head shell as every other detail sheet
+   on this page. */
+.wf-alerts-active-line {
+  display: flex; align-items: center; gap: 8px; border-radius: var(--wi-r-card);
+  padding: 10px 12px; margin: 0 4px 10px; font-size: 0.8rem; font-weight: 700;
+}
+.wf-alerts-active-line[hidden] { display: none; }
+.wf-alerts-active-line::before { content: ''; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.wf-alerts-active-line.amber { background: var(--wi-yellow-50); color: var(--wi-yellow-700); }
+.wf-alerts-active-line.amber::before { background: var(--wi-yellow-700); }
+.wf-alerts-active-line.red { background: var(--wi-red-50); color: var(--wi-red-700); }
+.wf-alerts-active-line.red::before { background: var(--wi-red-700); }
+.wf-alerts-week-badge {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px;
+  font-size: 0.7rem; font-weight: 700; white-space: nowrap; background: var(--wi-primary-50); color: var(--wi-primary-700);
+}
+/* Entry rows (the side sheet's own list) - same card language as
+   .wf-rem-row (box-shadow/surface/radius), own internal layout. */
+.wf-alerts-entry {
+  display: flex; flex-direction: column; gap: 6px; border-radius: var(--wi-r-card); box-shadow: var(--wi-sh-card);
+  background: var(--wi-surface); padding: 12px 14px;
+}
+.wf-alerts-entry-top { display: flex; align-items: center; gap: 8px; }
+.wf-alerts-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.wf-alerts-dot.red { background: var(--wi-red-700); }
+.wf-alerts-dot.amber { background: var(--wi-yellow-700); }
+.wf-alerts-entry-label { font-size: 0.86rem; font-weight: 800; color: var(--wi-ink); }
+.wf-alerts-entry-time { font-size: 0.74rem; color: var(--wi-muted); padding-left: 17px; }
+.wf-alerts-entry-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-left: 17px; }
+.wf-alerts-tag {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px;
+  font-size: 0.7rem; font-weight: 700; white-space: nowrap;
+}
+.wf-alerts-tag.who { background: var(--wi-primary-50); color: var(--wi-primary-700); }
+.wf-alerts-tag.status-active { background: var(--wi-yellow-50); color: var(--wi-yellow-700); }
+.wf-alerts-tag.status-recovered { background: var(--wi-green-pill); color: var(--wi-green-700); }
+.wf-alerts-tag.duration { background: var(--wi-surface-2); color: var(--wi-muted); }
+/* Filter chips - All / Active / Sent to IT. */
+.wf-alerts-chip-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wf-alerts-chip {
+  border: none; cursor: pointer; font-family: inherit; height: 32px; padding: 0 14px; border-radius: 999px;
+  font-size: 0.8rem; font-weight: 700; background: var(--wi-surface-2); color: var(--wi-muted);
+}
+.wf-alerts-chip.on { background: var(--wi-primary); color: #FFFFFF; }
+.wf-alerts-empty { padding: 24px 12px; text-align: center; font-size: 0.82rem; font-weight: 600; color: var(--wi-muted); }
+
+.wf-comms-mail-card {
+  border-radius: var(--wi-r-card); box-shadow: var(--wi-sh-card); background: var(--wi-surface);
+  padding: 18px 14px; text-align: center; font-size: 0.78rem; font-weight: 600; color: var(--wi-muted);
+}
 .wf-comms-mail-card {
   border-radius: var(--wi-r-card); box-shadow: var(--wi-sh-card); background: var(--wi-surface);
   padding: 18px 14px; text-align: center; font-size: 0.78rem; font-weight: 600; color: var(--wi-muted);

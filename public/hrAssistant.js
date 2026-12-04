@@ -300,6 +300,16 @@
   const healthUptimeEl = document.getElementById('hrHealthUptime');
   const healthKvEl = document.getElementById('hrHealthKv');
   const healthUpdatedAtEl = document.getElementById('hrHealthUpdatedAt');
+  // Alerts history overhaul (2026-12), commit 6, direct instruction.
+  const alertsActiveLineEl = document.getElementById('hrAlertsActiveLine');
+  const alertsHistoryWeekBadgeEl = document.getElementById('hrAlertsHistoryWeekBadge');
+  const dataBackupsAlertsBadgeEl = document.getElementById('hrDataBackupsAlertsBadge');
+  const alertsHistoryBtnEl = document.getElementById('hrAlertsHistoryBtn');
+  const alertsHistoryBackdropEl = document.getElementById('hrAlertsHistoryBackdrop');
+  const alertsHistorySheetEl = document.getElementById('hrAlertsHistorySheet');
+  const alertsHistoryCloseBtnEl = document.getElementById('hrAlertsHistoryCloseBtn');
+  const alertsHistoryChipsEl = document.getElementById('hrAlertsHistoryChips');
+  const alertsHistoryListEl = document.getElementById('hrAlertsHistoryList');
   const healthRestartsEl = document.getElementById('hrHealthRestarts');
   const healthProcessLineEl = document.getElementById('hrHealthProcessLine');
   const healthRecentShutdownsEl = document.getElementById('hrHealthRecentShutdowns');
@@ -5934,6 +5944,101 @@
   if (maintenanceJobsCard) maintenanceJobsCard.addEventListener('click', () => openReadOnlySheet(maintenanceJobsBackdrop, maintenanceJobsSheet));
   if (maintenanceJobsCloseBtn) maintenanceJobsCloseBtn.addEventListener('click', () => closeReadOnlySheet(maintenanceJobsBackdrop, maintenanceJobsSheet));
   if (maintenanceJobsBackdrop) maintenanceJobsBackdrop.addEventListener('click', () => closeReadOnlySheet(maintenanceJobsBackdrop, maintenanceJobsSheet));
+  // Alerts history overhaul (2026-12), commit 6, direct instruction - "N
+  // active alert(s)" line + the Data & backups tile badge are rendered
+  // from the SAME small summary object, fed from two different places:
+  // loadSystemHealthCard's own already-fetched payload (the card is open)
+  // and the standalone summary fetch below (the SUBH Settings tile list,
+  // where the Data & backups page itself was never opened). The full
+  // entry list (the side sheet) is only ever fetched when the sheet is
+  // actually opened - same "never load heavy data the owner hasn't asked
+  // to see yet" discipline as every other detail sheet on this page.
+  function alertsWhen(ts) {
+    return ts ? new Date(ts).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '—';
+  }
+  function alertsDuration(ms) {
+    const mins = Math.max(1, Math.round(ms / 60000));
+    if (mins < 60) return mins + ' min';
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    return hours + 'h' + (remMins ? ' ' + remMins + ' min' : '');
+  }
+  function renderAlertsSummary(summary) {
+    const activeCount = (summary && summary.activeCount) || 0;
+    const thisWeekCount = (summary && summary.thisWeekCount) || 0;
+    setCountBadge(dataBackupsAlertsBadgeEl, activeCount);
+    if (alertsHistoryWeekBadgeEl) alertsHistoryWeekBadgeEl.textContent = thisWeekCount + ' this week';
+    if (!alertsActiveLineEl) return;
+    if (activeCount > 0 && summary.primaryActive) {
+      alertsActiveLineEl.hidden = false;
+      alertsActiveLineEl.className = 'wf-alerts-active-line ' + (summary.primaryActive.side === 'both' ? 'red' : 'amber');
+      alertsActiveLineEl.textContent = activeCount + ' active alert' + (activeCount > 1 ? 's' : '') + ': ' + summary.primaryActive.label + ' since ' + alertsWhen(summary.primaryActive.startedAt);
+    } else {
+      alertsActiveLineEl.hidden = true;
+    }
+  }
+  async function loadAlertsSummaryStandalone() {
+    try {
+      const r = await fetch('/api/workforce/hr-assistant/system-health-alerts-summary').then((res) => res.json());
+      renderAlertsSummary(r);
+    } catch (err) { /* best effort */ }
+  }
+  window.__hrAssistantRefreshAlertsBadge = loadAlertsSummaryStandalone;
+  let alertsHistoryCache = null;
+  let alertsHistoryFilter = 'all';
+  function renderAlertsEntry(e) {
+    const isActive = !e.endedAt;
+    const severityClass = e.side === 'both' ? 'red' : 'amber';
+    const timeText = isActive ? ('Since ' + alertsWhen(e.startedAt)) : (alertsWhen(e.startedAt) + ' → ' + alertsWhen(e.endedAt));
+    const durationMs = (isActive ? Date.now() : e.endedAt) - e.startedAt;
+    const durationText = alertsDuration(durationMs) + (isActive ? ' so far' : '');
+    return '<div class="wf-alerts-entry">' +
+      '<div class="wf-alerts-entry-top"><span class="wf-alerts-dot ' + severityClass + '"></span><span class="wf-alerts-entry-label">' + escapeHtml(e.label || e.checkKey || 'Alert') + '</span></div>' +
+      '<div class="wf-alerts-entry-time">' + timeText + '</div>' +
+      '<div class="wf-alerts-entry-tags">' +
+        '<span class="wf-alerts-tag who">Me</span>' +
+        (e.sentToIt ? '<span class="wf-alerts-tag who">IT</span>' : '') +
+        '<span class="wf-alerts-tag ' + (isActive ? 'status-active' : 'status-recovered') + '">' + (isActive ? 'Still active' : 'Recovered') + '</span>' +
+        '<span class="wf-alerts-tag duration">' + durationText + '</span>' +
+      '</div>' +
+    '</div>';
+  }
+  function renderAlertsHistoryList() {
+    if (!alertsHistoryListEl) return;
+    const list = (alertsHistoryCache || []).filter((e) => {
+      if (alertsHistoryFilter === 'active') return !e.endedAt;
+      if (alertsHistoryFilter === 'it') return Boolean(e.sentToIt);
+      return true;
+    });
+    if (!list.length) {
+      alertsHistoryListEl.innerHTML = '<div class="wf-alerts-empty">' + (alertsHistoryFilter !== 'all' ? 'No alerts match this filter.' : 'No alerts yet — good sign.') + '</div>';
+      return;
+    }
+    alertsHistoryListEl.innerHTML = '<div class="wf-rem-list">' + list.map(renderAlertsEntry).join('') + '</div>';
+  }
+  function setAlertsHistoryFilter(f) {
+    alertsHistoryFilter = f;
+    if (alertsHistoryChipsEl) Array.from(alertsHistoryChipsEl.querySelectorAll('.wf-alerts-chip')).forEach((b) => b.classList.toggle('on', b.dataset.filter === f));
+    renderAlertsHistoryList();
+  }
+  if (alertsHistoryChipsEl) alertsHistoryChipsEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.wf-alerts-chip');
+    if (btn) setAlertsHistoryFilter(btn.dataset.filter);
+  });
+  async function openAlertsHistorySheet() {
+    openReadOnlySheet(alertsHistoryBackdropEl, alertsHistorySheetEl);
+    if (alertsHistoryListEl) alertsHistoryListEl.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+    try {
+      const r = await fetch('/api/workforce/hr-assistant/system-health-alerts-history').then((res) => res.json());
+      alertsHistoryCache = r.items || [];
+      renderAlertsHistoryList();
+    } catch (err) {
+      if (alertsHistoryListEl) alertsHistoryListEl.innerHTML = '<div class="wf-alerts-empty">Could not load alerts history.</div>';
+    }
+  }
+  if (alertsHistoryBtnEl) alertsHistoryBtnEl.addEventListener('click', openAlertsHistorySheet);
+  if (alertsHistoryCloseBtnEl) alertsHistoryCloseBtnEl.addEventListener('click', () => closeReadOnlySheet(alertsHistoryBackdropEl, alertsHistorySheetEl));
+  if (alertsHistoryBackdropEl) alertsHistoryBackdropEl.addEventListener('click', () => closeReadOnlySheet(alertsHistoryBackdropEl, alertsHistorySheetEl));
   function renderProcessStart(processStart) {
     if (healthRestartsEl) healthRestartsEl.textContent = (processStart && typeof processStart.startsToday === 'number') ? String(processStart.startsToday) : '—';
     if (!healthProcessLineEl) return;
@@ -6085,6 +6190,7 @@
         if (healthUpdatedAtEl) healthUpdatedAtEl.textContent = 'Updated ' + actionNeededAgeLabel(Date.now() - m.ts) + ' ago';
       }
       try { renderGatewayV1Health(data && data.gatewayV1); } catch (err) { /* independent of the rest */ }
+      try { renderAlertsSummary(data && data.alertsSummary); } catch (err) { /* independent of the rest */ }
     } catch (err) {
       if (healthUpdatedAtEl) healthUpdatedAtEl.textContent = 'Could not load system health: ' + err.message;
     }

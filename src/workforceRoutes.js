@@ -3266,6 +3266,27 @@ router.post('/hr-assistant/ai-fallback-alert/dismiss', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+// Alerts history overhaul (2026-12), commit 6, direct instruction - shared
+// by the System health card's own "N active alert(s)" line/Data & backups
+// tile badge (computeAlertsSummary, cheap - one KV read) and the side
+// sheet's full list (the dedicated history route below, only fetched when
+// that sheet actually opens). "This week" = startedAt within the last 7
+// days, regardless of active/recovered - "primaryActive" is the LONGEST-
+// RUNNING still-active incident (the one most worth naming in a single
+// line when several are active at once).
+async function computeAlertsSummary() {
+  const history = await systemHealthMonitor.listHealthAlertsHistory().catch(() => []);
+  const now = Date.now();
+  const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
+  const activeEntries = history.filter((e) => !e.endedAt);
+  const thisWeekCount = history.filter((e) => (e.startedAt || 0) >= weekAgo).length;
+  const primaryActive = activeEntries.reduce((oldest, e) => (!oldest || (e.startedAt || 0) < (oldest.startedAt || 0) ? e : oldest), null);
+  return {
+    activeCount: activeEntries.length,
+    thisWeekCount,
+    primaryActive: primaryActive ? { label: primaryActive.label, startedAt: primaryActive.startedAt, side: primaryActive.side } : null
+  };
+}
 // System health metrics card (2026-11, direct instruction - "Alcove
 // Deploy has no CPU/memory/restart graphs... show them on a small
 // System health card so I can see them on my phone"). A pure in-memory
@@ -3340,7 +3361,35 @@ router.get('/hr-assistant/system-health', async (req, res) => {
   // check of its own.
   let incomingPipeline = { ok: null, stage: null, error: null, sampleAt: null };
   try { incomingPipeline = systemHealthMonitor.getIncomingPipelineStatus(); } catch (err) { /* best effort */ }
-  res.json({ metrics: systemHealthMonitor.getLatestMetrics(), processStart, recentShutdowns, recentPollSkips, jobHeartbeats: whatsappPollScheduler.getJobHeartbeats(), gatewayV1: gatewayV1Info, webhookDeadLetters, kvCommandStats, incomingPipeline });
+  const alertsSummary = await computeAlertsSummary().catch(() => ({ activeCount: 0, thisWeekCount: 0, primaryActive: null }));
+  res.json({ metrics: systemHealthMonitor.getLatestMetrics(), processStart, recentShutdowns, recentPollSkips, jobHeartbeats: whatsappPollScheduler.getJobHeartbeats(), gatewayV1: gatewayV1Info, webhookDeadLetters, kvCommandStats, incomingPipeline, alertsSummary });
+});
+// Alerts history overhaul (2026-12), commit 6, direct instruction - the
+// lightweight summary alone (no processStart/shutdowns/diagnostics), for
+// the Data & backups tile badge when the SUBH Settings tile list opens -
+// the Data & backups page itself may never have been visited, so this
+// can't just reuse the heavier route above's own cached payload.
+router.get('/hr-assistant/system-health-alerts-summary', async (req, res) => {
+  if (!memoryService.isOwner(req.hrUser.email)) return res.json({ activeCount: 0, thisWeekCount: 0, primaryActive: null });
+  try {
+    res.json(await computeAlertsSummary());
+  } catch (err) {
+    res.json({ activeCount: 0, thisWeekCount: 0, primaryActive: null, error: err.message });
+  }
+});
+// Alerts history overhaul (2026-12), commit 6, direct instruction - the
+// full list (up to 200 entries, 90 days) for the side sheet. Filtering
+// (All/Active/Sent to IT) happens client-side against this one fetch,
+// same "cheap enough to just send it all" choice every other short list
+// in this app already makes (e.g. the reminders list's own filter chips).
+router.get('/hr-assistant/system-health-alerts-history', async (req, res) => {
+  if (!memoryService.isOwner(req.hrUser.email)) return res.json({ items: [] });
+  try {
+    const items = await systemHealthMonitor.listHealthAlertsHistory();
+    res.json({ items });
+  } catch (err) {
+    res.json({ items: [], error: err.message });
+  }
 });
 // UI fix (2026-12), direct instruction, item 4 - the gateway status pill
 // on the Important WhatsApp page. Read-only, never triggers a fresh

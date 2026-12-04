@@ -2900,6 +2900,13 @@
             <span class="wf-hub-tile-sub">Backup now, recent backups, restore from backup</span>
           </span>
           <span class="wf-hub-tile-end">
+            <!-- Alerts history overhaul (2026-12), commit 6, direct
+                 instruction - "small count badge with the number of active
+                 alerts, only while an alert is active; hidden when 0. No
+                 text label." Same bare-number convention as every other
+                 wi-count-badge in this tile list (e.g. Company location
+                 names' own hrCompanyLocAliasesBadge just above). -->
+            <span class="wf-hub-tile-badge wi-count-badge danger" id="hrDataBackupsAlertsBadge" hidden></span>
             <svg class="wf-hub-tile-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </span>
         </button>
@@ -3550,6 +3557,12 @@
           </div>
         </div>
         <div class="wf-auto-hint" id="hrHealthUpdatedAt" style="padding:4px 4px 10px"></div>
+        <!-- Alerts history overhaul (2026-12), commit 6, direct instruction -
+             "N active alert(s): <what> since <time>" line, shown only while
+             an alert is active (amber or red depending on severity). Hidden
+             entirely otherwise - renderHealthAlertsSummary (hrAssistant.js)
+             toggles [hidden] and the amber/red class together. -->
+        <div class="wf-alerts-active-line" id="hrAlertsActiveLine" hidden></div>
         <!-- UI fix (2026-11), direct instruction - the Data & Backups page
              was too long; the long text sections below (process/restarts,
              incoming pipeline, gateway diagnostics, maintenance jobs) are
@@ -3662,6 +3675,21 @@
             <svg class="wf-hub-tile-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </span>
         </button>
+        <!-- Alerts history overhaul (2026-12), commit 6, direct instruction -
+             "bottom row 'Alerts history' + a count badge ('N this week') +
+             an arrow." No icon (per the design), plain title on the left -
+             deliberately NOT .wf-hub-tile-icon like the cards above, to
+             match the lighter, text-only row the design shows. Opens the
+             side sheet (hrAlertsHistorySheet below). -->
+        <button type="button" class="wf-hub-tile wf-hub-tile--compact wf-alerts-history-row" id="hrAlertsHistoryBtn" style="margin-top:10px">
+          <span class="wf-hub-tile-main">
+            <span class="wf-hub-tile-title">Alerts history</span>
+          </span>
+          <span class="wf-hub-tile-end">
+            <span class="wf-alerts-week-badge" id="hrAlertsHistoryWeekBadge">0 this week</span>
+            <svg class="wf-hub-tile-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </span>
+        </button>
         <div style="padding:4px 4px 10px">
           <button type="button" class="wf-ai-action-btn download" id="hrBackupNowBtn"><span>Backup now</span></button>
           <div id="hrBackupNowResult" class="wf-auto-hint" style="margin-top:8px"></div>
@@ -3683,6 +3711,37 @@
           <span class="wf-ai-sheet-title" id="hrBackupRestoreTitle">Restore from backup</span>
         </div>
         <div class="wf-rem-sheet-body" id="hrBackupRestoreBody"></div>
+      </div>
+
+      <!-- Alerts history overhaul (2026-12), commit 6, direct instruction -
+           "a side sheet styled like the Integrations/SUBH Settings sheets,
+           close 'x' right; filter chips All/Active/Sent to IT; each entry:
+           severity dot, what happened, start -> recovered, tags Me/IT,
+           Recovered or Still active, duration. Newest first." Same
+           .wf-rem-sheet/.wf-ai-sheet-head shell as every other detail sheet
+           on this page (hrBackupRestoreSheet just above, hrGatewayStatusSheet
+           etc.) - title+close ordering comes from that shared shell, already
+           fixed to read title-left/close-right (see .wf-ai-sheet-head's own
+           CSS). renderAlertsHistory (hrAssistant.js) owns the chip row's
+           active state and the list body. -->
+      <div class="wf-ai-sheet-backdrop" id="hrAlertsHistoryBackdrop" hidden></div>
+      <div class="wf-rem-sheet wf-auto-preview-sheet" id="hrAlertsHistorySheet" hidden role="dialog" aria-label="Alerts history">
+        <div class="wf-ai-sheet-handle"></div>
+        <div class="wf-ai-sheet-head">
+          <button type="button" class="wf-ai-sheet-close" id="hrAlertsHistoryCloseBtn" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+          <span class="wf-ai-sheet-title">Alerts history</span>
+        </div>
+        <div class="wf-rem-sheet-body">
+          <div class="wf-auto-hint" style="padding:0 4px 12px">Every SUBH health alert, who was told, and when it recovered.</div>
+          <div class="wf-alerts-chip-row" id="hrAlertsHistoryChips">
+            <button type="button" class="wf-alerts-chip on" data-filter="all">All</button>
+            <button type="button" class="wf-alerts-chip" data-filter="active">Active</button>
+            <button type="button" class="wf-alerts-chip" data-filter="it">Sent to IT</button>
+          </div>
+          <div id="hrAlertsHistoryList" style="margin-top:12px"></div>
+        </div>
       </div>
 
       <!-- UI fix (2026-11), direct instruction - 4 detail sheets for the
