@@ -12,6 +12,7 @@ const subhDriveAuth = require('./src/subhDriveAuth');
 const gmailService = require('./src/gmailService');
 const workforceRoutes = require('./src/workforceRoutes');
 const insuranceRoutes = require('./src/insuranceRoutes');
+const attendancePayrollRoutes = require('./src/attendancePayrollRoutes');
 const hrAuth = require('./src/hrAuth');
 const hrUserStore = require('./src/hrUserStore');
 const emailService = require('./src/emailService');
@@ -427,6 +428,11 @@ app.use(express.static(path.join(__dirname, 'public'), {
 
 app.use('/api/workforce', hrAuth.requireHrAuth, workforceRoutes);
 app.use('/api/insurance', hrAuth.requireHrAuth, insuranceRoutes);
+// Attendance & Payroll (WI) - Phase 1. Own route prefix (handover §1 rule
+// 6 - never /api/workforce/*), same requireHrAuth as every other admin
+// surface; the router's own section-access gate (attendancePayrollRoutes.js)
+// additionally 403s any logged-in HR user without an active grant.
+app.use('/api/attendance', hrAuth.requireHrAuth, attendancePayrollRoutes);
 // requireInterviewPanelAccess (not requireHrAuth) - an Interview-Panel-
 // scoped team member needs this, but nothing else above/below it.
 app.use('/api/interview-panel', hrAuth.requireInterviewPanelAccess, interviewPanelRoutes);

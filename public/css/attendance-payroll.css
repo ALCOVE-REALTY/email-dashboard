@@ -1,0 +1,8 @@
+/* Attendance & Payroll (WI) - Phase 1. Every rule here is scoped under
+   #attendancePayrollView or its sub-view ids (handover rule 4) - it never
+   touches any existing selector. Loaded after wi-theme.css (workforce.html)
+   so its --wi-* tokens are already defined. Phase 1 reuses existing
+   components (.wf-hub-tile, .wf-dash-section-label, .wf-rem-list,
+   .wf-rem-field, .wf-ai-action-btn, .wf-auto-hint/.wf-auto-err) with no
+   new rules needed yet - this file is the home for Attendance & Payroll-
+   only CSS added by later phases. */

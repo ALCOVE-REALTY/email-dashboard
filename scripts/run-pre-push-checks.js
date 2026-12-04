@@ -110,7 +110,8 @@ const DETERMINISTIC_SUITES = [
   'check-settings-history.js',
   'check-together-we-can.js',
   'check-hi-insurance-queue.js',
-  'check-holidays.js'
+  'check-holidays.js',
+  'check-attendance-payroll-phase1.js'
 ];
 // Headless Playwright UI checks (also deterministic/mocked - no real
 // Claude/Drive calls, no live data). check-integrations-ui.js (2026-11,

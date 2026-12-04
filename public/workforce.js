@@ -31,7 +31,11 @@ const menuBtn = document.getElementById('menuBtn');
 const VIEWS = [
   'overview', 'directory', 'joining', 'exit', 'attrition', 'tenure', 'movement', 'insights', 'quality',
   'departmentFull', 'locationFull', 'movementDetail', 'doerManagement', 'orgChart', 'healthInsurance', 'coveredEmployees', 'hiAdditions', 'hiExits', 'hiTotalExits', 'hiFamilyMembers', 'hiTotalLives', 'hiPolicyInfo', 'hiFamilyPremium', 'hiAnnualPremium', 'ageDistribution', 'genderDistribution', 'collarDistribution', 'companyDistribution', 'subhSettings', 'integrations', 'profile', 'letterForm', 'letterSuccess', 'letterGenerator', 'interviewPanel',
-  'siteAliases', 'deptAliases', 'companyLocAliases', 'companyDetails', 'letterSettings', 'aiUsage', 'dataBackups', 'settingsHistory', 'holidays', 'dataAccess', 'whatsappDocuments', 'subhRunbook'
+  'siteAliases', 'deptAliases', 'companyLocAliases', 'companyDetails', 'letterSettings', 'aiUsage', 'dataBackups', 'settingsHistory', 'holidays', 'dataAccess', 'whatsappDocuments', 'subhRunbook',
+  // Attendance & Payroll (handover §1) - the hub + its sub-views, every
+  // one its own top-level view per the same convention the 7 SUBH
+  // Settings sub-pages already use. See public/js/attendance-payroll.js.
+  'attendancePayroll', 'apOverview', 'apLeave', 'apWfh', 'apOutdoor', 'apHods', 'apShifts', 'apLeaveAssign', 'apLocations', 'apHolidays', 'apPolicy', 'apPayroll', 'apReports', 'apOrg', 'apAudit', 'apSectionAccess'
 ];
 const viewEls = Object.fromEntries(VIEWS.map((v) => [v, document.getElementById(v + 'View')]));
 
@@ -618,6 +622,12 @@ if (subhSettingsWhatsappDocsBtn) {
 document.querySelectorAll('[data-back-to-subh-settings]').forEach((btn) => {
   btn.addEventListener('click', () => setView('subhSettings', { resetHistory: true }));
 });
+// Attendance & Payroll (handover §1) - every sub-view's back button
+// always returns to the hub, same fixed-destination convention as
+// data-back-to-subh-settings just above.
+document.querySelectorAll('[data-back-to-ap-hub]').forEach((btn) => {
+  btn.addEventListener('click', () => setView('attendancePayroll', { resetHistory: true }));
+});
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !wfDrawer.hidden) closeDrawer();
 });
@@ -754,6 +764,12 @@ function loadView(view, forceRefresh) {
   if (view === 'letterGenerator') return loadLetterGeneratorView();
   if (view === 'interviewPanel') return refreshInterviewPanelView();
   if (view === 'integrations') return loadIntegrationsListStatus();
+  // Attendance & Payroll (handover §1) - hub + its one real Phase 1
+  // sub-view (Section Access); every placeholder sub-view has nothing to
+  // fetch yet, so it falls through to the default Promise.resolve() below
+  // exactly like the pre-existing exit/attrition panels do.
+  if (view === 'attendancePayroll') return window.__apLoadHub ? window.__apLoadHub(forceRefresh) : Promise.resolve();
+  if (view === 'apSectionAccess') return window.__apLoadSectionAccess ? window.__apLoadSectionAccess(forceRefresh) : Promise.resolve();
   // exit / attrition are static "not available" panels — nothing to fetch.
   return Promise.resolve();
 }
@@ -8992,5 +9008,9 @@ async function runServerSideOrgChartExport(department) {
     document.getElementById('ipTeamAccessBtn').hidden = false;
     setView('overview', { resetHistory: true });
     loadFilterOptions();
+    // Attendance & Payroll (handover §1) - resolves this user's own
+    // section-access grant and un-hides the drawer item only if they have
+    // one; see public/js/attendance-payroll.js.
+    if (window.__apInitDrawerAccess) window.__apInitDrawerAccess();
   }
 })();
