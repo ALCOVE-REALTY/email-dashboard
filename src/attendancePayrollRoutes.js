@@ -25,6 +25,8 @@ const leaveService = require('./attendancePayroll/leaveService');
 const faceTemplateService = require('./attendancePayroll/faceTemplateService');
 const ruleVersionEngine = require('./attendancePayroll/ruleVersionEngine');
 const payCycleService = require('./attendancePayroll/payCycleService');
+const employeeAuthService = require('./attendancePayroll/employeeAuthService');
+const punchService = require('./attendancePayroll/punchService');
 const employeeService = require('./employeeService');
 
 // Resolves the caller's access; on no access, writes the 403 itself and
@@ -287,6 +289,36 @@ router.delete('/faces/:empCode', async (req, res) => {
   const result = await faceTemplateService.removeFace(req.params.empCode, req.hrUser.email);
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
+});
+
+// ---------------- AttendX account actions (apFaces - same page HR
+// manages an employee's punch prerequisites from) ----------------
+// HR fallback for an employee with no WhatsApp number on file (handover
+// §3's own direct instruction) - mints a one-time login code.
+router.post('/employee-access/one-time-code', async (req, res) => {
+  const access = await gateView(req, res, 'apFaces', { write: true });
+  if (!access) return;
+  const result = await employeeAuthService.generateOneTimeCode((req.body || {}).empCode, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+// Forces a fresh OTP on every device for this employee (new phone,
+// logout, or an explicit HR revoke all require it - handover §3).
+router.post('/employee-access/:empCode/revoke-sessions', async (req, res) => {
+  const access = await gateView(req, res, 'apFaces', { write: true });
+  if (!access) return;
+  const result = await employeeAuthService.revokeEmployeeSessions(req.params.empCode, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// ---------------- Punch audit (read-only; no edit/delete route exists
+// for a punch anywhere, for any role - handover §6d/§9) ----------------
+router.get('/punches', async (req, res) => {
+  const access = await gateView(req, res, 'apAudit');
+  if (!access) return;
+  const items = req.query.empCode ? await punchService.listForEmployee(req.query.empCode) : await punchService.listRecords();
+  res.json({ ok: true, items });
 });
 
 module.exports = router;

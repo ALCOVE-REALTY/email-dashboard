@@ -768,8 +768,37 @@
     const employees = await fetchEmployeesLite();
     const empSelect = document.getElementById('apFaceEmpSelect');
     if (empSelect) empSelect.innerHTML = employeeOptionsHtml(employees, null);
+    const accessSelect = document.getElementById('apAccessEmpSelect');
+    if (accessSelect) accessSelect.innerHTML = employeeOptionsHtml(employees, null);
     await refreshFacesList();
   }
+  const apGenerateOneTimeCodeBtn = document.getElementById('apGenerateOneTimeCodeBtn');
+  if (apGenerateOneTimeCodeBtn) apGenerateOneTimeCodeBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apAccessErr');
+    const resultEl = document.getElementById('apOneTimeCodeResult');
+    errEl.hidden = true;
+    const empCode = document.getElementById('apAccessEmpSelect').value;
+    if (!empCode) { errEl.textContent = 'Pick an employee.'; errEl.hidden = false; return; }
+    fetch('/api/attendance/employee-access/one-time-code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ empCode }) })
+      .then((r) => r.json()).then((result) => {
+        if (!result.ok) { errEl.textContent = result.error || 'Could not generate.'; errEl.hidden = false; return; }
+        resultEl.textContent = 'Code: ' + result.code + ' — valid ' + result.expiresInMin + ' minute(s). Share this with the employee to enter in AttendX.';
+      }).catch(() => { errEl.textContent = 'Could not generate.'; errEl.hidden = false; });
+  });
+  const apRevokeSessionsBtn = document.getElementById('apRevokeSessionsBtn');
+  if (apRevokeSessionsBtn) apRevokeSessionsBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apAccessErr');
+    const resultEl = document.getElementById('apOneTimeCodeResult');
+    errEl.hidden = true;
+    const empCode = document.getElementById('apAccessEmpSelect').value;
+    if (!empCode) { errEl.textContent = 'Pick an employee.'; errEl.hidden = false; return; }
+    if (!confirm('This logs ' + empCode + ' out of AttendX on every device. They will need a fresh OTP next time. Continue?')) return;
+    fetch('/api/attendance/employee-access/' + encodeURIComponent(empCode) + '/revoke-sessions', { method: 'POST' })
+      .then((r) => r.json()).then((result) => {
+        if (!result.ok) { errEl.textContent = result.error || 'Could not revoke.'; errEl.hidden = false; return; }
+        resultEl.textContent = 'AttendX login revoked for ' + empCode + '.';
+      }).catch(() => { errEl.textContent = 'Could not revoke.'; errEl.hidden = false; });
+  });
   async function refreshFacesList() {
     const listEl = document.getElementById('apFacesList');
     if (!listEl) return;

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>AttendX</title>
+  <meta name="theme-color" content="#4C55E8" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="AttendX" />
+  <link rel="stylesheet" href="/css/wi-theme.css?v=10" />
+  <link rel="stylesheet" href="/css/attendance-payroll.css?v=1" />
+  <link rel="stylesheet" href="/css/attendx.css?v=1" />
+</head>
+<body>
+  <div id="axApp">
+    <section id="axLoginView">
+      <div class="ax-login-card">
+        <h1>AttendX</h1>
+
+        <div id="axLoginPhoneStep">
+          <label class="wf-rem-field"><span>Mobile number</span><input type="tel" id="axPhoneInput" autocomplete="tel" placeholder="10-digit mobile number" /></label>
+          <div class="wf-auto-err hidden" id="axPhoneErr"></div>
+          <button type="button" class="wf-ai-action-btn download" id="axRequestOtpBtn" style="width:100%;margin-top:10px"><span>Send code</span></button>
+          <button type="button" class="plain" id="axOneTimeCodeLinkBtn" style="margin-top:14px">Have a one-time code from HR instead?</button>
+        </div>
+
+        <div id="axLoginOtpStep" hidden>
+          <div class="wf-auto-hint" id="axOtpSentNote"></div>
+          <label class="wf-rem-field" style="margin-top:10px"><span>6-digit code</span><input type="text" inputmode="numeric" maxlength="6" id="axOtpInput" autocomplete="one-time-code" /></label>
+          <div class="wf-auto-err hidden" id="axOtpErr"></div>
+          <button type="button" class="wf-ai-action-btn download" id="axVerifyOtpBtn" style="width:100%;margin-top:10px"><span>Verify</span></button>
+          <button type="button" class="plain" id="axResendOtpBtn" style="margin-top:14px" disabled>Resend code</button>
+        </div>
+
+        <div id="axLoginOneTimeCodeStep" hidden>
+          <label class="wf-rem-field"><span>One-time code from HR</span><input type="text" id="axOneTimeCodeInput" autocomplete="off" /></label>
+          <div class="wf-auto-err hidden" id="axOneTimeCodeErr"></div>
+          <button type="button" class="wf-ai-action-btn download" id="axVerifyOneTimeCodeBtn" style="width:100%;margin-top:10px"><span>Log in</span></button>
+          <button type="button" class="plain" id="axBackToPhoneBtn" style="margin-top:14px">Back</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="axMainView" hidden>
+      <header class="ax-top">
+        <div class="ax-top-name" id="axEmpName">—</div>
+        <button type="button" class="plain" id="axLogoutBtn" style="color:#fff">Logout</button>
+      </header>
+      <div class="ax-hero">
+        <div class="ax-hero-status" id="axPunchStatusLine">Loading…</div>
+        <button type="button" id="axPunchBtn" class="ax-punch-btn" disabled>…</button>
+        <div class="ax-hero-sub" id="axPunchSubLine"></div>
+        <div class="wf-auto-err hidden" id="axPunchErr" style="margin-top:10px"></div>
+      </div>
+
+      <div class="ap-section-title" style="padding:0 16px">Recent punches</div>
+      <div id="axPunchHistoryList" style="padding:0 16px 24px"></div>
+    </section>
+
+    <div id="axPunchModal" hidden>
+      <div class="ax-punch-modal-inner">
+        <div id="axPunchModalStatus">Starting camera…</div>
+        <video id="axPunchVideo" autoplay playsinline muted></video>
+        <canvas id="axPunchCanvas" hidden></canvas>
+        <button type="button" class="wf-ai-action-btn outline" id="axPunchCancelBtn" style="width:100%;margin-top:6px">Cancel</button>
+      </div>
+    </div>
+  </div>
+  <script src="/js/attendx.js?v=1"></script>
+</body>
+</html>

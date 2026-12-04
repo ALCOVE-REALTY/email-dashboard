@@ -3634,6 +3634,20 @@
 
       <div class="ap-section-title">Registered employees</div>
       <div class="wf-rem-list" id="apFacesList"></div>
+
+      <div class="ap-section-title">AttendX login (for employees without WhatsApp)</div>
+      <div class="ap-form-grid" style="padding:0 4px">
+        <label class="wf-rem-field">
+          <span>Employee</span>
+          <select id="apAccessEmpSelect"><option value="">Select…</option></select>
+        </label>
+      </div>
+      <div class="wf-auto-err hidden" id="apAccessErr" style="margin:6px 4px"></div>
+      <div style="padding:6px 4px 0;display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="wf-ai-action-btn outline" id="apGenerateOneTimeCodeBtn">Generate one-time login code</button>
+        <button type="button" class="wf-ai-action-btn outline" id="apRevokeSessionsBtn">Revoke AttendX login (force new OTP)</button>
+      </div>
+      <div class="wf-auto-hint" id="apOneTimeCodeResult" style="padding:6px 4px"></div>
     </section>
 
     <section id="apLeaveAssignView" class="wf-view" hidden>

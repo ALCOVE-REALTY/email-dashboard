@@ -13,6 +13,7 @@ const gmailService = require('./src/gmailService');
 const workforceRoutes = require('./src/workforceRoutes');
 const insuranceRoutes = require('./src/insuranceRoutes');
 const attendancePayrollRoutes = require('./src/attendancePayrollRoutes');
+const attendxRoutes = require('./src/attendxRoutes');
 const hrAuth = require('./src/hrAuth');
 const hrUserStore = require('./src/hrUserStore');
 const emailService = require('./src/emailService');
@@ -192,6 +193,13 @@ app.get('/mail', requireAuth, (req, res) => {
 // phone by its User-Agent and skipping the shell for it entirely avoids
 // that class of iframe-only quirk altogether, rather than chasing each one.
 const MOBILE_USER_AGENT = /Mobi|Android|iPhone|iPad|iPod/i;
+// AttendX (handover §7) - public page, no hrAuth (regular employees have
+// no HR login). The page itself shows a login (OTP) screen or the app,
+// decided client-side by whether /api/attendx/me succeeds.
+app.get('/attendx', (req, res) => {
+  sendNoStore(res, path.join(__dirname, 'src', 'views', 'attendx.html'));
+});
+
 app.get('/workforce.html', hrAuth.requireInterviewPanelAccess, (req, res) => {
   const isScopedInterviewPanel = req.hrUser && req.hrUser.scope === 'interviewPanel';
   const isMobileDevice = MOBILE_USER_AGENT.test(req.headers['user-agent'] || '');
@@ -433,6 +441,12 @@ app.use('/api/insurance', hrAuth.requireHrAuth, insuranceRoutes);
 // surface; the router's own section-access gate (attendancePayrollRoutes.js)
 // additionally 403s any logged-in HR user without an active grant.
 app.use('/api/attendance', hrAuth.requireHrAuth, attendancePayrollRoutes);
+// AttendX (handover §7) - public mount, no hrAuth (regular employees have
+// no HR login at all); every route inside attendxRoutes.js is gated per-
+// route by its own employeeAuthService.requireEmployeeAuth instead,
+// except the OTP request/verify endpoints which must be reachable before
+// any session exists.
+app.use('/api/attendx', attendxRoutes);
 // requireInterviewPanelAccess (not requireHrAuth) - an Interview-Panel-
 // scoped team member needs this, but nothing else above/below it.
 app.use('/api/interview-panel', hrAuth.requireInterviewPanelAccess, interviewPanelRoutes);

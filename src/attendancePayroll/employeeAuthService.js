@@ -1,0 +1,218 @@
+// Attendance & Payroll (WI) - Phase 3: AttendX employee authentication.
+// Regular employees have no WI/HR login at all, so this is a NEW,
+// separate auth system (your own direct instructions):
+//   - Primary: WhatsApp OTP to the mobile number already on file in
+//     Employee Data (otpProviderService.js). No number on file -> login
+//     blocked, told to contact HR - nothing guessed.
+//   - OTP: 6 digits, 5-minute validity, 3 wrong attempts -> 10-minute
+//     lockout, 60-second resend cooldown.
+//   - Session: one verified OTP issues a 90-day, DEVICE-BOUND
+//     ap_emp_session cookie (signedCookie.js - a fresh, independent copy
+//     of hrAuth.js's technique, never importing from that existing
+//     file). "Device-bound" + revocable without a server-side session
+//     table: each token carries the CURRENT per-employee epoch number at
+//     issue time; logout or an HR revoke bumps that epoch, which
+//     invalidates every token (every device) issued before the bump -
+//     a new phone, a logout, or an HR revoke all require a fresh OTP.
+//   - HR fallback (no-WhatsApp employees): a one-time login code HR
+//     generates from the console, audit-logged, single-use.
+const crypto = require('crypto');
+const { Redis } = require('@upstash/redis');
+const employeeService = require('../employeeService');
+const whatsapp = require('../whatsappService');
+const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
+const otpProviderService = require('./otpProviderService');
+const signedCookie = require('./signedCookie');
+
+const COOKIE_NAME = 'ap_emp_session';
+const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_MAX_ATTEMPTS = 3;
+const OTP_LOCKOUT_MS = 10 * 60 * 1000;
+const ONE_TIME_CODE_TTL_MS = 15 * 60 * 1000;
+const AUDIT_GROUP = 'attendance-payroll-employee-auth';
+
+const OTP_PREFIX = 'ap-otp:';
+const EPOCH_PREFIX = 'ap-emp-session-epoch:';
+const ONE_TIME_CODE_PREFIX = 'ap-onetime-code:';
+
+function getClient() {
+  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) return null;
+  return new Redis({ url, token });
+}
+function requireSecret() {
+  const secret = process.env.AP_EMP_SESSION_SECRET;
+  if (!secret) throw new Error('AP_EMP_SESSION_SECRET is not configured');
+  return secret;
+}
+
+async function findEmployeeByPhone(phone) {
+  const normalized = whatsapp.normalizePhone(phone);
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  return (employees || []).find((e) => e.contactNumber && whatsapp.normalizePhone(e.contactNumber) === normalized) || null;
+}
+async function findEmployeeByCode(empCode) {
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  return (employees || []).find((e) => e.employeeId === empCode) || null;
+}
+
+function maskPhone(phone) {
+  const s = String(phone || '');
+  return s.length > 4 ? '•'.repeat(Math.max(0, s.length - 4)) + s.slice(-4) : s;
+}
+function randomOtp() {
+  return String(crypto.randomInt(100000, 1000000));
+}
+function randomOneTimeCode() {
+  return crypto.randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+}
+
+async function getOtpRecord(phone) {
+  const redis = getClient();
+  if (!redis) return null;
+  try {
+    const raw = await redis.get(OTP_PREFIX + phone);
+    if (!raw) return null;
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch (err) { return null; }
+}
+async function saveOtpRecord(phone, record) {
+  const redis = getClient();
+  if (!redis) return;
+  // TTL generous enough to cover the lockout window too, so a locked-out
+  // record doesn't vanish mid-lockout.
+  await redis.set(OTP_PREFIX + phone, JSON.stringify(record), { ex: Math.ceil((OTP_TTL_MS + OTP_LOCKOUT_MS) / 1000) });
+}
+
+async function requestOtp(phoneInput) {
+  const normalized = whatsapp.normalizePhone(phoneInput);
+  if (!normalized) return { ok: false, error: 'Enter a valid mobile number.' };
+  const emp = await findEmployeeByPhone(normalized);
+  if (!emp) return { ok: false, error: 'This number is not on file in Employee Data. Please contact HR.' };
+  const now = Date.now();
+  const existing = await getOtpRecord(normalized);
+  if (existing && existing.lockedUntil && now < existing.lockedUntil) {
+    return { ok: false, error: 'Too many wrong attempts. Try again in ' + Math.ceil((existing.lockedUntil - now) / 60000) + ' minute(s).' };
+  }
+  if (existing && existing.lastSentAt && now - existing.lastSentAt < OTP_RESEND_COOLDOWN_MS) {
+    return { ok: false, error: 'Please wait a few seconds before requesting another code.' };
+  }
+  const code = randomOtp();
+  await saveOtpRecord(normalized, { code, empCode: emp.employeeId, expiresAt: now + OTP_TTL_MS, attempts: 0, lockedUntil: null, lastSentAt: now });
+  try {
+    await otpProviderService.sendOtp(normalized, code);
+  } catch (err) {
+    return { ok: false, error: 'Could not send the code right now. Please try again shortly.' };
+  }
+  return { ok: true, maskedPhone: maskPhone(normalized) };
+}
+
+async function currentEpoch(empCode) {
+  const redis = getClient();
+  if (!redis) return 0;
+  try {
+    const raw = await redis.get(EPOCH_PREFIX + empCode);
+    return raw ? Number(raw) : 0;
+  } catch (err) { return 0; }
+}
+async function bumpEpoch(empCode) {
+  const redis = getClient();
+  if (!redis) return;
+  await redis.incr(EPOCH_PREFIX + empCode);
+}
+
+async function issueSession(req, res, { empCode, deviceId }) {
+  const epoch = await currentEpoch(empCode);
+  const value = signedCookie.signedCookieValue(requireSecret(), { empCode, deviceId: deviceId || null, epoch, exp: Date.now() + SESSION_MAX_AGE_MS });
+  signedCookie.setCookie(req, res, COOKIE_NAME, value, SESSION_MAX_AGE_MS);
+}
+
+async function readSession(req) {
+  const cookies = signedCookie.parseCookies(req);
+  const payload = signedCookie.readSignedCookie(requireSecret(), cookies[COOKIE_NAME]);
+  if (!payload || !payload.empCode || !payload.exp) return null;
+  if (Date.now() > payload.exp) return null;
+  const epoch = await currentEpoch(payload.empCode);
+  if (payload.epoch !== epoch) return null; // revoked (logout / HR revoke bumped the epoch since this token was issued)
+  return { empCode: payload.empCode, deviceId: payload.deviceId || null };
+}
+
+function destroySession(req, res) {
+  signedCookie.clearCookie(req, res, COOKIE_NAME);
+}
+
+async function verifyOtp({ phone, code, deviceId }) {
+  const normalized = whatsapp.normalizePhone(phone);
+  const record = await getOtpRecord(normalized);
+  if (!record) return { ok: false, error: 'No code was requested for this number, or it has expired. Request a new one.' };
+  const now = Date.now();
+  if (record.lockedUntil && now < record.lockedUntil) {
+    return { ok: false, error: 'Too many wrong attempts. Try again in ' + Math.ceil((record.lockedUntil - now) / 60000) + ' minute(s).' };
+  }
+  if (now > record.expiresAt) return { ok: false, error: 'That code has expired. Request a new one.' };
+  if (String(code || '').trim() !== record.code) {
+    const attempts = (record.attempts || 0) + 1;
+    const lockedUntil = attempts >= OTP_MAX_ATTEMPTS ? now + OTP_LOCKOUT_MS : null;
+    await saveOtpRecord(normalized, Object.assign({}, record, { attempts, lockedUntil }));
+    if (lockedUntil) return { ok: false, error: 'Too many wrong attempts. Try again in 10 minutes.' };
+    return { ok: false, error: 'Incorrect code. ' + (OTP_MAX_ATTEMPTS - attempts) + ' attempt(s) left.' };
+  }
+  const redis = getClient();
+  if (redis) await redis.del(OTP_PREFIX + normalized);
+  return { ok: true, empCode: record.empCode, deviceId: deviceId || null };
+}
+
+async function logout(req, res) {
+  const session = await readSession(req);
+  if (session) await bumpEpoch(session.empCode);
+  destroySession(req, res);
+  return { ok: true };
+}
+
+async function revokeEmployeeSessions(empCode, by) {
+  const emp = await findEmployeeByCode(empCode);
+  if (!emp) return { ok: false, error: 'Unknown employee code.' };
+  await bumpEpoch(empCode);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'sessions-revoked', before: null, after: { empCode }, source: by || null });
+  return { ok: true };
+}
+
+// HR fallback for an employee with no WhatsApp number on file.
+async function generateOneTimeCode(empCode, by) {
+  const emp = await findEmployeeByCode(empCode);
+  if (!emp) return { ok: false, error: 'Unknown employee code.' };
+  const code = randomOneTimeCode();
+  const redis = getClient();
+  if (!redis) return { ok: false, error: 'Store unavailable.' };
+  await redis.set(ONE_TIME_CODE_PREFIX + code, JSON.stringify({ empCode, used: false, generatedBy: by || null, generatedAt: Date.now() }), { ex: Math.ceil(ONE_TIME_CODE_TTL_MS / 1000) });
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'one-time-code-generated', before: null, after: { empCode, expiresInMin: ONE_TIME_CODE_TTL_MS / 60000 }, source: by || null });
+  return { ok: true, code, expiresInMin: ONE_TIME_CODE_TTL_MS / 60000 };
+}
+
+async function verifyOneTimeCode({ code, deviceId }) {
+  const redis = getClient();
+  if (!redis) return { ok: false, error: 'Store unavailable.' };
+  const raw = await redis.get(ONE_TIME_CODE_PREFIX + String(code || '').trim().toUpperCase());
+  const record = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+  if (!record || record.used) return { ok: false, error: 'That code is invalid or has already been used.' };
+  await redis.set(ONE_TIME_CODE_PREFIX + String(code).trim().toUpperCase(), JSON.stringify(Object.assign({}, record, { used: true })), { ex: 3600 });
+  return { ok: true, empCode: record.empCode, deviceId: deviceId || null };
+}
+
+async function requireEmployeeAuth(req, res, next) {
+  if (!process.env.AP_EMP_SESSION_SECRET) return res.status(500).json({ error: 'Missing configuration: AP_EMP_SESSION_SECRET.' });
+  const session = await readSession(req);
+  if (!session) return res.status(401).json({ error: 'Not logged in' });
+  req.apEmployee = session;
+  next();
+}
+
+module.exports = {
+  findEmployeeByPhone, findEmployeeByCode,
+  requestOtp, verifyOtp, issueSession, readSession, destroySession, logout,
+  revokeEmployeeSessions, generateOneTimeCode, verifyOneTimeCode,
+  requireEmployeeAuth
+};

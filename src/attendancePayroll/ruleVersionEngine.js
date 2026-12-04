@@ -285,6 +285,17 @@ async function bulkAssign({ effectiveFrom, empCodes, policyCode, shiftOverride, 
   return results;
 }
 
+// Resolves which POLICY (shift group) applies to an employee on a given
+// date, independent of any per-day shift override - Phase 3's punch flow
+// needs this on its own (e.g. the policy's own `multi` flag), separate
+// from shiftOf's resolved shift-for-the-day.
+async function policyOf(empCode, dateStr) {
+  const version = await versionInForce(dateStr);
+  const asg = version.assignments[empCode];
+  if (!asg || !asg.policyCode || !version.policies[asg.policyCode]) return null;
+  return Object.assign({ code: asg.policyCode }, version.policies[asg.policyCode]);
+}
+
 // Resolves which shift (code + full definition) applies to an employee
 // on a given date - null if unassigned (see the no-default note above).
 async function shiftOf(empCode, dateStr) {
@@ -306,5 +317,5 @@ module.exports = {
   SEED_SHIFTS, SEED_POLICIES,
   listVersions, versionInForce, rvAt, applyRV, applyObj,
   saveShift, deleteShift, savePolicy, deletePolicy,
-  setAssignment, bulkAssign, shiftOf
+  setAssignment, bulkAssign, shiftOf, policyOf
 };
