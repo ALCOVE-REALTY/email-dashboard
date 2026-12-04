@@ -5,9 +5,9 @@
 // .env.example). No camera image is ever stored - only a small thumbnail
 // (already cropped/resized client-side to 96px by the browser, same as
 // the demo) for HR to visually confirm who a registration belongs to.
-const crypto = require('crypto');
 const { Redis } = require('@upstash/redis');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
+const cryptoUtil = require('./cryptoUtil');
 
 const PREFIX = 'ap-face-template:';
 const EMP_CODES_KEY = 'ap-face-template-emp-codes';
@@ -29,34 +29,12 @@ function getClient() {
   return new Redis({ url, token });
 }
 
-function requireEncryptionKey() {
-  const key = process.env.AP_FACE_ENCRYPTION_KEY;
-  if (!key) throw new Error('AP_FACE_ENCRYPTION_KEY is not configured');
-  // Accepts either a 32-byte hex string (64 chars) or any string, hashed
-  // down to exactly 32 bytes (AES-256) - so a human-chosen passphrase in
-  // .env still works, never a silent wrong-length crash.
-  if (/^[0-9a-f]{64}$/i.test(key)) return Buffer.from(key, 'hex');
-  return crypto.createHash('sha256').update(key).digest();
-}
-
 function encryptDescriptor(floatArray) {
-  const key = requireEncryptionKey();
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const plaintext = Buffer.from(JSON.stringify(floatArray), 'utf8');
-  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  const authTag = cipher.getAuthTag();
-  return iv.toString('base64') + '.' + authTag.toString('base64') + '.' + encrypted.toString('base64');
+  return cryptoUtil.encryptJson('AP_FACE_ENCRYPTION_KEY', floatArray);
 }
 
 function decryptDescriptor(payload) {
-  const key = requireEncryptionKey();
-  const [ivB64, tagB64, dataB64] = String(payload || '').split('.');
-  if (!ivB64 || !tagB64 || !dataB64) throw new Error('Malformed encrypted face template');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64'));
-  decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
-  const decrypted = Buffer.concat([decipher.update(Buffer.from(dataB64, 'base64')), decipher.final()]);
-  return JSON.parse(decrypted.toString('utf8'));
+  return cryptoUtil.decryptJson('AP_FACE_ENCRYPTION_KEY', payload);
 }
 
 // Euclidean distance between two 128-d descriptors - same formula the

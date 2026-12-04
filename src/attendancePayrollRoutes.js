@@ -34,7 +34,13 @@ const coLedgerService = require('./attendancePayroll/coLedgerService');
 const overviewService = require('./attendancePayroll/overviewService');
 const reportsService = require('./attendancePayroll/reportsService');
 const auditTrailService = require('./attendancePayroll/auditTrailService');
+const salaryService = require('./attendancePayroll/salaryService');
+const salaryFileService = require('./attendancePayroll/salaryFileService');
+const payrollService = require('./attendancePayroll/payrollService');
+const multer = require('multer');
 const employeeService = require('./employeeService');
+
+const salaryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 // Resolves the caller's access; on no access, writes the 403 itself and
 // returns null (the caller returns immediately). On access, returns the
@@ -424,6 +430,87 @@ router.get('/audit-groups', async (req, res) => {
   const access = await gateView(req, res, 'apAudit');
   if (!access) return;
   res.json({ ok: true, items: await auditTrailService.listGroups() });
+});
+
+// ---------------- Salary Master (apSalary - Owner/Full access/Payroll
+// only, server-side enforced - never reachable by Approvals only or View
+// only, in any screen or API) ----------------
+router.get('/salary/template', async (req, res) => {
+  const access = await gateView(req, res, 'apSalary');
+  if (!access) return;
+  try {
+    const buffer = await salaryFileService.buildTemplateWorkbookBuffer();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="salary-master-template.xlsx"');
+    res.send(buffer);
+  } catch (err) { res.status(500).json({ ok: false, error: 'Could not build the template.' }); }
+});
+router.post('/salary/import/preview', (req, res) => {
+  salaryUpload.single('file')(req, res, async (err) => {
+    if (err) return res.status(400).json({ ok: false, error: err.message });
+    const access = await gateView(req, res, 'apSalary', { write: true });
+    if (!access) return;
+    if (!req.file) return res.status(400).json({ ok: false, error: 'No file uploaded.' });
+    try {
+      const rows = await salaryFileService.parseUploadedFile(req.file.buffer, req.file.originalname);
+      const result = await salaryService.validateBatch(rows);
+      res.json({ ok: true, fileName: req.file.originalname, summary: result.summary, rows: result.rows });
+    } catch (err2) { res.status(400).json({ ok: false, error: 'Could not read that file.' }); }
+  });
+});
+router.post('/salary/import/confirm', async (req, res) => {
+  const access = await gateView(req, res, 'apSalary', { write: true });
+  if (!access) return;
+  const { rows, fileName } = req.body || {};
+  if (!Array.isArray(rows)) return res.status(400).json({ ok: false, error: 'No rows to import.' });
+  const result = await salaryService.importBatch(rows, req.hrUser.email, fileName || 'upload');
+  res.json({ ok: true, summary: result.summary, rows: result.rows });
+});
+router.get('/salary/:empCode/history', async (req, res) => {
+  const access = await gateView(req, res, 'apSalary');
+  if (!access) return;
+  res.json({ ok: true, items: await salaryService.listRevisionsDecrypted(req.params.empCode) });
+});
+router.post('/salary/:empCode', async (req, res) => {
+  const access = await gateView(req, res, 'apSalary', { write: true });
+  if (!access) return;
+  const { gross, effectiveFrom, reason } = req.body || {};
+  const result = await salaryService.addRevision({ empCode: req.params.empCode, gross, effectiveFrom, by: req.hrUser.email, reason, source: 'manual' });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// ---------------- Payroll Run (apPayroll) ----------------
+router.get('/payroll/runs', async (req, res) => {
+  const access = await gateView(req, res, 'apPayroll');
+  if (!access) return;
+  res.json({ ok: true, items: await payrollService.listRuns() });
+});
+router.get('/payroll/runs/:cycle', async (req, res) => {
+  const access = await gateView(req, res, 'apPayroll');
+  if (!access) return;
+  res.json({ ok: true, run: await payrollService.getOrCreateRun(req.params.cycle) });
+});
+router.post('/payroll/runs/:cycle/steps/:step', async (req, res) => {
+  const access = await gateView(req, res, 'apPayroll', { write: true });
+  if (!access) return;
+  const result = await payrollService.runStep(req.params.cycle, req.params.step, req.hrUser.email, req.body || {});
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.get('/payroll/runs/:cycle/export/:kind', async (req, res) => {
+  const access = await gateView(req, res, 'apPayroll');
+  if (!access) return;
+  const result = await payrollService.buildExport(req.params.cycle, req.params.kind);
+  if (!result.ok) return res.status(400).json(result);
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="' + result.filename + '"');
+  res.send(result.csv);
+});
+router.get('/payroll/cycles', async (req, res) => {
+  const access = await gateView(req, res, 'apPayroll');
+  if (!access) return;
+  res.json({ ok: true, current: payCycleService.currentCycleStartYmd(), next: payCycleService.nextCycleStartYmd() });
 });
 
 module.exports = router;

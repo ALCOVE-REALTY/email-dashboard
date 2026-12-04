@@ -37,13 +37,18 @@ const PERMISSIONS = ['Owner', 'Full access', 'Approvals only', 'Payroll only', '
 const GRANTABLE_PERMISSIONS = PERMISSIONS.filter((p) => p !== 'Owner');
 const ALL_VIEW_IDS = [
   'apOverview', 'apLeave', 'apWfh', 'apOutdoor', 'apHods', 'apShifts', 'apLeaveAssign',
-  'apLocations', 'apHolidays', 'apFaces', 'apPolicy', 'apPayroll', 'apReports', 'apOrg', 'apAudit', 'apSectionAccess'
+  'apLocations', 'apHolidays', 'apFaces', 'apPolicy', 'apSalary', 'apPayroll', 'apReports', 'apOrg', 'apAudit', 'apSectionAccess'
 ];
 const PERMISSION_VIEWS = {
   'Owner': 'all',
   'Full access': 'all-except-section-access',
   'Approvals only': ['apOverview', 'apLeave', 'apWfh', 'apOutdoor', 'apReports', 'apOrg'],
-  'Payroll only': ['apOverview', 'apPayroll', 'apReports', 'apOrg'],
+  // Salary Master (apSalary) is deliberately ONLY ever reachable by
+  // Owner, Full access, and Payroll only (your own explicit rule) -
+  // Approvals only and View only must never see it, in any screen,
+  // report, or API - enforced here (the single source every gate below
+  // reads) and re-checked server-side per route, never only in the UI.
+  'Payroll only': ['apOverview', 'apSalary', 'apPayroll', 'apReports', 'apOrg'],
   'View only': ['apOverview', 'apReports', 'apAudit', 'apOrg']
 };
 const READ_ONLY_PERMISSIONS = new Set(['View only']);

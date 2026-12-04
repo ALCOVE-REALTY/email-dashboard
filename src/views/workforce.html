@@ -3323,6 +3323,22 @@
         </button>
 
         <div class="wf-dash-section-label" style="margin-top:18px"><span>PAYROLL &amp; REPORTS</span></div>
+        <!-- Salary Master - not in the handover's own §4 hub-tile table,
+             added per your own explicit, detailed spec (gross salary
+             lives here, never in Employee Data). Owner/Full access/
+             Payroll only - never shown to Approvals only or View only. -->
+        <button type="button" class="wf-hub-tile wf-hub-tile--compact" id="apSalaryTile" data-ap-view="apSalary" style="margin-top:10px" hidden>
+          <span class="wf-hub-tile-icon comms">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          </span>
+          <span class="wf-hub-tile-main">
+            <span class="wf-hub-tile-title">Salary Master</span>
+            <span class="wf-hub-tile-sub">Gross salary per employee, versioned by pay cycle</span>
+          </span>
+          <span class="wf-hub-tile-end">
+            <svg class="wf-hub-tile-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </span>
+        </button>
         <button type="button" class="wf-hub-tile wf-hub-tile--compact" id="apPayrollTile" data-ap-view="apPayroll" style="margin-top:10px" hidden>
           <span class="wf-hub-tile-icon comms">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
@@ -3814,6 +3830,54 @@
       </div>
       <div class="wf-auto-hint" style="padding:18px 4px">This page is being built in a later phase.</div>
     </section>
+    <!-- Salary Master (your own detailed spec). Owner/Full access/
+         Payroll only - this is enforced SERVER-SIDE (gateView('apSalary'))
+         on every route, never only by hiding this tile. -->
+    <section id="apSalaryView" class="wf-view" hidden>
+      <div class="wf-page-head" data-wi-enter="block">
+        <button class="wf-icon-btn" data-back-to-ap-hub aria-label="Back to Attendance & Payroll">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+        </button>
+        <h2>Salary Master</h2>
+      </div>
+      <div class="wf-auto-hint" style="padding:4px 4px 0">Gross salary is encrypted at rest and lives only here - never in Employee Data. A revision takes effect from the current or next pay cycle only; a closed/paid cycle's figures never change.</div>
+
+      <div class="ap-section-title">Bulk upload</div>
+      <div style="padding:0 4px;display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="wf-ai-action-btn outline" id="apSalaryTemplateBtn">Download template</button>
+        <label class="wf-ai-action-btn download" style="cursor:pointer"><span>Choose file</span><input type="file" id="apSalaryFileInput" accept=".xlsx,.xls,.csv" style="display:none" /></label>
+      </div>
+      <div class="wf-auto-err hidden" id="apSalaryUploadErr" style="margin:6px 4px"></div>
+      <div id="apSalaryPreviewWrap" hidden>
+        <div id="apSalaryPreviewSummary" class="wf-auto-hint" style="padding:8px 4px"></div>
+        <div class="wf-rem-list" id="apSalaryPreviewList"></div>
+        <div style="padding:6px 4px">
+          <button type="button" class="wf-ai-action-btn download" id="apSalaryConfirmImportBtn"><span>Confirm import</span></button>
+        </div>
+      </div>
+
+      <div class="ap-section-title">Single employee edit</div>
+      <div class="ap-form-grid" style="padding:0 4px">
+        <label class="wf-rem-field">
+          <span>Employee</span>
+          <select id="apSalaryEmpSelect"><option value="">Select…</option></select>
+        </label>
+        <label class="wf-rem-field"><span>Gross salary (monthly)</span><input type="number" id="apSalaryGrossInput" /></label>
+        <label class="wf-rem-field">
+          <span>Effective from</span>
+          <select id="apSalaryEffFromSelect"></select>
+        </label>
+        <label class="wf-rem-field"><span>Reason (required)</span><input type="text" id="apSalaryReasonInput" /></label>
+      </div>
+      <div class="wf-auto-err hidden" id="apSalaryEditErr" style="margin:6px 4px"></div>
+      <div style="padding:6px 4px 0">
+        <button type="button" class="wf-ai-action-btn download" id="apSalarySaveBtn"><span>Save</span></button>
+      </div>
+
+      <div class="ap-section-title">History</div>
+      <div class="wf-rem-list" id="apSalaryHistoryList"></div>
+    </section>
+
     <section id="apPayrollView" class="wf-view" hidden>
       <div class="wf-page-head" data-wi-enter="block">
         <button class="wf-icon-btn" data-back-to-ap-hub aria-label="Back to Attendance & Payroll">
@@ -3821,7 +3885,33 @@
         </button>
         <h2>Payroll Run</h2>
       </div>
-      <div class="wf-auto-hint" style="padding:18px 4px">This page is being built in a later phase.</div>
+      <div class="ap-form-grid" style="padding:0 4px">
+        <label class="wf-rem-field">
+          <span>Pay cycle</span>
+          <select id="apPayrollCycleSelect"></select>
+        </label>
+      </div>
+      <div class="wf-auto-hint" id="apPayrollStatusLine" style="padding:8px 4px"></div>
+
+      <div class="ap-section-title">Steps</div>
+      <div id="apPayrollStepsList" style="padding:0 4px"></div>
+
+      <div class="ap-section-title">Employee payroll</div>
+      <div class="wf-rem-list" id="apPayrollEmployeeList"></div>
+
+      <div class="ap-section-title">Exceptions</div>
+      <div class="wf-rem-list" id="apPayrollExceptionsList"></div>
+
+      <div class="ap-section-title">Variance vs previous cycle</div>
+      <div id="apPayrollVarianceLine" class="wf-auto-hint" style="padding:0 4px"></div>
+
+      <div class="ap-section-title">Exports</div>
+      <div style="padding:0 4px;display:flex;gap:8px;flex-wrap:wrap">
+        <a class="wf-ai-action-btn outline" id="apExportBankAdvice" href="#">Bank Advice</a>
+        <a class="wf-ai-action-btn outline" id="apExportSalaryRegister" href="#">Salary Register</a>
+        <a class="wf-ai-action-btn outline" id="apExportPfEcr" href="#">PF ECR</a>
+        <a class="wf-ai-action-btn outline" id="apExportEsic" href="#">ESIC</a>
+      </div>
     </section>
     <section id="apReportsView" class="wf-view" hidden>
       <div class="wf-page-head" data-wi-enter="block">

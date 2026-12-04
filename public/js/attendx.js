@@ -323,6 +323,24 @@
     } catch (err) { errEl.textContent = 'Could not submit.'; errEl.hidden = false; }
   });
 
+  // ---------------- My payslip (own only - no empCode ever sent) ----------------
+  document.getElementById('axPayslipLoadBtn').addEventListener('click', async () => {
+    const box = document.getElementById('axPayslipBox');
+    box.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendx/payslip');
+      const data = await res.json();
+      if (!data.ok) { box.innerHTML = '<div class="wf-auto-err">' + escapeHtml(data.error || 'Could not load.') + '</div>'; return; }
+      const p = data.payslip;
+      box.innerHTML = '<div class="ax-history-row"><span>Gross</span><span>₹' + p.gross + '</span></div>' +
+        '<div class="ax-history-row"><span>Earned (Basic+Flexi)</span><span>₹' + p.earnedGross + '</span></div>' +
+        '<div class="ax-history-row"><span>PF</span><span>₹' + p.pf + '</span></div>' +
+        '<div class="ax-history-row"><span>ESIC</span><span>₹' + p.esicEe + '</span></div>' +
+        '<div class="ax-history-row"><span>PT</span><span>₹' + p.pt + '</span></div>' +
+        '<div class="ax-history-row"><span><strong>Net pay</strong></span><span><strong>₹' + p.netPay + '</strong></span></div>';
+    } catch (err) { box.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  });
+
   const origCheckSession = checkSession;
   async function checkSessionAndRequests() {
     await origCheckSession();

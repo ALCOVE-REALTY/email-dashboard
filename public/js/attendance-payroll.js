@@ -1137,6 +1137,185 @@
   const apAuditGroupSelect = document.getElementById('apAuditGroupSelect');
   if (apAuditGroupSelect) apAuditGroupSelect.addEventListener('change', refreshAuditList);
 
+  // ---------------- Shared: current/next pay cycle (Phase 6) ----------------
+  let payCyclesCache = null;
+  async function fetchPayCycles() {
+    if (payCyclesCache) return payCyclesCache;
+    try {
+      const res = await fetch('/api/attendance/payroll/cycles');
+      payCyclesCache = await res.json();
+    } catch (err) { payCyclesCache = { current: '', next: '' }; }
+    return payCyclesCache;
+  }
+  async function populateCycleEffFromSelect(selectEl) {
+    const cycles = await fetchPayCycles();
+    selectEl.innerHTML =
+      '<option value="' + cycles.current + '">This pay cycle (' + cycles.current + ')</option>' +
+      '<option value="' + cycles.next + '">Next pay cycle (' + cycles.next + ')</option>';
+  }
+
+  // ---------------- Salary Master (Phase 6) ----------------
+  let apSalaryPreviewRows = null;
+  let apSalaryPreviewFileName = null;
+  async function loadSalary() {
+    const employees = await fetchEmployeesLite();
+    document.getElementById('apSalaryEmpSelect').innerHTML = employeeOptionsHtml(employees, null);
+    await populateCycleEffFromSelect(document.getElementById('apSalaryEffFromSelect'));
+    document.getElementById('apSalaryHistoryList').innerHTML = '<div class="wf-rem-empty">Pick an employee above to see their salary history.</div>';
+  }
+  async function refreshSalaryHistory() {
+    const empCode = document.getElementById('apSalaryEmpSelect').value;
+    const listEl = document.getElementById('apSalaryHistoryList');
+    if (!empCode) { listEl.innerHTML = '<div class="wf-rem-empty">Pick an employee above to see their salary history.</div>'; return; }
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendance/salary/' + encodeURIComponent(empCode) + '/history');
+      const data = await res.json();
+      const items = data.items || [];
+      listEl.innerHTML = items.length ? items.map((r) =>
+        '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between"><span>From ' + escapeHtml(r.effectiveFrom) +
+        ' · ₹' + (r.gross == null ? '—' : r.gross) + (r.reason ? ' · ' + escapeHtml(r.reason) : '') + (r.source === 'upload' ? ' · uploaded' : '') + '</span></div>'
+      ).join('') : '<div class="wf-rem-empty">No salary set yet.</div>';
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  const apSalaryEmpSelect = document.getElementById('apSalaryEmpSelect');
+  if (apSalaryEmpSelect) apSalaryEmpSelect.addEventListener('change', refreshSalaryHistory);
+  const apSalarySaveBtn = document.getElementById('apSalarySaveBtn');
+  if (apSalarySaveBtn) apSalarySaveBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apSalaryEditErr');
+    errEl.hidden = true;
+    const empCode = document.getElementById('apSalaryEmpSelect').value;
+    const body = {
+      gross: document.getElementById('apSalaryGrossInput').value,
+      effectiveFrom: document.getElementById('apSalaryEffFromSelect').value,
+      reason: document.getElementById('apSalaryReasonInput').value
+    };
+    if (!empCode) { errEl.textContent = 'Pick an employee.'; errEl.hidden = false; return; }
+    fetch('/api/attendance/salary/' + encodeURIComponent(empCode), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => {
+        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
+        document.getElementById('apSalaryGrossInput').value = '';
+        document.getElementById('apSalaryReasonInput').value = '';
+        refreshSalaryHistory();
+      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+  });
+  const apSalaryTemplateBtn = document.getElementById('apSalaryTemplateBtn');
+  if (apSalaryTemplateBtn) apSalaryTemplateBtn.addEventListener('click', () => { window.location.href = '/api/attendance/salary/template'; });
+  function salaryPreviewRowHtml(r, i) {
+    const statusLabel = { new: 'New', changed: 'Changed', unchanged: 'Unchanged', warning: 'Warning', error: 'Error' }[r.status] || r.status;
+    const detail = r.status === 'error' ? r.errorMessage : (r.status === 'warning' ? r.warningMessage : (r.status === 'changed' ? ('₹' + r.previousGross + ' → ₹' + r.gross) : ('₹' + r.gross)));
+    return '<div class="ap-row"><div class="ap-row-main">' + escapeHtml(r.empCode) + (r.employeeName ? ' · ' + escapeHtml(r.employeeName) : '') +
+      '<div class="ap-row-sub">' + statusLabel + ' · ' + escapeHtml(String(detail || '')) + '</div></div></div>';
+  }
+  const apSalaryFileInput = document.getElementById('apSalaryFileInput');
+  if (apSalaryFileInput) apSalaryFileInput.addEventListener('change', async () => {
+    const file = apSalaryFileInput.files[0];
+    if (!file) return;
+    const errEl = document.getElementById('apSalaryUploadErr');
+    errEl.hidden = true;
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      const res = await fetch('/api/attendance/salary/import/preview', { method: 'POST', body: formData });
+      const data = await res.json();
+      if (!data.ok) { errEl.textContent = data.error || 'Could not read that file.'; errEl.hidden = false; return; }
+      apSalaryPreviewRows = data.rows;
+      apSalaryPreviewFileName = data.fileName;
+      document.getElementById('apSalaryPreviewSummary').textContent =
+        data.summary.newCount + ' new, ' + data.summary.changedCount + ' changed, ' + data.summary.warningCount + ' warning(s), ' + data.summary.errorCount + ' error(s).';
+      document.getElementById('apSalaryPreviewList').innerHTML = data.rows.map(salaryPreviewRowHtml).join('');
+      document.getElementById('apSalaryPreviewWrap').hidden = false;
+    } catch (err) { errEl.textContent = 'Could not read that file.'; errEl.hidden = false; }
+  });
+  const apSalaryConfirmImportBtn = document.getElementById('apSalaryConfirmImportBtn');
+  if (apSalaryConfirmImportBtn) apSalaryConfirmImportBtn.addEventListener('click', () => {
+    if (!apSalaryPreviewRows) return;
+    fetch('/api/attendance/salary/import/confirm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rows: apSalaryPreviewRows, fileName: apSalaryPreviewFileName })
+    }).then((r) => r.json()).then((result) => {
+      if (!result.ok) { alert('Import failed.'); return; }
+      alert(result.summary.savedCount + ' row(s) saved, ' + result.summary.errorCount + ' error(s).');
+      document.getElementById('apSalaryPreviewWrap').hidden = true;
+      apSalaryPreviewRows = null;
+      apSalaryFileInput.value = '';
+    }).catch(() => alert('Import failed.'));
+  });
+
+  // ---------------- Payroll Run (Phase 6) ----------------
+  let apPayrollCycle = null;
+  const PAYROLL_STEP_LABELS = { freeze: 'Freeze', exceptions: 'Exceptions', lop: 'LOP', earnings: 'Earnings', statutory: 'Statutory', variance: 'Variance', approve: 'Approve & lock', disburse: 'Disburse' };
+  async function loadPayroll() {
+    const cycles = await fetchPayCycles();
+    const sel = document.getElementById('apPayrollCycleSelect');
+    sel.innerHTML = '<option value="' + cycles.current + '">This pay cycle (' + cycles.current + ')</option>' + '<option value="' + cycles.next + '">Next pay cycle (' + cycles.next + ')</option>';
+    apPayrollCycle = cycles.current;
+    sel.value = apPayrollCycle;
+    await refreshPayrollRun();
+  }
+  const apPayrollCycleSelect = document.getElementById('apPayrollCycleSelect');
+  if (apPayrollCycleSelect) apPayrollCycleSelect.addEventListener('change', () => { apPayrollCycle = apPayrollCycleSelect.value; refreshPayrollRun(); });
+  async function refreshPayrollRun() {
+    const statusLine = document.getElementById('apPayrollStatusLine');
+    statusLine.textContent = 'Loading…';
+    try {
+      const res = await fetch('/api/attendance/payroll/runs/' + encodeURIComponent(apPayrollCycle));
+      const data = await res.json();
+      renderPayrollRun(data.run);
+    } catch (err) { statusLine.textContent = 'Could not load.'; }
+  }
+  function renderPayrollRun(run) {
+    document.getElementById('apPayrollStatusLine').textContent = 'Status: ' + run.status;
+    const stepsEl = document.getElementById('apPayrollStepsList');
+    const order = ['freeze', 'exceptions', 'lop', 'earnings', 'statutory', 'variance', 'approve', 'disburse'];
+    stepsEl.innerHTML = order.map((step) => {
+      const done = run.steps[step] && run.steps[step].done;
+      let extra = '';
+      if (step === 'approve') {
+        const tiers = ['hr', 'hrHead', 'md'];
+        extra = tiers.map((t) => {
+          const got = run.approvals && run.approvals[t];
+          return '<button type="button" class="plain" data-ap-payroll-approve-tier="' + t + '"' + (got ? ' disabled' : '') + ' style="margin-right:6px">' +
+            (got ? '✓ ' + t : 'Sign as ' + t) + '</button>';
+        }).join('');
+      }
+      return '<div class="ap-row"><div class="ap-row-main">' + (done ? '✓ ' : '') + PAYROLL_STEP_LABELS[step] +
+        (run.steps[step] ? '<div class="ap-row-sub">' + new Date(run.steps[step].at).toLocaleString() + ' · ' + escapeHtml(run.steps[step].by || '') + '</div>' : '') + '</div>' +
+        '<div>' + extra + (step !== 'approve' && !done ? '<button type="button" class="plain" data-ap-payroll-step="' + step + '">Run</button>' : '') + '</div></div>';
+    }).join('');
+    document.getElementById('apPayrollEmployeeList').innerHTML = (run.employeePayroll || []).length
+      ? run.employeePayroll.map((r) => '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between"><span>' + escapeHtml(r.empName) + ' — Net ₹' + r.netPay + '</span></div>').join('')
+      : '<div class="wf-rem-empty">Run the "LOP" step to compute this.</div>';
+    document.getElementById('apPayrollExceptionsList').innerHTML = (run.exceptions || []).length
+      ? run.exceptions.map((e) => '<div class="wf-site-alias-chip" style="width:100%"><span>' + escapeHtml(e.empCode) + ' - single punch on ' + e.dates.join(', ') + '</span></div>').join('')
+      : '<div class="wf-rem-empty">None found yet.</div>';
+    const v = run.variance;
+    document.getElementById('apPayrollVarianceLine').textContent = v
+      ? ('Current: ₹' + v.currentTotal + (v.prevTotal != null ? ' · Previous: ₹' + v.prevTotal + ' · Δ ₹' + v.delta : ' · No previous cycle to compare.'))
+      : 'Run the "Variance" step to compute this.';
+    ['bank-advice', 'salary-register', 'pf-ecr', 'esic'].forEach((kind) => {
+      const id = 'apExport' + kind.split('-').map((s) => s[0].toUpperCase() + s.slice(1)).join('');
+      const el = document.getElementById(id);
+      if (el) el.href = '/api/attendance/payroll/runs/' + encodeURIComponent(apPayrollCycle) + '/export/' + kind;
+    });
+  }
+  document.addEventListener('click', (e) => {
+    const stepBtn = e.target.closest('[data-ap-payroll-step]');
+    if (stepBtn) {
+      fetch('/api/attendance/payroll/runs/' + encodeURIComponent(apPayrollCycle) + '/steps/' + stepBtn.dataset.apPayrollStep, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+        .then((r) => r.json()).then((result) => { if (!result.ok) alert(result.error || 'Could not run step.'); else renderPayrollRun(result.run); })
+        .catch(() => alert('Could not run step.'));
+      return;
+    }
+    const tierBtn = e.target.closest('[data-ap-payroll-approve-tier]');
+    if (tierBtn) {
+      fetch('/api/attendance/payroll/runs/' + encodeURIComponent(apPayrollCycle) + '/steps/approve', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier: tierBtn.dataset.apPayrollApproveTier })
+      }).then((r) => r.json()).then((result) => { if (!result.ok) alert(result.error || 'Could not record sign-off.'); else renderPayrollRun(result.run); })
+        .catch(() => alert('Could not record sign-off.'));
+    }
+  });
+
   window.__apInitDrawerAccess = initDrawerAccess;
   window.__apLoadHub = loadHub;
   window.__apLoadSectionAccess = loadSectionAccess;
@@ -1152,4 +1331,6 @@
   window.__apLoadOverview = loadOverview;
   window.__apLoadReports = loadReports;
   window.__apLoadAudit = loadAudit;
+  window.__apLoadSalary = loadSalary;
+  window.__apLoadPayroll = loadPayroll;
 })();

@@ -12,6 +12,8 @@ const leaveService = require('./attendancePayroll/leaveService');
 const leaveRequestService = require('./attendancePayroll/leaveRequestService');
 const outdoorRequestService = require('./attendancePayroll/outdoorRequestService');
 const coLedgerService = require('./attendancePayroll/coLedgerService');
+const payrollService = require('./attendancePayroll/payrollService');
+const payCycleService = require('./attendancePayroll/payCycleService');
 
 router.post('/auth/request-otp', async (req, res) => {
   const result = await employeeAuthService.requestOtp((req.body || {}).phone);
@@ -94,6 +96,34 @@ router.post('/outdoor-requests', employeeAuthService.requireEmployeeAuth, async 
   const result = await outdoorRequestService.createRequest({ empCode: req.apEmployee.empCode, from, to, duty, place, reason, by: req.apEmployee.empCode });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
+});
+
+// ---------------- Payslip (handover's own rule: an employee sees ONLY
+// their own, never a report/list of others - no empCode is ever accepted
+// from the client, only req.apEmployee.empCode) ----------------
+router.get('/payslip', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const cycle = req.query.cycle || payCycleService.currentCycleStartYmd();
+  const cycleEnd = payCycleService.ymd(payCycleService.cycleEndForDate(cycle));
+  try {
+    // Same eligibility this employee would need for the real Payroll Run
+    // to include them (ruleVersionEngine.policyOf + a salary revision) -
+    // checked here too, since this on-demand endpoint bypasses
+    // payrollService.eligibleEmployeeCodes entirely. Without this, an
+    // unassigned employee's every day evaluates to 'NA' (not Absent), so
+    // the LOP formula would silently show zero deductions - a real gross
+    // number with no attendance behind it, never shown to anyone.
+    const ruleVersionEngine = require('./attendancePayroll/ruleVersionEngine');
+    const salaryService = require('./attendancePayroll/salaryService');
+    const [policy, gross] = await Promise.all([
+      ruleVersionEngine.policyOf(req.apEmployee.empCode, cycleEnd),
+      salaryService.grossInForce(req.apEmployee.empCode, cycle)
+    ]);
+    if (!policy || gross == null) return res.status(400).json({ ok: false, error: 'Your payroll setup for this cycle is not complete yet. Contact HR.' });
+    const payslip = await payrollService.computeOneEmployeePayroll(req.apEmployee.empCode, cycle, cycleEnd);
+    res.json({ ok: true, cycle, payslip });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not compute your payslip for this cycle.' });
+  }
 });
 
 module.exports = router;
