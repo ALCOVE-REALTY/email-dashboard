@@ -442,81 +442,48 @@ async function main() {
   });
 
   console.log('='.repeat(70));
-  console.log('runHealthCheck - end to end: the Action-needed slot, the dual-channel alert, and the alert-spam debounce');
+  console.log('runHealthCheck - end to end: the Action-needed slot still reflects every check (commit 4, direct instruction - card VISIBILITY is unchanged even though alert ROUTING moved to per-check)');
   console.log('='.repeat(70));
   const origSendWhatsAppMessage = whatsapp.sendWhatsAppMessage;
   const origSendMail = gmailService.sendMail;
   const origFindOwnerEmployeeRecord = employeeService.findOwnerEmployeeRecord;
   await (async () => {
-    // Force checks to fail cleanly (no real network at all) and
-    // intercept the 2 alert channels. checkKv (via the deleted KV env
-    // vars below) is the lever for every failure in this block - the old
-    // checkGateway() this used to also force failing was removed entirely
-    // in the 2026-12 health-alerts overhaul.
+    // Force checks to fail cleanly (no real network at all). checkKv (via
+    // the deleted KV env vars below) is the lever - this block is ONLY
+    // about the Action-needed card's own timing now (commit 4 retired the
+    // legacy combined alert send entirely - see the per-check tests
+    // further down for the NEW owner-only alert behavior, using a lever
+    // that doesn't also take down KV itself).
     whatsapp.listMessages = async () => [];
-    // Warms up whatsappAssistant.js's own lazily-cached Redis client
-    // (still pointed at the fake store) BEFORE the env vars below are
-    // cleared - matching the REAL incident shape (the process had
-    // already been running fine for a while, then KV env vars broke),
-    // not a cold-start-into-an-outage, which this module's own "best
-    // effort" Action-needed write was never claimed to survive (see its
-    // own comment) - that gap is real but out of scope for this test.
     await whatsappAssistant.clearSystemHealthAlert();
     const savedEnv = {};
     REDIS_ENV_VARS.forEach((k) => { savedEnv[k] = process.env[k]; delete process.env[k]; });
     process.env.SUBH_OWNER_WHATSAPP_NUMBER = '919876543210';
     process.env.HR_ADMIN_EMAIL = 'owner@health-monitor-test.local';
-    // This whole flow predates and is orthogonal to the 5-min persistence
-    // gate (HARDENING, 2026-11-25) - zero it out here so every "sends
-    // right away"/"debounced" assertion below keeps meaning what it always
-    // meant; the gate itself gets its OWN dedicated tests further down.
     process.env.HEALTH_ALERT_PERSIST_MS = '0';
-    let whatsappAlertCalls = 0, emailAlertCalls = 0;
-    whatsapp.sendWhatsAppMessage = async (phone, text) => { whatsappAlertCalls++; return { ok: true }; };
-    gmailService.sendMail = async ({ to, subject, text }) => { emailAlertCalls++; return { id: 'test' }; };
+    whatsapp.sendWhatsAppMessage = async () => ({ ok: true });
+    gmailService.sendMail = async () => ({ id: 'test' });
     try {
       const monitor = freshMonitor();
       const first = await monitor.runHealthCheck();
-      await checkAsync('a failing check (KV unreachable - no env vars) sends BOTH the WhatsApp and email alert on the FIRST tick', async () =>
-        first.ok === false && first.alertSent === true && whatsappAlertCalls === 1 && emailAlertCalls === 1);
       const healthAlertAfterFirst = await whatsappAssistant.getSystemHealthAlert();
       await checkAsync('the Action-needed slot is set with the real failure list after a failing tick', async () =>
-        Boolean(healthAlertAfterFirst) && Array.isArray(healthAlertAfterFirst.failures) && healthAlertAfterFirst.failures.length > 0);
-      const second = await monitor.runHealthCheck();
-      await checkAsync('a SECOND consecutive failing tick does NOT re-send the alert (debounced, never spams every 2 minutes)', async () =>
-        second.ok === false && second.alertSent === false && whatsappAlertCalls === 1 && emailAlertCalls === 1);
-      // PRE-EXISTING GAP, found while adding the startup-grace tests above
-      // (unrelated to that fix - confirmed by reproducing this against the
-      // UNMODIFIED code too) - getAlertDebounceState()/setAlertDebounceState()
-      // use systemHealthMonitor.js's OWN raw Redis client (re-checked fresh
-      // on every call, never cached), separate from whatsappAssistant.js's
-      // own ALREADY-WARMED client that setSystemHealthAlert/getSystemHealthAlert
-      // use (warmed up above, BEFORE REDIS_ENV_VARS is deleted, exactly so
-      // THOSE keep working through the simulated outage). So while
-      // REDIS_ENV_VARS is deleted, "first"/"second" above correctly keep
-      // the debounce flag updated, but ONLY in this module's in-memory
-      // fallback (getRawRedisClient() returns null the whole time) - never
-      // durably written. The moment REDIS_ENV_VARS is restored below,
-      // getAlertDebounceState() switches straight back to reading REAL KV,
-      // which still holds whatever UNRELATED, earlier test in this same
-      // file happened to leave there - not what this process's own memory
-      // (correctly) knows. Captured HERE, while still in the "down" window
-      // (so this reads the correct, up-to-date in-memory value), and
-      // explicitly written through once KV is reachable again, right
-      // below - this is exactly what a real recovering process should do
-      // (its own live memory is strictly more current than a KV store that
-      // was unreachable while that memory was updated), so this is a
-      // reasonable stand-in for a small real fix, not just a test workaround.
+        first.ok === false && Boolean(healthAlertAfterFirst) && Array.isArray(healthAlertAfterFirst.failures) && healthAlertAfterFirst.failures.length > 0);
+      // PRE-EXISTING GAP (see the ORIGINAL version of this test, same
+      // issue) - getAlertDebounceState/setAlertDebounceState (still used
+      // for the Action-needed card's own recovery timing) fall back to
+      // this module's in-memory copy while KV is unreachable; the moment
+      // REDIS_ENV_VARS is restored it switches back to reading REAL KV,
+      // which may hold a stale value an earlier test in this file left
+      // behind. Captured here (still memory-backed, correct) and written
+      // through explicitly once KV is reachable again.
       const debounceStateFromOutageMemory = await monitor.getAlertDebounceState();
-      // Now simulate recovery - ALL THREE checks must pass, so the KV env
-      // vars need restoring, or checkKv alone would still correctly
-      // report ok:false and this would be testing the wrong thing.
       REDIS_ENV_VARS.forEach((k) => { if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k]; });
       await monitor.setAlertDebounceState(debounceStateFromOutageMemory);
-      // checkSchedulerHeartbeat (added alongside the other 3 checks) needs
-      // a fresh heartbeat too, or "recovered" would stay ok:false forever
-      // on this check alone, regardless of the other 3 - a real run would
-      // have the scheduler itself writing this every tick.
+      // checkSchedulerHeartbeat/checkSendFlushHeartbeat need a fresh
+      // heartbeat too, or "recovered" would stay ok:false forever on
+      // those checks alone, regardless of KV - a real run would have the
+      // scheduler itself writing these every tick.
       await whatsappAssistant.recordSchedulerHeartbeat('test-commit');
       await whatsappAssistant.recordSendFlushHeartbeat();
       const recovered = await monitor.runHealthCheck();
@@ -529,39 +496,6 @@ async function main() {
         const healthAlertAfterRecovery = await whatsappAssistant.getSystemHealthAlert();
         return recoveredAgain.ok === true && healthAlertAfterRecovery === null;
       });
-      await checkAsync('HARDENING (2026-11-25, direct instruction) - "Send \'Recovered at <time>\' on both when back": the SAME confirmed recovery above also sent a recovered message on both channels (an alert WAS actually sent for this incident, back on the very first failing tick, so there is something real to report recovered from)', async () =>
-        whatsappAlertCalls === 2 && emailAlertCalls === 2);
-
-      // HARDENING (2026-11-25, direct instruction) - "each problem once (KV
-      // debounce)": a FLAPPING metric (bad -> briefly healthy -> bad again,
-      // never reaching 2 CONSECUTIVE healthy ticks) must be treated as ONE
-      // ongoing incident, never re-alerted as if each flap were a brand new
-      // problem. Uses checkKv (REDIS_ENV_VARS) as the lever here - same
-      // one the rest of this block already uses, since the old gateway
-      // check this used to toggle instead was removed entirely in the
-      // 2026-12 health-alerts overhaul.
-      REDIS_ENV_VARS.forEach((k) => { delete process.env[k]; });
-      const freshBreak = await monitor.runHealthCheck();
-      await checkAsync('a genuinely NEW incident (after a confirmed recovery) IS re-alerted right away', async () =>
-        freshBreak.ok === false && freshBreak.alertSent === true && whatsappAlertCalls === 3 && emailAlertCalls === 3);
-      // Same gap/fix as the FIRST outage above (see its own long comment) -
-      // while REDIS_ENV_VARS is deleted, the debounce state only lives in
-      // this module's in-memory fallback; restoring the env vars alone
-      // would make the next read switch back to whatever STALE value the
-      // real (fake) KV store still holds from before this incident even
-      // started, silently losing the alertSentForIncident:true this
-      // incident just set. Captured here (still memory-backed, correct)
-      // and written through explicitly once KV is reachable again.
-      const debounceStateFromFreshBreakMemory = await monitor.getAlertDebounceState();
-      REDIS_ENV_VARS.forEach((k) => { if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k]; });
-      await monitor.setAlertDebounceState(debounceStateFromFreshBreakMemory);
-      const oneHealthyTick = await monitor.runHealthCheck();
-      await checkAsync('one lone healthy tick mid-incident does not yet count as recovered (consistent with the earlier recovery-confirm check), and does NOT yet send a recovered message either', async () =>
-        oneHealthyTick.ok === true && Boolean(await whatsappAssistant.getSystemHealthAlert()) && whatsappAlertCalls === 3 && emailAlertCalls === 3);
-      REDIS_ENV_VARS.forEach((k) => { delete process.env[k]; });
-      const flapsBackBad = await monitor.runHealthCheck();
-      await checkAsync('LIVE INCIDENT (2026-11-25), direct instruction, ROOT CAUSE reproduced and fixed - flapping back to bad BEFORE the recovery was ever confirmed does NOT re-send the alert (still the SAME ongoing incident, never bypasses the 30-min re-alert interval) - the exact gap that let a borderline/noisy metric alert on every single flap', async () =>
-        flapsBackBad.ok === false && flapsBackBad.alertSent === false && whatsappAlertCalls === 3 && emailAlertCalls === 3);
     } finally {
       whatsapp.listMessages = origListMessages;
       whatsapp.sendWhatsAppMessage = origSendWhatsAppMessage;
@@ -572,6 +506,62 @@ async function main() {
       delete process.env.HR_ADMIN_EMAIL;
       delete process.env.HEALTH_ALERT_PERSIST_MS;
       await whatsappAssistant.clearSystemHealthAlert().catch(() => {});
+    }
+  })();
+
+  console.log('='.repeat(70));
+  console.log('Health-alerts overhaul (2026-12), commit 4, direct instruction - the 7 our-side checks now alert OWNER-ONLY via their own independent engine (never the old shared/both-including combined alert)');
+  console.log('='.repeat(70));
+  await (async () => {
+    // Deliberately NOT checkKv (REDIS_ENV_VARS) as the lever here - that
+    // also takes down the debounce store itself, which needs its own
+    // separate capture/restore dance (see the dedicated restart-
+    // durability test further down). checkAiFallbackStreak is a clean
+    // our-side lever that never touches KV reachability at all, so the
+    // 'ai-fallback-streak' debounce stays on real KV throughout, exactly
+    // like a real recovering process would.
+    const origSendWhatsAppMessage5 = whatsapp.sendWhatsAppMessage;
+    const origSendMail5 = gmailService.sendMail;
+    const origGetStreak = whatsappAssistant.getAutoReplyFallbackStreak;
+    const origFindOwnerEmployeeRecord5 = employeeService.findOwnerEmployeeRecord;
+    whatsapp.listMessages = async () => [];
+    employeeService.findOwnerEmployeeRecord = async () => null;
+    process.env.SUBH_OWNER_WHATSAPP_NUMBER = '919876543216';
+    process.env.HR_ADMIN_EMAIL = 'owner@our-side-test.local';
+    process.env.IT_ALERT_WHATSAPP = '919876500002';
+    process.env.IT_ALERT_EMAIL = 'it@our-side-test.local';
+    process.env.HEALTH_ALERT_PERSIST_MS = '0';
+    let whatsappRecipients = [], emailRecipients = [];
+    whatsapp.sendWhatsAppMessage = async (phone) => { whatsappRecipients.push(phone); return { ok: true }; };
+    gmailService.sendMail = async ({ to }) => { emailRecipients.push(to); return { id: 'test' }; };
+    try {
+      const monitor = freshMonitor();
+      await monitor.setCheckDebounceState('ai-fallback-streak', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
+      whatsappAssistant.getAutoReplyFallbackStreak = () => 3;
+      const first = await monitor.runHealthCheck();
+      await checkAsync('an our-side failure (AI fallback streak) alerts on the FIRST tick, OWNER ONLY - IT_ALERT_WHATSAPP/IT_ALERT_EMAIL are configured but never receive it', async () =>
+        first.alertSent === true && whatsappRecipients.length === 1 && whatsappRecipients[0] === '919876543216'
+        && emailRecipients.length === 1 && emailRecipients[0] === 'owner@our-side-test.local');
+      whatsappRecipients = []; emailRecipients = [];
+      const second = await monitor.runHealthCheck();
+      await checkAsync('a SECOND consecutive failing tick does NOT re-send (this check\'s own independent debounce)', async () =>
+        second.alertSent === false && whatsappRecipients.length === 0 && emailRecipients.length === 0);
+      whatsappAssistant.getAutoReplyFallbackStreak = () => 0;
+      const recovered1 = await monitor.runHealthCheck();
+      await checkAsync('one lone healthy tick does not yet send a recovered message (requires 2 consecutive, same as every other check on this engine)', async () =>
+        whatsappRecipients.length === 0 && emailRecipients.length === 0 && recovered1.alertSent === false);
+      const recovered2 = await monitor.runHealthCheck();
+      await checkAsync('a SECOND consecutive healthy tick sends the recovered message, still owner-only', async () =>
+        whatsappRecipients.length === 1 && whatsappRecipients[0] === '919876543216' && emailRecipients.length === 1 && emailRecipients[0] === 'owner@our-side-test.local');
+    } finally {
+      whatsapp.listMessages = origListMessages;
+      whatsapp.sendWhatsAppMessage = origSendWhatsAppMessage5;
+      gmailService.sendMail = origSendMail5;
+      whatsappAssistant.getAutoReplyFallbackStreak = origGetStreak;
+      employeeService.findOwnerEmployeeRecord = origFindOwnerEmployeeRecord5;
+      delete process.env.SUBH_OWNER_WHATSAPP_NUMBER; delete process.env.HR_ADMIN_EMAIL;
+      delete process.env.IT_ALERT_WHATSAPP; delete process.env.IT_ALERT_EMAIL; delete process.env.HEALTH_ALERT_PERSIST_MS;
+      await freshMonitor().setCheckDebounceState('ai-fallback-streak', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null }).catch(() => {});
     }
   })();
 
@@ -591,21 +581,39 @@ async function main() {
     whatsapp.listMessages = async () => [];
     employeeService.findOwnerEmployeeRecord = async () => null;
     try {
-      await checkAsync('IT is a SECOND, independent recipient on both channels (IT_ALERT_WHATSAPP/IT_ALERT_EMAIL) - the owner\'s own existing contact is never replaced, both receive the same alert', async () => {
+      await checkAsync('IT is a SECOND, independent recipient on both channels (IT_ALERT_WHATSAPP/IT_ALERT_EMAIL) - the owner\'s own existing contact is never replaced, both receive the same alert. Lever: gateway decryption failures (commit 4, direct instruction) - a genuinely gateway-side problem, the one case that still correctly includes IT; checkKv no longer does (it\'s owner-only now).', async () => {
+        const gatewayV1ForItTest = require('../src/whatsappGatewayV1');
+        const origStatus = gatewayV1ForItTest.getNumberStatus;
+        const origHealth = gatewayV1ForItTest.getNumberHealth;
+        // sendToAlertRecipients routes through whatsappGatewayFacade (not
+        // whatsappService directly) once gateway=new - mock the facade's
+        // own send, not the old client, or this mock is silently never
+        // reached (same gotcha the restart-durability test above already
+        // ran into).
+        const whatsappSendFacadeForItTest = require('../src/whatsappGatewayFacade');
+        const origFacadeSendForItTest = whatsappSendFacadeForItTest.sendWhatsAppMessage;
+        process.env.WHATSAPP_GATEWAY = 'new';
         process.env.SUBH_OWNER_WHATSAPP_NUMBER = '919876543212';
         process.env.HR_ADMIN_EMAIL = 'owner@it-recipients-test.local';
         process.env.IT_ALERT_WHATSAPP = '919876500000';
         process.env.IT_ALERT_EMAIL = 'it@it-recipients-test.local';
         process.env.HEALTH_ALERT_PERSIST_MS = '0';
+        gatewayV1ForItTest.getNumberStatus = async () => ({ status: 'active', connected: true });
+        gatewayV1ForItTest.getNumberHealth = async () => ({ lastHour: { decryptionFailures: 5 } });
         const whatsappRecipients = [];
         const emailRecipients = [];
-        whatsapp.sendWhatsAppMessage = async (phone) => { whatsappRecipients.push(phone); return { ok: true }; };
+        whatsappSendFacadeForItTest.sendWhatsAppMessage = async (phone) => { whatsappRecipients.push(phone); return { ok: true }; };
         gmailService.sendMail = async ({ to }) => { emailRecipients.push(to); return { id: 'test' }; };
         const freshForThisTest = freshMonitor();
-        await freshForThisTest.setAlertDebounceState({ lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false });
+        await freshForThisTest.setCheckDebounceState('gateway-decryption', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
         const result = await freshForThisTest.runHealthCheck();
+        gatewayV1ForItTest.getNumberStatus = origStatus;
+        gatewayV1ForItTest.getNumberHealth = origHealth;
+        whatsappSendFacadeForItTest.sendWhatsAppMessage = origFacadeSendForItTest;
+        delete process.env.WHATSAPP_GATEWAY;
         delete process.env.SUBH_OWNER_WHATSAPP_NUMBER; delete process.env.HR_ADMIN_EMAIL;
         delete process.env.IT_ALERT_WHATSAPP; delete process.env.IT_ALERT_EMAIL; delete process.env.HEALTH_ALERT_PERSIST_MS;
+        await freshForThisTest.setCheckDebounceState('gateway-decryption', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null }).catch(() => {});
         return result.alertSent === true && whatsappRecipients.includes('919876543212') && whatsappRecipients.includes('919876500000')
           && emailRecipients.includes('owner@it-recipients-test.local') && emailRecipients.includes('it@it-recipients-test.local');
       });
@@ -644,7 +652,7 @@ async function main() {
         await whatsappAssistant.clearSystemHealthAlert().catch(() => {});
         return result.ok === false && result.alertSent === false && calls === 0 && cardIsSet === true;
       });
-      await checkAsync('the SAME ongoing incident, once it HAS persisted past the gate, alerts exactly once', async () => {
+      await checkAsync('the SAME ongoing incident, once it HAS persisted past the gate, alerts exactly once. Commit 4 - seeds the NEW per-check engine\'s own debounce (kv checkKey) directly, since the legacy combined debounce no longer sends anything itself.', async () => {
         process.env.SUBH_OWNER_WHATSAPP_NUMBER = '919876543215';
         process.env.HR_ADMIN_EMAIL = 'owner@persist-test-2.local';
         process.env.HEALTH_ALERT_PERSIST_MS = '50';
@@ -658,11 +666,12 @@ async function main() {
         // seed this far in the past can never fail to have "persisted
         // long enough" by the time this tick finishes, regardless of how
         // much CPU contention delays that finish).
-        await freshForThisTest.setAlertDebounceState({ lastAlertSentAt: 0, wasFailingLastTick: true, consecutiveHealthyTicks: 0, failingSince: Date.now() - 5000, alertSentForIncident: false });
+        await freshForThisTest.setCheckDebounceState('kv', { lastAlertSentAt: 0, wasFailingLastTick: true, consecutiveHealthyTicks: 0, failingSince: Date.now() - 5000, alertSentForIncident: false, incidentId: null });
         const result = await freshForThisTest.runHealthCheck();
         delete process.env.SUBH_OWNER_WHATSAPP_NUMBER; delete process.env.HR_ADMIN_EMAIL; delete process.env.HEALTH_ALERT_PERSIST_MS;
         await whatsappAssistant.clearSystemHealthAlert().catch(() => {});
-        return result.ok === false && result.alertSent === true && calls === 2; // 1 WhatsApp + 1 email
+        await freshForThisTest.setCheckDebounceState('kv', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null }).catch(() => {});
+        return result.ok === false && result.alertSent === true && calls === 2; // 1 WhatsApp + 1 email, from kv's own owner-only alert
       });
     } finally {
       whatsapp.listMessages = origListMessages2;
@@ -1230,56 +1239,43 @@ async function main() {
   // to {lastAlertSentAt:0, wasFailingLastTick:false} on every process
   // restart - a crash-looping process therefore re-alerted on literally
   // every single restart (127 restarts/day, 127 alerts/day, live).
-  await checkAsync('direct instruction - the debounce state is durable in KV: a simulated restart (freshMonitor - a genuinely fresh module, its own in-memory fallback starting back at its initial unset values, exactly like a real process restart) still correctly suppresses a redundant alert for an ONGOING real failure, reading the prior state back from KV alone', async () => {
-    process.env.WHATSAPP_GATEWAY = 'new';
+  await checkAsync('direct instruction - the debounce state is durable in KV: a simulated restart (freshMonitor - a genuinely fresh module, its own in-memory fallback starting back at its initial unset values, exactly like a real process restart) still correctly suppresses a redundant alert for an ONGOING real failure, reading the prior state back from KV alone. Commit 4 - lever changed from the gateway session (now its own separate, already-tested pill track) to AI fallback streak, an our-side check on the NEW per-check engine (getCheckDebounceState/setCheckDebounceState), which is what actually needs this property now.', async () => {
     process.env.SUBH_OWNER_WHATSAPP_NUMBER = '919876543211';
     process.env.HR_ADMIN_EMAIL = 'owner@health-monitor-restart-test.local';
     process.env.HEALTH_ALERT_PERSIST_MS = '0'; // this test is about restart-survival, not the (separately tested) 5-min persistence gate
-    gatewayV1.getNumberStatus = async () => ({ status: 'relink_required', connected: false });
-    gatewayV1.getNumberHealth = async () => ({ lastHour: {} });
-    // sendAlert routes through whatsappGatewayFacade (not whatsappService
-    // directly) once gateway=new - mock the facade's own send, not the
-    // old client, or this mock is silently never reached.
-    const whatsappSendFacade = require('../src/whatsappGatewayFacade');
-    const origFacadeSend = whatsappSendFacade.sendWhatsAppMessage;
+    const origGetStreakRestart = whatsappAssistant.getAutoReplyFallbackStreak;
+    whatsappAssistant.getAutoReplyFallbackStreak = () => 3;
     const origMail = gmailService.sendMail;
+    const origSendWhatsAppMessageRestart = whatsapp.sendWhatsAppMessage;
     let whatsappAlertCalls = 0;
-    whatsappSendFacade.sendWhatsAppMessage = async () => { whatsappAlertCalls++; return { ok: true }; };
+    whatsapp.sendWhatsAppMessage = async () => { whatsappAlertCalls++; return { ok: true }; };
     gmailService.sendMail = async () => ({ id: 'test' });
-    const redisForBadCount = new (require('@upstash/redis').Redis)({ url: process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL, token: process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN });
     try {
       // Explicit clean slate - never assume an earlier test in this same
       // file left the debounce key unset; this test's own correctness
-      // must not depend on execution order. Pre-warm the consecutive-bad
-      // counter to 2 (direct instruction's own "require several
-      // consecutive failures" gate, added in this same fix) so THIS
-      // test's own first runHealthCheck() call is already the 3rd
-      // consecutive bad reading - the debounce behavior being tested
-      // here is a separate concern from that confirm-window gate.
-      await freshMonitor().setAlertDebounceState({ lastAlertSentAt: 0, wasFailingLastTick: false });
-      await redisForBadCount.set('wa-gatewayv1-consecutive-bad', '2');
+      // must not depend on execution order.
+      await freshMonitor().setCheckDebounceState('ai-fallback-streak', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
       const monitor1 = freshMonitor();
       const first = await monitor1.runHealthCheck();
       // A genuinely FRESH module (freshMonitor deletes the require cache)
-      // - its own in-memory fallback has no memory of `first` at all,
-      // the same blank slate a real process restart leaves behind. Only
-      // a correct KV read can make it suppress the redundant alert below.
+      // - its own in-memory fallback (checkDebounceMemory, a plain Map)
+      // has no memory of `first` at all, the same blank slate a real
+      // process restart leaves behind. Only a correct KV read (inside
+      // getCheckDebounceState) can make it suppress the redundant alert
+      // below.
       const monitor2 = freshMonitor();
       const second = await monitor2.runHealthCheck();
-      return first.ok === false && first.alertSent === true && whatsappAlertCalls === 1
-        && second.ok === false && second.alertSent === false && whatsappAlertCalls === 1;
+      return first.alertSent === true && whatsappAlertCalls === 1
+        && second.alertSent === false && whatsappAlertCalls === 1;
     } finally {
-      restoreGatewayV1();
-      whatsappSendFacade.sendWhatsAppMessage = origFacadeSend;
+      whatsappAssistant.getAutoReplyFallbackStreak = origGetStreakRestart;
+      whatsapp.sendWhatsAppMessage = origSendWhatsAppMessageRestart;
       gmailService.sendMail = origMail;
-      delete process.env.WHATSAPP_GATEWAY;
       delete process.env.SUBH_OWNER_WHATSAPP_NUMBER;
       delete process.env.HR_ADMIN_EMAIL;
       delete process.env.HEALTH_ALERT_PERSIST_MS;
       await whatsappAssistant.clearSystemHealthAlert().catch(() => {});
-      const freshForCleanup = freshMonitor();
-      await freshForCleanup.setAlertDebounceState({ lastAlertSentAt: 0, wasFailingLastTick: false }).catch(() => {});
-      await redisForBadCount.del('wa-gatewayv1-consecutive-bad').catch(() => {});
+      await freshMonitor().setCheckDebounceState('ai-fallback-streak', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null }).catch(() => {});
     }
   });
 

@@ -674,12 +674,13 @@ async function resolveOwnerContact() {
 // `side` ('owner' default, or 'both') decides whether IT is included at
 // all: "our-side problems (our software, KV, processing, reports, sending
 // logic) alert ONLY me, never IT; gateway-side problems alert me AND IT."
-// Every pre-existing caller (the legacy combined alert, the gateway-pill
-// track) keeps its own prior behavior exactly - sendAlert/
-// sendRecoveredAlert default to 'both' (their failures can include
-// gateway-side ones) and the gateway-down/recovered alerts stay 'both' -
-// only the NEW per-check engine (updateCheckAlertState) actually picks
-// 'owner' for our-side checks.
+// Commit 4 retired the old legacy combined alert (sendAlert/
+// sendRecoveredAlert, which always defaulted to 'both') entirely - every
+// caller of sendToAlertRecipients now goes through updateCheckAlertState
+// (the gateway-pill track, kept separate, still calls it directly for its
+// own 'both' gateway-down/recovered text) with an explicit side, so 'both'
+// vs 'owner' is always a deliberate per-check choice, never a leftover
+// default.
 async function resolveAlertRecipients(side) {
   const owner = await resolveOwnerContact();
   const includeIt = side !== 'owner';
@@ -689,12 +690,13 @@ async function resolveAlertRecipients(side) {
   };
 }
 
-// Shared by sendAlert/sendRecoveredAlert - every recipient on every
-// channel is independent (one failing, e.g. the gateway being the actual
-// failure, never stops any other send from being attempted) - "if the
-// gateway itself is down and a WhatsApp alert can't be sent, the email
-// still goes immediately" falls directly out of this: the email loop
-// below never awaits/depends on the WhatsApp loop's own outcome.
+// Shared by updateCheckAlertState and updateGatewayPillState - every
+// recipient on every channel is independent (one failing, e.g. the
+// gateway being the actual failure, never stops any other send from
+// being attempted) - "if the gateway itself is down and a WhatsApp alert
+// can't be sent, the email still goes immediately" falls directly out of
+// this: the email loop below never awaits/depends on the WhatsApp loop's
+// own outcome.
 async function sendToAlertRecipients(text, subject, side) {
   const { whatsappNumbers, emails } = await resolveAlertRecipients(side);
   const result = { whatsapp: [], email: [] };
@@ -709,21 +711,6 @@ async function sendToAlertRecipients(text, subject, side) {
     catch (err) { result.email.push({ ok: false, error: err.message }); }
   }
   return result;
-}
-async function sendAlert(failureLines) {
-  const text = '🚨 SUBH health check failed:\n' + failureLines.map((l) => '- ' + l).join('\n');
-  return sendToAlertRecipients(text, '🚨 SUBH health check alert');
-}
-// HARDENING (2026-11-25, direct instruction) - "Send '✅ Recovered at
-// <time>' on both when back." Only ever called once a real alert was
-// actually sent for the incident being recovered from (runHealthCheck
-// tracks this) - a failure that healed within the 5-minute persistence
-// window, before ever alerting anyone, has nothing to report "recovered"
-// from.
-async function sendRecoveredAlert() {
-  const whatsappAssistant = require('./whatsappAssistant');
-  const text = '✅ Recovered at ' + whatsappAssistant.formatIstDateTime(Date.now());
-  return sendToAlertRecipients(text, '✅ SUBH health check recovered');
 }
 
 // UI fix (2026-12), direct instruction, item 4 - the "gateway status
@@ -1148,11 +1135,66 @@ async function runHealthCheck() {
   // (updateCheckAlertState below, gateway-side/owner+IT, its own 3+/hour
   // or 10+min threshold) - deliberately NEVER added to `failures`/
   // `isFailing` below, so it never feeds the legacy combined alert.
-  await updateCheckAlertState('gateway-decryption', gatewayDecryption, {
+  const decryptionAlert = await updateCheckAlertState('gateway-decryption', gatewayDecryption, {
     label: 'WhatsApp gateway decryption failures', side: 'both',
     downText: (r) => '⚠️ SUBH WhatsApp gateway decryption failures: ' + r.error + '. Gateway issue — inform IT.',
     recoveredText: () => 'SUBH WhatsApp gateway decryption failures cleared'
-  }).catch(() => {});
+  }).catch(() => ({ alertSent: false }));
+  // Health-alerts overhaul (2026-12), commit 4, direct instruction - these
+  // 8 checks are "our-side" problems (our software/data store/processing,
+  // never the WhatsApp gateway itself), so they must alert ONLY the owner,
+  // never IT. They used to be pooled into ONE shared debounce/alert below
+  // (the legacy combined "SUBH health check failed" message, which always
+  // included IT - see resolveAlertRecipients's own comment) - each now has
+  // its OWN independent incident/alert lifecycle on the same engine
+  // gateway-decryption above already uses (its own sustained threshold,
+  // its own re-alert interval, its own entry in the Alerts history log),
+  // never sharing debounce state with any other check. The legacy
+  // combined alert below (`failures`/`isFailing`) still computes
+  // `failures` and still drives the Action-needed card exactly as before
+  // (that's dashboard VISIBILITY, a different concern from alert
+  // ROUTING) - only the actual WhatsApp+email SEND for these 8 is
+  // retired, since each now has its own correctly-routed send instead.
+  const kvAlert = await updateCheckAlertState('kv', kv, {
+    label: 'Data store (subh-store/KV) unreachable', side: 'owner',
+    downText: (r) => '⚠️ SUBH data store (subh-store/KV) unreachable: ' + r.error,
+    recoveredText: () => 'SUBH data store (subh-store/KV) reachable again'
+  }).catch(() => ({ alertSent: false }));
+  const replyPipelineAlert = await updateCheckAlertState('reply-pipeline', replyPipeline, {
+    label: 'Reply pipeline stuck', side: 'owner',
+    downText: (r) => '⚠️ SUBH reply pipeline stuck: ' + r.error,
+    recoveredText: () => 'SUBH reply pipeline no longer stuck'
+  }).catch(() => ({ alertSent: false }));
+  const schedulerAlert = await updateCheckAlertState('scheduler-heartbeat', schedulerHeartbeat, {
+    label: 'WhatsApp poll loop appears stopped', side: 'owner',
+    downText: (r) => '⚠️ SUBH WhatsApp poll loop appears stopped: ' + r.error,
+    recoveredText: () => 'SUBH WhatsApp poll loop is advancing again'
+  }).catch(() => ({ alertSent: false }));
+  const sendFlushAlert = await updateCheckAlertState('send-flush-heartbeat', sendFlushHeartbeat, {
+    label: 'WhatsApp fast send/delivery/events-poll tick appears stopped', side: 'owner',
+    downText: (r) => '⚠️ SUBH WhatsApp fast send/delivery/events-poll tick appears stopped: ' + r.error,
+    recoveredText: () => 'SUBH WhatsApp fast send/delivery/events-poll tick is advancing again'
+  }).catch(() => ({ alertSent: false }));
+  const failedSendsAlert = await updateCheckAlertState('failed-sends', failedSends, {
+    label: 'WhatsApp send failures', side: 'owner',
+    downText: (r) => '⚠️ SUBH WhatsApp send failures: ' + r.error,
+    recoveredText: () => 'SUBH WhatsApp send failures cleared'
+  }).catch(() => ({ alertSent: false }));
+  const kvLatencyAlert = await updateCheckAlertState('kv-latency', kvLatency, {
+    label: 'KV latency', side: 'owner',
+    downText: (r) => '⚠️ SUBH ' + r.error,
+    recoveredText: () => 'SUBH KV latency back to normal'
+  }).catch(() => ({ alertSent: false }));
+  const eventLoopLagAlert = await updateCheckAlertState('event-loop-lag', eventLoopLag, {
+    label: 'Event-loop lag', side: 'owner',
+    downText: (r) => '⚠️ SUBH ' + r.error,
+    recoveredText: () => 'SUBH event-loop lag back to normal'
+  }).catch(() => ({ alertSent: false }));
+  const aiFallbackAlert = await updateCheckAlertState('ai-fallback-streak', aiFallbackStreak, {
+    label: 'AI reply failures', side: 'owner',
+    downText: (r) => '⚠️ SUBH ' + r.error,
+    recoveredText: () => 'SUBH AI replies generating normally again'
+  }).catch(() => ({ alertSent: false }));
   const failures = [];
   if (!kv.ok) failures.push('Data store (subh-store/KV) unreachable: ' + kv.error);
   if (!replyPipeline.ok) failures.push('Reply pipeline stuck: ' + replyPipeline.error);
@@ -1221,41 +1263,35 @@ async function runHealthCheck() {
       const whatsappAssistant = require('./whatsappAssistant');
       await withTimeout(whatsappAssistant.clearSystemHealthAlert(), HEALTH_CHECK_TIMEOUT_MS);
     } catch (err) { /* best effort */ }
-    // HARDENING (2026-11-25, direct instruction) - "Send '✅ Recovered at
-    // <time>' on both when back." Only when an alert was actually sent
-    // for THIS incident - a failure that healed inside the 5-minute
-    // persistence window, before ever reaching anyone, has nothing to
-    // report "recovered" from.
-    if (debounce.alertSentForIncident) {
-      await sendRecoveredAlert().catch(() => {});
-      debounce.alertSentForIncident = false;
-    }
+    // Health-alerts overhaul (2026-12), commit 4 - the legacy combined
+    // "Recovered" message is retired along with its combined "down"
+    // message above (see the long comment before kvAlert) - each of the 8
+    // migrated checks sends its OWN recovered message via
+    // updateCheckAlertState instead, independently of this debounce,
+    // which now only clears the Action-needed card's timing.
+    debounce.alertSentForIncident = false;
   }
 
-  let alertSent = false;
-  if (isFailing && persistedMs >= persistBeforeAlertMs() && (!debounce.alertSentForIncident || now - debounce.lastAlertSentAt > RE_ALERT_INTERVAL_MS)) {
-    await sendAlert(failures).catch(() => {});
-    debounce.lastAlertSentAt = now;
-    debounce.alertSentForIncident = true;
-    alertSent = true;
-  }
-  // wasFailingLastTick only ever flips back to false once TRULY
-  // recovered (not on every lone healthy tick) - a mid-recovery tick
-  // (healthy, but not yet past RECOVERY_CONFIRM_TICKS) deliberately
-  // leaves it at its PRIOR value, so a flapping metric never re-earns
-  // "this looks like a brand new incident" status mid-flap.
+  // Health-alerts overhaul (2026-12), commit 4 - the legacy combined
+  // WhatsApp+email SEND is retired (see the long comment above, before
+  // kvAlert): `failures`/`isFailing`/this debounce still drive the
+  // Action-needed card's timing exactly as before, but no longer send
+  // anything themselves - `alertSent` below is now the OR of every
+  // individual check's own send this tick (the 7 newly-migrated checks
+  // plus gateway-decryption, which already used this engine) - a
+  // meaningful "did anything actually alert this tick" signal, just
+  // computed from 8 independent sends instead of 1 combined one.
   if (isFailing) debounce.wasFailingLastTick = true;
   else if (trulyRecovered) debounce.wasFailingLastTick = false;
+  const alertSent = [kvAlert, replyPipelineAlert, schedulerAlert, sendFlushAlert, failedSendsAlert, kvLatencyAlert, eventLoopLagAlert, aiFallbackAlert, decryptionAlert].some((a) => a && a.alertSent);
   // UI fix (2026-12), direct instruction, item 4 - the gateway-only pill
   // debounce/alert track, updated on the SAME tick/data this function
-  // already computed (never a second gateway call of its own). Run
-  // AFTER the general alert above so its own alertSent/failures are
-  // known - suppressAlert skips THIS channel's own send only when the
-  // general alert is ALSO firing this exact tick for a failure set that
-  // already includes this gateway check (see updateGatewayPillState's
-  // own comment) - a pure gateway outage or a whole-system outage would
-  // otherwise double-alert the owner for the one real incident.
-  await updateGatewayPillState(gatewayV1Session, { suppressAlert: alertSent && !gatewayV1Session.ok }).catch(() => {});
+  // already computed (never a second gateway call of its own).
+  // suppressAlert is no longer needed (commit 4) - the legacy combined
+  // alert this used to guard against double-sending with is gone, and no
+  // other channel ever reports on gatewayV1Session specifically, so this
+  // pill's own alert never overlaps with anything else now.
+  await updateGatewayPillState(gatewayV1Session).catch(() => {});
   await setAlertDebounceState(debounce);
 
   return { ok: !isFailing, failures, kv, replyPipeline, schedulerHeartbeat, sendFlushHeartbeat, failedSends, kvLatency, eventLoopLag, aiFallbackStreak, gatewayV1Session, gatewayDecryption, alertSent };

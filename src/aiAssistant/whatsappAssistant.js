@@ -16889,6 +16889,53 @@ const MEDIA_ACK_REPLY = {
   hinglish: 'Maine aapki baat note kar li hai aur Subhodeep ko bata raha hoon.',
   english: "I've noted this and I'm letting Subhodeep know."
 };
+// Health-alerts overhaul (2026-12), direct instruction - a small, fixed
+// (no AI) reply for message types SUBH cannot act on at all (video/
+// location/contact/poll - see pollOnce/catchUpAfterGap's own matching
+// branches), asking the sender to resend as text. Three conditions, same
+// discipline as every other auto-reply in this file: fresh (scheduleAutoSend's
+// own 30-min gate, reused rather than duplicated), the owner hasn't
+// already replied manually (hasManualReplyAfter, reused from catch-up),
+// and at most once per sender per hour (a dedicated KV marker below, same
+// shape as wasNotingSentRecently/markNotingSentRecently just below).
+const UNSUPPORTED_TYPE_REPLY = {
+  banglish: 'Ami text, chobi, document ar voice note porte pari. Apnar request-ta ekta text message hisebe pathiye din.',
+  hinglish: 'Main text, photos, documents aur voice notes padh sakta hoon. Apni request text message ke roop mein bhejiye.',
+  english: 'I can read text, photos, documents and voice notes. Please send your request as a text message.'
+};
+const UNSUPPORTED_TYPE_ACK_WINDOW_SECONDS = 60 * 60;
+function unsupportedTypeAckKey(phone) { return 'wa-unsupported-type-ack:' + whatsapp.normalizePhone(phone); }
+async function wasUnsupportedTypeAckSentRecently(phone) {
+  const redis = getClient();
+  if (!redis) return false;
+  try { return Boolean(await redis.get(unsupportedTypeAckKey(phone))); } catch (err) { return false; }
+}
+async function markUnsupportedTypeAckSent(phone) {
+  const redis = getClient();
+  if (!redis) return;
+  try { await redis.set(unsupportedTypeAckKey(phone), '1', { ex: UNSUPPORTED_TYPE_ACK_WINDOW_SECONDS }); } catch (err) { /* best effort */ }
+}
+// Test-hygiene only (same role as clearNotingBurstState) - lets the
+// regression suite reset a test phone's once-per-hour state so a rerun on
+// the same real window stays deterministic.
+async function clearUnsupportedTypeAckState(phone) {
+  const redis = getClient();
+  if (!redis) return;
+  try { await redis.del(unsupportedTypeAckKey(phone)); } catch (err) { /* best effort */ }
+}
+async function maybeSendUnsupportedTypeReply({ contactId, name, msg, allMessages }) {
+  const arrivedAt = catchupMessageTimestamp(msg);
+  if (hasManualReplyAfter(allMessages, arrivedAt)) return;
+  if (await wasUnsupportedTypeAckSentRecently(contactId)) return;
+  const lang = await mediaFallbackLang(contactId, '').catch(() => 'english');
+  await markUnsupportedTypeAckSent(contactId);
+  await scheduleAutoSend({
+    chatId: contactId, isGroup: false, name,
+    replyText: UNSUPPORTED_TYPE_REPLY[lang] || UNSUPPORTED_TYPE_REPLY.english, lang, case: 'media_ack',
+    summaryForOwner: '[' + msg.type + ' message - SUBH asked them to resend as text]',
+    arrivedAt
+  });
+}
 // Live bug fix (2026-11) - a message with no text of its own to detect a
 // language from (media/sticker/voice with no caption, a bare name/number/
 // emoji) is resolved from THIS sender's own last REAL incoming message,
@@ -18233,11 +18280,11 @@ async function catchUpAfterGap(trigger) {
         // Health-alerts overhaul (2026-12), direct instruction - these
         // types were previously dropped by the filter above before ever
         // reaching here (silently, no outcome recorded at all); now let
-        // through but deliberately NOT given a reply (that's the separate,
-        // larger "polite reply for video / card UI for location-contact"
-        // feature, not in scope here) - only a recorded outcome so they
-        // never look stuck, and an owner notification since nobody else
-        // will know to check them.
+        // through, recorded with outcome 'automatic' (never looks stuck),
+        // an owner notification, and ONE small fixed reply asking them to
+        // resend as text (see maybeSendUnsupportedTypeReply's own comment)
+        // - deliberately NOT the full "polite reply for video / card UI
+        // for location-contact" feature, which is separate and larger.
         if (['video', 'location', 'contact', 'poll'].includes(m.type)) {
           const resolvedCatchupName = await resolveSenderName(contactId).catch(() => null) || contactId;
           await logInboxEvent({
@@ -18247,6 +18294,7 @@ async function catchUpAfterGap(trigger) {
             arrivedAt: catchupMessageTimestamp(m), seenAt: Date.now()
           });
           await postOwnerNotification(resolvedCatchupName + ' sent a ' + m.type + ' while SUBH was disconnected - SUBH cannot reply to this type yet, please check manually.').catch(() => {});
+          await maybeSendUnsupportedTypeReply({ contactId, name: resolvedCatchupName, msg: m, allMessages }).catch(() => {});
           continue;
         }
         missed.push(m);
@@ -18628,9 +18676,11 @@ async function pollOnce() {
         // Health-alerts overhaul (2026-12), direct instruction - same
         // reasoning as catchUpAfterGap's own matching branch just above:
         // these types used to be dropped before ever reaching here with
-        // zero outcome recorded; now recorded (never stuck) but still not
-        // given a reply - that's the separate, larger "polite reply for
-        // video / card UI for location-contact" feature, not in scope.
+        // zero outcome recorded; now recorded (never stuck), an owner
+        // notification, and ONE small fixed reply asking them to resend
+        // as text (maybeSendUnsupportedTypeReply) - deliberately NOT the
+        // full "polite reply for video / card UI for location-contact"
+        // feature, which is separate and larger.
         if (['video', 'location', 'contact', 'poll'].includes(msg.type)) {
           await logInboxEvent({
             chatId: contactId, name, isGroup: false,
@@ -18639,6 +18689,7 @@ async function pollOnce() {
             arrivedAt: catchupMessageTimestamp(msg), seenAt: Date.now()
           });
           await postOwnerNotification(name + ' sent a ' + msg.type + ' - SUBH cannot reply to this type yet, please check manually.').catch(() => {});
+          await maybeSendUnsupportedTypeReply({ contactId, name, msg, allMessages: feed }).catch(() => {});
           continue;
         }
         if (['image', 'document', 'ptt', 'voice', 'audio', 'sticker'].includes(msg.type)) {
@@ -19683,6 +19734,7 @@ module.exports = {
   classifyDocumentContentAsCv,
   classifyDocumentCaptionAsCv,
   clearNotingBurstState,
+  clearUnsupportedTypeAckState,
   CV_RECEIVED_REPLY,
   MEDIA_ACK_REPLY,
   handleIncomingMedia,

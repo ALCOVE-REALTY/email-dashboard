@@ -143,8 +143,9 @@ dedicated look if it keeps recurring, though out of scope for this
 migration.)
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-03T09:09:33.681Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-04T05:10:40.653Z - failed once, passed on a lone solo retry.
 ```
+[ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
 [ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
 [ok] Settings history: its own top-level view (#settingsHistoryView) is visible
@@ -180,10 +181,9 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
 [ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-317/319 passed, 2 FAILED
+319/320 passed, 1 FAILED
 Failed checks:
  - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
- - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(118, 205, 172)"}
 ```
 
 ## check-whatsapp-engine.js
@@ -275,25 +275,8 @@ Failed checks:
 ```
 
 ## check-system-health-monitor.js
-Flaked on 2026-11-25T09:56:32.172Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-03T13:37:28.761Z - failed once, passed on a lone solo retry.
 ```
-[ok] once dismissed/cleared, listActionNeededItems no longer shows it
-======================================================================
-checkKvLatency / checkEventLoopLag / checkAiFallbackStreak - LIVE INCIDENT (2026-11), direct instruction - "slow KV (p95 above a threshold), event-loop lag, AI call failures (alert after 3 in a row)"
-======================================================================
-[ok] checkKvLatency with no samples yet reports ok:true (never a false alarm before the first real check has run)
-[ok] checkKvLatency reports ok:false once the p95 of recent checkKv latencies crosses the threshold
-[ok] checkKvLatency stays ok:true for normal, fast latencies
-[ok] checkEventLoopLag with no metrics sample yet reports ok:true
-[ok] getAutoReplyFallbackStreak starts at 0 with nothing recorded
-[ok] checkAiFallbackStreak reports ok:false once 3+ fallbacks have fired recently - the real "AI call failures" signal
-[ok] checkAiFallbackStreak stays ok:true under the 3-in-a-row threshold
-[ok] runHealthCheck includes the 3 new checks in its own result shape without breaking the existing failure/recovery behavior
-======================================================================
-AI fallback alert (2026-11, direct instruction) - "raise a red Action-needed card + owner alert every time [the fallback] is used"
-======================================================================
-[ok] setAiFallbackAlert writes a durable record with a running count, getAiFallbackAlert reads it back
-[ok] once set, listActionNeededItems surfaces it as its own kind (ai_fallback_alert)
 [ok] once dismissed/cleared, listActionNeededItems no longer shows the AI fallback card
 ======================================================================
 checkGatewayV1Session - new WhatsApp gateway session health (Commit 3, direct instruction)
@@ -307,14 +290,31 @@ checkGatewayV1Session - new WhatsApp gateway session health (Commit 3, direct in
 [ok] direct instruction - "linking = connecting (warn only after a few minutes)": a FRESH "linking" sighting reports ok:true (within its own grace period), never an immediate alarm
 [ok] direct instruction - a "linking" status that has PERSISTED past the grace window (simulated via a pre-seeded old timestamp) reports ok:false, naming how long it has been linking
 [ok] once status moves back to "active", the linking-since timer is cleared - a LATER linking spell starts its own fresh grace period, never inheriting an old timestamp
-[ok] with 1+ decryption failures in the last hour, reports ok:false even though status itself looks fine - the exact alert requested
+[ok] LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul - decryption failures no longer affect checkGatewayV1Session AT ALL (reports ok:true even with failures present) - they are their own independent check now (checkGatewayDecryptionFailures, tested below)
+======================================================================
+LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul - checkGatewayDecryptionFailures: its own 3+/hour OR one message undecryptable 10+ min threshold
+======================================================================
+[ok] with WHATSAPP_GATEWAY not "new", reports ok:true without ever calling the gateway (true no-op)
+[ok] zero decryption failures reports ok:true and clears the first-seen timer
+[ok] 1-2 decryption failures, freshly seen (well under 10 min), stays ok:true (under both the count and duration threshold)
+[ok] direct instruction - "3+ per hour": 3 decryption failures reports ok:false immediately, even freshly seen (count threshold alone is enough)
+[ok] direct instruction - "one message undecryptable for 10+ minutes": a single failure (below the count threshold) that has persisted past 10 minutes reports ok:false, naming how long - simulated via a pre-seeded old first-seen timestamp
+[ok] a single failure well under 10 minutes stays ok:true (duration threshold not yet reached, count threshold not reached either)
+======================================================================
+LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul - updateCheckAlertState: generic per-check debounce/incident engine (one alert + one Recovered per incident, owner-only vs owner+IT routing)
+======================================================================
+[ok] side: "owner" never includes IT on either channel, even with IT env vars configured
+[ok] side: "both" includes IT on both channels alongside the owner
+[ok] one alert per incident: a SECOND consecutive failing tick on the SAME check does not re-send, then one "Recovered" message once it clears - independent of every other check's own debounce
+[ok] each check's debounce is fully independent of every other check (and of the legacy combined debounce) - a failing "test-independent-a" never affects a separately-tracked "test-independent-b"
+[ok] a recovered incident is recorded in the Alerts history log with its type, side, start/end time, and whether IT was included
 [ok] direct instruction - "a single 503/timeout must not flip to disconnected or send an alert": a thrown status/health error reports ok:true for the first 2 checks (within its own confirm window), never throws out of runHealthCheck, and only ok:false on the 3rd CONSECUTIVE one
 [ok] runHealthCheck itself includes gatewayV1Session in its result and never crashes when the gateway is disabled
-[ok] direct instruction - the debounce state is durable in KV: a simulated restart (freshMonitor - a genuinely fresh module, its own in-memory fallback starting back at its initial unset values, exactly like a real process restart) still correctly suppresses a redundant alert for an ONGOING real failure, reading the prior state back from KV alone
+[ok] direct instruction - the debounce state is durable in KV: a simulated restart (freshMonitor - a genuinely fresh module, its own in-memory fallback starting back at its initial unset values, exactly like a real process restart) still correctly suppresses a redundant alert for an ONGOING real failure, reading the prior state back from KV alone. Commit 4 - lever changed from the gateway session (now its own separate, already-tested pill track) to AI fallback streak, an our-side check on the NEW per-check engine (getCheckDebounceState/setCheckDebounceState), which is what actually needs this property now.
 ======================================================================
-76/77 passed
+93/94 passed
 Failed checks:
- - direct instruction - "for more than 5 minutes, send once": a brand new incident that has NOT yet persisted past the gate does not alert anyone yet, even though the Action-needed card is already set (shows immediately on the health page regardless)
+ - IT is a SECOND, independent recipient on both channels (IT_ALERT_WHATSAPP/IT_ALERT_EMAIL) - the owner's own existing contact is never replaced, both receive the same alert. Lever: gateway decryption failures (commit 4, direct instruction) - a genuinely gateway-side problem, the one case that still correctly includes IT; checkKv no longer does (it's owner-only now).
 ======================================================================
 ```
 
