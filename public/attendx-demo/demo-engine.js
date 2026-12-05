@@ -181,7 +181,7 @@ function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's 
 function fStep(id,st){const e=$('#'+id);if(e)e.className=st||'';if(typeof fvSync==='function')fvSync()}
 function fvSync(){const lv=$('#plocv');if(lv&&!CAM.done){const p=CAM.pos,pl=$('#ploc'),bad=pl&&/bad|block/.test(pl.className);lv.textContent=p?(p.allowed?(p.mode==='OUTDOOR'?'Outdoor duty · '+(p.duty||''):p.site):'Outside registered location'):bad?'Location unavailable':'Getting your location…';lv.className=p&&!p.allowed||bad?'bad':''}
  const st=$('#fvst');if(!st||CAM.done)return;const c=k=>($('#'+k)||{}).className||'';let cls='',t='Verifying your face…';
- if(c('fs1')==='bad'){cls='bad';t='Face not matched'}else if(!CAM.match&&/bad/.test(c('camst'))){cls='bad';t='Unable to verify'}else if(CAM.match){cls='ok';t=!CAM.live.ok?'Face matched · blink once':!CAM.pos?'Face matched · waiting for location':CAM.pos.allowed?'Face Matched Successfully':'Face matched · location not allowed'}
+ if(!FACES[ME]){cls='bad';t='Face not registered'}else if(c('fs1')==='bad'){cls='bad';t='Face not matched'}else if(!CAM.match&&/bad/.test(c('camst'))){cls='bad';t='Unable to verify'}else if(CAM.match){cls='ok';t=!CAM.live.ok?'Face matched · blink once':!CAM.pos?'Face matched · waiting for location':CAM.pos.allowed?'Face Matched Successfully':'Face matched · location not allowed'}
  st.className='fvst '+cls;st.innerHTML=`<span class="fvdot">${cls==='ok'?'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>':cls==='bad'?'<svg viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="3" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg>':''}</span><b>${t}</b>`}
 async function startCam(){const st=$('#camst');
  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){camFail('Camera is blocked in this viewer. Open the app in Chrome / Safari over HTTPS.');$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
@@ -987,11 +987,18 @@ async function fregTab(t){$('#frt1').className=t===1?'on':'';$('#frt2').classNam
  if(t===2){try{FREG.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:640}},audio:false});const v=$('#frv');if(v){v.srcObject=FREG.stream;try{await v.play()}catch(_){}}}catch(e){$('#frout').innerHTML='<div class="note b">Camera not available here — use Upload photo.</div>'}}}
 function fregFile(inp){const f=inp.files&&inp.files[0];if(!f)return;if(!/^image\//.test(f.type)){toast('Choose an image file');return}const img=new Image();img.onload=()=>fregProcess(img);img.onerror=()=>toast('Could not read this image');img.src=URL.createObjectURL(f)}
 function fregSnap(){const v=$('#frv');if(!v||!v.videoWidth){toast('Camera not ready');return}const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);fregStop();fregProcess(c)}
-async function fregProcess(src){const out=$('#frout');out.innerHTML='<div class="note">Checking photo…</div>';const ok=await faceLoad();
+/* Multi-scale detection: the tiny detector misses some faces at a single input size (a large, close face can fail at 416 but pass at 224/320).
+   Photo is first scaled to max 800 px (fast, also handles big phone photos), then tried at several sizes; the strongest result wins. */
+async function fDetectBest(src){const W0=src.naturalWidth||src.videoWidth||src.width,H0=src.naturalHeight||src.videoHeight||src.height,k=Math.min(1,800/Math.max(W0,H0));
+ const c=document.createElement('canvas');c.width=Math.round(W0*k);c.height=Math.round(H0*k);c.getContext('2d').drawImage(src,0,0,c.width,c.height);
+ let best=null;for(const s of [320,224,416,512,160]){let a=[];try{a=await faceapi.detectAllFaces(c,fOpts(s)).withFaceLandmarks(true).withFaceDescriptors()}catch(e){}
+  a=a.filter(x=>x.detection.score>=.5);const top=a.reduce((m,x)=>Math.max(m,x.detection.score),0);if(a.length&&(!best||top>best.top))best={all:a,top};if(best&&best.top>=.9)break}
+ return {all:best?best.all:[],cv:c}}
+async function fregProcess(src){const out=$('#frout');out.innerHTML='<div class="note"><span class="spin"></span> Checking photo…</div>';const ok=await faceLoad();
  if(!ok){out.innerHTML=`<div class="note b">Face engine could not load (${FACE.err}). Check internet and try again.</div>`;return}
- let all=[];try{all=await faceapi.detectAllFaces(src,fOpts(416)).withFaceLandmarks(true).withFaceDescriptors()}catch(e){}
- const W=src.naturalWidth||src.width,H=src.naturalHeight||src.height;
- if(!all.length){out.innerHTML='<div class="note b">No face found. Use a clear, well-lit, front-facing photo.</div>';return}
+ const det=await fDetectBest(src);let all=det.all;src=det.cv;
+ const W=src.width,H=src.height;
+ if(!all.length){out.innerHTML='<div class="note b">No face found. Use a clear, well-lit, front-facing photo with the full face visible.</div>';return}
  if(all.length>1){out.innerHTML=`<div class="note b">${all.length} faces found. The photo must show only this employee.</div>`;return}
  const r=all[0],bx=r.detection.box,q=r.detection.score;
  if(bx.width/Math.min(W,H)<.18){out.innerHTML='<div class="note b">Face is too small in the photo. Use a closer photo.</div>';return}
@@ -999,8 +1006,8 @@ async function fregProcess(src){const out=$('#frout');out.innerHTML='<div class=
  const dup=fNearestOther(r.descriptor,FREG.id);if(dup&&dup.d<.45&&!FACES[dup.id].demo){out.innerHTML=`<div class="note b">This face is already registered for <b>${emp(dup.id).name}</b>. One face can belong to only one employee.</div>`;return}
  const c=document.createElement('canvas');c.width=c.height=96;const pad=bx.width*.35,sx=Math.max(0,bx.x-pad),sy=Math.max(0,bx.y-pad),sz=Math.min(bx.width+pad*2,W-sx,H-sy);c.getContext('2d').drawImage(src,sx,sy,sz,sz,0,0,96,96);
  FREG.pending={d:Array.from(r.descriptor).map(x=>+x.toFixed(4)),thumb:c.toDataURL('image/jpeg',.7),q};
- out.innerHTML=`<div class="row" style="flex-wrap:nowrap"><img src="${FREG.pending.thumb}" class="fthumb" style="width:64px;height:64px"><div style="flex:1"><span class="c ok">✓ One clear face found</span><div class="muted" style="font-size:11.5px">Quality ${Math.round(q*100)}% · template ready</div></div><button class="btn p" onclick="fregSave()">Save registration</button></div>`}
-function fregSave(){if(!FREG.pending)return;if(!$('#frc').checked){toast('Tick the consent box first');return}const id=FREG.id,re=!!FACES[id]&&!FACES[id].demo;
+ out.innerHTML=`<div class="row" style="flex-wrap:nowrap"><img src="${FREG.pending.thumb}" class="fthumb" style="width:64px;height:64px"><div style="flex:1"><span class="c ok">✓ One clear face found</span><div class="muted" style="font-size:11.5px">Quality ${Math.round(q*100)}% · template ready</div></div><button class="btn p" onclick="fregSave(this)">Save registration</button></div>`}
+function fregSave(btn){if(!FREG.pending)return;if(!$('#frc').checked){toast('Tick the consent box first');return}if(btn){btn.disabled=true;btn.innerHTML='<span class="spin"></span> Saving…'}const id=FREG.id,re=!!FACES[id]&&!FACES[id].demo;
  FACES[id]={...FREG.pending,on:ymd(TODAY),by:uname()};FREG.pending=null;saveFaces();log(`Face ${re?'re-registered':'registered'} for ${emp(id).name} (${id})`);fregStop();closeM();toast('Face registered for '+emp(id).name.split(' ')[0]);render()}
 function faceDel(id){openM(`<h3 style="margin:0 0 8px;color:var(--navy)">Remove face registration?</h3><div class="muted">${emp(id).name} will not be able to punch until the face is registered again.</div><div class="row mt" style="justify-content:flex-end"><button class="btn" onclick="closeM()">Cancel</button><button class="btn no" onclick="delete FACES['${id}'];saveFaces();log('Face registration removed for ${emp(id).name} (${id})');closeM();toast('Face registration removed');render()">Remove</button></div>`)}
 /* demo: one sample registration so the flow can be tried — replace with a real photo in Face Registration */

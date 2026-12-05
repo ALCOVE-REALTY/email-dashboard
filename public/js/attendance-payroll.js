@@ -772,6 +772,38 @@
   let apFacePendingDescriptor = null;
   let apFacePendingThumb = null;
 
+  // LIVE BUG FIX (2026-12, direct instruction): a single fixed inputSize
+  // (416) missed real photos where the face fills more of the frame (the
+  // live case: 416 -> 0 faces found, 224/320 -> 98-99% confidence on the
+  // SAME photo) - face-api.js's tiny detector is sensitive to how large the
+  // face is relative to its own fixed-size input grid, so one inputSize
+  // can never cover both a close-up and a wider shot reliably. Same fix as
+  // the demo's own fDetectBest(): scale the photo down to a max-800px
+  // canvas first, then try several inputSizes in this specific order
+  // (320/224/416/512/160 - bigger, more common sizes first, so the common
+  // case resolves fast), keep the highest-scoring result above the normal
+  // 0.5 floor, and stop early once a genuinely confident (>=0.9) hit is found.
+  async function detectBestFace(img) {
+    const W0 = img.naturalWidth, H0 = img.naturalHeight;
+    const k = Math.min(1, 800 / Math.max(W0, H0));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(W0 * k); canvas.height = Math.round(H0 * k);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    let best = null;
+    for (const size of [320, 224, 416, 512, 160]) {
+      let detections = [];
+      try {
+        detections = await window.faceapi.detectAllFaces(canvas, new window.faceapi.TinyFaceDetectorOptions({ inputSize: size, scoreThreshold: 0.5 }))
+          .withFaceLandmarks(true).withFaceDescriptors();
+      } catch (err) { /* try the next size */ }
+      detections = detections.filter((d) => d.detection.score >= 0.5);
+      const top = detections.reduce((m, d) => Math.max(m, d.detection.score), 0);
+      if (detections.length && (!best || top > best.top)) best = { all: detections, top };
+      if (best && best.top >= 0.9) break;
+    }
+    return { all: best ? best.all : [], canvas };
+  }
+
   async function loadFaces() {
     const employees = await fetchEmployeesLite();
     const empSelect = document.getElementById('apFaceEmpSelect');
@@ -852,24 +884,22 @@
     const img = new Image();
     img.onload = async () => {
       statusEl.textContent = 'Checking photo…';
-      let detections = [];
-      try {
-        detections = await window.faceapi.detectAllFaces(img, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }))
-          .withFaceLandmarks(true).withFaceDescriptors();
-      } catch (err) { /* falls through to the empty-detections message below */ }
+      const det = await detectBestFace(img);
+      const detections = det.all;
+      const src = det.canvas; // detection + cropping both run against the SAME scaled canvas face-api.js actually looked at
       if (!detections.length) { statusEl.textContent = 'No face found in this photo.'; return; }
       if (detections.length > 1) { statusEl.textContent = detections.length + ' faces found - the photo must show only this employee.'; return; }
       const r = detections[0];
       const box = r.detection.box;
-      const minSide = Math.min(img.naturalWidth, img.naturalHeight);
+      const minSide = Math.min(src.width, src.height);
       if (box.width / minSide < 0.18) { statusEl.textContent = 'Face is too small in the photo.'; return; }
       if (r.detection.score < 0.6) { statusEl.textContent = 'Photo quality is too low (blur / dark / side face).'; return; }
       const canvas = document.getElementById('apFaceCanvas');
       canvas.width = 96; canvas.height = 96;
       const pad = box.width * 0.35;
       const sx = Math.max(0, box.x - pad), sy = Math.max(0, box.y - pad);
-      const sz = Math.min(box.width + pad * 2, img.naturalWidth - sx, img.naturalHeight - sy);
-      canvas.getContext('2d').drawImage(img, sx, sy, sz, sz, 0, 0, 96, 96);
+      const sz = Math.min(box.width + pad * 2, src.width - sx, src.height - sy);
+      canvas.getContext('2d').drawImage(src, sx, sy, sz, sz, 0, 0, 96, 96);
       apFacePendingThumb = canvas.toDataURL('image/jpeg', 0.7);
       apFacePendingDescriptor = Array.from(r.descriptor).map((n) => +n.toFixed(4));
       const preview = document.getElementById('apFaceThumbPreview');
@@ -1338,4 +1368,8 @@
   window.__apLoadAudit = loadAudit;
   window.__apLoadSalary = loadSalary;
   window.__apLoadPayroll = loadPayroll;
+  // Test-only hook (same convention as employeeAuthService's own
+  // __waitForLastBackgroundSendForTest) - detectBestFace is otherwise a
+  // module-private closure, never reachable from outside this IIFE.
+  if (window.__exposeDetectBestForTest) window.__detectBestFaceForTest = detectBestFace;
 })();

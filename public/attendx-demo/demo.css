@@ -412,3 +412,5 @@ body.wi input.inp{height:38px}body.wi table input.inp,body.wi .tw input.inp{heig
 .fvdone b{display:block;font-size:15px;font-weight:800}.fvdone small{display:block;font-size:12.5px;opacity:.95;text-align:center}
 .fvnote{font-size:11px;color:#7a879a;text-align:center;margin-top:12px}
 @media (max-width:768px){.modal:has(.mc.mfv){padding:0;place-items:stretch}.mc.mfv{max-width:none;max-height:none;height:100%;border-radius:0}}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}

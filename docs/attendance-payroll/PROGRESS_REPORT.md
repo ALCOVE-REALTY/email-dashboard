@@ -178,6 +178,18 @@ Tumi bug report korecho: local WI console-e Attendance & Payroll → Face Regist
 
 **Server**: tumi nijer test-er jonno request korechile bole, fix হওয়ার পরে ekbar-i restart kora hoyeche (server-side logic change, require()-cache lagto), tarpor ar touch kori ni — tumi nijer test shesh na kora porjonto r kono restart/stop hobe na.
 
+## Round 8 — Task A: Face Registration "No face found" (real photo bug)
+
+**Root cause**: `public/js/attendance-payroll.js`-er photo-upload handler shudhu EK-TA fixed `inputSize` (416)-e face-api.js call korto. Tomar nijer test photo: 416-e 0 face, 224/320-e 98-99% confidence — face-api.js-er tiny detector face-ta frame-er KOTOTA jaygay niyeche tar upor sensitive, tai ekta fixed inputSize kokhono duto different shot (close-up vs wider) thik cover korte pare na.
+
+**Fix** (demo-r nijer `fDetectBest()`-er EXACT same logic, notun `detectBestFace()` function): photo max 800px canvas-e scale kore, tarpor `[320,224,416,512,160]` order-e try kore, score≥0.5 filter kore, SOBCHEYE high-score result nao, ≥0.9 pele age-i thamo (wasted extra pass na). Box/crop math-o notun SCALED canvas-er against-e (age `img.naturalWidth/Height` use hoto, bhul hoye jeto jodi canvas-e scale kora thake).
+
+**Demo source sync**: source file-e-o notun `fDetectBest`/`fregProcess` (console-side face registration, Part B-r jonno, EKHONO dead code since Part B banano hoyni) add hoyeche — standard full resync kora hoyeche (demo.css/demo-engine.js), kono patch anchor-ke chhoyni, 9/9 demo-sync test pass.
+
+**Test**: notun headless UI check `check-attendance-payroll-face-detection-ui.js` (7/7, `UI_CHECKS`-e add kora) — REAL `attendance-payroll.js` file-ta ekta headless browser-e chalay, `window.faceapi` mock kore EXACT live-bug shape reproduce kore (416→0 face, 224→95%) ar confirm kore notun multi-size scan eta thik khuje pay; plus age-er-moto-working size (shudhu 416-e detectable) still thik kaj kore; high-confidence hit-e early-stop hoy; genuinely faceless photo-te still kichu pay na (false positive na).
+
+**EKHONO BAKI (honest gap)**: tumi bolecho "ami alada dicchi" (tumi nijer real test photo ALADA pathabe) — eta ekhono pawa jayni ei commit porjonto, tai tomar EXACT photo diye end-to-end verify kora hoyni. Algorithm/logic-ta demo-r SAME ar mock-diye thoroughly proven, kintu tomar REAL photo diye final confirm baki ache — tumi pathale immediately test kore janabo.
+
 ## Round 1 — items 1-6 (ager message-er order-e)
 
 ### 1. main merge + full gate
