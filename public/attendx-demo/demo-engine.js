@@ -97,7 +97,7 @@ const UNAME={emp:'Arindam Saha',mgr:'Rajarshi Basu',hr:'HR Admin'};
 /* ---------- LIVE PUNCH ENGINE (tamper-proof) ---------- */
 let SITES=[{n:'The Curve (54 Chowringhee)',lat:22.5517,lng:88.3516,r:150},{n:'Duets (Ballygunge)',lat:22.5270,lng:88.3650,r:150},{n:'SRM (Serampore)',lat:22.7520,lng:88.3420,r:200},{n:'Triveni Mall (Plot A)',lat:22.7445,lng:88.3290,r:250},{n:'Sangam B (Plot B)',lat:22.7460,lng:88.3310,r:250}];
 try{const sv=JSON.parse(localStorage.getItem('attendx_sites')||'null');if(Array.isArray(sv)&&sv.length)SITES=sv}catch(_){}
-const saveSites=()=>{try{localStorage.setItem('attendx_sites',JSON.stringify(SITES))}catch(_){}};
+function saveSites(){try{localStorage.setItem('attendx_sites',JSON.stringify(SITES))}catch(_){}}
 const assignedSite=()=>SITES[0];
 const DUTY=['Official Work'];
 let ODA=[
@@ -109,9 +109,9 @@ let ODR=[
  {id:103,emp:'ALC1096',from:'2026-12-02',to:'2026-12-04',duty:'Official Work',place:'HDFC Bank, Park Street',reason:'Home-loan tie-up desk for Sangam B buyers',status:'Approved',reqOn:'2026-12-01 17:05',apFrom:'2026-12-02',apTo:'2026-12-04',by:'HR Admin',on:'2026-12-01',odaId:2},
  {id:104,emp:'ALC1102',from:'2026-11-30',to:'2026-12-01',duty:'Official Work',place:'CESC office, Howrah',reason:'Meter connection follow-up',status:'Rejected',reqOn:'2026-11-29 20:12',by:'HR Admin',on:'2026-11-30',remark:'Site in-charge will visit instead'}];
 try{const rv=JSON.parse(localStorage.getItem('attendx_odr')||'null');if(Array.isArray(rv))ODR=rv}catch(_){}
-const saveOdr=()=>{try{localStorage.setItem('attendx_odr',JSON.stringify(ODR))}catch(_){}};
+function saveOdr(){try{localStorage.setItem('attendx_odr',JSON.stringify(ODR))}catch(_){}}
 try{const ov=JSON.parse(localStorage.getItem('attendx_oda')||'null');if(Array.isArray(ov))ODA=ov}catch(_){}
-const saveOda=()=>{try{localStorage.setItem('attendx_oda',JSON.stringify(ODA))}catch(_){}};
+function saveOda(){try{localStorage.setItem('attendx_oda',JSON.stringify(ODA))}catch(_){}}
 function odaStatus(a){const t=ymd(TODAY);if(a.revoked)return 'Revoked';if(t<a.from)return 'Scheduled';if(t>a.to)return 'Expired';return 'Active'}
 const odaOn=(empId,ds)=>ODA.find(a=>a.emp===empId&&!a.revoked&&a.from<=ds&&a.to>=ds);
 const odaDays=a=>Math.round((pd(a.to)-pd(a.from))/864e5)+1;
@@ -1281,7 +1281,7 @@ function render(){
  $('#cycleSel').style.display=APP==='ess'?'none':'';$('#cycleSel').innerHTML=CYCLES.map(c=>`<option value="${c.key}" ${c.key===S.cycle?'selected':''}>${c.label}</option>`).join('');
  const nm=APP==='console'?(hrUser()||{name:'?'}).name:emp(ME).name;$('#uname').textContent=nm;$('#urole').textContent=APP==='console'?((hrUser()||{}).email||S.hrEmail):ME+' · '+emp(ME).dept;$('#uav').textContent=ini(nm);
  $('#view').innerHTML=noAcc?V.noaccess():(APP==='ess'&&['attendance','card','analytics','payslip','leave','reportees'].includes(S.view)?cycleBar():'')+V[S.view]();if(S.view==='leave')lvPrev();if(S.view==='access'&&$('#oprev'))odaPrev();
- const bn=APP==='console'?BN.hr.filter(x=>!x||x[0]==='more'||canSee(x[0])):BN[S.role];$('#bnav').innerHTML=noAcc?'':bn.map(x=>x?`<a class="${S.view===x[0]||(x[0]==='more'&&!bn.some(y=>y&&y[0]===S.view))?'on':''}" onclick="${x[0]==='more'?'moreSheet()':`go('${x[0]}')`}"><i>${x[1]}</i>${x[2]}${x[0]==='team'&&pend?`<span class="bd">${pend}</span>`:''}${APP==='console'?(n=>n?`<span class="bd">${n}</span>`:'')(badgeN(x[0])):''}</a>`:`<div class="fabw"><button class="fab" onclick="${APP==='console'?'hrQuickSheet()':'applySheet()'}" aria-label="Actions">+</button></div>`).join('')}
+ const bn=APP==='console'?BN.hr.filter(x=>!x||x[0]==='more'||canSee(x[0])):BN[S.role];$('#bnav').innerHTML=noAcc?'':bn.map(x=>x?`<a data-v="${x[0]}" class="${S.view===x[0]||(x[0]==='more'&&!bn.some(y=>y&&y[0]===S.view))?'on':''}" onclick="${x[0]==='more'?'moreSheet()':`go('${x[0]}')`}"><i>${x[1]}</i>${x[2]}${x[0]==='team'&&pend?`<span class="bd">${pend}</span>`:''}${APP==='console'?(n=>n?`<span class="bd">${n}</span>`:'')(badgeN(x[0])):''}</a>`:`<div class="fabw"><button class="fab" onclick="${APP==='console'?'hrQuickSheet()':'applySheet()'}" aria-label="Actions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>`).join('')}
 const BN={emp:[['dashboard','⌂','Home'],['attendance','▦','Attendance'],null,['leave','✈','Leave/WFH'],['more','☰','More']],
  mgr:[['team','☷','Approvals'],['reportees','☺','Team'],null,['reports','⎙','Reports'],['more','☰','More']],
  hr:[['hrdash','⌂','Home'],['hrleave','✈','Leave'],null,['access','🧭','Outdoor'],['more','☰','More']]};

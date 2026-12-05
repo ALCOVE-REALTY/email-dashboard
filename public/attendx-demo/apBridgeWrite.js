@@ -4,11 +4,7 @@
 // engine function's own body. Instead it wraps the OUTER reference to
 // whichever of the demo's own top-level persistence functions are real
 // `function` declarations (classic, non-module <script> tags expose
-// those as window.* properties automatically - `const`/arrow-function
-// declarations like the demo's own saveOdr/saveOda/saveSites do NOT get
-// this treatment, so those three cannot be reached this way at all; see
-// PROGRESS_REPORT.md's own parity table for that specific, confirmed
-// technical constraint).
+// those as window.* properties automatically).
 //
 // persist() is the one this file hooks today - it already bundles
 // LEAVES (among other globals) and is called by lvSubmit() (leave/WFH
@@ -31,6 +27,39 @@
 // would silently read undefined instead (confirmed live: an earlier
 // version of this file using window.LEAVES/window.ME never sent
 // anything at all, with no error - always `(undefined || [])` = `[]`).
+//
+// LIVE BUG, found and fixed while building the ODR write-path below
+// (2026-12): the ORIGINAL wrapPersist also compared the newly-seen ids
+// against a `before` snapshot taken at the START of the SAME call - but
+// lvSubmit() always does `LEAVES.push(...)` THEN calls log()/persist()
+// synchronously, so by the time persist() runs, the just-pushed record is
+// ALREADY in that "before" snapshot too, which excluded it from every
+// detection on every single call - no real leave ever actually reached
+// the server this way, despite this file's own earlier assumption (from a
+// differently-shaped manual test) that it did. Confirmed live via
+// Playwright: no POST to /api/attendx/leave-requests was ever sent for a
+// freshly-pushed leave row. Fixed by dropping that redundant, actively-
+// wrong `before` check entirely - the ONLY thing that correctly marks a
+// row as "new" is that this wrapper's own closure (`knownLeaveIds`,
+// updated at the END of every call) hadn't seen its id as of the LAST
+// call, regardless of how many lines earlier in the SAME call the push
+// happened.
+//
+// saveOdr - ODA/ODR write-path (direct instruction, 2026-12): saveOdr/
+// saveOda/saveSites were originally `const` arrow functions in the demo's
+// own source, so they were never reachable this way at all (a `const`
+// top-level binding is never a window property). Per direct instruction,
+// demo-engine.js's own declaration STYLE for these three was minimally
+// changed (`const X=()=>{...}` -> `function X(){...}`, body byte-identical,
+// nothing visible on screen - logged in PROGRESS_REPORT.md's "Demo JS
+// changes" table) so they become real `function` declarations, window-
+// exposed exactly like persist/savePunches/saveFaces already are. Only
+// saveOdr is wrapped here so far - it's the one write AttendX's own
+// employee app can trigger (odrSend(), the employee's own outdoor-duty
+// REQUEST). saveOda/saveSites stay unwrapped for now - creating/revoking
+// ODA (access) and editing SITES (office locations) are WI-console/HR
+// actions (Part B, not yet built), not something an employee app page
+// ever calls.
 (function () {
   function idSet(arr) { return new Set((arr || []).map((x) => x.id)); }
 
@@ -39,9 +68,8 @@
     let knownLeaveIds = idSet(LEAVES);
     const origPersist = persist;
     persist = function () {
-      const before = idSet(LEAVES);
       const result = origPersist.apply(this, arguments);
-      const newLeaves = (LEAVES || []).filter((l) => l.emp === ME && !knownLeaveIds.has(l.id) && !before.has(l.id));
+      const newLeaves = (LEAVES || []).filter((l) => l.emp === ME && !knownLeaveIds.has(l.id));
       newLeaves.forEach((l) => {
         fetch('/api/attendx/leave-requests', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -53,5 +81,29 @@
     };
   }
 
+  function wrapSaveOdr() {
+    if (typeof saveOdr !== 'function') return; // defensive - never throw if the demo's own shape ever changes
+    let knownOdrIds = idSet(ODR);
+    const origSaveOdr = saveOdr;
+    saveOdr = function () {
+      const result = origSaveOdr.apply(this, arguments);
+      // A genuinely NEW request (odrSend()'s own ODR.push) has an id this
+      // wrapper hadn't seen as of the end of the PREVIOUS call - an existing
+      // request being approved/rejected (status changed in place, same id,
+      // already in knownOdrIds from when it was first created) is correctly
+      // never re-sent as a new request.
+      const newRequests = (ODR || []).filter((r) => r.emp === ME && !knownOdrIds.has(r.id));
+      newRequests.forEach((r) => {
+        fetch('/api/attendx/outdoor-requests', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from: r.from, to: r.to, duty: r.duty, place: r.place, reason: r.reason })
+        }).catch((err) => console.error('[AttendX bridge] real outdoor-request save failed', err));
+      });
+      knownOdrIds = idSet(ODR);
+      return result;
+    };
+  }
+
   wrapPersist();
+  wrapSaveOdr();
 })();

@@ -3,13 +3,16 @@
 // (public/attendx-demo/demo-engine.js, extracted VERBATIM from
 // docs/attendance-payroll/Alcove_AttendX_Employee_App.html) with real
 // server data for ME/EMPS/PUNCHES/LEAVES/HOL/HOLT - every function in
-// that file must stay byte-for-byte untouched, with ONE documented
-// exception: confirmPunch/faceLoop's match-decision block (SECURITY-FIRST
-// decision, 2026-12, direct instruction - see PROGRESS_REPORT.md's "Demo
-// JS changes" list) - UI/text/flow unchanged, identity match now verified
-// server-side instead of locally. Fully deterministic, zero real
-// WhatsApp/Sheets/Drive calls. Run with
-// `node scripts/check-attendance-payroll-bridge.js`.
+// that file must stay byte-for-byte untouched, with TWO documented
+// exceptions (both logged in PROGRESS_REPORT.md's "Demo JS changes"
+// list): (1) confirmPunch/faceLoop's match-decision block (SECURITY-FIRST
+// decision, 2026-12, direct instruction) - UI/text/flow unchanged,
+// identity match now verified server-side instead of locally; (2)
+// saveOdr/saveOda/saveSites's DECLARATION STYLE only (const arrow ->
+// function, body byte-identical, 2026-12, direct instruction) - makes
+// them window-exposed so the bridge can wrap saveOdr for the ODA/ODR
+// write-path. Fully deterministic, zero real WhatsApp/Sheets/Drive calls.
+// Run with `node scripts/check-attendance-payroll-bridge.js`.
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
 
@@ -192,7 +195,49 @@ async function main() {
         !/window\.LEAVES/.test(codeOnly) && !/window\.ME\b/.test(codeOnly);
     })());
   check('only reassigns the bare `persist` identifier (a true function declaration, safely reassignable and shared across scripts), never window.persist directly', /^\s*persist\s*=\s*function/m.test(writeBridgeSrc));
-  check('never touches saveOdr/saveOda/saveSites (const arrow functions in the demo\'s own source - NOT reachable this way at all, a confirmed technical constraint, not an oversight)', !/\bsaveOdr\s*=|^\s*saveOda\s*=|^\s*saveSites\s*=/m.test(writeBridgeSrc));
+  // ODA/ODR write-path (direct instruction, 2026-12): saveOdr/saveOda/saveSites were
+  // const arrow functions (confirmed, previously NOT reachable this way at all) -
+  // demo-engine.js's own declaration style for these three was minimally changed to
+  // real `function` declarations (body byte-identical - see the dedicated check
+  // below), which is what makes wrapping saveOdr here possible at all now.
+  check('wraps the bare `saveOdr` identifier (now a real function declaration) for the employee\'s own outdoor-duty request write-path, reading bare ODR/ME (not window.ODR/window.ME)',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      return /^\s*saveOdr\s*=\s*function/m.test(codeOnly) && /\bidSet\(ODR\)/.test(codeOnly) && /r\.emp\s*===\s*ME\b/.test(codeOnly) &&
+        !/window\.ODR/.test(codeOnly) && !/window\.ME\b/.test(codeOnly);
+    })());
+  check('never touches saveOda/saveSites - those are WI-console/HR actions (Part B, not yet built), not something the employee app ever calls', !/^\s*saveOda\s*=|^\s*saveSites\s*=/m.test(writeBridgeSrc));
+  // LIVE BUG, found and fixed while building the ODR write-path (2026-12):
+  // the ORIGINAL wrapPersist also compared against a `before` snapshot taken
+  // at the START of the SAME call - but lvSubmit() always pushes to LEAVES
+  // THEN calls persist() synchronously, so "before" already included the
+  // just-pushed row on every single call, which meant NO real leave had ever
+  // actually reached the server through this bridge, contrary to this
+  // project's own earlier (wrong) assumption. Confirmed live via Playwright
+  // both before (no POST fired) and after (a real 400 validation response
+  // came back) this fix. Regression guard: neither wrapper may reintroduce
+  // a same-call "before" snapshot - the ONLY thing allowed to decide "is this
+  // id new" is each wrapper's own `knownXIds` closure, updated at the END of
+  // the PREVIOUS call.
+  check('wrapPersist/wrapSaveOdr never reintroduce the same-call "before" snapshot bug (the ONE and ONLY new-id check must be against knownLeaveIds/knownOdrIds, not a freshly-computed-this-call set)',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      const persistBody = codeOnly.slice(codeOnly.indexOf('function wrapPersist'), codeOnly.indexOf('function wrapSaveOdr'));
+      const saveOdrBody = codeOnly.slice(codeOnly.indexOf('function wrapSaveOdr'));
+      return /!knownLeaveIds\.has\(l\.id\)/.test(persistBody) && !/\bbefore\b/.test(persistBody) &&
+        /!knownOdrIds\.has\(r\.id\)/.test(saveOdrBody) && !/\bbefore\b/.test(saveOdrBody);
+    })());
+
+  // The ONE other deliberate, approved exception to demo-engine.js's own
+  // "byte-for-byte untouched" rule (alongside confirmPunch, see above): only the
+  // DECLARATION STYLE of these three changed (const arrow -> function declaration,
+  // so they become window-exposed) - the function BODY is byte-identical.
+  const rawEngineSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendx-demo', 'demo-engine.js'), 'utf8');
+  check('saveOdr/saveOda/saveSites are now real function declarations (window-exposed), with their BODY byte-identical to the original const arrow functions - see PROGRESS_REPORT.md\'s "Demo JS changes" list', [
+    "function saveSites(){try{localStorage.setItem('attendx_sites',JSON.stringify(SITES))}catch(_){}}",
+    "function saveOdr(){try{localStorage.setItem('attendx_odr',JSON.stringify(ODR))}catch(_){}}",
+    "function saveOda(){try{localStorage.setItem('attendx_oda',JSON.stringify(ODA))}catch(_){}}"
+  ].every((sig) => rawEngineSrc.includes(sig)));
 
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   if (failures.length) console.log('Failures:\n - ' + failures.join('\n - '));

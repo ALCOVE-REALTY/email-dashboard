@@ -330,8 +330,10 @@ body.wi details.card summary{font-weight:800;font-size:.9rem}
   .bnav a i{font-style:normal;font-size:20px;line-height:24px}
   .bnav a.on{color:var(--navy);font-weight:700}
   .bnav a.on i{color:var(--teal)}
+.bnav a.on[data-v=dashboard] i{color:#0b5c57;-webkit-text-stroke:.9px currentColor;transform:scale(1.08)}
   .bnav .fabw{flex:1;display:flex;justify-content:center}
-  .bnav .fab{width:56px;height:56px;border-radius:50%;background:linear-gradient(135deg,var(--gold),#e0bb45);color:var(--navy);font-size:30px;font-weight:700;border:4px solid #fff;margin-top:-28px;box-shadow:0 6px 16px rgba(201,162,39,.45);cursor:pointer;line-height:1}
+  .bnav .fab{width:56px;height:56px;border-radius:50%;background:linear-gradient(135deg,var(--gold),#e0bb45);color:var(--navy);font-size:30px;font-weight:700;border:4px solid #fff;margin-top:-28px;box-shadow:0 6px 16px rgba(201,162,39,.45);cursor:pointer;line-height:0;padding:0;display:flex;align-items:center;justify-content:center}
+.bnav .fab svg{display:block;width:24px;height:24px}
   .bnav .bd{position:absolute;top:-3px;left:calc(50% + 6px);background:var(--bad);color:#fff;border-radius:9px;font-size:9.5px;padding:0 5px;font-weight:700}
   .modal{place-items:end center;padding:0}
   .mc{max-width:none;border-radius:20px 20px 0 0;max-height:88vh;padding:18px 16px calc(18px + env(safe-area-inset-bottom));animation:up .25s}
