@@ -383,7 +383,7 @@ body.wi input.inp{height:38px}body.wi table input.inp,body.wi .tw input.inp{heig
 .mc.mfv{padding:0;max-width:420px;background:#f4f7fc;overflow:auto}
 .fvh{display:flex;align-items:center;gap:10px;background:var(--navy);color:#fff;padding:12px 12px 12px 8px;position:sticky;top:0;z-index:2}
 .fvb{width:38px;height:38px;border:0;background:transparent;color:#fff;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex:none}.fvb:active{background:rgba(255,255,255,.12)}.fvb svg{width:24px;height:24px}
-.fvt{flex:1;line-height:1.2}.fvt b{display:block;font-size:18px;font-weight:800}.fvt span{font-size:12.5px;color:#b9c8de;font-weight:600}
+.fvt{flex:1;font-family:"Segoe UI",Inter,system-ui,-apple-system,Roboto,Arial,sans-serif}.fvt b{display:block;font-size:16px;font-weight:700;line-height:23.2px;color:#fff}.fvt span{display:block;font-size:11.5px;font-weight:400;line-height:16.7px;color:#9fb2cc}
 .fvbody{padding:16px 16px 18px}
 .fv .camwrap{width:210px;height:250px;max-width:62vw;max-height:74vw;border-radius:20px;border:0;margin:4px auto 0;box-shadow:0 10px 26px rgba(15,39,71,.18);background:#1b2c45}
 .fv .camwrap video,.fv .fvsnap{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:block}

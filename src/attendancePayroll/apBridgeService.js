@@ -165,6 +165,33 @@ async function buildOutdoor(empCodes) {
 // existing, already-secure, server-side punchService/faceTemplateService
 // path - wiring THAT redirect is the write-path bridge (not built in this
 // increment - see PROGRESS_REPORT.md's own parity table, item C.6).
+// DEPTS - real department names (live from Employee Data, never
+// duplicated/hand-typed - departmentService.js's own rule) + their HOD/
+// manager-access overlay. Always real, never conditional on "anything
+// configured yet" (unlike RV/SITES) - an empty overlay (no HOD set) is a
+// perfectly safe, correct state for l1Of()/hasMgr()/myDepts() (no match
+// found, handled gracefully by those functions' own .find()/.filter()),
+// not a crash risk the way an empty RV/SITES array would be.
+async function buildDepts() {
+  const departmentService = require('./departmentService');
+  const depts = await departmentService.listDepartmentsWithOverlay();
+  return depts.map((d) => ({ name: d.name, hod: d.hodEmpCode || '', mgr: Boolean(d.managerAccess) }));
+}
+
+// LADJ - real HR-credited leave ledger adjustments (leaveService.js),
+// scoped to this employee's own bridged department window (same reasoning
+// as LEAVES/ODA/ODR above). Read-only here - LADJ.push() (HR crediting a
+// new adjustment) is a WI-console action (Part B, not yet built), not
+// something the employee app itself ever calls.
+async function buildLadj(empCodes) {
+  const leaveService = require('./leaveService');
+  const rows = await Promise.all(empCodes.map((c) => leaveService.listLedger({ empCode: c }).catch(() => [])));
+  return rows.flat().map((r) => ({
+    id: r.id, emp: r.empCode, type: r.type, days: r.days, remark: r.remark,
+    by: r.by, on: payCycleService.ymd(new Date(r.at))
+  }));
+}
+
 async function buildFaces(empCodes) {
   const faceTemplateService = require('./faceTemplateService');
   const faces = {};
@@ -205,6 +232,8 @@ async function buildTemplatedEngineScript(empCode) {
   const sites = await buildSites().catch(() => []);
   const { oda, odr } = await buildOutdoor(empCodes).catch(() => ({ oda: [], odr: [] }));
   const faces = await buildFaces(empCodes).catch(() => ({}));
+  const depts = await buildDepts().catch(() => []);
+  const ladj = await buildLadj(empCodes).catch(() => []);
 
   // ME - the one real employee this whole page is for. Never read from
   // localStorage at all now (a cleaner, more robust substitute for the
@@ -279,24 +308,48 @@ async function buildTemplatedEngineScript(empCode) {
     /let FACES=\{\};try\{FACES=JSON\.parse\(localStorage\.getItem\('attendx_faces'\)\|\|'\{\}'\)\}catch\(_\)\{FACES=\{\}\}/,
     'let FACES=' + jsLiteral(faces) + ';'
   );
-  // POLICY.demoMode - your own direct instruction (C.8): the demo's own
-  // "Demo only · simulate match" button (demoBtn(), gated on this ONE
-  // flag already in the demo's own code - nothing to add, just flip the
-  // default) and its random seed/genSes-based fake punch generation must
-  // only ever be reachable under AP_LOCAL_STORE=1. A surgical one-field
-  // substitution within the POLICY object literal, not a full POLICY
-  // bridge (POLICY's other fields - pfCeiling/esicLimit/wfhCap/etc. - are
-  // still the demo's own defaults for now, a separate, larger task - see
-  // PROGRESS_REPORT.md).
+  // DEPTS - real department/HOD/manager-access (departmentService.js).
+  // Always real, like EMPS/LEAVES/PUNCHES above - see buildDepts's own header.
+  src = src.replace(
+    /let DEPTS=\[\{name:'Finance',hod:'ALC1001',mgr:true\},\{name:'Projects',hod:'ALC1001',mgr:true\},\{name:'Design',hod:'ALC1001',mgr:true\},\{name:'Sales & CRM',hod:'ALC1096',mgr:true\},\{name:'HR',hod:'',mgr:false\}\];/,
+    'let DEPTS=' + jsLiteral(depts) + ';'
+  );
+  // LADJ - real HR-credited leave ledger adjustments (leaveService.js),
+  // scoped to the same bridged department window as LEAVES/ODA/ODR.
+  src = src.replace(
+    /let LADJ=\[\{id:1,emp:'ALC1113',type:'BL',days:4,remark:'Bereavement – father \(event 04 Nov 2026\)',by:'HR Admin',on:'2026-11-06'\},\{id:2,emp:'ALC1108',type:'ML',days:4,remark:'Own marriage on 13 Dec 2026 – one-time credit',by:'HR Admin',on:'2026-11-25'\}\];/,
+    'let LADJ=' + jsLiteral(ladj) + ';'
+  );
+  // POLICY - your own direct instruction (C.8 + "remaining globals"):
+  // demoMode is gated to AP_LOCAL_STORE as before (the demo's own "Demo
+  // only · simulate match" button / random seed-based fake punch
+  // generation must only ever be reachable there). Of the OTHER fields,
+  // only the ones with a genuine real-server equivalent (policyService.js)
+  // are bridged - faceTh/faceLive (used server-side for the real punch
+  // verify too) and the payroll constants (pf/esic/wfhCap), scaled from
+  // policyService's own fraction shape (0.12) to the demo's own percentage-
+  // number shape (12). plAnnual/mpLop/cutoff/geoRadius/hrWa/otMult have NO
+  // real configurable field anywhere in this codebase yet (flagged, not
+  // guessed) - they stay the demo's own fixture values, same as before.
   const apStore = require('./apStore');
+  const policyService = require('./policyService');
   const demoModeAllowed = apStore.isLocalStoreEnabled();
-  src = src.replace(/demoMode:true/, 'demoMode:' + demoModeAllowed);
+  const realPolicy = await policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY);
+  src = src.replace(
+    /let POLICY=\{faceTh:0\.5,faceLive:'blink',demoMode:true,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0\};/,
+    'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
+      ',demoMode:' + demoModeAllowed + ',plAnnual:15,mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
+      ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
+      ',esicEE:' + jsLiteral(realPolicy.esicEeRate * 100) + ',esicER:' + jsLiteral(realPolicy.esicErRate * 100) +
+      ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:\'919830000001\',otMult:0};'
+  );
 
   return {
     script: src, me, emps, demoModeAllowed,
     rvBridged: rv.length > 0, sitesBridged: sites.length > 0,
-    odaCount: oda.length, odrCount: odr.length, facesCount: Object.keys(faces).length
+    odaCount: oda.length, odrCount: odr.length, facesCount: Object.keys(faces).length,
+    deptsCount: depts.length, ladjCount: ladj.length
   };
 }
 
-module.exports = { buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor };
+module.exports = { buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor, buildDepts, buildLadj };

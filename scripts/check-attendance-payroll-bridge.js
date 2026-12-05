@@ -166,6 +166,25 @@ async function main() {
       const r = await apBridgeService.buildTemplatedEngineScript('E1');
       return r.script.includes('"2099-03-03"') && r.script.includes('"WFH"');
     });
+    await checkAsync('DEPTS is real (departmentService) - the bridged employee\'s own real department (E1 is Finance, per this suite\'s own fixture), with its HOD overlay, replaces the demo\'s own Finance/Projects/Design fixture object shape', async () => {
+      const departmentService = require('../src/attendancePayroll/departmentService');
+      await departmentService.setOverlay({ name: 'Finance', hodEmpCode: 'E1', managerAccess: true, by: 'owner@test.local' });
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.deptsCount > 0 && r.script.includes('"name":"Finance","hod":"E1","mgr":true') && !r.script.includes("name:'Finance',hod:'ALC1001'");
+    });
+    await checkAsync('LADJ is real (leaveService ledger) - a real HR leave credit for this employee shows up, replacing the demo\'s own ALC1113/ALC1108 fixture', async () => {
+      const leaveService = require('../src/attendancePayroll/leaveService');
+      await leaveService.creditLedger({ empCode: 'E1', type: 'BL', days: 4, remark: 'test bereavement credit', by: 'owner@test.local' });
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.ladjCount > 0 && r.script.includes('test bereavement credit') && r.script.includes('"emp":"E1"') && !r.script.includes("emp:'ALC1113'");
+    });
+    await checkAsync('POLICY is real where a real field exists (policyService) - faceTh/pfCeiling/esicLimit/wfhCap come from the real store, correctly scaled to the demo\'s own percentage-number shape', async () => {
+      const policyService = require('../src/attendancePayroll/policyService');
+      await policyService.updatePolicy({ faceThreshold: 0.42, pfCeiling: 18000, esicEeRate: 0.01, wfhMonthlyCap: 6 }, 'owner@test.local');
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.script.includes('faceTh:0.42') && r.script.includes('pfCeiling:18000') && r.script.includes('esicEE:1') && r.script.includes('wfhCap:6') &&
+        !r.script.includes('faceTh:0.5,faceLive') /* the demo's own hardcoded default is gone */;
+    });
   } finally {
     salaryService.grossInForce = origGrossInForce;
   }
