@@ -1,6 +1,40 @@
 # Attendance & Payroll / AttendX — Progress Report
 
-Tumi baire chhile, ei shomoy-e autonomously kaj kore giye du-round-e total 13-ta commit korechi, ordering-e. Kono push/merge-to-main/deploy hoyni. Branch: `feature/attendance-payroll`.
+Tumi baire chhile, ei shomoy-e autonomously kaj kore giye total 15-ta commit korechi, ordering-e. Kono push/merge-to-main/deploy hoyni. Branch: `feature/attendance-payroll`.
+
+## ⚠ Round 3 — NOTUN APPROACH ("copy, rebuild na") — eita ekta BOHUT boro scope, ekhono chalche
+
+Tomar shesh message-ta ("AMI DEMO-R SOB KICHU HUBOHU CHAI") ager shob message-er cheye onek, onek boro — ekta full bridge architecture + WI console-er shomporno feature-parity rebuild (notun demo file, WI_Attendance_Payroll_Console.html, ja ami ekhono shuru-i kori ni) + shared payroll engine extraction + pixel-diff test infrastructure, ekshathe. Eta honest bhabe bolchi: eta ekta multi-day professional engineering project-er scope, ekta single session-e "100% PASS, shob kichu" porjonto pouche jawa realistic na. Ami থামini — kaj kore jacchi, commit kore jacchi, ar EKHANE PASS/FAIL table-e thik jauga ache seta sposhto likhchi, "shob hoye geche" na bole.
+
+**Ja PROVEN + kaj korche (eita boro breakthrough):**
+- Demo-r NIJER HTML/CSS/JS (`docs/attendance-payroll/Alcove_AttendX_Employee_App.html`) byte-for-byte extract kore `public/attendx-demo/`-e rakha hoyeche (demo.css, demo-body.html, demo-engine.js) — ekta class/size/color/icon/label/flow-o bodlano hoyni.
+- `src/attendancePayroll/apBridgeService.js` — server-side templating: demo-engine.js serve korar age, ME/EMPS/PUNCHES/LEAVES/HOL/HOLT (ei 6-ta global) real server data diye bhore deoya hoy, demo-r kono FUNCTION (evalDay/summ/coLedger/getDays/cycleStart/calendar/punchSheet/confirmPunch/odrSend/genSes/face module) na chuye.
+- **Keno client-side bridge na, server-side templating** — EMPS/HOL/HOLT demo-r code-e plain literal (localStorage theke kokhono poreni), ar LEAVES-er moto localStorage-backed global-o SHOB EKই script-er top-e synchronously restore hoy, alada script asar age-i. Tai real data bhorar ekমাত্র upay: script browser-e pouchanor AGE, ei literal-gulo server-e replace kore deoya.
+- Live test kore dekhano hoyeche (screenshot soho): real employee login kore, real demo dashboard-e nijer real naam/avatar/department dekha geche.
+- `POLICY.demoMode` (demo-r nijer "Demo only · simulate match" button-er flag) ekhon `AP_LOCAL_STORE=1` chhara shob somoy `false` — security-critical piece-ta gate kora.
+- Test: `check-attendance-payroll-bridge.js` 15/15, `check-attendance-payroll-phase3.js`-e notun route test soho. Full gate 68/68 clean, proti commit-er age.
+- Commit: `b4a8528` (bridge core), `23050e7` (demoMode gate)
+
+**Ja EKHONO BAKI (boro, sposhto PASS/FAIL hishebe niche):** dekho "Round 3 parity table" section-e.
+
+### Round 3 parity table (tomar nijer 13-point spec onujayi, A/B/C/D)
+
+| # | Item | Status | Note |
+|---|---|---|---|
+| A.1 | Employee app HTML/CSS/JS hubohu copy | 🟡 PARTIAL | Shell+CSS+engine byte-for-byte copied ar serve hocche. Login flow-ta demo-te nei bole purono UI-r login screen-i real entry point (necessary adaptation, demo-r nijer kono logic na). |
+| A.1 | Data globals real | 🟡 PARTIAL (6/~16) | ME/EMPS/PUNCHES/LEAVES/HOL/HOLT real. DEPTS/RV/POLICY(baki fields)/COAPP/LADJ/HRUSERS/WISH/AUDIT/SITES/ODA/ODR/FACES — EKHONO demo-r nijer fixture. **RV na thakle shift/policy calculation bhul real company-r data onujayi na, SITES na thakle punch geofencing bhul office location-er against-e check hobe** — eigulo next priority. |
+| A.2 | Purono AttendX UI file unused report | ✅ DONE | `public/js/attendx.js`-er home/attendance/analytics/etc. screens, `public/css/attendx.css`, `src/views/attendx.html` — shob UNUSED ekhon (delete kori ni). Login screen active ache (A.1 dekho). |
+| B.3-5 | WI console section (demo-r sob view, WI-styled) | ❌ NOT STARTED | `WI_Attendance_Payroll_Console.html` ekhono porini/analyze kori ni. Eta Part A-r SAME size-er (ba boro) ekta ALADA major undertaking. |
+| C.6 | apBridge.js (data bridge, engine function untouched) | 🟡 PARTIAL | Server-side templating diye hoyeche (client-side localStorage-override bridge na — keno, apBridgeService.js-er nijer comment-e explain kora ache). Write-path (persist/savePunches/etc. intercept kore real API-te pathano) **ekhono banano hoyni** — ekhon shudhu READ direction kaj kore (server→demo), WRITE direction (demo-r UI theke punch/leave/etc. korle seta real DB-te jaবে) baki. |
+| C.7 | Shared engine module (app+console+payroll ek thake) | ❌ NOT STARTED | Server-er REAL payroll/report calculation (`attendanceEngine.js`, Phase 4-e banano, already-tested) ALADA ache demo-r own JS engine theke. Eigulo ek kora (ba ekta merge/reconcile kora) boro, risky refactor — ekhono shuru kori ni. |
+| C.8 | Demo-only button/genSes/seed AP_LOCAL_STORE-e gate | 🟡 PARTIAL | "Demo only · simulate match" button gate kora (✅). genSes-based fake-session fallback (kono real punch na thakle purono/historical date-e demo-moto filler dekhano) — eta engine FUNCTION-er nijer behavior, chhoya jabe na (rule 6 r rule 8-r modhye ekta genuine tension, PROGRESS_REPORT-e explain kora ache) — real punch thakle shomoy REAL-i dekhay, na thakle filler. |
+| D.9 | Fixture mode (demo = asol app same data) | 🟡 PARTIAL | A.1-er "6/~16 globals real" dekho — jotokkhon sob global bridge na hoy, demo (static file, nijer purono hardcoded data) ar real app (bridge-e jotota bridged) EKDOM same data dekhabe na. |
+| D.10 | Employee app pixel-diff screenshot (<0.5%) | ❌ NOT STARTED | Playwright pixel-diff automation banano hoyni. Ekhon porjonto shudhu manual screenshot+visual check (home dashboard) kora hoyeche. |
+| D.11 | Console feature-parity check + WI-style screenshot | ❌ NOT STARTED | B depend kore. |
+| D.12 | Click-flow parity (punch, leave, WFH, outdoor, cycle switch, calendar, Att.Card, Analytics, comp-off, HOD approve, Shift Rules, Face Reg, Payroll Run, Salary Master) | ❌ NOT STARTED (home dashboard-i shudhu verify kora) | Write-path (C.6) na thakle punch/leave real-e create hobe na bridge-kora UI theke — eta blocking dependency. |
+| D.13 | PROGRESS_REPORT parity table, PASS na howa porjonto fix | 🟡 ONGOING | Eita-i sheta table — update hote thakbe proti commit-er por. |
+
+**Next kaj (ami nijer theke continue korchi, order):** RV (shift rules) ar SITES (office locations) bridge kora — eigulo CRITICAL, karon ei duto chhara punch/attendance calculation real company-r rule onujayi hobe na. Tarpor write-path bridge (C.6), tarpor ODA/ODR/FACES/DEPTS, tarpor D.10-er pixel-diff infra, tarpor Part B (WI console).
 
 ## Round 1 — items 1-6 (ager message-er order-e)
 
