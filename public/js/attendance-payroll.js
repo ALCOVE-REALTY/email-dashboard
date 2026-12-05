@@ -43,7 +43,9 @@
     { id: 'apLeaveAssignTile', view: 'apLeaveAssign' },
     { id: 'apLocationsTile', view: 'apLocations' },
     { id: 'apHolidaysTile', view: 'apHolidays' },
+    { id: 'apFacesTile', view: 'apFaces' },
     { id: 'apPolicyTile', view: 'apPolicy' },
+    { id: 'apSalaryTile', view: 'apSalary' },
     { id: 'apPayrollTile', view: 'apPayroll' },
     { id: 'apReportsTile', view: 'apReports' },
     { id: 'apOrgTile', view: 'apOrg' },
@@ -890,7 +892,10 @@
     if (!consent) { errEl.textContent = "Tick the employee's consent box first."; errEl.hidden = false; return; }
     fetch('/api/attendance/faces', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ empCode, descriptor: apFacePendingDescriptor, thumbnailDataUrl: apFacePendingThumb, quality: 90, consent })
+      // No photo is ever sent to the server (direct instruction) - the
+      // thumbnail captured above is only a local, in-browser preview before
+      // saving (apFaceThumbPreview), never persisted anywhere.
+      body: JSON.stringify({ empCode, descriptor: apFacePendingDescriptor, quality: 90, consent })
     }).then((r) => r.json()).then((result) => {
       if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
       apFacePendingDescriptor = null; apFacePendingThumb = null;

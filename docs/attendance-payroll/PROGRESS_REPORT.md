@@ -158,6 +158,26 @@ Tumi source file-e `.fvt`/`.fvt b`/`.fvt span` CSS add korecho, jate Face Verifi
 
 **Note**: ei round-e tumi local server nijer Face Registration + punch test-er jonno chaiyecho — server restart kora hoyni (CSS-only change, `res.sendFile` shob shomoy fresh read kore, restart lagena), tai running server-e disturb na kore ei change-ta directly verify kora geche.
 
+## Round 7 — LIVE BUG FIX: WI console "Face Registration" never opened
+
+Tumi bug report korecho: local WI console-e Attendance & Payroll → Face Registration click korle page khulto na, baki section thik.
+
+**Root cause** (code diye confirm kora, Playwright diye live reproduce kore): `public/js/attendance-payroll.js`-er `HUB_TILES` array-e `apFacesTile`/`apFaces`-er entry-i chhilo na! HTML-e tile-ta default `hidden` attribute niye thake; `renderHubAccessState()` SHUDHU `HUB_TILES`-e thaka tile-gulor hidden-state update kore (real permission onujayi) — tai `apFacesTile` kokhono `HUB_TILES`-e na thakar jonno, permission SHOTHIK thakleo (`allowedViews` real-e `"apFaces"` include korto), tile-ta CHIROKAL hidden-i theke jeto. **Exact SAME bug `apSalaryTile`/`apSalary`-eo paoa geche** (Salary Master page) — duto-i fix kora hoyeche.
+
+**Fix**: `HUB_TILES`-e duto missing entry add kora hoyeche. Ei ekta line-add-e PURO bug fix — server-side route/permission/data kichu-i bhul chhilo na, shudhu client-side tile-visibility mapping.
+
+**Point 2 (demo-r motoi full feature)-er upor decision**: tumi employee list+search, camera capture, Register/Re-register-er কথা bolecho — EKHONO page-ta (Phase 2-e banano) shudhu PHOTO UPLOAD support kore (live camera tab age-theke-i deferred, code-er nijer comment-e likha "left for a later pass"), ar employee picker ekta simple dropdown (searchable list na). Tumi URGENT-ly test korte chaicho bole, ami AGE shudhu ROUTING BUG-ta fix kore ready kore diyechi (eta-i tomar main blocker chhilo) — camera-capture tab + searchable employee list-er fuller upgrade-ta ALADA, porer task hishebe treat korchi, silently drop na kore explicitly flag korchi.
+
+**Point 3 (safety)**: notun 2-ta safety rail add kora hoyeche —
+1. **AP_LOCAL_STORE-only gate**: `POST /api/attendance/faces` (real HTTP route-e, `faceTemplateService.registerFace()`-er nijer modhye na — oi function-ta ei codebase-er onek test-fixture-i directly call kore AP_LOCAL_STORE off obosthay, route-level gate hole shei test-gulo bhangto na) — ekhon real production store-e face registration refuse kore, local test store-e-i shudhu kaj kore. Same structural-safety pattern `apHolidaysService.migrateFromSubhHolidays()`-er moto — code-e gate, shudhu niyom na.
+2. **Kono photo/thumbnail save hoy na**: age 96px thumbnail store hoto ("never a full photo" bole comment thakleo) — ekhon PURAPURI shoriye deoya hoyeche, server-e shudhu encrypted descriptor thake. Client-e local-only preview (save-er AGE, browser-e-i, kokhono server-e jay na) rakha hoyeche, UX-er jonno.
+
+**Regression test** (`check-attendance-payroll-phase2.js`, notun 4-ta test, 85/85): (1) ekta content-based guard — `workforce.html`-er proti `ap*Tile` id-r SAME-name entry `HUB_TILES`-e thakte hobe — eta SHUDHU ei duto specific tile na, BHOBISHYOTE notun je-kono tile ei SAME bhul korle dhorbe. **Revert kore re-run kore confirm kora hoyeche eta genuinely catch kore** (apFacesTile/apSalaryTile both FAIL dekhay revert obosthay). (2)-(3) POST /faces AP_LOCAL_STORE on/off duto obosthay thik behave kore. (4) thumbnail kokhono save/return hoy na, client thumbnailDataUrl pathale-o.
+
+**Live verify (Playwright, real restarted server)**: screenshot `wi_console_face_registration_fixed.png` (page khulche, employee list/photo-upload/consent/Save/Delete shob dekhacche) ar `wi_console_face_registration_saved.png` (ekta real registration save kore list-e dekha gelo, kono thumbnail field chara). Test data (E1/E2/AR000702) cleanup kora hoyeche, tomar NIJER age-er AR000209 test-case-ta রেখে দেওয়া হয়েছে.
+
+**Server**: tumi nijer test-er jonno request korechile bole, fix হওয়ার পরে ekbar-i restart kora hoyeche (server-side logic change, require()-cache lagto), tarpor ar touch kori ni — tumi nijer test shesh na kora porjonto r kono restart/stop hobe na.
+
 ## Round 1 — items 1-6 (ager message-er order-e)
 
 ### 1. main merge + full gate

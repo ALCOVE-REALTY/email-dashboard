@@ -92,7 +92,13 @@ function validateDescriptor(descriptor) {
   return Array.isArray(descriptor) && descriptor.length === DESCRIPTOR_LENGTH && descriptor.every((n) => typeof n === 'number' && Number.isFinite(n));
 }
 
-async function registerFace({ empCode, descriptor, thumbnailDataUrl, quality, consent, registeredBy }) {
+async function registerFace({ empCode, descriptor, quality, consent, registeredBy }) {
+  // NOTE: the "local test store only" restriction (direct instruction,
+  // 2026-12) is enforced at the HTTP route layer (attendancePayrollRoutes.js),
+  // not here - this function is also called directly by test fixtures
+  // (phase2/3/4/6, the bridge suite) with AP_LOCAL_STORE deliberately OFF
+  // (testBootstrap.js's own convention), which never goes through a real
+  // route at all and is already structurally safe via looksLikeLiveStore.
   if (!String(empCode || '').trim()) return { ok: false, error: 'An employee is required.' };
   if (!consent) return { ok: false, error: "The employee's consent must be confirmed before registering (DPDP Act 2023)." };
   if (!validateDescriptor(descriptor)) return { ok: false, error: 'No usable face descriptor was provided.' };
@@ -104,7 +110,9 @@ async function registerFace({ empCode, descriptor, thumbnailDataUrl, quality, co
   const record = {
     empCode,
     templateEncrypted: encryptDescriptor(descriptor),
-    thumbnail: thumbnailDataUrl ? String(thumbnailDataUrl).slice(0, 60000) : null, // small 96px thumbnail only, never a full photo
+    // No photo/thumbnail is ever stored (direct instruction) - only the
+    // encrypted descriptor. A thumbnailDataUrl the client sends anyway is
+    // never read here.
     quality: Number(quality) || null,
     consentBy: registeredBy || null,
     consentAt: Date.now(),
@@ -112,16 +120,16 @@ async function registerFace({ empCode, descriptor, thumbnailDataUrl, quality, co
     registeredAt: Date.now()
   };
   await saveMeta(record);
-  // Never log the descriptor/thumbnail itself - audit the fact of
-  // registration only (before/after here deliberately omit the sensitive
-  // fields rather than reusing the record as-is).
+  // Never log the descriptor itself - audit the fact of registration only
+  // (before/after here deliberately omit the sensitive fields rather than
+  // reusing the record as-is).
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, {
     action: before ? 're-registered' : 'registered',
     before: before ? { empCode: before.empCode, registeredAt: before.registeredAt } : null,
     after: { empCode: record.empCode, registeredAt: record.registeredAt },
     source: registeredBy || null
   });
-  return { ok: true, record: { empCode, thumbnail: record.thumbnail, registeredAt: record.registeredAt } };
+  return { ok: true, record: { empCode, registeredAt: record.registeredAt } };
 }
 
 async function removeFace(empCode, by) {

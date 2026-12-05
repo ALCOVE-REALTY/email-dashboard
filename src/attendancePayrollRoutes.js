@@ -23,6 +23,7 @@ const officeLocationService = require('./attendancePayroll/officeLocationService
 const apHolidaysService = require('./attendancePayroll/apHolidaysService');
 const leaveService = require('./attendancePayroll/leaveService');
 const faceTemplateService = require('./attendancePayroll/faceTemplateService');
+const apStore = require('./attendancePayroll/apStore');
 const ruleVersionEngine = require('./attendancePayroll/ruleVersionEngine');
 const payCycleService = require('./attendancePayroll/payCycleService');
 const employeeAuthService = require('./attendancePayroll/employeeAuthService');
@@ -307,13 +308,21 @@ router.get('/faces', async (req, res) => {
   const access = await gateView(req, res, 'apFaces');
   if (!access) return;
   const items = await faceTemplateService.listMeta();
-  res.json({ ok: true, items: items.map((m) => ({ empCode: m.empCode, thumbnail: m.thumbnail, registeredAt: m.registeredAt, registeredBy: m.registeredBy })) });
+  res.json({ ok: true, items: items.map((m) => ({ empCode: m.empCode, registeredAt: m.registeredAt, registeredBy: m.registeredBy })) });
 });
 router.post('/faces', async (req, res) => {
   const access = await gateView(req, res, 'apFaces', { write: true });
   if (!access) return;
-  const { empCode, descriptor, thumbnailDataUrl, quality, consent } = req.body || {};
-  const result = await faceTemplateService.registerFace({ empCode, descriptor, thumbnailDataUrl, quality, consent, registeredBy: req.hrUser.email });
+  // Direct instruction (2026-12): real face registration (biometric data)
+  // is restricted to a local test store for now - the same structural-
+  // safety pattern already used for apHolidaysService.migrateFromSubhHolidays()
+  // and other new, sensitive writes in this project (a code gate, not just
+  // a prompting convention). Enforced HERE (the real HTTP route), never in
+  // faceTemplateService.registerFace() itself, which test fixtures across
+  // this codebase call directly with AP_LOCAL_STORE deliberately off.
+  if (!apStore.isLocalStoreEnabled()) return res.status(400).json({ ok: false, error: 'Face registration is only available on a local test store for now (AP_LOCAL_STORE=1) - ask before enabling it against real employee data.' });
+  const { empCode, descriptor, quality, consent } = req.body || {};
+  const result = await faceTemplateService.registerFace({ empCode, descriptor, quality, consent, registeredBy: req.hrUser.email });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });

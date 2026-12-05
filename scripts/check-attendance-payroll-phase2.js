@@ -329,6 +329,60 @@ async function main() {
       return (await callRoute(attendancePayrollRoutes, 'get', '/shift-rules', { email: 'payrollonly@test.local' })).status === 403;
     });
     await checkAsync('GET /faces - Full access reaches it (apFaces is not restricted to any narrower role)', async () => (await callRoute(attendancePayrollRoutes, 'get', '/faces', { email: 'full@test.local' })).status !== 403);
+
+    // LIVE BUG FIX (2026-12, direct instruction): "Face Registration" never
+    // opened at all in the real WI console - HUB_TILES (public/js/
+    // attendance-payroll.js) was missing its own entry (apFacesTile/apFaces),
+    // so the tile's own hard-coded `hidden` HTML attribute was never cleared
+    // by renderHubAccessState(), no matter the owner/Full access's real
+    // permission. apSalaryTile/apSalary had the exact same gap. This content-
+    // based regression guard reads BOTH files directly and asserts every
+    // `ap*Tile` id defined in the HTML has a matching HUB_TILES entry - so a
+    // FUTURE new tile added to one file but forgotten in the other fails
+    // loudly here, instead of silently never opening in the real console.
+    await checkAsync('every ap*Tile id in workforce.html has a matching HUB_TILES entry in attendance-payroll.js (the live bug this guards against - confirmed by reverting and re-running, which fails exactly for apFacesTile/apSalaryTile)', async () => {
+      const fs = require('fs');
+      const path = require('path');
+      const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'views', 'workforce.html'), 'utf8');
+      const clientJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'attendance-payroll.js'), 'utf8');
+      const tileIdsInHtml = [...html.matchAll(/id="(ap[A-Za-z]*Tile)"/g)].map((m) => m[1]);
+      const hubTilesMatch = clientJs.match(/const HUB_TILES = (\[[\s\S]*?\]);/);
+      if (!hubTilesMatch) return false;
+      const hubTileIds = [...hubTilesMatch[1].matchAll(/id:\s*'(ap[A-Za-z]*Tile)'/g)].map((m) => m[1]);
+      const missing = tileIdsInHtml.filter((id) => !hubTileIds.includes(id));
+      if (missing.length) console.log('    (missing from HUB_TILES:', missing.join(', ') + ')');
+      return tileIdsInHtml.length > 0 && missing.length === 0;
+    });
+
+    // Direct instruction (2026-12): real face registration (biometric data)
+    // only works on a local test store for now - the route itself refuses,
+    // registerFace() is unaffected (still callable directly by every other
+    // fixture-setup test in this suite with AP_LOCAL_STORE deliberately off).
+    await checkAsync('POST /faces refuses outside AP_LOCAL_STORE (the real HTTP route, not registerFace() itself)', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'post', '/faces', { email: 'full@test.local', body: { empCode: 'E1', descriptor: new Array(128).fill(0.2), consent: true } });
+      return res.status === 400 && /local test store/i.test(res.body.error);
+    });
+    await checkAsync('POST /faces succeeds once AP_LOCAL_STORE=1 is genuinely set (same test seam the bridge suite already uses)', async () => {
+      const apStore = require('../src/attendancePayroll/apStore');
+      const origIsLocalStoreEnabled = apStore.isLocalStoreEnabled;
+      apStore.isLocalStoreEnabled = () => true;
+      try {
+        const res = await callRoute(attendancePayrollRoutes, 'post', '/faces', { email: 'full@test.local', body: { empCode: 'E2', descriptor: new Array(128).fill(0.3), consent: true } });
+        return res.status === 200 && res.body.ok === true;
+      } finally { apStore.isLocalStoreEnabled = origIsLocalStoreEnabled; }
+    });
+    await checkAsync('POST /faces never stores or returns a photo/thumbnail - only the descriptor (direct instruction)', async () => {
+      const apStore = require('../src/attendancePayroll/apStore');
+      const origIsLocalStoreEnabled = apStore.isLocalStoreEnabled;
+      apStore.isLocalStoreEnabled = () => true;
+      try {
+        const res = await callRoute(attendancePayrollRoutes, 'post', '/faces', { email: 'full@test.local', body: { empCode: 'E2', descriptor: new Array(128).fill(0.31), quality: 90, consent: true, thumbnailDataUrl: 'data:image/jpeg;base64,FAKE_PHOTO_BYTES' } });
+        if (!res.body.ok || res.body.record.thumbnail !== undefined) return false;
+        const listRes = await callRoute(attendancePayrollRoutes, 'get', '/faces', { email: 'full@test.local' });
+        const item = listRes.body.items.find((i) => i.empCode === 'E2');
+        return !!item && item.thumbnail === undefined;
+      } finally { apStore.isLocalStoreEnabled = origIsLocalStoreEnabled; }
+    });
     if (origOwnerEmail === undefined) delete process.env.AP_OWNER_EMAIL; else process.env.AP_OWNER_EMAIL = origOwnerEmail;
   } finally {
     employeeService.getEmployeeData = origGetEmployeeData;
