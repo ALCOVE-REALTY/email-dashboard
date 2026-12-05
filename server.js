@@ -207,7 +207,7 @@ app.get('/attendx', (req, res) => {
   if (req.query.embedded === '1' || isMobileDevice) {
     return sendNoStore(res, path.join(__dirname, 'src', 'views', 'attendx.html'));
   }
-  sendNoStore(res, path.join(__dirname, 'src', 'views', 'attendx-shell.html'));
+  sendNoStore(res, path.join(__dirname, 'src', 'views', 'attendx-login-shell.html'));
 });
 
 app.get('/workforce.html', hrAuth.requireInterviewPanelAccess, (req, res) => {

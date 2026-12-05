@@ -350,6 +350,19 @@ async function main() {
       await handler(req, res);
       return res._redirectedTo === '/attendx';
     });
+    // AttendX is phone-only, from ANY URL (direct instruction) - regression guard on the
+    // shell FILES themselves: both shells must always wrap the real page in a width-
+    // clamped iframe (the mechanism that keeps the demo's own 768px desktop media query
+    // from ever firing), never embed/inline the real page's own markup directly, and
+    // must reuse WI's real login page tokens/styling (no invented colors).
+    const fs = require('fs');
+    const shellFile = fs.readFileSync(require('path').join(__dirname, '..', 'src', 'views', 'attendx-shell.html'), 'utf8');
+    const loginShellFile = fs.readFileSync(require('path').join(__dirname, '..', 'src', 'views', 'attendx-login-shell.html'), 'utf8');
+    check('attendx-shell.html wraps the real app in a width-clamped iframe (min(430px, 100vw)), never embeds the demo\'s own body markup directly', shellFile.includes('<iframe') && shellFile.includes('min(430px, 100vw)') && shellFile.includes('/api/attendx/app?embedded=1') && !shellFile.includes('class="app"'));
+    check('attendx-shell.html reuses WI\'s real login page stylesheet/tokens (login.css, --auth-bg-1), not an invented palette', shellFile.includes('/login.css') && shellFile.includes('--auth-bg-1'));
+    check('attendx-shell.html grants the iframe camera/geolocation (needed for the punch screen inside it)', shellFile.includes('allow="camera; geolocation"'));
+    check('attendx-login-shell.html wraps the real login page in the SAME width-clamped iframe mechanism', loginShellFile.includes('<iframe') && loginShellFile.includes('min(430px, 100vw)') && loginShellFile.includes('/attendx?embedded=1'));
+    check('attendx-login-shell.html reuses WI\'s real login page stylesheet/tokens too', loginShellFile.includes('/login.css') && loginShellFile.includes('--auth-bg-1'));
     await checkAsync('GET /demo-engine.js returns a real, syntactically valid templated script for this employee', async () => {
       const res = await callAttendxRoute(attendxRoutes, 'get', '/demo-engine.js', { empCode: 'E1' });
       if (res.contentType && !/javascript/.test(res.contentType)) return false;
