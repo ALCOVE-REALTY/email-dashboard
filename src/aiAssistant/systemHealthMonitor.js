@@ -133,6 +133,55 @@ function getLatestMetrics() { return latestMetrics; }
 // {ok, status, health, decryptionFailures, duplicatesSuppressed} shape.
 let latestGatewayV1Session = null;
 function getLatestGatewayV1Session() { return latestGatewayV1Session; }
+// LIVE INCIDENT fix (2026-12, "flow-health alert") - same "last tick's
+// own result, never a fresh call on read" rule as latestGatewayV1Session.
+let latestFlowHealthCheck = null;
+function getLatestFlowHealthCheck() { return latestFlowHealthCheck; }
+// Test-hygiene only (same role as _resetKvCommandStatsForTest) - lets a
+// test exercise getGatewayPillStatus's own flow-health folding without
+// running the full runHealthCheck tick (which touches many unrelated
+// checks) just to set this one in-memory value.
+function __setLatestFlowHealthCheckForTest(value) { latestFlowHealthCheck = value; }
+
+// LIVE INCIDENT fix (2026-12, "pill lag") - the gateway pushes a
+// number.status WEBHOOK EVENT the instant its own session state changes
+// (`{numberId, state: "open"|"close"|"replaced", code}` - a different,
+// simpler vocabulary than the HTTP GET /numbers/{id} status endpoint's
+// own `status` field, which is what checkGatewayV1Session's periodic
+// pull-based check and interpretNumberStatus both read). Before this fix,
+// the pill only ever updated on the next 2-minute tick (plus a 2-tick
+// recovery-confirm gate) - up to ~6 minutes of lag after a real recovery.
+// This lets the webhook push an immediate update to the SAME
+// latestGatewayV1Session the pill already reads, bypassing that wait
+// entirely - the periodic pull-based check keeps running unchanged as
+// the fallback/authority for anything the webhook push doesn't cover
+// (e.g. a missed webhook delivery, or decryptionFailures/duplicates
+// counts, which only the HTTP health endpoint reports).
+function interpretWebhookNumberState(state) {
+  if (state === 'open') return { healthy: true, level: 'healthy', reason: null };
+  if (state === 'close') return { healthy: false, level: 'bad', reason: 'status is "close"' };
+  if (state === 'replaced') return { healthy: false, level: 'bad', reason: 'status is "replaced" (device replaced/reset)' };
+  return { healthy: true, level: 'unknown', reason: state ? ('unrecognized state "' + state + '"') : 'no state field present' };
+}
+// LIVE INCIDENT fix (2026-12, "catch-up on reconnect") - callers (the
+// webhook handler) use wasRecovery to decide whether to also trigger an
+// immediate /events catch-up poll, rather than only on the next
+// scheduled tick - "transitioned from not-ok to ok" is a genuine
+// reconnect, never just a routine repeat of the same healthy state.
+function pushGatewayStatusFromWebhook(state) {
+  const wasOk = latestGatewayV1Session ? Boolean(latestGatewayV1Session.ok) : true; // no prior session recorded - never treat the very first sighting as "recovered from" anything
+  const interpreted = interpretWebhookNumberState(state);
+  const pushed = {
+    ok: interpreted.healthy,
+    status: { status: state === 'open' ? 'active' : state },
+    health: null, decryptionFailures: 0, duplicatesSuppressed: 0,
+    pushedFromWebhookAt: Date.now(),
+    error: interpreted.healthy ? null : interpreted.reason,
+    wasRecovery: interpreted.healthy && !wasOk
+  };
+  latestGatewayV1Session = pushed;
+  return pushed;
+}
 
 // UI fix (2026-11), direct instruction - "Incoming pipeline: OK / STUCK at
 // <stage>" aggregate status for the Data & Backups page's new compact
@@ -530,6 +579,40 @@ async function checkReplyPipeline() {
   }
 }
 
+// LIVE INCIDENT fix (2026-12, "flow-health alert") - the gateway pill's
+// "Connected" only ever reflects session/link health, never actual
+// message throughput at all - exactly the "Connected but totally silent"
+// paradox the 4-5 Dec outage exposed (WhatsApp itself stopped delivering
+// to the gateway while its own number status stayed "active" throughout,
+// so nothing already built would have caught it within the hour). Checks
+// ONLY during working hours (a quiet Sunday night, or simply nobody
+// messaging in, must never alarm) and ONLY when the gateway's own session
+// already reads healthy (a genuine connection failure is already a
+// separate, gateway-connection alert - this never doubles up on that).
+const FLOW_HEALTH_SILENCE_THRESHOLD_MS = 60 * 60 * 1000;
+async function checkIncomingMessageFlow() {
+  try {
+    if (!gatewayModeV1.isNewGatewayEnabled()) return { ok: true, note: 'new gateway not enabled' };
+    if (!latestGatewayV1Session || !latestGatewayV1Session.ok) return { ok: true, note: 'gateway session itself is not healthy - covered by the gateway-connection alert instead' };
+    const whatsappAssistant = require('./whatsappAssistant');
+    const isWorkingNow = await whatsappAssistant.isWithinWorkingHoursNow().catch(() => false);
+    if (!isWorkingNow) return { ok: true, note: 'outside working hours' };
+    const feed = await withTimeout(whatsappSend.listMessages(null, 30), HEALTH_CHECK_TIMEOUT_MS);
+    const incoming = feed.filter((m) => m.direction === 'incoming' && !whatsapp.isGroupChat(m.recipient));
+    const lastIncomingAt = incoming.length ? Math.max(...incoming.map((m) => (m.created_at ? new Date(m.created_at).getTime() : 0))) : 0;
+    const ageMs = lastIncomingAt ? (Date.now() - lastIncomingAt) : Infinity;
+    const ok = ageMs < FLOW_HEALTH_SILENCE_THRESHOLD_MS;
+    return {
+      ok,
+      error: ok ? null : ('status says connected, but no incoming message has arrived in ' + Math.round(ageMs / 60000) + ' min (during working hours)'),
+      lastIncomingAt: lastIncomingAt || null,
+      silenceMs: Number.isFinite(ageMs) ? ageMs : null
+    };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
 // LIVE INCIDENT FOLLOW-UP (2026-11, direct instruction - "SUBH stopped
 // receiving WhatsApp messages") - a real structural gap: checkKv/
 // checkGateway/checkReplyPipeline above all assume the poll loop is
@@ -884,7 +967,14 @@ async function updateGatewayPillState(gatewayCheckResult, opts) {
     debounce.alertSentForIncident = false;
     debounce.ownAlertSent = false;
   }
-  if (isFailing && persistedMs >= persistBeforeAlertMs() && (!debounce.alertSentForIncident || now - debounce.lastAlertSentAt > RE_ALERT_INTERVAL_MS)) {
+  // LIVE INCIDENT fix (2026-12, "stuck alert repeats") - the FIRST alert
+  // for a new incident always fires immediately, any time of day (never
+  // suppressed); only a REPEAT (a reminder that the SAME incident is
+  // still ongoing) also requires it currently being working hours, so a
+  // reminder can never land at 2am even if the 24h mark falls then (it
+  // just waits for the next tick that's both >=24h and in working hours).
+  const isRepeatReAlert = isFailing && persistedMs >= persistBeforeAlertMs() && debounce.alertSentForIncident && now - debounce.lastAlertSentAt > RE_ALERT_INTERVAL_MS;
+  if (isFailing && persistedMs >= persistBeforeAlertMs() && (!debounce.alertSentForIncident || (isRepeatReAlert && await isWithinWorkingHoursNowForAlerts()))) {
     if (!suppressAlert) {
       await sendGatewayDownAlert(gatewayCheckResult, debounce.failingSince, opts && opts.lastIncomingAt).catch(() => {});
       debounce.ownAlertSent = true;
@@ -924,10 +1014,25 @@ async function getGatewayPillStatus() {
     severity = persistedMs >= persistBeforeAlertMs() ? 'red' : 'amber';
     note = activeCheck.error || null;
   }
+  // LIVE INCIDENT fix (2026-12, "flow-health alert") - "Connected" alone
+  // never reflected actual message throughput (exactly the "Connected
+  // but totally silent" paradox the 4-5 Dec outage exposed) - folds in
+  // the same tick's own flow-health verdict so a healthy-but-silent
+  // gateway shows amber here too, with its own distinct wording, never
+  // just a plain green dot. Only applies when the connection itself
+  // reads green - a real connection failure already has its own (worse)
+  // severity from the block above, never downgraded by this.
+  let flowSilenceMinutes = null;
+  if (severity === 'green' && latestFlowHealthCheck && !latestFlowHealthCheck.ok && Number.isFinite(latestFlowHealthCheck.silenceMs)) {
+    severity = 'amber';
+    flowSilenceMinutes = Math.round(latestFlowHealthCheck.silenceMs / 60000);
+    note = 'no messages for ' + flowSilenceMinutes + ' min';
+  }
   const recentlyRecovered = Boolean(debounce.recoveredAt) && (now - debounce.recoveredAt) < GATEWAY_PILL_RECOVERED_BADGE_MS;
   return {
     severity,
     note,
+    flowSilenceMinutes,
     sinceMs: (!activeCheck || activeCheck.ok) ? null : (debounce.failingSince || null),
     recentlyRecovered,
     recoveredAt: debounce.recoveredAt || null,
@@ -1066,7 +1171,12 @@ async function updateCheckAlertState(checkKey, checkResult, opts) {
     }
     debounce.alertSentForIncident = false;
   }
-  if (isFailing && persistedMs >= persistBeforeAlertMs() && (!debounce.alertSentForIncident || now - debounce.lastAlertSentAt > RE_ALERT_INTERVAL_MS)) {
+  // LIVE INCIDENT fix (2026-12, "stuck alert repeats") - same reasoning
+  // as updateGatewayPillState's own identical change: the first alert
+  // for a new incident always fires immediately; a REPEAT reminder also
+  // requires it currently being working hours.
+  const isRepeatReAlert = isFailing && persistedMs >= persistBeforeAlertMs() && debounce.alertSentForIncident && now - debounce.lastAlertSentAt > RE_ALERT_INTERVAL_MS;
+  if (isFailing && persistedMs >= persistBeforeAlertMs() && (!debounce.alertSentForIncident || (isRepeatReAlert && await isWithinWorkingHoursNowForAlerts()))) {
     const text = opts.downText ? opts.downText(checkResult, debounce) : ('⚠️ ' + label + ': ' + (checkResult.error || 'unknown problem'));
     await sendToAlertRecipients(text, '⚠️ SUBH: ' + label, side).catch(() => {});
     debounce.lastAlertSentAt = now;
@@ -1175,11 +1285,27 @@ async function checkGatewayEventsPoll() {
 }
 
 // Durable in KV (2026-11-24, direct instruction - see the module comment
-// above for why this changed from in-memory). Re-alerts at most once
-// every 30 minutes while a failure persists, instead of every single
-// 2-minute tick - and now that "while a failure persists" genuinely
-// means persists, not "since this particular process happened to start."
-const RE_ALERT_INTERVAL_MS = 30 * 60 * 1000;
+// above for why this changed from in-memory).
+// LIVE INCIDENT fix (2026-12, "stuck alert repeats") - was 30 minutes,
+// which is a deliberate, working-as-designed reminder cadence, not a
+// bug - but direct instruction (after the 4-5 Dec incident alerted every
+// 30 min for 15 straight hours) changes this to "one alert when it
+// starts, one Recovered when it clears, at most one reminder per day
+// while still failing" - for every health check, not just this one.
+// Combined with requireWorkingHoursForReAlert below (checked at the call
+// site), a reminder can also never land outside working hours.
+const RE_ALERT_INTERVAL_MS = 24 * 60 * 60 * 1000;
+// A repeat alert only ever actually SENDS during working hours (checked
+// live at send time, never just at the 24h mark) - if the 24h mark lands
+// outside working hours, lastAlertSentAt simply stays put until the next
+// tick that's both >=24h AND within working hours, so a reminder can
+// never land at 2am.
+async function isWithinWorkingHoursNowForAlerts() {
+  try {
+    const whatsappAssistant = require('./whatsappAssistant');
+    return await whatsappAssistant.isWithinWorkingHoursNow();
+  } catch (err) { return true; } // fail open - never silently suppress a real alert over a helper error
+}
 // HARDENING (2026-11-25, direct instruction) - "when a problem is
 // detected... for more than 5 minutes, send once." Test-only override
 // seam (HEALTH_ALERT_PERSIST_MS) - same convention as this codebase's
@@ -1244,6 +1370,24 @@ async function runHealthCheck() {
     checkKv(), checkReplyPipeline(), checkSchedulerHeartbeat(), checkSendFlushHeartbeat(), checkFailedSends(),
     checkKvLatency(), checkEventLoopLag(), checkAiFallbackStreak(), checkGatewayV1Session(), checkGatewayDecryptionFailures(), checkGatewayEventsPoll()
   ]);
+  // LIVE INCIDENT fix (2026-12, "flow-health alert") - run AFTER the
+  // above (checkIncomingMessageFlow itself reads latestGatewayV1Session,
+  // which gatewayV1Session's own result sets just below - must observe
+  // THIS tick's session, not a stale one from 2 minutes ago).
+  latestGatewayV1Session = gatewayV1Session;
+  const incomingFlow = await checkIncomingMessageFlow().catch((err) => ({ ok: false, error: err.message }));
+  latestFlowHealthCheck = incomingFlow;
+  // Gateway-side (side:'both': owner AND IT) - a gateway reporting
+  // healthy while delivering nothing is a gateway-side problem by
+  // nature, same routing as gateway-decryption/gateway-events-poll just
+  // above. Deliberately never added to `failures` below (same reasoning
+  // as those two - its own independent incident/alert lifecycle, never
+  // pooled into the legacy combined alert).
+  const incomingFlowAlert = await updateCheckAlertState('incoming-message-flow', incomingFlow, {
+    label: 'WhatsApp status active but no incoming messages', side: 'both',
+    downText: (r) => '⚠️ SUBH WhatsApp: ' + r.error + '. Gateway issue — inform IT.',
+    recoveredText: () => 'SUBH WhatsApp incoming messages flowing normally again'
+  }).catch(() => ({ alertSent: false }));
   // LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul -
   // gateway decryption failures are now a fully independent check/alert
   // (updateCheckAlertState below, gateway-side/owner+IT, its own 3+/hour
@@ -1328,7 +1472,6 @@ async function runHealthCheck() {
   if (!eventLoopLag.ok) failures.push(eventLoopLag.error);
   if (!aiFallbackStreak.ok) failures.push(aiFallbackStreak.error);
   if (!gatewayV1Session.ok) failures.push(gatewayV1Session.error);
-  latestGatewayV1Session = gatewayV1Session;
   latestIncomingPipelineChecks = { schedulerHeartbeat, replyPipeline, gatewayV1Session, ts: Date.now() };
   const isFailing = failures.length > 0;
   const now = Date.now();
@@ -1426,7 +1569,7 @@ async function runHealthCheck() {
 
 module.exports = {
   runHealthCheck, checkKv, checkReplyPipeline, checkSchedulerHeartbeat, checkSendFlushHeartbeat, checkFailedSends,
-  checkKvLatency, checkEventLoopLag, checkAiFallbackStreak, checkGatewayV1Session, getLatestGatewayV1Session, getIncomingPipelineStatus, startMetricsLog, getLatestMetrics, recordKvLatency, kvLatencyP95Ms,
+  checkKvLatency, checkEventLoopLag, checkAiFallbackStreak, checkGatewayV1Session, getLatestGatewayV1Session, pushGatewayStatusFromWebhook, checkIncomingMessageFlow, getLatestFlowHealthCheck, __setLatestFlowHealthCheckForTest, getIncomingPipelineStatus, startMetricsLog, getLatestMetrics, recordKvLatency, kvLatencyP95Ms,
   getAlertDebounceState, setAlertDebounceState,
   isGatewayConsecutivelyBad,
   getGatewayPillStatus, getGatewayPillDebounceState, setGatewayPillDebounceState, updateGatewayPillState, persistBeforeAlertMs,

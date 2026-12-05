@@ -341,6 +341,30 @@ async function processEvent(evt) {
     await recordMessageStatus(evt.data.waKey, { status: evt.data.status || null, reason: evt.data.reason || null, at: evt.data.at || null });
     return { kept: false, reason: 'message.status recorded (not a conversation message)' };
   }
+  // LIVE INCIDENT fix (2026-12, "pill lag") - a number.status event
+  // (`{numberId, state: "open"|"close"|"replaced", code}`) means our own
+  // session state just changed; push it straight to the System health
+  // card's own pill status instead of waiting up to ~6 minutes for the
+  // next periodic check (2-min tick + its own 2-tick recovery-confirm
+  // gate) to notice. The periodic pull-based check keeps running
+  // unchanged as the authority for anything this push doesn't cover.
+  if (evt && evt.event === 'number.status' && evt.data) {
+    let wasRecovery = false;
+    try { wasRecovery = Boolean(require('./aiAssistant/systemHealthMonitor').pushGatewayStatusFromWebhook(evt.data.state || null).wasRecovery); } catch (err) { /* best effort - the periodic check still covers this */ }
+    // LIVE INCIDENT fix (2026-12, "catch-up on reconnect") - a genuine
+    // recovery (not-ok -> ok, never just a routine repeat "open") also
+    // runs an immediate /events catch-up poll right now, instead of
+    // waiting for the scheduler's own next tick - this is exactly the
+    // gap bug 5 described: a real incident where status never visibly
+    // flipped in OUR OWN connection-tracking (so the existing
+    // catchUpAfterGap('reconnect') mechanism in whatsappAssistant.js,
+    // gated on that flip, never had a reason to fire). Fire-and-forget -
+    // pollEvents() already has its own scheduler-level timeout/safety net
+    // (whatsappPollScheduler.js), so this must never make the webhook ack
+    // itself wait on it.
+    if (wasRecovery) pollEvents().catch((err) => console.error('[whatsapp-gateway-v1] immediate catch-up poll on reconnect failed (next scheduled tick still covers it): ' + err.message));
+    return { kept: false, reason: 'number.status pushed to pill (no message payload (not a message.received/updated event))' };
+  }
   const rawMessage = evt && evt.data && evt.data.message;
   if (!rawMessage) return { kept: false, reason: 'no message payload (not a message.received/updated event)' };
   const message = normalizeMessage(rawMessage);
@@ -377,8 +401,20 @@ async function processEvent(evt) {
   // module's own comment) - this file still never calls into
   // aiAssistant/whatsappAssistant.js directly, per this file's own header
   // note; the poll loop there reads the entry's updateKind instead.
-  await require('./whatsappGatewayV1Feed').recordFromNormalizedMessage(message, { skipMediaDownload: !isMessageWithinFreshnessWindow(message), updateKind }).catch((err) => {
-    console.error('[whatsapp-gateway-v1] failed to record feed entry for waKey ' + message.waKey + ': ' + err.message);
+  await require('./whatsappGatewayV1Feed').recordFromNormalizedMessage(message, { skipMediaDownload: !isMessageWithinFreshnessWindow(message), updateKind }).catch(async (err) => {
+    // LIVE INCIDENT fix (2026-12, "missing conversation") -
+    // recordFromNormalizedMessage already retries transient failures
+    // itself; reaching here means it exhausted every attempt. Never just
+    // a console line - durably recorded (same dead-letter store already
+    // built for a webhook event that fails processing, see
+    // recordDeadLetter's own header comment) so this is inspectable and
+    // never silently lost, even though no owner-alert channel is
+    // reachable from this low-level file (see this file's own header -
+    // never calls into aiAssistant/whatsappAssistant.js directly).
+    // Awaited (never fire-and-forget) so processEvent only resolves once
+    // this durability step has actually completed.
+    console.error('[whatsapp-gateway-v1] failed to record feed entry for waKey ' + message.waKey + ' after retries: ' + err.message);
+    await recordDeadLetter({ evt: { event: evt && evt.event, message }, reason: 'feed_write_failed', lastError: err.message, firstFailedAt: Date.now() }).catch(() => {});
   });
   return { kept: true, message, updateKind: updateKind || undefined };
 }
@@ -680,6 +716,18 @@ function pollEventsBatchLimit() {
   const o = Number(process.env.WA_V1_POLL_EVENTS_LIMIT);
   return Number.isFinite(o) && o > 0 ? Math.min(o, 500) : 75; // 50-100 range, per direct instruction
 }
+// LIVE INCIDENT fix (2026-12, "poll fetch timeout") - unlike every other
+// network call this migration makes (sendText/sendDocument/
+// getNumberStatus/getNumberHealth/downloadMedia all use AbortController),
+// this one had none at all - a hanging gateway response here could stall
+// this one poll tick indefinitely. The scheduler's own withPollEventsTimeout
+// safety net (whatsappPollScheduler.js) is a second, outer layer on top of
+// this - this is the inner, per-fetch guard, same env-override convention
+// as every other timeout seam in this migration.
+function pollEventsFetchTimeoutMs() {
+  const o = Number(process.env.WA_V1_POLL_EVENTS_TIMEOUT_MS);
+  return Number.isFinite(o) && o > 0 ? o : 10000;
+}
 async function pollEvents() {
   if (!gatewayMode.isNewGatewayEnabled()) return { skipped: true };
   let base, numberId;
@@ -696,11 +744,13 @@ async function pollEvents() {
   // is to measure and record the REAL round-trip time every call, not
   // just log the timeout/error when it happens.
   const fetchStartedAt = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), pollEventsFetchTimeoutMs());
   try {
     const url = isColdStart
       ? base + '/v1/numbers/' + numberId + '/events?since=' + encodeURIComponent(new Date().toISOString()) + '&limit=' + limit
       : base + '/v1/numbers/' + numberId + '/events?after=' + encodeURIComponent(after) + '&limit=' + limit;
-    const res = await fetch(url, { headers: gatewayV1.authHeaders() });
+    const res = await fetch(url, { headers: gatewayV1.authHeaders(), signal: controller.signal });
     const fetchMs = Date.now() - fetchStartedAt;
     if (!res.ok) throw new Error('GET /v1/numbers/{id}/events failed: ' + res.status + ' (' + fetchMs + 'ms)');
     const data = await res.json();
@@ -719,6 +769,8 @@ async function pollEvents() {
     const fetchMs = Date.now() - fetchStartedAt;
     await recordPollDiagnostics({ ok: false, pages: 0, totalSeen, totalKept, cursor: after, fetchMs, error: err.message + ' (after ' + fetchMs + 'ms)' });
     throw err;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -751,12 +803,12 @@ async function getGatewayDiagnostics() {
     lastPoll: poll,
     lastMessageWrittenToFeed: lastFeedIncoming ? { at: lastFeedIncoming.created_at, recipient: lastFeedIncoming.recipient } : null,
     lastMessageRepliedTo: lastFeedOutgoing ? { at: lastFeedOutgoing.created_at, recipient: lastFeedOutgoing.recipient } : null,
-    // Field names unconfirmed against a real /health response (docs only
-    // describe these in prose, never a literal example) - same "try
-    // every plausible spelling" caution already used for decryption
-    // failures/duplicates suppressed above.
-    gatewayLastReceivedAt: gh.lastReceivedAt || gh.last_received_at || (gh.lastReceived) || null,
-    gatewayLastSentAt: gh.lastSentAt || gh.last_sent_at || (gh.lastSent) || null
+    // LIVE INCIDENT fix (2026-12) - confirmed directly against a real
+    // /health response (previously guessed/unconfirmed field names,
+    // which is why this always showed "-- / --" on the dashboard): the
+    // real fields are lastMessageReceivedAt/lastMessageSentAt.
+    gatewayLastReceivedAt: gh.lastMessageReceivedAt || null,
+    gatewayLastSentAt: gh.lastMessageSentAt || null
   };
 }
 

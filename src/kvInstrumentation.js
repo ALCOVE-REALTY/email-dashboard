@@ -79,8 +79,31 @@ function getKvCommandStats() {
 // into a later test's assertions about "how many calls happened".
 function _resetKvCommandStatsForTest() { stats.clear(); }
 
+// LIVE INCIDENT fix (2026-12, "KV timeouts") - "every call has a timeout;
+// a slow/failed KV call never stalls intake." Env-overridable (never a
+// real multi-second wait in a test), same convention every other
+// timeout seam in this codebase already uses. 3s is comfortably above
+// normal KV latency (single-digit-ms to low-hundreds-ms even during a
+// real slowdown like the one this fix responds to) while still leaving
+// room for 2-3 application-level retries (recordFromNormalizedMessage/
+// logInboxEvent) inside the webhook's own 8s ack budget.
+function kvCallTimeoutMs() {
+  const o = Number(process.env.KV_CALL_TIMEOUT_MS);
+  return Number.isFinite(o) && o > 0 ? o : 3000;
+}
+function withKvTimeout(promise, command, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('KV call timed out after ' + timeoutMs + 'ms: ' + command)), timeoutMs);
+    promise.then(
+      (r) => { clearTimeout(timer); resolve(r); },
+      (err) => { clearTimeout(timer); reject(err); }
+    );
+  });
+}
+
 function wrapRedisClient(client) {
   if (!client) return client;
+  const timeoutMs = kvCallTimeoutMs();
   return new Proxy(client, {
     get(target, prop, receiver) {
       const value = Reflect.get(target, prop, receiver);
@@ -89,10 +112,27 @@ function wrapRedisClient(client) {
         const startedAt = Date.now();
         const result = value.apply(target, args);
         if (result && typeof result.then === 'function') {
-          return result.then(
+          return withKvTimeout(result, String(prop), timeoutMs).then(
             (r) => { recordCall(String(prop), startedAt); return r; },
             (err) => { recordCall(String(prop), startedAt); throw err; }
           );
+        }
+        // A pipeline builder (redis.pipeline()) returns SYNCHRONOUSLY -
+        // the one call inside it that actually reaches the network is
+        // its own .exec(), which needs the SAME timeout/instrumentation
+        // treatment, or a hung pipeline().exec() would bypass this
+        // wrapper entirely (confirmed: recordFromNormalizedMessage's own
+        // feed-write retry goes through exactly this path).
+        if (prop === 'pipeline' && result && typeof result.exec === 'function') {
+          const origExec = result.exec.bind(result);
+          result.exec = function (...execArgs) {
+            const execStartedAt = Date.now();
+            const execResult = origExec(...execArgs);
+            return withKvTimeout(execResult, 'pipeline.exec', timeoutMs).then(
+              (r) => { recordCall('pipeline.exec', execStartedAt); return r; },
+              (err) => { recordCall('pipeline.exec', execStartedAt); throw err; }
+            );
+          };
         }
         recordCall(String(prop), startedAt);
         return result;
@@ -101,4 +141,4 @@ function wrapRedisClient(client) {
   });
 }
 
-module.exports = { wrapRedisClient, getKvCommandStats, _resetKvCommandStatsForTest };
+module.exports = { wrapRedisClient, getKvCommandStats, _resetKvCommandStatsForTest, kvCallTimeoutMs };

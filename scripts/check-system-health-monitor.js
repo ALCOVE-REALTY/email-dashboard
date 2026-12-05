@@ -733,6 +733,35 @@ async function main() {
         return debounce.alertSentForIncident === true && calls === 2
           && /SUBH WhatsApp gateway Disconnected since/.test(sentText) && /SUBH replies are paused/.test(sentText) && /Last message received/.test(sentText);
       });
+      await (async () => {
+        const origIsWithinWorkingHoursNowGw = whatsappAssistant.isWithinWorkingHoursNow;
+        try {
+          await checkAsync('LIVE INCIDENT fix (2026-12, "stuck alert repeats") - updateGatewayPillState: a repeat reminder only fires after 24h+ AND during working hours', async () => {
+            const monitor = freshMonitor();
+            const now = Date.now();
+            await monitor.setGatewayPillDebounceState(Object.assign({}, GW_PILL_DEFAULTS, { wasFailingLastTick: true, alertSentForIncident: true, ownAlertSent: true, failingSince: now - 48 * 60 * 60 * 1000, lastAlertSentAt: now - 25 * 60 * 60 * 1000 }));
+            let calls = 0;
+            whatsapp.sendWhatsAppMessage = async () => { calls++; return { ok: true }; };
+            gmailService.sendMail = async () => { calls++; return { id: 'test' }; };
+            whatsappAssistant.isWithinWorkingHoursNow = async () => true;
+            const debounce = await monitor.updateGatewayPillState({ ok: false, error: 'still down' });
+            return debounce.alertSentForIncident === true && calls === 2;
+          });
+          await checkAsync('updateGatewayPillState: the same repeat reminder, due at the 24h mark but OUTSIDE working hours, waits instead of sending at 2am', async () => {
+            const monitor = freshMonitor();
+            const now = Date.now();
+            await monitor.setGatewayPillDebounceState(Object.assign({}, GW_PILL_DEFAULTS, { wasFailingLastTick: true, alertSentForIncident: true, ownAlertSent: true, failingSince: now - 48 * 60 * 60 * 1000, lastAlertSentAt: now - 25 * 60 * 60 * 1000 }));
+            let calls = 0;
+            whatsapp.sendWhatsAppMessage = async () => { calls++; return { ok: true }; };
+            gmailService.sendMail = async () => { calls++; return { id: 'test' }; };
+            whatsappAssistant.isWithinWorkingHoursNow = async () => false;
+            await monitor.updateGatewayPillState({ ok: false, error: 'still down' });
+            return calls === 0;
+          });
+        } finally {
+          whatsappAssistant.isWithinWorkingHoursNow = origIsWithinWorkingHoursNowGw;
+        }
+      })();
       await checkAsync('updateGatewayPillState: after an alerted incident, 2 CONSECUTIVE healthy ticks send a GATEWAY-SPECIFIC "recovered" alert and set recoveredAt (a single healthy tick alone does not yet)', async () => {
         const monitor = freshMonitor();
         await monitor.setGatewayPillDebounceState(Object.assign({}, GW_PILL_DEFAULTS, { wasFailingLastTick: true, alertSentForIncident: true, ownAlertSent: true, failingSince: Date.now() - 100000 }));
@@ -1207,6 +1236,78 @@ async function main() {
   })();
 
   console.log('='.repeat(70));
+  console.log('LIVE INCIDENT fix (2026-12), "flow-health alert" - checkIncomingMessageFlow: status active but no incoming message for 60 min in working hours');
+  console.log('='.repeat(70));
+  await (async () => {
+    const origIsWithinWorkingHoursNow = whatsappAssistant.isWithinWorkingHoursNow;
+    const whatsappSendForFlowTest = require('../src/whatsappGatewayFacade');
+    const origListMessages = whatsappSendForFlowTest.listMessages;
+    try {
+      await checkAsync('with WHATSAPP_GATEWAY not "new", reports ok:true (true no-op)', async () => {
+        const monitor = freshMonitor();
+        const result = await monitor.checkIncomingMessageFlow();
+        return result.ok === true;
+      });
+      await checkAsync('gateway enabled but no session has ever been recorded as healthy yet -> ok:true (the gateway-connection check already covers an unhealthy/unknown session)', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        const monitor = freshMonitor();
+        const result = await monitor.checkIncomingMessageFlow();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === true;
+      });
+      await checkAsync('session healthy, but OUTSIDE working hours -> ok:true, never an after-hours false alarm', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        const monitor = freshMonitor();
+        monitor.pushGatewayStatusFromWebhook('open');
+        whatsappAssistant.isWithinWorkingHoursNow = async () => false;
+        const result = await monitor.checkIncomingMessageFlow();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === true && /outside working hours/.test(result.note || '');
+      });
+      await checkAsync('session healthy, WITHIN working hours, last incoming message is over 60 min old -> ok:false, naming the exact age', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        const monitor = freshMonitor();
+        monitor.pushGatewayStatusFromWebhook('open');
+        whatsappAssistant.isWithinWorkingHoursNow = async () => true;
+        whatsappSendForFlowTest.listMessages = async () => [{ direction: 'incoming', recipient: '919800006001', created_at: new Date(Date.now() - 75 * 60 * 1000).toISOString() }];
+        const result = await monitor.checkIncomingMessageFlow();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === false && /no incoming message has arrived in 75 min/.test(result.error);
+      });
+      await checkAsync('session healthy, WITHIN working hours, last incoming message is recent (<60 min) -> ok:true', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        const monitor = freshMonitor();
+        monitor.pushGatewayStatusFromWebhook('open');
+        whatsappAssistant.isWithinWorkingHoursNow = async () => true;
+        whatsappSendForFlowTest.listMessages = async () => [{ direction: 'incoming', recipient: '919800006002', created_at: new Date(Date.now() - 5 * 60 * 1000).toISOString() }];
+        const result = await monitor.checkIncomingMessageFlow();
+        delete process.env.WHATSAPP_GATEWAY;
+        return result.ok === true;
+      });
+      await checkAsync('getGatewayPillStatus: a failing flow check while the connection itself is green shows amber with "no messages for N min", never downgrading a genuine connection failure', async () => {
+        process.env.WHATSAPP_GATEWAY = 'new';
+        const monitor = freshMonitor();
+        monitor.pushGatewayStatusFromWebhook('open');
+        whatsappAssistant.isWithinWorkingHoursNow = async () => true;
+        whatsappSendForFlowTest.listMessages = async () => [{ direction: 'incoming', recipient: '919800006003', created_at: new Date(Date.now() - 90 * 60 * 1000).toISOString() }];
+        // getGatewayPillStatus reads latestFlowHealthCheck, which only
+        // runHealthCheck's own tick sets in production - mirror that one
+        // assignment directly here, rather than running the whole tick
+        // (which touches many unrelated checks).
+        const flowResult = await monitor.checkIncomingMessageFlow();
+        monitor.__setLatestFlowHealthCheckForTest(flowResult);
+        const pill = await monitor.getGatewayPillStatus();
+        delete process.env.WHATSAPP_GATEWAY;
+        return pill.severity === 'amber' && pill.flowSilenceMinutes === 90 && /no messages for 90 min/.test(pill.note || '');
+      });
+    } finally {
+      whatsappAssistant.isWithinWorkingHoursNow = origIsWithinWorkingHoursNow;
+      whatsappSendForFlowTest.listMessages = origListMessages;
+      delete process.env.WHATSAPP_GATEWAY;
+    }
+  })();
+
+  console.log('='.repeat(70));
   console.log('Health-alerts overhaul (2026-12), commit 5, direct instruction - gateway down/recovered alert EXACT wording and Reconnecting-vs-Disconnected');
   console.log('='.repeat(70));
   await (async () => {
@@ -1292,6 +1393,56 @@ async function main() {
           && healthyOnce.debounce.alertSentForIncident === true /* still true after only 1 healthy tick - not yet confirmed recovered */
           && healthyTwice.debounce.alertSentForIncident === false;
       });
+      await (async () => {
+        const origIsWithinWorkingHoursNow = whatsappAssistant.isWithinWorkingHoursNow;
+        try {
+          await checkAsync('LIVE INCIDENT fix (2026-12, "stuck alert repeats") - a repeat reminder only fires after 24h+ AND during working hours, never a flat 30-min repeat', async () => {
+            const monitor = freshMonitor();
+            const now = Date.now();
+            await monitor.setCheckDebounceState('test-daily-reminder', { lastAlertSentAt: now - 25 * 60 * 60 * 1000, wasFailingLastTick: true, consecutiveHealthyTicks: 0, failingSince: now - 48 * 60 * 60 * 1000, alertSentForIncident: true, incidentId: 'inc-1' });
+            let calls = 0;
+            whatsapp.sendWhatsAppMessage = async () => { calls++; return { ok: true }; };
+            gmailService.sendMail = async () => { calls++; return { id: 'test' }; };
+            whatsappAssistant.isWithinWorkingHoursNow = async () => true;
+            const result = await monitor.updateCheckAlertState('test-daily-reminder', { ok: false, error: 'still down' }, { label: 'Test', side: 'owner' });
+            return result.alertSent === true && calls === 2;
+          });
+          await checkAsync('a repeat reminder due at the 24h mark but OUTSIDE working hours waits, rather than sending at 2am', async () => {
+            const monitor = freshMonitor();
+            const now = Date.now();
+            await monitor.setCheckDebounceState('test-daily-reminder-afterhours', { lastAlertSentAt: now - 25 * 60 * 60 * 1000, wasFailingLastTick: true, consecutiveHealthyTicks: 0, failingSince: now - 48 * 60 * 60 * 1000, alertSentForIncident: true, incidentId: 'inc-2' });
+            let calls = 0;
+            whatsapp.sendWhatsAppMessage = async () => { calls++; return { ok: true }; };
+            gmailService.sendMail = async () => { calls++; return { id: 'test' }; };
+            whatsappAssistant.isWithinWorkingHoursNow = async () => false;
+            const result = await monitor.updateCheckAlertState('test-daily-reminder-afterhours', { ok: false, error: 'still down' }, { label: 'Test', side: 'owner' });
+            return result.alertSent === false && calls === 0;
+          });
+          await checkAsync('a repeat within 24h never re-sends, even during working hours', async () => {
+            const monitor = freshMonitor();
+            const now = Date.now();
+            await monitor.setCheckDebounceState('test-within-24h', { lastAlertSentAt: now - 60 * 60 * 1000, wasFailingLastTick: true, consecutiveHealthyTicks: 0, failingSince: now - 2 * 60 * 60 * 1000, alertSentForIncident: true, incidentId: 'inc-3' });
+            let calls = 0;
+            whatsapp.sendWhatsAppMessage = async () => { calls++; return { ok: true }; };
+            gmailService.sendMail = async () => { calls++; return { id: 'test' }; };
+            whatsappAssistant.isWithinWorkingHoursNow = async () => true;
+            const result = await monitor.updateCheckAlertState('test-within-24h', { ok: false, error: 'still down' }, { label: 'Test', side: 'owner' });
+            return result.alertSent === false && calls === 0;
+          });
+          await checkAsync('the FIRST alert for a brand-new incident fires immediately regardless of working hours - never gated the way a repeat reminder is', async () => {
+            const monitor = freshMonitor();
+            await monitor.setCheckDebounceState('test-first-alert-afterhours', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
+            let calls = 0;
+            whatsapp.sendWhatsAppMessage = async () => { calls++; return { ok: true }; };
+            gmailService.sendMail = async () => { calls++; return { id: 'test' }; };
+            whatsappAssistant.isWithinWorkingHoursNow = async () => false;
+            const result = await monitor.updateCheckAlertState('test-first-alert-afterhours', { ok: false, error: 'brand new failure' }, { label: 'Test', side: 'owner' });
+            return result.alertSent === true && calls === 2;
+          });
+        } finally {
+          whatsappAssistant.isWithinWorkingHoursNow = origIsWithinWorkingHoursNow;
+        }
+      })();
       await checkAsync('each check\'s debounce is fully independent of every other check (and of the legacy combined debounce) - a failing "test-independent-a" never affects a separately-tracked "test-independent-b"', async () => {
         const monitor = freshMonitor();
         await monitor.setCheckDebounceState('test-independent-a', { lastAlertSentAt: 0, wasFailingLastTick: false, consecutiveHealthyTicks: 0, failingSince: 0, alertSentForIncident: false, incidentId: null });
