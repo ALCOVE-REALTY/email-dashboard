@@ -313,6 +313,121 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('"missing conversation" (LIVE INCIDENT, 2026-12) - recipient normalization + durable-write retry + dead-letter on exhaustion');
+    console.log('='.repeat(70));
+    await checkAsync('recordFromNormalizedMessage normalizes recipient - two different RAW phone shapes for the SAME real number land in the SAME per-contact feed', async () => {
+      const e1 = await feed.recordFromNormalizedMessage({ waKey: 'true_norm_1', fromMe: false, type: 'text', text: 'raw shape A', chat: { phone: '+91 98000 05060' } });
+      const e2 = await feed.recordFromNormalizedMessage({ waKey: 'true_norm_2', fromMe: false, type: 'text', text: 'raw shape B', chat: { phone: '919800005060' } });
+      return e1.recipient === e2.recipient && e1.recipient === '919800005060';
+    });
+    await checkAsync('end-to-end: a conversation dismissed under one raw phone shape resurfaces once a genuine new message arrives under a DIFFERENT raw shape for the same real number (the actual Swattik Chatterjee regression)', async () => {
+      const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
+      const rawPhoneOld = '+91 98000 05061';
+      const normalizedPhone = '919800005061';
+      try {
+        // The feed intake itself (proving recordFromNormalizedMessage's
+        // own normalization runs on the real path) - the dismiss-resurface
+        // check below is tested against logInboxEvent/mergeRecentWhats
+        // appConversations directly (a real AI reply decision isn't
+        // reliably reproducible under SKIPPED_REAL_MODEL_CALL in tests -
+        // see the "10-30 min" test's own comment above - so it's not what
+        // this test is isolating).
+        await receive.processEvent({ eventId: 'ev-dismiss-1', event: 'message.received', data: { message: { waKey: 'true_dismiss_1', fromMe: false, type: 'text', text: 'Hello', waTimestamp: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(), chat: { kind: 'user', phone: rawPhoneOld } } } });
+        const oldRows = await feed.listContactFeed(normalizedPhone, 5);
+        await whatsappAssistant.logInboxEvent({ chatId: normalizedPhone, name: 'Swattik Test', isGroup: false, messageSummary: 'Hello', aCase: 'memory', sentText: 'Hi there', outcome: 'sent', arrivedAt: Date.now() - 3 * 24 * 60 * 60 * 1000, seenAt: Date.now() - 3 * 24 * 60 * 60 * 1000 });
+        const dismissedAt = Date.now();
+        await whatsappAssistant.markCommsRowDismissed(normalizedPhone, dismissedAt);
+        // A brand new message arrives under a DIFFERENT raw shape for the
+        // SAME real number (exactly the incident: the gateway migration's
+        // own raw payload shape differing from whatever the conversation
+        // was first recorded under).
+        const rawPhoneNew = '919800005061';
+        const newArrivedAt = dismissedAt + 1000;
+        await receive.processEvent({ eventId: 'ev-dismiss-2', event: 'message.received', data: { message: { waKey: 'true_dismiss_2', fromMe: false, type: 'text', text: 'Hello again', waTimestamp: new Date(newArrivedAt).toISOString(), chat: { kind: 'user', phone: rawPhoneNew } } } });
+        const newRows = await feed.listContactFeed(normalizedPhone, 5);
+        await whatsappAssistant.logInboxEvent({ chatId: normalizedPhone, name: 'Swattik Test', isGroup: false, messageSummary: 'Hello again', aCase: 'memory', sentText: 'Hi again', outcome: 'sent', arrivedAt: newArrivedAt, seenAt: newArrivedAt });
+        const recentLog = await whatsappAssistant.listInboxLog(500);
+        const dismissedByChat = await whatsappAssistant.listCommsDismissed();
+        const rows = whatsappAssistant.mergeRecentWhatsappConversations([], recentLog, Date.now(), Infinity, dismissedByChat, []);
+        return oldRows.length === 1 && newRows.length === 2 && rows.some((r) => r.chatId === normalizedPhone);
+      } finally { /* no env to restore */ }
+    });
+    // A hand-rolled fake client exposing ONLY the exact methods
+    // recordFromNormalizedMessage/nextFeedId actually call - avoids
+    // @upstash/redis's own internal auto-pipelining (it silently routes a
+    // plain .incr() through .pipeline() too, which made monkeypatching
+    // the real SDK client's .pipeline() directly hit the WRONG call).
+    function makeFakePipelineClient({ execShouldFail }) {
+      let incrValue = 0;
+      const lists = new Map(); // key -> array, index 0 = most recently lpush'd (matches real Redis LPUSH semantics)
+      const calls = { pipeline: 0, exec: 0 };
+      function applyOp([op, args]) {
+        if (op === 'lpush') { const [key, val] = args; if (!lists.has(key)) lists.set(key, []); lists.get(key).unshift(val); }
+        // ltrim/expire are no-ops here - this fake only needs to prove
+        // exec()'s own retry/failure behavior and that a dead letter's
+        // content round-trips, not real retention/TTL semantics.
+      }
+      return {
+        calls,
+        async incr() { return ++incrValue; },
+        pipeline() {
+          calls.pipeline++;
+          const ops = [];
+          const builder = {
+            lpush: (...a) => { ops.push(['lpush', a]); return builder; },
+            ltrim: (...a) => { ops.push(['ltrim', a]); return builder; },
+            expire: (...a) => { ops.push(['expire', a]); return builder; },
+            async exec() {
+              calls.exec++;
+              if (execShouldFail()) throw new Error('simulated KV failure');
+              ops.forEach(applyOp);
+              return ops.map(() => 'OK');
+            }
+          };
+          return builder;
+        },
+        async lpush(key, val) { if (!lists.has(key)) lists.set(key, []); lists.get(key).unshift(val); },
+        async ltrim() {},
+        async lrange(key, start, end) { return (lists.get(key) || []).slice(start, end === -1 ? undefined : end + 1); }
+      };
+    }
+    await checkAsync('recordFromNormalizedMessage retries a transient KV failure and still durably records the message', async () => {
+      process.env.WA_V1_FEED_WRITE_RETRY_DELAY_MS = '10';
+      delete require.cache[require.resolve('../src/whatsappGatewayV1Feed')];
+      const freshFeed = require('../src/whatsappGatewayV1Feed');
+      const origGetRedisClient = gatewayV1.getRedisClient;
+      let execAttempts = 0;
+      const fakeClient = makeFakePipelineClient({ execShouldFail: () => { execAttempts++; return execAttempts === 1; } });
+      gatewayV1.getRedisClient = () => fakeClient;
+      try {
+        const e = await freshFeed.recordFromNormalizedMessage({ waKey: 'true_retry_1', fromMe: false, type: 'text', text: 'retried message', chat: { phone: '919800005062' } });
+        return execAttempts === 2 && fakeClient.calls.exec === 2 && Boolean(e) && e.recipient === '919800005062';
+      } finally {
+        gatewayV1.getRedisClient = origGetRedisClient;
+        delete process.env.WA_V1_FEED_WRITE_RETRY_DELAY_MS;
+      }
+    });
+    await checkAsync('processEvent: a feed write that fails on EVERY retry attempt is durably recorded as a dead letter instead of silently lost', async () => {
+      process.env.WA_V1_FEED_WRITE_MAX_ATTEMPTS = '2';
+      process.env.WA_V1_FEED_WRITE_RETRY_DELAY_MS = '10';
+      delete require.cache[require.resolve('../src/whatsappGatewayV1Feed')];
+      delete require.cache[require.resolve('../src/whatsappGatewayV1Receive')];
+      const freshFeed = require('../src/whatsappGatewayV1Feed');
+      const freshReceive = require('../src/whatsappGatewayV1Receive');
+      const origGetRedisClient = gatewayV1.getRedisClient;
+      const fakeClient = makeFakePipelineClient({ execShouldFail: () => true });
+      gatewayV1.getRedisClient = () => fakeClient;
+      try {
+        const result = await freshReceive.processEvent({ eventId: 'ev-deadletter-1', event: 'message.received', data: { message: { waKey: 'true_deadletter_1', fromMe: false, type: 'text', text: 'should become a dead letter', chat: { kind: 'user', phone: '919800005063' } } } });
+        const deadLetters = await freshReceive.listWebhookDeadLetters(20);
+        return result.kept === true && fakeClient.calls.exec === 2 && deadLetters.some((d) => d.reason === 'feed_write_failed' && d.evt && d.evt.message && d.evt.message.waKey === 'true_deadletter_1');
+      } finally {
+        gatewayV1.getRedisClient = origGetRedisClient;
+        delete process.env.WA_V1_FEED_WRITE_MAX_ATTEMPTS;
+        delete process.env.WA_V1_FEED_WRITE_RETRY_DELAY_MS;
+      }
+    });
+    console.log('='.repeat(70));
     console.log('whatsappGatewayFacade.listMessages/listChats - old passthrough, new translation');
     console.log('='.repeat(70));
     await checkAsync('old gateway (unset): listMessages delegates straight to whatsapp.listMessages', async () => {

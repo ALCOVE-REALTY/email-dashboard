@@ -28,12 +28,26 @@
 // "log on send" instrumentation needed in the sending facade at all.
 const gatewayV1 = require('./whatsappGatewayV1');
 const gatewayV1Receive = require('./whatsappGatewayV1Receive');
+const whatsapp = require('./whatsappService');
 
 const FEED_ID_COUNTER_KEY = 'wa-v1-feed-id-counter';
 const FEED_GLOBAL_KEY = 'wa-v1-feed-global';
 const FEED_CONTACT_PREFIX = 'wa-v1-feed-contact:';
 const FEED_GLOBAL_CAP = 1000; // generous - comfortably above POLL_FEED_LIMIT (100)
 const FEED_CONTACT_CAP = 200; // comfortably above CATCHUP_FETCH_MAX_LIMIT's old-gateway ceiling
+// LIVE INCIDENT fix (2026-12, "missing conversation") - env-overridable
+// for tests (never a real multi-second wait in a suite), same convention
+// every other retry/timeout seam in this migration already uses.
+function feedWriteMaxAttempts() {
+  const o = Number(process.env.WA_V1_FEED_WRITE_MAX_ATTEMPTS);
+  return Number.isFinite(o) && o > 0 ? o : 3;
+}
+function feedWriteRetryDelayMs() {
+  const o = Number(process.env.WA_V1_FEED_WRITE_RETRY_DELAY_MS);
+  return Number.isFinite(o) && o >= 0 ? o : 250;
+}
+const FEED_WRITE_MAX_ATTEMPTS = feedWriteMaxAttempts();
+const FEED_WRITE_RETRY_DELAY_MS = feedWriteRetryDelayMs();
 // Retention (direct instruction) - a count cap alone still lets an
 // abandoned/one-off contact's key sit in the store forever; a TTL,
 // refreshed on every push, additionally means a contact with no new
@@ -132,7 +146,21 @@ async function recordFromNormalizedMessage(message, opts) {
   const redis = gatewayV1.getRedisClient();
   if (!redis || !message) return null;
   const id = await nextFeedId();
-  const recipient = (message.chat && message.chat.phone) || (message.sender && message.sender.phone) || null;
+  // LIVE INCIDENT fix (2026-12, "missing conversation") - this raw value
+  // comes straight from the new gateway's own payload shape, never
+  // normalized, while EVERYTHING that keys off a contact elsewhere in the
+  // app (the dismiss-list, mergeRecentWhatsappConversations's own
+  // resolvedRows/lastGenuineIncomingTsByChat, attendanceRequestService,
+  // etc.) normalizes via whatsapp.normalizePhone() first. A conversation
+  // whose raw gateway phone shape doesn't collapse to the exact same
+  // digit string normalizePhone() already produces for whatever OLDER
+  // raw shape its own history was recorded under (e.g. before this
+  // gateway migration) silently falls out of the dismiss-resurface
+  // check forever, even with fresh, genuine activity - normalizing ONCE
+  // here, at the single point this value is first read, is the fix: every
+  // downstream consumer (the feed's own per-contact key, the inbox log's
+  // chatId, the dismiss-list comparison) then agrees by construction.
+  const recipient = whatsapp.normalizePhone((message.chat && message.chat.phone) || (message.sender && message.sender.phone) || '') || null;
   const updateKind = (opts && opts.updateKind) || null;
   const messageIdForMatch = message.id || message.waKey || null;
   const originalEverSeen = updateKind ? await hasOriginalMessageBeenRecorded(recipient, messageIdForMatch) : true;
@@ -172,18 +200,41 @@ async function recordFromNormalizedMessage(message, opts) {
   };
   const serialized = JSON.stringify(entry);
   const ttl = feedRetentionSeconds();
-  const pipeline = redis.pipeline();
-  pipeline.lpush(FEED_GLOBAL_KEY, serialized);
-  pipeline.ltrim(FEED_GLOBAL_KEY, 0, FEED_GLOBAL_CAP - 1);
-  pipeline.expire(FEED_GLOBAL_KEY, ttl);
-  if (recipient) {
-    const contactKey = FEED_CONTACT_PREFIX + recipient;
-    pipeline.lpush(contactKey, serialized);
-    pipeline.ltrim(contactKey, 0, FEED_CONTACT_CAP - 1);
-    pipeline.expire(contactKey, ttl);
+  function buildPipeline() {
+    const pipeline = redis.pipeline();
+    pipeline.lpush(FEED_GLOBAL_KEY, serialized);
+    pipeline.ltrim(FEED_GLOBAL_KEY, 0, FEED_GLOBAL_CAP - 1);
+    pipeline.expire(FEED_GLOBAL_KEY, ttl);
+    if (recipient) {
+      const contactKey = FEED_CONTACT_PREFIX + recipient;
+      pipeline.lpush(contactKey, serialized);
+      pipeline.ltrim(contactKey, 0, FEED_CONTACT_CAP - 1);
+      pipeline.expire(contactKey, ttl);
+    }
+    return pipeline;
   }
-  await pipeline.exec();
-  return entry;
+  // LIVE INCIDENT fix (2026-12, "missing conversation") - a transient KV
+  // failure here used to mean this message (or SUBH's own reply, since
+  // this records BOTH directions) was never durably recorded at all, with
+  // only a console.error at the call site. A bounded retry (3 attempts,
+  // short fixed backoff - this already-built pipeline is cheap, never
+  // worth a long/exponential wait) recovers from the common transient
+  // case; a FRESH pipeline is built per attempt (most Redis client
+  // pipelines are single-use - its queued commands are consumed by the
+  // first .exec()). Still throws after exhausting retries so the caller
+  // (processEvent) can durably record the failure instead of only
+  // logging it (see its own comment).
+  let lastErr = null;
+  for (let attempt = 1; attempt <= FEED_WRITE_MAX_ATTEMPTS; attempt++) {
+    try {
+      await buildPipeline().exec();
+      return entry;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < FEED_WRITE_MAX_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, FEED_WRITE_RETRY_DELAY_MS));
+    }
+  }
+  throw lastErr;
 }
 
 async function readList(key, limit) {

@@ -1603,6 +1603,17 @@ async function listAutoReplyLog(limit = 200) {
 // vs a real send vs loop-protection skipping it). messageSummary/
 // sentText are real content, deliberately - see INBOX_LOG_KEY's own
 // comment on why this log differs from AUTO_REPLY_LOG_KEY.
+// LIVE INCIDENT fix (2026-12, "missing conversation") - env-overridable
+// (never a real multi-second wait in a test), same convention every
+// other retry seam in this file already uses.
+function inboxLogWriteMaxAttempts() {
+  const o = Number(process.env.WA_INBOX_LOG_WRITE_MAX_ATTEMPTS);
+  return Number.isFinite(o) && o > 0 ? o : 3;
+}
+function inboxLogWriteRetryDelayMs() {
+  const o = Number(process.env.WA_INBOX_LOG_WRITE_RETRY_DELAY_MS);
+  return Number.isFinite(o) && o >= 0 ? o : 250;
+}
 async function logInboxEvent({ chatId, name, isGroup, messageSummary, aCase, sentText, outcome, arrivedAt, seenAt, scheduledSendAt, typingStartedAt, sentAt, intent, hrTopicArea }) {
   const redis = getClient();
   if (!redis) return;
@@ -1633,19 +1644,45 @@ async function logInboxEvent({ chatId, name, isGroup, messageSummary, aCase, sen
       // going out (automatic/blocked/never-auto).
       arrivedAt, seenAt, scheduledSendAt, typingStartedAt, sentAt
     };
-    await redis.lpush(INBOX_LOG_KEY, JSON.stringify(entry));
-    // Task 3 archiving (2026-10-31) - this is the hard-ceiling safety net
-    // ONLY (see INBOX_LOG_HARD_CEILING's own comment); the normal trim-
-    // down-to-MAX_INBOX_LOG happens in archiveOldInboxLogEntriesIfNeeded,
-    // AFTER the excess is safely archived to Drive, not here.
-    await redis.ltrim(INBOX_LOG_KEY, 0, INBOX_LOG_HARD_CEILING - 1);
+    // LIVE INCIDENT fix (2026-12, "missing conversation") - this write
+    // used to be one try with no retry and no visibility at all on
+    // failure ("best effort" meant "silently never recorded"). A real
+    // message/reply still genuinely happened on WhatsApp either way, so a
+    // lost entry here is exactly the "conversation goes missing" failure
+    // mode this fix targets. Bounded retry first (recovers the common
+    // transient case); an owner alert only after every attempt is
+    // exhausted, never on the first failure (this function is called far
+    // too often for that to be anything but noise).
+    let lastErr = null;
+    let wrote = false;
+    for (let attempt = 1; attempt <= inboxLogWriteMaxAttempts(); attempt++) {
+      try {
+        await redis.lpush(INBOX_LOG_KEY, JSON.stringify(entry));
+        // Task 3 archiving (2026-10-31) - this is the hard-ceiling safety
+        // net ONLY (see INBOX_LOG_HARD_CEILING's own comment); the normal
+        // trim-down-to-MAX_INBOX_LOG happens in
+        // archiveOldInboxLogEntriesIfNeeded, AFTER the excess is safely
+        // archived to Drive, not here.
+        await redis.ltrim(INBOX_LOG_KEY, 0, INBOX_LOG_HARD_CEILING - 1);
+        wrote = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < inboxLogWriteMaxAttempts()) await new Promise((resolve) => setTimeout(resolve, inboxLogWriteRetryDelayMs()));
+      }
+    }
+    if (!wrote) {
+      console.error('[whatsapp] logInboxEvent failed after retries for ' + chatId + ': ' + (lastErr && lastErr.message));
+      await postOwnerNotification('⚠️ Could not durably record a WhatsApp message/reply for ' + (name || chatId) + ' (' + chatId + ') after retrying - the message itself still happened on WhatsApp, but it may be missing from this conversation\'s history here. Please check WhatsApp directly if anything looks missing.').catch(() => {});
+      return;
+    }
     await updateConvoSummaryRow(redis, entry).catch(() => {});
     // Point 6 - ANY outcome recorded for this chat means a decision was
     // reached (sent, automatic, blocked, skipped - whatever it is, the
     // pipeline is no longer silently sitting on it), so the watchdog
     // marker clears here unconditionally, never gated on `outcome`.
     await clearReplyPending(chatId).catch(() => {});
-  } catch (err) { /* best effort */ }
+  } catch (err) { /* best effort - a failure building the entry itself (never the write), nothing to retry */ }
 }
 // Point 6 - called wherever a real 1:1 turn FIRST starts being processed
 // (the burst buffer has just settled, before decideAutoReply even runs) -

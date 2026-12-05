@@ -377,8 +377,20 @@ async function processEvent(evt) {
   // module's own comment) - this file still never calls into
   // aiAssistant/whatsappAssistant.js directly, per this file's own header
   // note; the poll loop there reads the entry's updateKind instead.
-  await require('./whatsappGatewayV1Feed').recordFromNormalizedMessage(message, { skipMediaDownload: !isMessageWithinFreshnessWindow(message), updateKind }).catch((err) => {
-    console.error('[whatsapp-gateway-v1] failed to record feed entry for waKey ' + message.waKey + ': ' + err.message);
+  await require('./whatsappGatewayV1Feed').recordFromNormalizedMessage(message, { skipMediaDownload: !isMessageWithinFreshnessWindow(message), updateKind }).catch(async (err) => {
+    // LIVE INCIDENT fix (2026-12, "missing conversation") -
+    // recordFromNormalizedMessage already retries transient failures
+    // itself; reaching here means it exhausted every attempt. Never just
+    // a console line - durably recorded (same dead-letter store already
+    // built for a webhook event that fails processing, see
+    // recordDeadLetter's own header comment) so this is inspectable and
+    // never silently lost, even though no owner-alert channel is
+    // reachable from this low-level file (see this file's own header -
+    // never calls into aiAssistant/whatsappAssistant.js directly).
+    // Awaited (never fire-and-forget) so processEvent only resolves once
+    // this durability step has actually completed.
+    console.error('[whatsapp-gateway-v1] failed to record feed entry for waKey ' + message.waKey + ' after retries: ' + err.message);
+    await recordDeadLetter({ evt: { event: evt && evt.event, message }, reason: 'feed_write_failed', lastError: err.message, firstFailedAt: Date.now() }).catch(() => {});
   });
   return { kept: true, message, updateKind: updateKind || undefined };
 }
