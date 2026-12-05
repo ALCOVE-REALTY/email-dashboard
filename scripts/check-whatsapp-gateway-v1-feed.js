@@ -243,6 +243,76 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('"ordering/batching" (LIVE INCIDENT, 2026-12) - process/display by WhatsApp\'s real timestamp, never a second stale reply once a newer one is answered, 30-min freshness on the live path too');
+    console.log('='.repeat(70));
+    await checkAsync('pollOnce: a buffered turn is combined in real WhatsApp send order, not push order (two messages seeded into the SAME buffer deliberately reversed)', async () => {
+      process.env.WHATSAPP_GATEWAY = 'new';
+      const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
+      try {
+        const phone = '919000005050';
+        const t1 = Date.now() - 40 * 60 * 1000; // real send time: earlier
+        const t2 = Date.now() - 35 * 60 * 1000; // real send time: later, but pushed FIRST below
+        await whatsappAssistant.saveBurstBuffer(phone, {
+          messages: [{ text: 'second real message', arrivedAt: t2 }, { text: 'first real message', arrivedAt: t1 }],
+          firstSeenAt: t1, name: 'Order Test', firstName: 'Order'
+        });
+        await whatsappAssistant.pollOnce();
+        const log = await whatsappAssistant.listInboxLog(100);
+        const entry = log.find((e) => String(e.chatId) === phone && e.outcome === 'missed_while_disconnected');
+        return Boolean(entry) && entry.messageSummary.indexOf('first real message') !== -1
+          && entry.messageSummary.indexOf('first real message') < entry.messageSummary.indexOf('second real message');
+      } finally { delete process.env.WHATSAPP_GATEWAY; }
+    });
+    await checkAsync('pollOnce: a stale buffered message gets NO separate reply once SUBH already sent a reply newer than it in the same chat (the real "Hii"/"Subhodeep k?" incident shape)', async () => {
+      process.env.WHATSAPP_GATEWAY = 'new';
+      const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
+      const phone = '919000005051';
+      try {
+        const oldTs = Date.now() - 20000; // old enough to already be past the quiet window
+        await whatsappAssistant.saveBurstBuffer(phone, { messages: [{ text: 'Hii', arrivedAt: oldTs }], firstSeenAt: oldTs, name: 'Reply Order Test', firstName: 'Test' });
+        // SUBH already answered something NEWER in this same chat (the
+        // real incident: the actual question, answered first).
+        await whatsappAssistant.appendConvoHistory(phone, 'out', 'Already answered the real question');
+        await whatsappAssistant.pollOnce();
+        const log = await whatsappAssistant.listInboxLog(100);
+        return log.some((e) => String(e.chatId) === phone && e.outcome === 'automatic' && /already answered/.test(e.messageSummary || ''));
+      } finally {
+        delete process.env.WHATSAPP_GATEWAY;
+        const redis = gatewayV1.getRedisClient();
+        await redis.del('wa-convo-history:' + phone).catch(() => {});
+      }
+    });
+    await checkAsync('pollOnce: a buffered message older than 30 minutes (real WhatsApp timestamp) is never auto-replied to - owner notified instead, same rule catch-up already uses', async () => {
+      process.env.WHATSAPP_GATEWAY = 'new';
+      const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
+      try {
+        const phone = '919000005052';
+        const veryOldTs = Date.now() - 31 * 60 * 1000;
+        await whatsappAssistant.saveBurstBuffer(phone, { messages: [{ text: 'Old message', arrivedAt: veryOldTs }], firstSeenAt: veryOldTs, name: 'Stale Test', firstName: 'Stale' });
+        await whatsappAssistant.pollOnce();
+        const log = await whatsappAssistant.listInboxLog(100);
+        return log.some((e) => String(e.chatId) === phone && e.outcome === 'missed_while_disconnected' && /Delayed/.test(e.messageSummary || ''));
+      } finally { delete process.env.WHATSAPP_GATEWAY; }
+    });
+    await checkAsync('pollOnce: a buffered message 10-30 minutes old (real WhatsApp timestamp) still gets a normal auto-reply attempt (not treated as stale)', async () => {
+      process.env.WHATSAPP_GATEWAY = 'new';
+      const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
+      try {
+        const phone = '919000005053';
+        const midAgeTs = Date.now() - 15 * 60 * 1000;
+        await whatsappAssistant.saveBurstBuffer(phone, { messages: [{ text: 'A real question', arrivedAt: midAgeTs }], firstSeenAt: midAgeTs, name: 'Apology Test', firstName: 'Apology' });
+        await whatsappAssistant.pollOnce();
+        // A genuine reply attempt goes through scheduleAutoSend (queued,
+        // not synchronously logged) rather than logInboxEvent directly -
+        // so the real thing to confirm here is the ABSENCE of the stale/
+        // missed-while-disconnected treatment, not the presence of a
+        // specific logged entry.
+        const log = await whatsappAssistant.listInboxLog(100);
+        return !log.some((e) => String(e.chatId) === phone && e.outcome === 'missed_while_disconnected');
+      } finally { delete process.env.WHATSAPP_GATEWAY; }
+    });
+
+    console.log('='.repeat(70));
     console.log('whatsappGatewayFacade.listMessages/listChats - old passthrough, new translation');
     console.log('='.repeat(70));
     await checkAsync('old gateway (unset): listMessages delegates straight to whatsapp.listMessages', async () => {

@@ -18433,7 +18433,7 @@ async function pollOnce() {
   // several buffered together - see the burst-buffer comment above
   // pollOnce). Identical to what used to run inline per-message; now the
   // one and only place that logic lives, called from the flush pass below.
-  async function actOnOfficialTurn({ contactId, name, firstName, text, arrivedAt, seenAt, typingStartedAt, results }) {
+  async function actOnOfficialTurn({ contactId, name, firstName, text, arrivedAt, seenAt, typingStartedAt, results, needsApology }) {
     const history = await getConvoHistory(contactId, CONVO_HISTORY_MAX);
     const isDup = isDuplicateIncoming(history, text);
     const isLoop = !isDup && isBotLoopPattern(history, text);
@@ -18481,6 +18481,16 @@ async function pollOnce() {
         '⚠️ ' + name + ' (' + contactId + ')-er message-e auto-reply toiri korte giye error hoyeche: ' +
         String((err && err.message) || err).slice(0, 160) + ' - generic fallback reply pathano hoyeche, code check korun.'
       ).catch(() => {});
+    }
+    // LIVE INCIDENT fix (2026-12, "ordering/batching") - same apology-line
+    // idea as catchUpAfterGap's own identical logic (CATCHUP_APOLOGY_LINE),
+    // reused rather than duplicated: a combined turn whose OLDEST real
+    // WhatsApp timestamp is more than CATCHUP_APOLOGY_THRESHOLD_MS old by
+    // the time this is actually decided opens with a short apology -
+    // the live burst-buffer path previously had no such check at all.
+    if (decision && decision.replyText && needsApology) {
+      const lang = decision.lang || detectLang(decision.replyText);
+      decision.replyText = (CATCHUP_APOLOGY_LINE[lang] || CATCHUP_APOLOGY_LINE.english) + decision.replyText;
     }
     if (decision && decision.case === 'automatic') {
       // A real human message on this official number by default (see
@@ -18585,7 +18595,13 @@ async function pollOnce() {
       // to, but this costs one cheap Redis SISMEMBER per message and
       // closes the same bug class regardless of which exact mechanism
       // resurfaced the id.
-      const candidateIncoming = messages.filter((m) => m.id > lastSeenId).sort((a, b) => a.id - b.id);
+      // LIVE INCIDENT fix (2026-12, "ordering/batching") - sorted by
+      // WhatsApp's own real send time (catchupMessageTimestamp), not the
+      // feed's own arrival-order id - a jumbled/delayed delivery must
+      // still be processed in the order the sender actually sent it.
+      // "which messages are new" still goes by id (the feed's own cursor,
+      // unaffected); only the ORDER they're then handled in changes.
+      const candidateIncoming = messages.filter((m) => m.id > lastSeenId).sort((a, b) => catchupMessageTimestamp(a) - catchupMessageTimestamp(b));
       // LIVE INCIDENT (2026-11-24), direct instruction - visibility into
       // the exact bug class just fixed (lastSeenId stuck past every real
       // message's own id): one SUMMARY entry per contact per tick (never
@@ -18622,7 +18638,17 @@ async function pollOnce() {
       // loop right here (never advancing lastSeenId past it) to retry
       // cleanly next tick, rather than ever replying to something it
       // couldn't durably remember claiming.
-      let highestHandledId = null;
+      // LIVE INCIDENT fix (2026-12, "ordering/batching") - now processed by
+      // real WhatsApp send time rather than by id (see candidateIncoming's
+      // own sort above), so "the highest id reached" is no longer
+      // necessarily safe to advance the cursor to - a LOWER id could still
+      // be unsettled even after a HIGHER one succeeded. settledIds tracks
+      // every id that reached either skip point below; the cursor only
+      // ever advances through the longest CONTIGUOUS (by id) prefix of
+      // candidateIncoming that's fully settled, same fail-closed guarantee
+      // as before (never skip past something genuinely unprocessed), just
+      // computed correctly for an out-of-order processing pass.
+      const settledIds = [];
       for (const msg of candidateIncoming) {
         const msgText = buildIncomingText(msg);
         let claimed;
@@ -18650,7 +18676,7 @@ async function pollOnce() {
           console.warn('[whatsapp] gateway re-delivered an old message under a new id - contact ' + contactId + ', id ' + msg.id + ', original ts ' + msg.created_at);
           await postOwnerNotification('⚠️ WhatsApp gateway re-delivered an old message (contact ' + contactId + ') under a new id - no reply sent, already handled. If this keeps happening, tell IT.').catch(() => {});
           recordPollSkip(contactId, 'already-handled-by-content', 'id ' + msg.id + ', original ts ' + msg.created_at).catch(() => {});
-          highestHandledId = msg.id;
+          settledIds.push(msg.id);
           continue;
         }
         try {
@@ -18660,7 +18686,7 @@ async function pollOnce() {
           results.errors.push({ contact: contactId, message: err.message });
           break;
         }
-        highestHandledId = msg.id;
+        settledIds.push(msg.id);
         results.checked++;
         // Health-alerts overhaul (2026-12), direct instruction - an edit/
         // delete/reaction on an ALREADY-SENT message (see
@@ -18759,12 +18785,19 @@ async function pollOnce() {
           results.personal++; // text was only ever held in this loop's local variable, never stored
         }
       }
-      // highestHandledId is null only when EVERY message this tick failed
-      // to be durably marked (the very first one already broke the loop
-      // above) - lastSeenId must stay exactly where it was in that case,
-      // never advance past an unmarked message (see the loop's own
-      // comment - that would silently drop it instead of retrying it).
-      if (highestHandledId !== null) await setLastSeenId(contactId, highestHandledId);
+      // The cursor advances through the longest CONTIGUOUS (by id) prefix
+      // of candidateIncoming that settledIds fully covers - empty only
+      // when EVERY message this tick failed to be durably marked (the
+      // very first one, by id, already broke the loop above), in which
+      // case lastSeenId must stay exactly where it was (never advance
+      // past an unmarked message - see the loop's own comment, that would
+      // silently drop it instead of retrying it).
+      let advanceTo = null;
+      for (const id of candidateIncoming.map((m) => m.id).sort((a, b) => a - b)) {
+        if (!settledIds.includes(id)) break;
+        advanceTo = id;
+      }
+      if (advanceTo !== null) await setLastSeenId(contactId, advanceTo);
     } catch (err) {
       results.errors.push({ contact: contactId, message: err.message });
     }
@@ -18828,10 +18861,20 @@ async function pollOnce() {
     try {
       buffer = await getBurstBuffer(contactId);
       if (!buffer || !buffer.messages.length) { await clearBurstBuffer(contactId); continue; }
+      // LIVE INCIDENT fix (2026-12, "ordering/batching") - messages can
+      // reach this buffer out of real send order (a delayed/jumbled
+      // delivery arrives to us AFTER a later-sent message already has) -
+      // each one's own .arrivedAt is already WhatsApp's real timestamp
+      // (catchupMessageTimestamp, set where this buffer is filled), so
+      // sorting by it ONCE here, before anything else reads this array,
+      // fixes the combined reply's own text order AND makes "oldest"/
+      // "newest" below mean what they say, regardless of processing order.
+      buffer.messages.sort((a, b) => a.arrivedAt - b.arrivedAt);
       const now = Date.now();
-      const lastArrival = buffer.messages[buffer.messages.length - 1].arrivedAt;
+      const oldestBufferedTs = buffer.messages[0].arrivedAt;
+      const newestBufferedTs = buffer.messages[buffer.messages.length - 1].arrivedAt;
       const pendingOpen = await hasOpenPendingQuestionState(contactId).catch(() => false);
-      const quiet = now - lastArrival >= (pendingOpen ? BURST_QUIET_MS_PENDING : BURST_QUIET_MS);
+      const quiet = now - newestBufferedTs >= (pendingOpen ? BURST_QUIET_MS_PENDING : BURST_QUIET_MS);
       const maxedOut = now - buffer.firstSeenAt >= BURST_MAX_WAIT_MS;
       if (!quiet && !maxedOut) {
         // Still might get another message in this burst - wait, but
@@ -18843,8 +18886,39 @@ async function pollOnce() {
       }
       await clearBurstBuffer(contactId);
       const combinedText = combineBurstText(buffer.messages);
+      // LIVE INCIDENT fix (2026-12, "ordering/batching") - never a second,
+      // separate reply to an older buffered message once a newer one in
+      // the SAME chat already got answered (manually, or by SUBH itself) -
+      // same guard catchUpAfterGap already uses, reused here rather than
+      // duplicated, just applied to the live path for the first time.
+      const allMessagesForGuard = await whatsappSend.listMessages(contactId, 30).catch(() => []);
+      if (hasManualReplyAfter(allMessagesForGuard, newestBufferedTs) || await hasOwnReplyAfter(contactId, newestBufferedTs)) {
+        await logInboxEvent({
+          chatId: contactId, name: buffer.name, isGroup: false,
+          messageSummary: '[already answered - a newer reply exists for this chat] ' + combinedText.slice(0, 150),
+          aCase: null, sentText: null, outcome: 'automatic',
+          arrivedAt: oldestBufferedTs, seenAt: now
+        });
+        continue;
+      }
+      // Same 30-minute cutoff and 10-30 min apology window as
+      // catchUpAfterGap's own identical rule (CATCHUP_STALE_THRESHOLD_MS/
+      // CATCHUP_APOLOGY_THRESHOLD_MS), applied here using the OLDEST
+      // buffered message's real WhatsApp timestamp - the live path
+      // previously had no freshness check of its own at all.
+      if (now - oldestBufferedTs > CATCHUP_STALE_THRESHOLD_MS) {
+        await postOwnerNotification('⚠️ Delayed — ' + buffer.name + ' (' + contactId + ') sent ' + buffer.messages.length + ' message(s) starting ' + formatIstDateTime(oldestBufferedTs) + ', too old to auto-reply.').catch(() => {});
+        await logInboxEvent({
+          chatId: contactId, name: buffer.name, isGroup: false,
+          messageSummary: '[Delayed] ' + combinedText.slice(0, 150),
+          aCase: null, sentText: null, outcome: 'missed_while_disconnected',
+          arrivedAt: oldestBufferedTs, seenAt: now
+        });
+        continue;
+      }
+      const needsApology = now - oldestBufferedTs > CATCHUP_APOLOGY_THRESHOLD_MS;
       const turnParams = {
-        contactId, name: buffer.name, firstName: buffer.firstName, text: combinedText,
+        contactId, name: buffer.name, firstName: buffer.firstName, text: combinedText, needsApology,
         arrivedAt: buffer.firstSeenAt, seenAt: now, typingStartedAt: buffer.typingStartedAt || null, results
       };
       // Point 6 - starts the 60s watchdog clock here, the earliest point a
