@@ -75,6 +75,10 @@
               <button type="button" data-ax-qa="WFH"><i>🏠</i>WFH</button>
               <button type="button" data-ax-qa="OUTDOOR"><i>🧭</i>Outdoor</button>
               <button type="button" data-ax-qa="payslip"><i>₹</i>Payslip</button>
+              <button type="button" id="axQaAttendance"><i>▦</i>Attendance</button>
+              <button type="button" id="axQaCard"><i>🪪</i>Att. Card</button>
+              <button type="button" id="axQaAnalytics"><i>◔</i>Analytics</button>
+              <button type="button" id="axQaHolidays"><i>🎉</i>Holidays</button>
             </div>
           </div>
 
@@ -95,10 +99,13 @@
       </div>
     </section>
 
+    <!-- Bottom nav - demo's own BN.emp: Home / Attendance / [FAB] / Leave-WFH / More -->
     <nav class="bnav hidden" id="axBnav">
-      <button type="button" class="on"><i>🏠</i>Home</button>
+      <button type="button" class="on" id="axNavHomeBtn"><i>⌂</i>Home</button>
+      <button type="button" id="axNavAttendanceBtn"><i>▦</i>Attendance</button>
       <div class="fabw"><button type="button" class="fab" id="axFabBtn">+</button></div>
-      <button type="button" id="axLogoutNavBtn"><i>⎋</i>Logout</button>
+      <button type="button" id="axNavLeaveBtn"><i>✈</i>Leave/WFH</button>
+      <button type="button" id="axNavMoreBtn"><i>☰</i>More</button>
     </nav>
 
     <div class="ax-modal hidden" id="axPunchModal">
@@ -150,6 +157,59 @@
         <div class="wf-auto-err hidden" id="axApplyErr"></div>
         <button type="button" class="ax-btn" id="axApplySubmitBtn">Submit</button>
         <button type="button" class="ax-btn outline" id="axApplyCancelBtn">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Attendance - current pay cycle's day-by-day report (own records only) -->
+    <div class="ax-modal hidden" id="axAttendanceSheet">
+      <div class="ax-mc">
+        <div class="ax-sheet-hd"><h3>Attendance</h3><button type="button" class="ax-btn outline" style="width:auto;padding:6px 14px" id="axAttendanceCloseBtn">✕ Close</button></div>
+        <div class="k4 mb" id="axAttKpis" style="margin-bottom:10px"></div>
+        <div class="seg mb" id="axAttFilterSeg" style="margin-bottom:10px"></div>
+        <div id="axAttDayList"></div>
+      </div>
+    </div>
+
+    <!-- Attendance Card - the same cycle report as a printable-style card -->
+    <div class="ax-modal hidden" id="axCardSheet">
+      <div class="ax-mc">
+        <div class="ax-sheet-hd"><h3>Attendance Card</h3><button type="button" class="ax-btn outline" style="width:auto;padding:6px 14px" id="axCardCloseBtn">✕ Close</button></div>
+        <div id="axCardHead" class="wf-auto-hint" style="margin-bottom:8px"></div>
+        <div id="axCardDayList"></div>
+        <div id="axCardSummary" class="wf-auto-hint" style="margin-top:10px"></div>
+        <button type="button" class="ax-btn outline" id="axCardCsvBtn" style="margin-top:12px">⇩ Download CSV</button>
+      </div>
+    </div>
+
+    <!-- My Analytics - this cycle vs the previous one, computed from the
+         same real attendance data (see attendxRoutes.js's /analytics) -->
+    <div class="ax-modal hidden" id="axAnalyticsSheet">
+      <div class="ax-mc">
+        <div class="ax-sheet-hd"><h3>My Analytics</h3><button type="button" class="ax-btn outline" style="width:auto;padding:6px 14px" id="axAnalyticsCloseBtn">✕ Close</button></div>
+        <div class="k4 mb" id="axAnaKpis" style="margin-bottom:10px"></div>
+        <div class="ax-sec">Day composition</div>
+        <div id="axAnaComposition"></div>
+        <div class="ax-sec">Cycle-on-cycle</div>
+        <div id="axAnaCompare"></div>
+      </div>
+    </div>
+
+    <!-- Holidays - read-only here; the master is edited in WI's own
+         Attendance & Payroll -> Holidays page -->
+    <div class="ax-modal hidden" id="axHolidaysSheet">
+      <div class="ax-mc">
+        <div class="ax-sheet-hd"><h3>Holidays</h3><button type="button" class="ax-btn outline" style="width:auto;padding:6px 14px" id="axHolidaysCloseBtn">✕ Close</button></div>
+        <div class="seg mb" id="axHolYearSeg" style="margin-bottom:10px"></div>
+        <div id="axHolList"></div>
+      </div>
+    </div>
+
+    <!-- More - bottom nav's own profile sheet (demo's own essMore) -->
+    <div class="ax-modal hidden" id="axMoreSheet">
+      <div class="ax-mc">
+        <div class="ax-sheet-hd"><h3>More</h3><button type="button" class="ax-btn outline" style="width:auto;padding:6px 14px" id="axMoreCloseBtn">✕ Close</button></div>
+        <div id="axMoreKv" class="wf-auto-hint"></div>
+        <button type="button" class="ax-btn outline" id="axMoreLogoutBtn" style="margin-top:14px">Logout</button>
       </div>
     </div>
   </div>

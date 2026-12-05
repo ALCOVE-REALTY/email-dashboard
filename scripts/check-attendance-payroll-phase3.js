@@ -93,6 +93,7 @@ async function main() {
   const outdoorAccessService = require('../src/attendancePayroll/outdoorAccessService');
   const punchService = require('../src/attendancePayroll/punchService');
   const sectionAccessService = require('../src/attendancePayroll/sectionAccessService');
+  const apHolidaysService = require('../src/attendancePayroll/apHolidaysService');
   const attendxRoutes = require('../src/attendxRoutes');
   const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');
 
@@ -213,6 +214,26 @@ async function main() {
     await checkAsync('otp-send-status reports {sendStatus:null} for a phone with no pending OTP record at all', async () => {
       const res = await callAttendxRoute(attendxRoutes, 'get', '/auth/otp-send-status', { query: { phone: '9800000000' } });
       return res.status === 200 && res.body.sendStatus === null;
+    });
+
+    console.log('='.repeat(70));
+    console.log('Attendance / Att. Card / Analytics / Holidays (AttendX\'s own missing-screens build, own records/read-only data only)');
+    console.log('='.repeat(70));
+    await checkAsync('GET /attendance-days returns this employee\'s current-cycle report (empCode/days/summary), never an arbitrary one', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/attendance-days', { empCode: 'E1' });
+      return res.status === 200 && res.body.ok === true && res.body.report.empCode === 'E1' && Array.isArray(res.body.report.days) && typeof res.body.report.summary.P === 'number';
+    });
+    await checkAsync('GET /analytics returns both a current and a previous cycle, each with its own derived avgIn/avgH', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/analytics', { empCode: 'E1' });
+      return res.status === 200 && res.body.ok === true &&
+        res.body.current.empCode === 'E1' && res.body.previous.empCode === 'E1' &&
+        res.body.current.from !== res.body.previous.from && // genuinely two different cycles
+        'avgIn' in res.body.current.derived && 'avgH' in res.body.current.derived;
+    });
+    await checkAsync('GET /holidays lists the real holiday master (read-only here - edited only from WI\'s own console)', async () => {
+      await apHolidaysService.upsertHoliday({ date: '2026-12-25', name: 'Christmas', type: 'National', by: 'owner-test' });
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/holidays', { empCode: 'E1' });
+      return res.status === 200 && res.body.ok === true && res.body.items.some((h) => h.date === '2026-12-25' && h.name === 'Christmas');
     });
 
     console.log('='.repeat(70));

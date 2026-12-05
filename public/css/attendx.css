@@ -98,6 +98,69 @@ button,input,select,textarea{font:inherit}
 .qa button{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11px;color:var(--ink);text-align:center;cursor:pointer;background:none;border:0;padding:4px}
 .qa button i{font-style:normal;width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:19px;background:var(--teal-l)}
 
+/* ---- the demo's OWN mobile-shell classes, copied verbatim (byte-for-byte
+   CSS values) from docs/attendance-payroll/Alcove_AttendX_Employee_App.html's
+   <style> block - "hubohu" per your direct instruction, not a paraphrase.
+   Every class below (k4/dayc/sheetlist/cycbar/sec/mchip/hscroll) is the
+   demo's real class name, used by its own mobile view-render functions
+   (mDash/V.attendance/V.card/V.analytics/V.holidays), so this app's JS can
+   target the SAME selectors the demo itself renders into. ---- */
+.k4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.k4 div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 4px;text-align:center}
+.k4 b{display:block;font-size:17px}
+.k4 span{font-size:10px;color:var(--muted)}
+
+.seg{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+.seg button{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:700;color:var(--muted);cursor:pointer}
+.seg button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+
+.sec{font-size:13px;font-weight:700;color:var(--navy);margin:16px 2px 8px;display:flex;justify-content:space-between;align-items:center}
+.sec a{font-size:12px;color:var(--teal);font-weight:600;cursor:pointer}
+
+.dayc{display:flex;gap:12px;align-items:center;padding:11px 2px;border-bottom:1px solid #eef1f5;cursor:pointer}
+.dayc:last-child{border-bottom:0}
+.dayc .db{width:46px;text-align:center;border-radius:11px;padding:5px 0;flex:none}
+.dayc .db b{display:block;font-size:17px;line-height:1.1}
+.dayc .db span{font-size:10px;font-weight:600}
+.dayc .mid{flex:1;min-width:0;font-size:12.5px}
+.dayc .code{font-weight:800;font-size:14px}
+
+.sheetlist a{display:flex;align-items:center;gap:12px;padding:11px 4px;border-bottom:1px solid #eef1f5;cursor:pointer;color:var(--ink);font-size:14px}
+.sheetlist a:last-child{border-bottom:0}
+.sheetlist a i{font-style:normal;width:36px;height:36px;border-radius:10px;background:var(--greyl,#eef1f5);display:grid;place-items:center;flex:none}
+.sheetlist a small{display:block;color:var(--muted);font-size:11.5px}
+
+.hscroll{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding:2px 2px 6px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.hscroll::-webkit-scrollbar{display:none}
+.hscroll>*{flex:none;scroll-snap-align:start}
+.mchip{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 12px;min-width:118px;box-shadow:var(--sh)}
+.mchip .l{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
+.mchip .v{font-size:20px;font-weight:700;color:var(--navy)}
+.mchip .d{font-size:10.5px;color:var(--muted)}
+
+.cycbar{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:6px}
+.cycbar button{width:36px;height:36px;flex:0 0 36px;border-radius:10px;border:0;background:var(--teal-l);color:var(--navy);display:grid;place-items:center;cursor:pointer}
+.cycbar button:disabled{opacity:.35;cursor:default}
+.cycbar label{flex:1;min-width:0;position:relative;text-align:center;cursor:pointer;display:flex;flex-direction:column;line-height:1.25}
+.cycbar label b{font-size:13.5px;color:var(--navy)}
+.cycbar label small{font-size:11px;color:var(--muted)}
+
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:12.8px}
+.kv span{color:var(--muted)}
+
+.c{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.c.ok{background:var(--okl);color:var(--ok)}
+.c.warn{background:var(--warnl);color:#a86a00}
+.c.bad{background:var(--badl);color:var(--bad)}
+.c.info{background:var(--infol);color:var(--info)}
+.c.pur{background:var(--purl);color:var(--pur)}
+.c.grey{background:var(--greyl,#eef1f5);color:#5d6877}
+
+/* ---- full-screen info sheet (Attendance/Att.Card/Analytics/Holidays - a
+   view-only variant of .ax-modal/.ax-mc with its own header + close) ---- */
+.ax-sheet-hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.ax-sheet-hd h3{margin:0;color:var(--navy);font-size:15.5px}
+
 /* ---- bottom nav (demo's own .bnav, always on since this app is always mobile-shell) ---- */
 .bnav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fff;border-top:1px solid var(--line);
   padding:6px 4px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -4px 18px rgba(15,39,71,.08)}
@@ -140,8 +203,18 @@ button,input,select,textarea{font:inherit}
 .ax-form-field span{display:block;font-size:12px;color:var(--muted);font-weight:700;margin-bottom:5px}
 .ax-form-field input,.ax-form-field select{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-size:14px}
 
-/* ---- desktop: a centered phone-width column, since this app is phone-first ---- */
+/* ---- desktop: a centered phone-width column, since this app is phone-first ----
+   #axApp's own max-width/margin:auto does NOT constrain .bnav or .ax-modal -
+   both use position:fixed with inset/left/right:0, which is relative to the
+   VIEWPORT, not to #axApp as a parent (a plain margin:auto on a fixed element
+   has no centering effect at all). Found live: on a wide desktop window the
+   bottom nav and the gold "+" button stretched across the FULL browser width
+   (the "+" rendered as a wide oval, not a circle) while the rest of the app
+   correctly stayed in its narrow column. Every fixed-position AttendX element
+   needs this SAME left:50%/translateX(-50%) centering trick, not just #axApp. */
 @media (min-width:640px){
   body{background:#dfe6ef}
   #axApp{max-width:430px;margin:0 auto;min-height:100vh;box-shadow:0 0 40px rgba(15,39,71,.15);background:#eef2f7}
+  .bnav{left:50%;right:auto;width:100%;max-width:430px;transform:translateX(-50%)}
+  .ax-modal{left:50%;right:auto;width:100%;max-width:430px;transform:translateX(-50%)}
 }

@@ -85,6 +85,18 @@ async function main() {
     console.log('§6a calculation table - HO (Mon-Fri), via evalDay against known session fixtures');
     console.log('='.repeat(70));
     await checkAsync('HO IN 09:00 OUT 17:30 -> P', async () => (await attendanceEngine.evalDay('HO1E', MON, null, [{ i: 540, o: 1050 }])).status === 'P');
+    await checkAsync('evalDay also exposes inM/outM/shiftCode (additive fields - AttendX\'s own Attendance/Att. Card screens need the real punch times, nothing existing reads these yet)', async () => {
+      const r = await attendanceEngine.evalDay('HO1E', MON, null, [{ i: 540, o: 1050 }]);
+      return r.inM === 540 && r.outM === 1050 && r.shiftCode === 'HO1';
+    });
+    await checkAsync('inM is still set (but outM is not) for a Missing-Punch (IN only, no OUT) day', async () => {
+      const r = await attendanceEngine.evalDay('HO1E', MON, null, [{ i: 540, o: null }]);
+      return r.status === 'MP' && r.inM === 540 && r.outM === undefined;
+    });
+    await checkAsync('inM/outM are both set for a worked WEEKLY OFF day (comp-off path)', async () => {
+      const r = await attendanceEngine.evalDay('HO1E', SUN, null, [{ i: 0, o: 540 }]);
+      return r.inM === 0 && r.outM === 540;
+    });
     await checkAsync('HO IN 08:30 OUT 17:30 -> P (8.5h counted from 09:00)', async () => {
       const r = await attendanceEngine.evalDay('HO1E', MON, null, [{ i: 510, o: 1050 }]);
       return r.status === 'P' && Math.abs(r.work - 8.5) < 0.01;

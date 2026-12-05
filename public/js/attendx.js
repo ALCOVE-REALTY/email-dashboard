@@ -242,7 +242,6 @@
     try { await fetch('/api/attendx/auth/logout', { method: 'POST' }); } finally { location.reload(); }
   }
   document.getElementById('axLogoutBtn').addEventListener('click', doLogout);
-  document.getElementById('axLogoutNavBtn').addEventListener('click', doLogout);
 
   // ---------------- Leave balances ----------------
   const LEAVE_TYPE_LABELS = { PL: 'Privilege Leave', CO: 'Comp Off', ML: 'Marriage Leave', BL: 'Bereavement Leave' };
@@ -618,6 +617,228 @@
         '<div class="ax-history-row"><span><strong>Net pay</strong></span><span><strong>₹' + p.netPay + '</strong></span></div></div>';
     } catch (err) { console.error('[AttendX] loadPayslip failed', err); box.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
   }
+
+  // ---------------- Attendance / Att. Card / My Analytics / Holidays
+  // (handover's demo mobile view, ported with its own real data logic -
+  // attendxRoutes.js's /attendance-days, /analytics, /holidays, all
+  // scoped to req.apEmployee.empCode only) ----------------
+  // Copied verbatim from the demo's own SC/SN maps (Alcove_AttendX_Employee_App.html).
+  const AX_SC = { P: 'var(--ok)', A: 'var(--bad)', HD: 'var(--warn)', MP: 'var(--pur)', WO: '#c3cad5', H: 'var(--gold)', NA: '#c3cad5' };
+  const AX_SN = { P: 'Present', A: 'Absent', HD: 'Half Day', MP: 'Single Punch (PX)', WO: 'Weekly Off', H: 'Holiday', NA: 'No shift assigned' };
+  function m2t(min) {
+    if (min == null) return '—';
+    min = Math.round(min);
+    if (min >= 1440) return m2t(min - 1440) + '⁺¹';
+    return String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
+  }
+  function fd(dateStr) {
+    const d = new Date(dateStr + 'T00:00:00');
+    return String(d.getDate()).padStart(2, '0') + ' ' + d.toLocaleDateString(undefined, { month: 'short' });
+  }
+  function dowShort(dateStr) { return new Date(dateStr + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short' }); }
+  // Known, documented gap inherited from the shared attendanceEngine (not
+  // introduced here): a day's raw status never reflects an approved
+  // Leave/WFH request (no such overlay exists yet - see PROGRESS_REPORT.md)
+  // - so axCode can only ever report what evalDay itself computed.
+  function axCode(d) { return d.status === 'MP' ? 'PX' : d.status; }
+  function kpiHtml(items) {
+    return items.map((k) => '<div><b style="color:' + (k[2] || 'var(--navy)') + '">' + escapeHtml(String(k[1])) + '</b><span>' + escapeHtml(k[0]) + '</span></div>').join('');
+  }
+  function openSheet(id) { document.getElementById(id).classList.remove('hidden'); }
+  function closeSheet(id) { document.getElementById(id).classList.add('hidden'); }
+
+  // -- Attendance --
+  let axAttReportCache = null;
+  let axAttFilter = 'all';
+  // Ported from the demo's own dayRow(d) (same ".dayc" markup/classes) -
+  // the day-circle, the "IN → OUT · shift · hours" line, the muted grace/
+  // late/CO/status note, and the coloured status code on the right.
+  function dayRowHtml(d) {
+    const col = AX_SC[d.status] || '#1b2432';
+    const dt = new Date(d.date + 'T00:00:00');
+    const outHtml = d.status === 'MP' ? '<span style="color:var(--pur)">missing</span>' : m2t(d.outM);
+    const noteBits = [];
+    if (d.grace) noteBits.push('<span class="early-dot"></span>Grace');
+    if (d.late) noteBits.push('<span class="late-dot"></span>' + (d.lateMark ? 'Late mark ' : 'Late → HD ') + d.lateMin + 'm');
+    if (d.co) noteBits.push('<span style="color:var(--pur);font-weight:700">+' + d.co + ' CO</span>');
+    if (!d.late && !noteBits.length) noteBits.push(escapeHtml(AX_SN[d.status] || ''));
+    return '<div class="dayc"><div class="db" style="background:color-mix(in srgb,' + col + ' 14%,#fff);color:' + col + '"><b>' + dt.getDate() + '</b><span>' + escapeHtml(dowShort(d.date)) + '</span></div>' +
+      '<div class="mid"><div><b>' + m2t(d.inM) + '</b> → <b>' + outHtml + '</b> <span class="muted">' + (d.shiftCode ? '· ' + escapeHtml(d.shiftCode) + ' ' : '') + (d.work ? '· ' + d.work.toFixed(1) + 'h' : '') + '</span></div>' +
+      '<div class="muted" style="font-size:11.5px">' + noteBits.join(' ') + '</div></div>' +
+      '<div class="code" style="color:' + col + '">' + escapeHtml(axCode(d)) + '</div></div>';
+  }
+  function renderAttendanceList() {
+    if (!axAttReportCache) return;
+    const days = axAttReportCache.days.slice().reverse();
+    const rows = days.filter((d) => {
+      if (axAttFilter === 'late') return d.late || d.grace;
+      if (axAttFilter === 'exc') return ['MP', 'A', 'HD'].includes(d.status);
+      if (axAttFilter === 'ot') return d.ot > 0 || d.co > 0;
+      return true;
+    });
+    document.getElementById('axAttDayList').innerHTML = rows.length ? rows.map(dayRowHtml).join('') : '<div class="wf-rem-empty">No records</div>';
+  }
+  function renderAttendanceFilterSeg() {
+    const opts = [['all', 'All'], ['late', 'Late'], ['exc', 'Exceptions'], ['ot', 'OT / CO']];
+    document.getElementById('axAttFilterSeg').innerHTML = opts.map((o) =>
+      '<button type="button" class="' + (axAttFilter === o[0] ? 'on' : '') + '" data-ax-attf="' + o[0] + '">' + o[1] + '</button>'
+    ).join('');
+    document.querySelectorAll('[data-ax-attf]').forEach((btn) => btn.addEventListener('click', () => {
+      axAttFilter = btn.dataset.axAttf; renderAttendanceFilterSeg(); renderAttendanceList();
+    }));
+  }
+  async function loadAttendance() {
+    document.getElementById('axAttKpis').innerHTML = '';
+    document.getElementById('axAttDayList').innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendx/attendance-days');
+      const data = await res.json();
+      if (!data.ok) { document.getElementById('axAttDayList').innerHTML = '<div class="wf-auto-err">' + escapeHtml(data.error || 'Could not load.') + '</div>'; return; }
+      axAttReportCache = data.report;
+      const s = data.report.summary;
+      const hours = data.report.days.reduce((a, d) => a + (d.work || 0), 0);
+      document.getElementById('axAttKpis').innerHTML = kpiHtml([
+        ['Present', s.P, '#1f9d55'], ['Absent', s.A, '#d23b3b'], ['Half Day', s.HD, '#d98a00'], ['Late', s.late, '#d23b3b'],
+        ['Comp-off', s.co, '#7a4fd1'], ['PX', s.MP, '#7a4fd1'], ['Hours', Math.round(hours), 'var(--navy)'], ['Payable', s.payable, 'var(--navy)']
+      ]);
+      renderAttendanceFilterSeg();
+      renderAttendanceList();
+    } catch (err) { console.error('[AttendX] loadAttendance failed', err); document.getElementById('axAttDayList').innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  document.getElementById('axQaAttendance').addEventListener('click', () => { openSheet('axAttendanceSheet'); loadAttendance(); });
+  document.getElementById('axAttendanceCloseBtn').addEventListener('click', () => closeSheet('axAttendanceSheet'));
+
+  // -- Att. Card (same cycle report as Attendance, rendered as a card) --
+  let axCardReportCache = null;
+  function cardRowHtml(d) {
+    const col = AX_SC[d.status] || '#1b2432';
+    const dt = new Date(d.date + 'T00:00:00');
+    return '<div class="dayc"><div class="db" style="background:color-mix(in srgb,' + col + ' 14%,#fff);color:' + col + '"><b>' + dt.getDate() + '</b><span>' + escapeHtml(dowShort(d.date)) + '</span></div>' +
+      '<div class="mid"><div><b>' + (d.shiftCode || '—') + '</b> <span class="muted">' + m2t(d.inM) + ' – ' + m2t(d.outM) + (d.lateMin ? ' · ' + d.lateMin + 'm late' : '') + '</span></div></div>' +
+      '<div class="code" style="color:' + col + '">' + escapeHtml(axCode(d)) + '</div></div>';
+  }
+  async function loadCard() {
+    document.getElementById('axCardHead').textContent = 'Loading…';
+    document.getElementById('axCardDayList').innerHTML = '';
+    document.getElementById('axCardSummary').innerHTML = '';
+    try {
+      const res = await fetch('/api/attendx/attendance-days');
+      const data = await res.json();
+      if (!data.ok) { document.getElementById('axCardHead').innerHTML = '<span class="wf-auto-err">' + escapeHtml(data.error || 'Could not load.') + '</span>'; return; }
+      axCardReportCache = data.report;
+      document.getElementById('axCardHead').textContent = data.report.empName + ' (' + data.report.empCode + ') · ' + fd(data.report.from) + ' – ' + fd(data.report.to);
+      document.getElementById('axCardDayList').innerHTML = data.report.days.map(cardRowHtml).join('');
+      const s = data.report.summary;
+      document.getElementById('axCardSummary').textContent = 'Present ' + s.P + ' · Absent ' + s.A + ' · Half Day ' + s.HD + ' · PX ' + s.MP +
+        ' · Week off ' + s.WO + ' · Holiday ' + s.H + ' · Late ' + s.late + ' · Comp-off ' + s.co + ' · LOP ' + s.lop.toFixed(1) + ' · Payable ' + s.payable;
+    } catch (err) { console.error('[AttendX] loadCard failed', err); document.getElementById('axCardHead').innerHTML = '<span class="wf-auto-err">Could not load.</span>'; }
+  }
+  document.getElementById('axQaCard').addEventListener('click', () => { openSheet('axCardSheet'); loadCard(); });
+  document.getElementById('axCardCloseBtn').addEventListener('click', () => closeSheet('axCardSheet'));
+  document.getElementById('axCardCsvBtn').addEventListener('click', () => {
+    if (!axCardReportCache) return;
+    const rows = [['Date', 'Day', 'Shift', 'In', 'Out', 'Status', 'Late (min)', 'Work hrs', 'OT', 'CO']];
+    axCardReportCache.days.forEach((d) => rows.push([d.date, dowShort(d.date), d.shiftCode || '', d.inM != null ? m2t(d.inM) : '', d.outM != null ? m2t(d.outM) : '', axCode(d), d.lateMin || 0, d.work ? d.work.toFixed(2) : '', d.ot ? d.ot.toFixed(2) : '', d.co || '']));
+    const csv = rows.map((r) => r.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'Attendance_Card_' + axCardReportCache.empCode + '_' + axCardReportCache.from + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+
+  // -- My Analytics (this cycle vs the previous one) --
+  async function loadAnalytics() {
+    document.getElementById('axAnaKpis').innerHTML = '';
+    document.getElementById('axAnaComposition').innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    document.getElementById('axAnaCompare').innerHTML = '';
+    try {
+      const res = await fetch('/api/attendx/analytics');
+      const data = await res.json();
+      if (!data.ok) { document.getElementById('axAnaComposition').innerHTML = '<div class="wf-auto-err">' + escapeHtml(data.error || 'Could not load.') + '</div>'; return; }
+      const cur = data.current, prev = data.previous, s = cur.summary, s2 = prev.summary;
+      document.getElementById('axAnaKpis').innerHTML = kpiHtml([
+        ['Attendance %', s.attPct + '%', 'var(--navy)'], ['Punctuality', s.punct + '%', 'var(--navy)'],
+        ['Avg in-time', cur.derived.avgIn != null ? m2t(cur.derived.avgIn) : '—', 'var(--navy)'],
+        ['Avg hours', cur.derived.avgH ? cur.derived.avgH.toFixed(1) + 'h' : '—', 'var(--navy)'],
+        ['Late days', s.late, '#d23b3b'], ['LOP days', s.lop.toFixed(1), '#d98a00'],
+        ['Comp-off', s.co, '#7a4fd1'], ['Payable', s.payable, 'var(--navy)']
+      ]);
+      document.getElementById('axAnaComposition').innerHTML =
+        [['Present ' + s.P, 'ok'], ['Half Day ' + s.HD, 'warn'], ['PX ' + s.MP, 'pur'], ['Absent ' + s.A, 'bad'], ['Week off ' + s.WO, 'grey'], ['Holiday ' + s.H, 'grey']]
+          .map((t) => '<span class="c ' + t[1] + '" style="margin:3px 4px 3px 0">' + escapeHtml(t[0]) + '</span>').join('');
+      document.getElementById('axAnaCompare').innerHTML =
+        '<div class="ax-history-row"><span>This cycle (' + escapeHtml(fd(cur.from)) + '–' + escapeHtml(fd(cur.to)) + ')</span><span>Previous (' + escapeHtml(fd(prev.from)) + '–' + escapeHtml(fd(prev.to)) + ')</span></div>' +
+        [['Present days', s.P, s2.P], ['Late days', s.late, s2.late], ['Comp-off earned', s.co, s2.co],
+          ['Avg in-time', cur.derived.avgIn != null ? m2t(cur.derived.avgIn) : '—', prev.derived.avgIn != null ? m2t(prev.derived.avgIn) : '—'],
+          ['Avg hours', cur.derived.avgH ? cur.derived.avgH.toFixed(1) : '0', prev.derived.avgH ? prev.derived.avgH.toFixed(1) : '0'],
+          ['LOP days', s.lop.toFixed(1), s2.lop.toFixed(1)]]
+          .map((r) => '<div class="ax-history-row"><span>' + escapeHtml(r[0]) + '</span><span>' + escapeHtml(String(r[1])) + ' vs ' + escapeHtml(String(r[2])) + '</span></div>').join('');
+    } catch (err) { console.error('[AttendX] loadAnalytics failed', err); document.getElementById('axAnaComposition').innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  document.getElementById('axQaAnalytics').addEventListener('click', () => { openSheet('axAnalyticsSheet'); loadAnalytics(); });
+  document.getElementById('axAnalyticsCloseBtn').addEventListener('click', () => closeSheet('axAnalyticsSheet'));
+
+  // -- Holidays (read-only - the master is edited in WI's own console) --
+  let axHolCache = [];
+  let axHolYear = null;
+  function renderHolidaysList() {
+    const items = axHolCache.filter((h) => h.date.slice(0, 4) === axHolYear).sort((a, b) => a.date.localeCompare(b.date));
+    document.getElementById('axHolList').innerHTML = items.length ? items.map((h) =>
+      '<div class="ax-history-row"><span>' + escapeHtml(fd(h.date)) + ' · ' + escapeHtml(dowShort(h.date)) + '</span><span>' + escapeHtml(h.name) + '</span></div>'
+    ).join('') : '<div class="wf-rem-empty">No holidays in ' + escapeHtml(axHolYear) + '</div>';
+  }
+  async function loadHolidays() {
+    document.getElementById('axHolList').innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendx/holidays');
+      const data = await res.json();
+      if (!data.ok) { document.getElementById('axHolList').innerHTML = '<div class="wf-auto-err">Could not load.</div>'; return; }
+      axHolCache = data.items || [];
+      const thisYear = String(new Date().getFullYear());
+      const years = Array.from(new Set(axHolCache.map((h) => h.date.slice(0, 4)).concat([thisYear]))).sort();
+      axHolYear = years.includes(thisYear) ? thisYear : years[0];
+      document.getElementById('axHolYearSeg').innerHTML = years.map((y) =>
+        '<button type="button" class="' + (y === axHolYear ? 'on' : '') + '" data-ax-holy="' + y + '">' + y + '</button>'
+      ).join('');
+      document.querySelectorAll('[data-ax-holy]').forEach((btn) => btn.addEventListener('click', () => {
+        axHolYear = btn.dataset.axHoly;
+        document.querySelectorAll('[data-ax-holy]').forEach((b) => b.classList.toggle('on', b.dataset.axHoly === axHolYear));
+        renderHolidaysList();
+      }));
+      renderHolidaysList();
+    } catch (err) { console.error('[AttendX] loadHolidays failed', err); document.getElementById('axHolList').innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  document.getElementById('axQaHolidays').addEventListener('click', () => { openSheet('axHolidaysSheet'); loadHolidays(); });
+  document.getElementById('axHolidaysCloseBtn').addEventListener('click', () => closeSheet('axHolidaysSheet'));
+
+  // -- More (profile) - demo's own bottom-nav "More" (essMore). Shows what
+  // GET /me already returns; the demo's extra fields (company/work
+  // location/shift/approver/face status/DOJ) would need new endpoints not
+  // built in this pass - see PROGRESS_REPORT.md's parity list. --
+  async function loadMoreProfile() {
+    const box = document.getElementById('axMoreKv');
+    box.innerHTML = 'Loading…';
+    try {
+      const res = await fetch('/api/attendx/me');
+      const data = await res.json();
+      if (!data.ok) { box.innerHTML = '<span class="wf-auto-err">Could not load.</span>'; return; }
+      box.innerHTML = '<div class="kv"><span>Employee ID</span><b>' + escapeHtml(data.empCode) + '</b>' +
+        '<span>Name</span><b>' + escapeHtml(data.name) + '</b>' +
+        '<span>Department</span><b>' + escapeHtml(data.department || '—') + '</b>' +
+        '<span>Designation</span><b>' + escapeHtml(data.designation || '—') + '</b></div>';
+    } catch (err) { console.error('[AttendX] loadMoreProfile failed', err); box.innerHTML = '<span class="wf-auto-err">Could not load.</span>'; }
+  }
+  // -- Bottom nav (demo's own BN.emp: Home / Attendance / [FAB] / Leave-WFH / More) --
+  document.getElementById('axNavHomeBtn').addEventListener('click', () => {
+    ['axAttendanceSheet', 'axCardSheet', 'axAnalyticsSheet', 'axHolidaysSheet', 'axMoreSheet', 'axApplySheet'].forEach(closeSheet);
+  });
+  document.getElementById('axNavAttendanceBtn').addEventListener('click', () => { openSheet('axAttendanceSheet'); loadAttendance(); });
+  document.getElementById('axNavLeaveBtn').addEventListener('click', () => openApplySheet('PL'));
+  document.getElementById('axNavMoreBtn').addEventListener('click', () => { openSheet('axMoreSheet'); loadMoreProfile(); });
+  document.getElementById('axMoreCloseBtn').addEventListener('click', () => closeSheet('axMoreSheet'));
+  document.getElementById('axMoreLogoutBtn').addEventListener('click', doLogout);
 
   checkSession();
 })();

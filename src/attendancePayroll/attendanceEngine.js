@@ -80,6 +80,17 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
   const done = ses.filter((x) => x.o != null && x.o > x.i);
   const open = ses.filter((x) => x.o == null);
 
+  // Additive only (new fields, every existing field/behavior above and
+  // below is untouched) - AttendX's own Attendance/Att. Card screens need
+  // the actual first-IN/last-OUT minute-of-day and shift code to render a
+  // day row, which this function already computes internally but never
+  // exposed on its own result before now. Covers every return path below
+  // (off-day/Absent/MP/a normal day) uniformly, since it runs before any
+  // of them.
+  r.shiftCode = shift.code || null;
+  if (ses.length) r.inM = ses[0].i;
+  if (done.length) r.outM = done[done.length - 1].o;
+
   if (shift.off) {
     const w = done.reduce((a, x) => a + (x.o - x.i), 0) / 60;
     r.work = w;

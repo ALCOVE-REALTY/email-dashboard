@@ -14,6 +14,8 @@ const outdoorRequestService = require('./attendancePayroll/outdoorRequestService
 const coLedgerService = require('./attendancePayroll/coLedgerService');
 const payrollService = require('./attendancePayroll/payrollService');
 const payCycleService = require('./attendancePayroll/payCycleService');
+const reportsService = require('./attendancePayroll/reportsService');
+const apHolidaysService = require('./attendancePayroll/apHolidaysService');
 
 router.post('/auth/request-otp', async (req, res) => {
   const result = await employeeAuthService.requestOtp((req.body || {}).phone);
@@ -70,6 +72,68 @@ router.post('/punch', employeeAuthService.requireEmployeeAuth, async (req, res) 
   const result = await punchService.recordPunch({ empCode: req.apEmployee.empCode, type, lat, lng, accuracyM, faceDescriptor, livenessPassed, clientTimestamp });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
+});
+
+// ---------------- Attendance / Att. Card (own records only - mirrors
+// reportsService's admin report, scoped to req.apEmployee.empCode, never
+// an arbitrary empCode from the client) - both the Attendance screen's
+// day list and the Att. Card screen render from this SAME report, never
+// two separate computations of the same thing ----------------
+function currentCycleRange(now) {
+  now = now || new Date();
+  const from = payCycleService.ymd(payCycleService.cycleStartForDate(now));
+  const cycleEnd = payCycleService.ymd(payCycleService.cycleEndForDate(now));
+  const today = payCycleService.ymd(now);
+  const to = cycleEnd > today ? today : cycleEnd; // never report into the future
+  return { from, to };
+}
+router.get('/attendance-days', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const { from, to } = currentCycleRange();
+  try {
+    const report = await reportsService.employeeAttendanceReport(req.apEmployee.empCode, from, to);
+    res.json({ ok: true, report });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not load your attendance for this cycle.' });
+  }
+});
+
+// ---------------- My Analytics - current cycle vs the previous one, plus
+// simple averages the shared attendanceEngine/summ doesn't itself expose
+// (avgIn/avgH) - computed HERE, at the route level, from the already-
+// returned `days` array, never inside the shared engine (kept additive-
+// only there - see attendanceEngine.js's own comment on this task's one
+// engine change, inM/outM/shiftCode) ----------------
+function avgInAndHours(days) {
+  const withIn = days.filter((d) => d.inM != null);
+  const withHours = days.filter((d) => d.work > 0);
+  const avgIn = withIn.length ? Math.round(withIn.reduce((a, d) => a + d.inM, 0) / withIn.length) : null;
+  const avgH = withHours.length ? withHours.reduce((a, d) => a + d.work, 0) / withHours.length : 0;
+  return { avgIn, avgH };
+}
+router.get('/analytics', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const now = new Date();
+  const cur = currentCycleRange(now);
+  const prevCycleDate = new Date(payCycleService.cycleStartForDate(now).getTime() - 24 * 60 * 60 * 1000); // one day before this cycle's own start = inside the PREVIOUS cycle
+  const prev = currentCycleRange(prevCycleDate);
+  try {
+    const [curReport, prevReport] = await Promise.all([
+      reportsService.employeeAttendanceReport(req.apEmployee.empCode, cur.from, cur.to),
+      reportsService.employeeAttendanceReport(req.apEmployee.empCode, prev.from, prev.to)
+    ]);
+    res.json({
+      ok: true,
+      current: Object.assign({}, curReport, { derived: avgInAndHours(curReport.days) }),
+      previous: Object.assign({}, prevReport, { derived: avgInAndHours(prevReport.days) })
+    });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not load your analytics for this cycle.' });
+  }
+});
+
+// ---------------- Holidays (read-only here - the single master is owned
+// and edited from WI's own Attendance & Payroll -> Holidays page) ----------------
+router.get('/holidays', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  res.json({ ok: true, items: await apHolidaysService.listHolidays() });
 });
 
 // ---------------- Leave / WFH - handover §7 ("apply for leave/WFH") ----------------
