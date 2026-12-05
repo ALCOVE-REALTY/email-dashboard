@@ -124,6 +124,14 @@ Test: `check-attendance-payroll-demo-sync.js`-er 5-ta patch update kora hoyeche 
 
 **Honest gap**: eta full automated pixel-diff (raw static demo file vs real app, 0.5% threshold) na — manual Playwright screenshot + structural proof (CSS/JS byte-for-byte sync already guaranteed via demo-sync test). Full pixel-diff automation D.10-tei track kora, porer step hishebe (remaining globals → Part B → C.7 shesh howar age) banano hobe, tomar nijer explicit instruction onujayi.
 
+### Location-blocked card simplified (notun demo source update, choto sync)
+
+Tumi source file-e 3-ta choto change korecho: (1) `.fvst b`/`.fvr b`-er font-weight 800→700 (kom bold), (2) `getLoc()`-er "outside location" block theke "⛔ You are not in office registered location" heading ar "Nearest office: ... away" line shoriye, shudhu "Move inside the office premises and tap Retry." + buttons rakha hoyeche, (3) notun `.fv #ploc.block` CSS (bordered rounded box, nonwrap button row). Nearest-office/distance hisab `log()` ar server call-e ager moto REAL-i thake — shudhu screen-er text-ta trim kora hoyeche.
+
+**Sync**: same process (full source `<style>`/`<script>` re-extract + 5-ta approved patch re-apply) — ei change kono patch anchor-ke chhoyni (shudhu `getLoc()`-er nijer markup ar CSS, confirmPunch/faceLoop/saveOdr kono function-e na), tai `check-attendance-payroll-demo-sync.js`-er patch-list-e kono update lagini — 9/9 pass, zero drift confirm.
+
+**Live verify**: notun `real_facev_location_blocked_390px.png` screenshot (mocked geolocation, office theke onek dure) — card-e ekhon shudhu "Move inside the office premises and tap Retry." + Retry/Outdoor Access button, kono "⛔..."/"Nearest office..." text nei, rounded bordered box-e.
+
 ## Round 1 — items 1-6 (ager message-er order-e)
 
 ### 1. main merge + full gate
