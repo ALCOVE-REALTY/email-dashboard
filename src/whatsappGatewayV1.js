@@ -127,7 +127,15 @@ function getRedisClient() {
     const { Redis } = require('@upstash/redis');
     const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || null;
     const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || null;
-    redisClient = url && token ? new Redis({ url, token }) : null;
+    const raw = url && token ? new Redis({ url, token }) : null;
+    // LIVE INCIDENT fix (2026-12, "KV timeouts") - this client is the
+    // actual message-intake hot path (processEvent/recordFromNormalized
+    // Message/pollEvents all go through it), and was previously
+    // completely unwrapped/uninstrumented - a hung call here had no
+    // timeout at all. Same wrapper whatsappAssistant.js's own getClient()
+    // and systemHealthMonitor.js's ping client already use - adds a
+    // per-call timeout + KV command stats, zero other behavior change.
+    redisClient = raw ? require('./kvInstrumentation').wrapRedisClient(raw) : null;
   } catch (err) {
     redisClient = null;
   }

@@ -427,6 +427,24 @@ async function main() {
         delete process.env.WA_V1_FEED_WRITE_RETRY_DELAY_MS;
       }
     });
+    await checkAsync('LIVE INCIDENT fix (2026-12, "KV timeouts") - whatsappGatewayV1.getRedisClient() is now wrapped (kvInstrumentation.wrapRedisClient) - previously completely unwrapped (confirmed: every call on this exact client, the real message-intake hot path, went straight to the raw SDK with no timeout/instrumentation at all)', async () => {
+      const kvInstrumentation = require('../src/kvInstrumentation');
+      kvInstrumentation._resetKvCommandStatsForTest();
+      delete require.cache[require.resolve('../src/whatsappGatewayV1')];
+      const freshGatewayV1 = require('../src/whatsappGatewayV1');
+      const client = freshGatewayV1.getRedisClient();
+      await client.set('kv-wiring-check-key', 'v');
+      const stats = kvInstrumentation.getKvCommandStats();
+      delete require.cache[require.resolve('../src/whatsappGatewayV1')];
+      // A real call went through and was recorded as an instrumented
+      // command - only possible if getRedisClient() now actually returns
+      // a wrapRedisClient()-wrapped client, never the raw SDK client
+      // directly. The timeout behavior itself (a hung call rejecting
+      // after kvCallTimeoutMs()) is already thoroughly covered in
+      // check-kv-instrumentation.js's own isolated tests - this test's
+      // only job is proving THIS specific client is actually wired to it.
+      return stats.some((s) => s.command === 'set' && s.callsLast5Min >= 1);
+    });
     console.log('='.repeat(70));
     console.log('"pill lag" (LIVE INCIDENT, 2026-12) - a number.status webhook event pushes the pill status immediately, bypassing the periodic check');
     console.log('='.repeat(70));
