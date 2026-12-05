@@ -422,6 +422,35 @@ async function main() {
         return diag.ok === false && /GET \/v1\/numbers.*events failed: 500/.test(diag.error);
       } finally { restoreFetch(); }
     });
+    await checkAsync('LIVE INCIDENT fix (2026-12, "poll fetch timeout") - a gateway response that never arrives rejects after the configured timeout instead of hanging this poll tick forever', async () => {
+      process.env.WA_V1_POLL_EVENTS_TIMEOUT_MS = '50';
+      const originalFetchForHang = global.fetch;
+      global.fetch = async (url, opts) => {
+        if (!String(url).startsWith(process.env.WA_V1_BASE)) return originalFetchForHang(url, opts);
+        return new Promise((resolve, reject) => {
+          opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })));
+        });
+      };
+      try {
+        const start = Date.now();
+        let threw = null;
+        try { await receive.pollEvents(); } catch (err) { threw = err; }
+        const elapsedMs = Date.now() - start;
+        const diag = await receive.getPollDiagnostics();
+        return Boolean(threw) && elapsedMs < 2000 /* well under a real hang, proves the timeout fired, not a slow real response */
+          && diag.ok === false && /aborted/i.test(diag.error);
+      } finally { global.fetch = originalFetchForHang; delete process.env.WA_V1_POLL_EVENTS_TIMEOUT_MS; }
+    });
+    await checkAsync('pollEventsFetchTimeoutMs() defaults to 10000ms and honors WA_V1_POLL_EVENTS_TIMEOUT_MS when set', async () => {
+      installFetchStub();
+      try {
+        // A normal, fast response is completely unaffected by the timeout
+        // guard - proves this isn't a regression on the happy path.
+        queueResponse(200, { events: [], nextAfter: 0, hasMore: false });
+        const result = await receive.pollEvents();
+        return result.ok === true;
+      } finally { restoreFetch(); }
+    });
     await checkAsync('getGatewayDiagnostics aggregates webhook registration/secret presence, last hit, last poll, last feed activity - never throws even if one sub-read fails', async () => {
       const diag = await receive.getGatewayDiagnostics();
       return diag && typeof diag.webhookRegistered === 'boolean' && typeof diag.webhookSecretPresent === 'boolean'

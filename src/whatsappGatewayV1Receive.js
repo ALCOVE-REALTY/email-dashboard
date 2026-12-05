@@ -716,6 +716,18 @@ function pollEventsBatchLimit() {
   const o = Number(process.env.WA_V1_POLL_EVENTS_LIMIT);
   return Number.isFinite(o) && o > 0 ? Math.min(o, 500) : 75; // 50-100 range, per direct instruction
 }
+// LIVE INCIDENT fix (2026-12, "poll fetch timeout") - unlike every other
+// network call this migration makes (sendText/sendDocument/
+// getNumberStatus/getNumberHealth/downloadMedia all use AbortController),
+// this one had none at all - a hanging gateway response here could stall
+// this one poll tick indefinitely. The scheduler's own withPollEventsTimeout
+// safety net (whatsappPollScheduler.js) is a second, outer layer on top of
+// this - this is the inner, per-fetch guard, same env-override convention
+// as every other timeout seam in this migration.
+function pollEventsFetchTimeoutMs() {
+  const o = Number(process.env.WA_V1_POLL_EVENTS_TIMEOUT_MS);
+  return Number.isFinite(o) && o > 0 ? o : 10000;
+}
 async function pollEvents() {
   if (!gatewayMode.isNewGatewayEnabled()) return { skipped: true };
   let base, numberId;
@@ -732,11 +744,13 @@ async function pollEvents() {
   // is to measure and record the REAL round-trip time every call, not
   // just log the timeout/error when it happens.
   const fetchStartedAt = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), pollEventsFetchTimeoutMs());
   try {
     const url = isColdStart
       ? base + '/v1/numbers/' + numberId + '/events?since=' + encodeURIComponent(new Date().toISOString()) + '&limit=' + limit
       : base + '/v1/numbers/' + numberId + '/events?after=' + encodeURIComponent(after) + '&limit=' + limit;
-    const res = await fetch(url, { headers: gatewayV1.authHeaders() });
+    const res = await fetch(url, { headers: gatewayV1.authHeaders(), signal: controller.signal });
     const fetchMs = Date.now() - fetchStartedAt;
     if (!res.ok) throw new Error('GET /v1/numbers/{id}/events failed: ' + res.status + ' (' + fetchMs + 'ms)');
     const data = await res.json();
@@ -755,6 +769,8 @@ async function pollEvents() {
     const fetchMs = Date.now() - fetchStartedAt;
     await recordPollDiagnostics({ ok: false, pages: 0, totalSeen, totalKept, cursor: after, fetchMs, error: err.message + ' (after ' + fetchMs + 'ms)' });
     throw err;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
