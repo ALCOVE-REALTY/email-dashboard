@@ -131,6 +131,56 @@ async function main() {
     check('isValidDateString rejects garbage', apHolidaysService.isValidDateString('not-a-date') === false);
     check('isValidDateString rejects a calendar-impossible date', apHolidaysService.isValidDateString('2026-02-30') === false);
     await checkAsync('isHoliday is true for a Sunday with nothing ever added', async () => (await apHolidaysService.isHoliday('2026-11-15')) === true);
+
+    console.log('='.repeat(70));
+    console.log('§6b cutover step 1 (migrateFromSubhHolidays) - local-only copy-in from the OLD holidaysService store');
+    console.log('='.repeat(70));
+    {
+      const apStore = require('../src/attendancePayroll/apStore');
+      const origIsLocalStoreEnabled = apStore.isLocalStoreEnabled;
+      const holidaysService = require('../src/aiAssistant/holidaysService');
+      const origListHolidayDates = holidaysService.listHolidayDates;
+      holidaysService.listHolidayDates = async () => [{ date: '2025-01-26', label: 'Republic Day' }, { date: '2025-08-15', label: 'Independence Day' }, { date: 'garbage', label: 'Bad row - skipped' }];
+      try {
+        apStore.isLocalStoreEnabled = () => false;
+        await checkAsync('refuses outside AP_LOCAL_STORE, even with a real old list to migrate (never touches the real/production store)', async () => {
+          const r = await apHolidaysService.migrateFromSubhHolidays('owner@test.local');
+          return r.ok === false && /AP_LOCAL_STORE/.test(r.error);
+        });
+        await checkAsync('nothing was actually written while refused', async () => (await apHolidaysService.listHolidays()).length === 0);
+
+        apStore.isLocalStoreEnabled = () => true;
+        await checkAsync('migrates every valid old row (and reports the one garbage date as skipped, not a crash)', async () => {
+          const r = await apHolidaysService.migrateFromSubhHolidays('owner@test.local');
+          return r.ok === true && r.migrated === 2 && r.skipped.length === 1 && r.skipped[0] === 'garbage';
+        });
+        await checkAsync('the migrated records are really there, with the old label as the new name and a National default type', async () => {
+          const items = await apHolidaysService.listHolidays();
+          const rd = items.find((h) => h.date === '2025-01-26');
+          return items.length === 2 && rd && rd.name === 'Republic Day' && rd.type === 'National';
+        });
+        await checkAsync('a date inside a closed pay cycle (2025 is long closed) still migrated - this is a historical import, not an owner edit, so the closed-cycle lock does not apply to it', async () => {
+          const items = await apHolidaysService.listHolidays();
+          return items.some((h) => h.date === '2025-08-15');
+        });
+        await checkAsync('a second call is a safe no-op (idempotent - already has records)', async () => {
+          const r = await apHolidaysService.migrateFromSubhHolidays('owner@test.local');
+          return r.ok === true && r.migrated === 0 && r.alreadyDone === true;
+        });
+      } finally {
+        apStore.isLocalStoreEnabled = origIsLocalStoreEnabled;
+        holidaysService.listHolidayDates = origListHolidayDates;
+        // Clean slate for the EXISTING Holidays tests right below, which
+        // assume an empty store of their own - deleteHoliday itself would
+        // correctly REFUSE both of these (they're in a long-closed pay
+        // cycle), so this test-only helper bypasses that guard on purpose.
+        for (const h of await apHolidaysService.listHolidays()) await apHolidaysService.__deleteForTestIgnoringClosedCycle(h.date);
+      }
+    }
+
+    console.log('='.repeat(70));
+    console.log('Holidays (NEW ap_holidays store) - validation, Sunday-always-off, closed-cycle lock');
+    console.log('='.repeat(70));
     await checkAsync('upsertHoliday rejects an unknown type', async () => (await apHolidaysService.upsertHoliday({ date: '2099-12-25', name: 'X', type: 'Nonsense' })).ok === false);
     await checkAsync('upsertHoliday succeeds for a real future date', async () => (await apHolidaysService.upsertHoliday({ date: '2099-12-25', name: 'Christmas', type: 'National', by: 'owner@test.local' })).ok === true);
     await checkAsync('listHolidays returns it, sorted by date', async () => {
@@ -268,6 +318,11 @@ async function main() {
     await checkAsync('POST /holidays - Full access can write', async () => {
       const res = await callRoute(attendancePayrollRoutes, 'post', '/holidays', { email: 'full@test.local', body: { date: '2099-03-03', name: 'Test', type: 'Company' } });
       return res.status !== 403 && res.body.ok === true;
+    });
+    await checkAsync('POST /holidays/migrate-from-subh - gated the same as every other apHolidays write, and itself still refuses outside AP_LOCAL_STORE', async () => {
+      const viewOnlyRes = await callRoute(attendancePayrollRoutes, 'post', '/holidays/migrate-from-subh', { email: 'viewonly@test.local' });
+      const fullRes = await callRoute(attendancePayrollRoutes, 'post', '/holidays/migrate-from-subh', { email: 'full@test.local' });
+      return viewOnlyRes.status === 403 && fullRes.status === 400 && /AP_LOCAL_STORE/.test(fullRes.body.error);
     });
     await checkAsync('GET /shift-rules - Payroll only (no apShifts in its list) gets 403', async () => {
       await sectionAccessService.upsertAccess({ email: 'payrollonly@test.local', permission: 'Payroll only', active: true, by: process.env.AP_OWNER_EMAIL });

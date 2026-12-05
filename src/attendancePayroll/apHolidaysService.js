@@ -101,7 +101,73 @@ async function isHoliday(dateStr) {
   return Boolean(await getRecord(dateStr));
 }
 
+// §6b cutover, step 1 ONLY (copy the data in) - your own direct
+// instruction limits this to AP_LOCAL_STORE testing, never live/production
+// data; steps 2/3 (pointing holidaysService.isHoliday()/listHolidayDates()
+// at this store, making the old SUBH Settings page read-only) are NOT done
+// here - those touch src/aiAssistant/holidaysService.js and its real
+// consumers (automationService.js/workflowService.js/whatsappAssistant.js),
+// which stays untouched per "don't touch WI/SUBH's old files" - deferred
+// to a later, separately-approved step.
+//
+// Hard-refuses outside AP_LOCAL_STORE (never trusts the caller to only
+// invoke this safely - same structural-guard convention as devLogin.js/
+// employeeAuthService's own devModeEnabled()). Idempotent: a second call
+// is a safe no-op once ap_holidays already has ANY record. Never deletes
+// or touches the OLD 'subh-holidays' key at all - this is a copy, not a
+// cutover, so there is nothing to clean up or expire yet.
+//
+// Writes the Redis record directly (not via upsertHoliday) because
+// upsertHoliday's own closed-pay-cycle guard exists to stop an OWNER
+// EDIT to an already-locked payroll period - it would silently reject
+// most of a real holiday list (which spans past dates by design) if used
+// here. A bulk historical import is not an edit, so that guard does not
+// apply to it.
+async function migrateFromSubhHolidays(by) {
+  if (!apStore.isLocalStoreEnabled()) {
+    return { ok: false, error: 'This migration only runs with AP_LOCAL_STORE=1 (local testing) - never against the real/production store. Running it against live data needs your explicit "ok" and a backup first, per the handover\'s own rule.' };
+  }
+  const existing = await listHolidays();
+  if (existing.length) return { ok: true, migrated: 0, alreadyDone: true };
+  const holidaysService = require('../aiAssistant/holidaysService'); // lazy require - avoids any load-time coupling to this older module
+  const oldList = await holidaysService.listHolidayDates(); // [{date, label}]
+  if (!oldList.length) return { ok: true, migrated: 0, nothingToMigrate: true };
+  const redis = getClient();
+  if (!redis) return { ok: false, error: 'Store unavailable.' };
+  let migrated = 0;
+  const skipped = [];
+  for (const item of oldList) {
+    const date = String((item && item.date) || '').trim();
+    if (!isValidDateString(date)) { skipped.push(date || '(blank)'); continue; }
+    // The old store never recorded a type (National/Festival/Company) -
+    // 'National' is a reasonable default, not a guess at a specific
+    // holiday's real nature; the owner can correct any individual one
+    // from the real Holidays page once this is actually promoted.
+    const record = {
+      date, name: String((item && item.label) || '').trim(), type: 'National',
+      createdBy: by || 'migration', createdAt: Date.now(), updatedBy: by || 'migration', updatedAt: Date.now()
+    };
+    await redis.set(PREFIX + date, JSON.stringify(record));
+    await redis.sadd(DATES_KEY, date);
+    migrated++;
+  }
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'migrated-from-subh-holidays', before: null, after: { migrated, skipped }, source: by || 'migration' });
+  return { ok: true, migrated, skipped };
+}
+
+// Test-only (never reads/respects the closed-cycle lock, unlike
+// deleteHoliday) - lets a test reset a record the migration test above
+// deliberately created in a closed cycle, which the real deleteHoliday
+// would otherwise correctly refuse to remove.
+async function __deleteForTestIgnoringClosedCycle(date) {
+  const redis = getClient();
+  if (!redis) return;
+  await redis.del(PREFIX + date);
+  await redis.srem(DATES_KEY, date);
+}
+
 module.exports = {
   TYPES, isValidDateString,
-  listHolidays, getRecord, upsertHoliday, deleteHoliday, isHoliday
+  listHolidays, getRecord, upsertHoliday, deleteHoliday, isHoliday,
+  migrateFromSubhHolidays, __deleteForTestIgnoringClosedCycle
 };

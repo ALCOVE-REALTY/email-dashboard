@@ -184,6 +184,16 @@ router.delete('/holidays/:date', async (req, res) => {
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });
+// §6b cutover step 1 ONLY (copy-in) - apHolidaysService.migrateFromSubhHolidays
+// itself hard-refuses outside AP_LOCAL_STORE=1, regardless of who calls this
+// route, so this can never run against the real/production holiday data.
+router.post('/holidays/migrate-from-subh', async (req, res) => {
+  const access = await gateView(req, res, 'apHolidays', { write: true });
+  if (!access) return;
+  const result = await apHolidaysService.migrateFromSubhHolidays(req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
 
 // ---------------- Leave types & ledger (apLeaveAssign) ----------------
 router.get('/leave-types', async (req, res) => {
