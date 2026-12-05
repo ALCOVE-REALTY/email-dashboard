@@ -12,23 +12,33 @@ Tomar shesh message-ta ("AMI DEMO-R SOB KICHU HUBOHU CHAI") ager shob message-er
 - **Keno client-side bridge na, server-side templating** — EMPS/HOL/HOLT demo-r code-e plain literal (localStorage theke kokhono poreni), ar LEAVES-er moto localStorage-backed global-o SHOB EKই script-er top-e synchronously restore hoy, alada script asar age-i. Tai real data bhorar ekমাত্র upay: script browser-e pouchanor AGE, ei literal-gulo server-e replace kore deoya.
 - Live test kore dekhano hoyeche (screenshot soho): real employee login kore, real demo dashboard-e nijer real naam/avatar/department dekha geche.
 - `POLICY.demoMode` (demo-r nijer "Demo only · simulate match" button-er flag) ekhon `AP_LOCAL_STORE=1` chhara shob somoy `false` — security-critical piece-ta gate kora.
-- Test: `check-attendance-payroll-bridge.js` 15/15, `check-attendance-payroll-phase3.js`-e notun route test soho. Full gate 68/68 clean, proti commit-er age.
-- Commit: `b4a8528` (bridge core), `23050e7` (demoMode gate)
+- Test: `check-attendance-payroll-bridge.js` 21/21, `check-attendance-payroll-phase3.js`-e notun route test soho. Full gate 68/68 clean, proti commit-er age.
+- Commit: `b4a8528` (bridge core), `23050e7` (demoMode gate), `01e687a` (RV+SITES), `b65bd1f` (ODA/ODR+FACES)
 
 **Ja EKHONO BAKI (boro, sposhto PASS/FAIL hishebe niche):** dekho "Round 3 parity table" section-e.
+
+### ⚠ EKTA JINIS tomar nijer DUI rule-er modhye conflict kore — flag korchi, scope question na, ekta security/safety decision
+
+Rule 6 bole: `confirmPunch` (ar onyanyo engine function) bodlabe na. Rule 8 bole: real punch save real server-e jabe. Kintu demo-r NIJER `confirmPunch()` punch-ta ENTIRELY BROWSER-E save kore (`PUNCHES.push(p);savePunches();`) — kono server verification chara. Ei project-er ONEK age-er (ei AttendX feature-er shuru-r) nijer rule/handover-e bola chhilo: biometric face-match-er REAL decision shudhu SERVER-e hobe (DPDP Act 2023 compliance) — live face descriptor kokhono client-e trust kora jabe na, shudhu server re-verify kore. Demo-r nijer client-only trust model eta follow kore na (eta ekta DEMO, real security-er dorkar chhilo na).
+
+**Tai `confirmPunch()`-ke na chhuye, real punch save-o server-side verify korano — duto-i ekshathe EKebare possible na.** Ami ekhono kono dikke decide kori ni — ei NIRDIST point-ta tomar nijer call, "kon demo feature banabo" moto scope question na, eta ekta security-model decision:
+- **(a)** Demo-r client-trust model-i rakho AttendX bridge-e (punch "save" hobe browser-e-i, server verification chhara) — simpler, kintu real security guarantee kome jay ei ekta flow-e.
+- **(b)** `confirmPunch()`-er ঠিক SAVE POINT-ta (`PUNCHES.push(p);savePunches();` — eta function-er ekebare SHESH 2-ta line) ekta REAL server call-e redirect koro (already-built, secure `POST /api/attendx/punch` use kore) — eta `confirmPunch`-er বডি-r ekta choto অংশ bodlano hobe, rule 6-er letter technically bhangbe, kintu project-er nijer older security rule rokkha hobe.
+
+Ami **(b)**-ke recommend korchi (security-first), kintu eta tomar decision — ei ekta point chhara, baki shob kaj continue korchi.
 
 ### Round 3 parity table (tomar nijer 13-point spec onujayi, A/B/C/D)
 
 | # | Item | Status | Note |
 |---|---|---|---|
 | A.1 | Employee app HTML/CSS/JS hubohu copy | 🟡 PARTIAL | Shell+CSS+engine byte-for-byte copied ar serve hocche. Login flow-ta demo-te nei bole purono UI-r login screen-i real entry point (necessary adaptation, demo-r nijer kono logic na). |
-| A.1 | Data globals real | 🟡 PARTIAL (6/~16) | ME/EMPS/PUNCHES/LEAVES/HOL/HOLT real. DEPTS/RV/POLICY(baki fields)/COAPP/LADJ/HRUSERS/WISH/AUDIT/SITES/ODA/ODR/FACES — EKHONO demo-r nijer fixture. **RV na thakle shift/policy calculation bhul real company-r data onujayi na, SITES na thakle punch geofencing bhul office location-er against-e check hobe** — eigulo next priority. |
+| A.1 | Data globals real | 🟡 PARTIAL (11/~16) | ME/EMPS/PUNCHES/LEAVES/HOL/HOLT/RV/SITES/ODA/ODR/FACES(status) real. DEPTS/POLICY(baki fields)/COAPP/LADJ/HRUSERS/WISH/AUDIT — EKHONO demo-r nijer fixture (comparatively kom-critical, pore kora hobe). |
 | A.2 | Purono AttendX UI file unused report | ✅ DONE | `public/js/attendx.js`-er home/attendance/analytics/etc. screens, `public/css/attendx.css`, `src/views/attendx.html` — shob UNUSED ekhon (delete kori ni). Login screen active ache (A.1 dekho). |
 | B.3-5 | WI console section (demo-r sob view, WI-styled) | ❌ NOT STARTED | `WI_Attendance_Payroll_Console.html` ekhono porini/analyze kori ni. Eta Part A-r SAME size-er (ba boro) ekta ALADA major undertaking. |
-| C.6 | apBridge.js (data bridge, engine function untouched) | 🟡 PARTIAL | Server-side templating diye hoyeche (client-side localStorage-override bridge na — keno, apBridgeService.js-er nijer comment-e explain kora ache). Write-path (persist/savePunches/etc. intercept kore real API-te pathano) **ekhono banano hoyni** — ekhon shudhu READ direction kaj kore (server→demo), WRITE direction (demo-r UI theke punch/leave/etc. korle seta real DB-te jaবে) baki. |
+| C.6 | apBridge.js (data bridge, engine function untouched) | 🟡 PARTIAL (READ direction-i shudhu) | Server-side templating diye READ direction (server→demo) hoyeche 11-ta global-er jonno. WRITE direction (demo-r UI theke punch/leave/outdoor/etc. korle real DB-te jaওয়া) **ekhono banano hoyni** — punch-er write-path-er jonno upor-e flagged security conflict dekho. |
 | C.7 | Shared engine module (app+console+payroll ek thake) | ❌ NOT STARTED | Server-er REAL payroll/report calculation (`attendanceEngine.js`, Phase 4-e banano, already-tested) ALADA ache demo-r own JS engine theke. Eigulo ek kora (ba ekta merge/reconcile kora) boro, risky refactor — ekhono shuru kori ni. |
-| C.8 | Demo-only button/genSes/seed AP_LOCAL_STORE-e gate | 🟡 PARTIAL | "Demo only · simulate match" button gate kora (✅). genSes-based fake-session fallback (kono real punch na thakle purono/historical date-e demo-moto filler dekhano) — eta engine FUNCTION-er nijer behavior, chhoya jabe na (rule 6 r rule 8-r modhye ekta genuine tension, PROGRESS_REPORT-e explain kora ache) — real punch thakle shomoy REAL-i dekhay, na thakle filler. |
-| D.9 | Fixture mode (demo = asol app same data) | 🟡 PARTIAL | A.1-er "6/~16 globals real" dekho — jotokkhon sob global bridge na hoy, demo (static file, nijer purono hardcoded data) ar real app (bridge-e jotota bridged) EKDOM same data dekhabe na. |
+| C.8 | Demo-only button/genSes/seed AP_LOCAL_STORE-e gate | 🟡 PARTIAL | "Demo only · simulate match" button gate kora (✅). genSes-based fake-session fallback (kono real punch na thakle purono/historical date-e demo-moto filler dekhano) — eta engine FUNCTION-er nijer behavior, chhoya jabe na (rule 6 r rule 8-r modhye ekta genuine tension) — real punch thakle shomoy REAL-i dekhay, na thakle filler. |
+| D.9 | Fixture mode (demo = asol app same data) | 🟡 PARTIAL | A.1-er "11/~16 globals real" dekho — jotokkhon sob global bridge na hoy, demo (static file) ar real app EKDOM same data dekhabe na. |
 | D.10 | Employee app pixel-diff screenshot (<0.5%) | ❌ NOT STARTED | Playwright pixel-diff automation banano hoyni. Ekhon porjonto shudhu manual screenshot+visual check (home dashboard) kora hoyeche. |
 | D.11 | Console feature-parity check + WI-style screenshot | ❌ NOT STARTED | B depend kore. |
 | D.12 | Click-flow parity (punch, leave, WFH, outdoor, cycle switch, calendar, Att.Card, Analytics, comp-off, HOD approve, Shift Rules, Face Reg, Payroll Run, Salary Master) | ❌ NOT STARTED (home dashboard-i shudhu verify kora) | Write-path (C.6) na thakle punch/leave real-e create hobe na bridge-kora UI theke — eta blocking dependency. |
