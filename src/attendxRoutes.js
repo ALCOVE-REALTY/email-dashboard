@@ -27,13 +27,26 @@ const path = require('path');
 // explains why this has to happen server-side, not via a client bridge
 // script). Served from THIS router (not server.js) so mounting it needs
 // no change to any file outside AttendX's own surface. ----------------
+// AttendX is phone-only (direct instruction) - same established device-width
+// pattern as /workforce.html and /login in server.js (see MOBILE_USER_AGENT
+// there): a real phone (by User-Agent) or the iframe's own ?embedded=1 request
+// gets the real app directly; any other (desktop) request gets the shared
+// shell (src/views/attendx-shell.html), which iframes this SAME URL with
+// ?embedded=1 appended, clamped to a fixed phone width. The session check
+// happens on every request regardless of embedded/UA - a query string can
+// never bypass auth.
+const MOBILE_USER_AGENT = /Mobi|Android|iPhone|iPad|iPod/i;
 router.get('/app', async (req, res) => {
   // A friendly redirect back to the real login page here, never the
   // shared requireEmployeeAuth middleware's plain JSON 401 - this route
   // serves an actual page a person navigates to directly, not an API call.
   const session = await employeeAuthService.readSession(req);
   if (!session) return res.redirect('/attendx');
-  res.sendFile(path.join(__dirname, 'views', 'attendx-demo.html'));
+  const isMobileDevice = MOBILE_USER_AGENT.test(req.headers['user-agent'] || '');
+  if (req.query.embedded === '1' || isMobileDevice) {
+    return res.sendFile(path.join(__dirname, 'views', 'attendx-demo.html'));
+  }
+  res.sendFile(path.join(__dirname, 'views', 'attendx-shell.html'));
 });
 router.get('/demo-engine.js', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   try {

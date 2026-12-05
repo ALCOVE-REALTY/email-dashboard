@@ -308,6 +308,48 @@ async function main() {
       const res = await callAttendxRoute(attendxRoutes, 'get', '/app', {});
       return res.redirectedTo === '/attendx';
     });
+    // AttendX is phone-only (direct instruction) - GET /app, authenticated, now
+    // branches on the SAME established device-width pattern as /workforce.html
+    // and /login in server.js: a real phone (User-Agent) or the iframe's own
+    // ?embedded=1 request gets the real demo-copy app directly; any other
+    // (desktop) request gets the shared shell (attendx-shell.html) instead.
+    await checkAsync('GET /app, authenticated, desktop browser (no embedded, no mobile UA) -> serves the phone-frame shell, never the app directly', async () => {
+      const req1 = { headers: {} }; const res1 = fakeRes();
+      await employeeAuthService.issueSession(req1, res1, { empCode: 'E1', deviceId: 'device-shell-desktop' });
+      const cookie = res1._headers['Set-Cookie'][0].split(';')[0];
+      const handler = findRouteHandler(attendxRoutes, 'get', '/app');
+      const req = { headers: { cookie, 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }, query: {} };
+      const res = fakeRes();
+      await handler(req, res);
+      return typeof res._sentFile === 'string' && res._sentFile.endsWith('attendx-shell.html');
+    });
+    await checkAsync('GET /app, authenticated, ?embedded=1 (the shell\'s own iframe request) -> serves the real app directly', async () => {
+      const req1 = { headers: {} }; const res1 = fakeRes();
+      await employeeAuthService.issueSession(req1, res1, { empCode: 'E1', deviceId: 'device-shell-embedded' });
+      const cookie = res1._headers['Set-Cookie'][0].split(';')[0];
+      const handler = findRouteHandler(attendxRoutes, 'get', '/app');
+      const req = { headers: { cookie, 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }, query: { embedded: '1' } };
+      const res = fakeRes();
+      await handler(req, res);
+      return typeof res._sentFile === 'string' && res._sentFile.endsWith('attendx-demo.html');
+    });
+    await checkAsync('GET /app, authenticated, a real phone User-Agent (no embedded) -> serves the real app directly, never the shell', async () => {
+      const req1 = { headers: {} }; const res1 = fakeRes();
+      await employeeAuthService.issueSession(req1, res1, { empCode: 'E1', deviceId: 'device-shell-phone' });
+      const cookie = res1._headers['Set-Cookie'][0].split(';')[0];
+      const handler = findRouteHandler(attendxRoutes, 'get', '/app');
+      const req = { headers: { cookie, 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' }, query: {} };
+      const res = fakeRes();
+      await handler(req, res);
+      return typeof res._sentFile === 'string' && res._sentFile.endsWith('attendx-demo.html');
+    });
+    await checkAsync('GET /app with ?embedded=1 but NO session still redirects to /attendx - a query string can never bypass auth', async () => {
+      const handler = findRouteHandler(attendxRoutes, 'get', '/app');
+      const req = { headers: {}, query: { embedded: '1' } };
+      const res = fakeRes();
+      await handler(req, res);
+      return res._redirectedTo === '/attendx';
+    });
     await checkAsync('GET /demo-engine.js returns a real, syntactically valid templated script for this employee', async () => {
       const res = await callAttendxRoute(attendxRoutes, 'get', '/demo-engine.js', { empCode: 'E1' });
       if (res.contentType && !/javascript/.test(res.contentType)) return false;

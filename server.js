@@ -197,8 +197,17 @@ const MOBILE_USER_AGENT = /Mobi|Android|iPhone|iPad|iPod/i;
 // AttendX (handover §7) - public page, no hrAuth (regular employees have
 // no HR login). The page itself shows a login (OTP) screen or the app,
 // decided client-side by whether /api/attendx/me succeeds.
+// AttendX is phone-only (direct instruction) - same desktop-only phone-frame
+// treatment as /workforce.html and /login above (see their own comments +
+// workforce-shell.html/login-shell.html): a real phone or the iframe's own
+// embedded request gets the real page directly, anything else on desktop
+// gets the narrow-column shell (src/views/attendx-shell.html) wrapped around it.
 app.get('/attendx', (req, res) => {
-  sendNoStore(res, path.join(__dirname, 'src', 'views', 'attendx.html'));
+  const isMobileDevice = MOBILE_USER_AGENT.test(req.headers['user-agent'] || '');
+  if (req.query.embedded === '1' || isMobileDevice) {
+    return sendNoStore(res, path.join(__dirname, 'src', 'views', 'attendx.html'));
+  }
+  sendNoStore(res, path.join(__dirname, 'src', 'views', 'attendx-shell.html'));
 });
 
 app.get('/workforce.html', hrAuth.requireInterviewPanelAccess, (req, res) => {

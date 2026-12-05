@@ -3,8 +3,12 @@
 // (public/attendx-demo/demo-engine.js, extracted VERBATIM from
 // docs/attendance-payroll/Alcove_AttendX_Employee_App.html) with real
 // server data for ME/EMPS/PUNCHES/LEAVES/HOL/HOLT - every function in
-// that file must stay byte-for-byte untouched. Fully deterministic, zero
-// real WhatsApp/Sheets/Drive calls. Run with
+// that file must stay byte-for-byte untouched, with ONE documented
+// exception: confirmPunch/faceLoop's match-decision block (SECURITY-FIRST
+// decision, 2026-12, direct instruction - see PROGRESS_REPORT.md's "Demo
+// JS changes" list) - UI/text/flow unchanged, identity match now verified
+// server-side instead of locally. Fully deterministic, zero real
+// WhatsApp/Sheets/Drive calls. Run with
 // `node scripts/check-attendance-payroll-bridge.js`.
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
@@ -91,10 +95,18 @@ async function main() {
     check('EMPS now contains the real employee\'s real name, not a demo fixture person', templated.script.includes('"Arindam Saha"') && !templated.script.includes('"Priyanka Das","desig":"Executive – CRM"'));
     check('the demo\'s own evalDay function body is still present, byte-for-byte (not a function this bridge is allowed to touch)', templated.script.includes('function evalDay('));
     check('the demo\'s own genSes function body is still present, byte-for-byte (fallback-only fake-session generator, left completely alone)', templated.script.includes('function genSes('));
-    check('the demo\'s own summ/coLedger/getDays/cycleStart/calendar/punchSheet/confirmPunch/odrSend functions are all still present, byte-for-byte', [
+    check('the demo\'s own summ/coLedger/getDays/cycleStart/calendar/punchSheet/odrSend functions are all still present, byte-for-byte', [
       'function summ(', 'function coLedger(', 'function getDays(', 'function cycleStart(',
-      'function calendar(', 'function punchSheet(', 'function confirmPunch(', 'function odrSend('
+      'function calendar(', 'function punchSheet(', 'function odrSend('
     ].every((sig) => templated.script.includes(sig)));
+    // confirmPunch (and faceLoop's own match-decision block) are the ONE deliberate,
+    // approved exception to "byte-for-byte untouched" (SECURITY-FIRST decision,
+    // 2026-12, direct instruction - see PROGRESS_REPORT.md's "Demo JS changes" list):
+    // UI/animation/text/flow are unchanged, but the punch is now saved only after a
+    // real server round trip verifies the face descriptor/liveness/geofence/time -
+    // never a locally-computed match. Still present, still async-callable, still the
+    // one and only call site tryAutoPunch() reaches.
+    check('confirmPunch is still present and is now async (the one documented, approved exception to byte-for-byte - see PROGRESS_REPORT.md)', templated.script.includes('async function confirmPunch('));
     await checkAsync('a real holiday in ap_holidays shows up in the templated HOL/HOLT, replacing the demo\'s own fixed 2026 sample list', async () => {
       await apHolidaysService.upsertHoliday({ date: '2099-01-01', name: 'Test Holiday', type: 'Company', by: 'test' });
       const r = await apBridgeService.buildTemplatedEngineScript('E1');

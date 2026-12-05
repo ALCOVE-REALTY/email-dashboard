@@ -199,13 +199,10 @@ async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst
  /* liveness: blink or slight head turn across frames */
  const L=fLive(r.landmarks),lv=CAM.live;lv.n++;lv.eMax=Math.max(lv.eMax,L.E);lv.eMin=Math.min(lv.eMin,L.E);lv.yMin=Math.min(lv.yMin,L.yaw);lv.yMax=Math.max(lv.yMax,L.yaw);
  if(!lv.ok&&lv.n>=3&&((lv.eMax>0&&lv.eMin<lv.eMax*.72)||(lv.yMax-lv.yMin)>.12)){lv.ok=true}
- /* match */
- if(!CAM.match){CAM.tries++;const me=FACES[ME];const d=fDist(r.descriptor,me.d);const oth=fNearestOther(r.descriptor,ME);
-  if(oth&&oth.d<d&&oth.d<faceTh()){st.textContent='⚠ Face does not match '+emp(ME).name.split(' ')[0];ring.className='fring bad';fStep('fs1','bad');
-   if(CAM.tries===6)log(`Face punch ${CAM.type} rejected for ${ME} — face is closer to another registered employee`,'System')}
-  else if(d<faceTh()){CAM.match={d,score:fScore(d),ms:Math.round(performance.now()-CAM.t0)};fStep('fs1','ok')}
-  else{st.textContent='Face not matching — look straight, good light';ring.className='fring warn';
-   if(CAM.tries===40){log(`Face punch ${CAM.type} failed for ${ME} — no match after repeated attempts`,'System');$('#pbtns').innerHTML=`<button class="btn p" onclick="punchSheet('${CAM.type}')">↻ Try again</button><button class="btn" onclick="closeM()">Cancel</button>`}}}
+ /* match - SECURITY-FIRST (direct instruction): identity is verified server-side in confirmPunch(),
+    never locally against FACES[ME].d (never bridged to the client at all, by design - see
+    apBridgeService.buildFaces). This frame-quality capture only records a live descriptor to send. */
+ if(!CAM.match){CAM.match={descriptor:Array.from(r.descriptor),ms:Math.round(performance.now()-CAM.t0)};fStep('fs1','ok')}
  if(CAM.match){ring.className='fring ok';if(lv.ok){fStep('fs2','ok')}else{st.textContent='✓ '+emp(ME).name.split(' ')[0]+' · blink once';fStep('fs2','wait')}}
  if(tryAutoPunch())return;
  setTimeout(faceLoop,40)}
@@ -227,13 +224,36 @@ function getLoc(){const el=$('#ploc');if(!el)return;el.className='locbox';el.inn
    log(`Punch ${CAM.type} blocked for ${ME} · outside registered location (${fmtDist(ns.d)} from ${ns.n})`,'System')}
   fStep('fs3',mode?'ok':'bad');tryAutoPunch()},
  e=>{const el2=$('#ploc');if(!el2)return;el2.innerHTML='⚠ '+(e.code===1?'Location permission denied. Turn on location to mark attendance.':'Could not get location ('+e.message+'). Move to open sky and retry.')+' <button class="btn sm" onclick="getLoc()">Retry</button>';el2.className='locbox bad';fStep('fs3','bad')},{enableHighAccuracy:true,timeout:20000,maximumAge:0})}
-function confirmPunch(){if(!CAM.match||!CAM.pos)return;const now=new Date();const m=CAM.match;
- const st=todayState(ME);const p={id:Date.now(),emp:ME,type:CAM.type,date:ymd(now),sd:CAM.type==='OUT'&&st.open?st.sd:ymd(now),ts:now.toISOString(),lat:CAM.pos.lat,lng:CAM.pos.lng,acc:CAM.pos.acc,dist:CAM.pos.dist,inside:CAM.pos.inside,wfh:CAM.pos.wfh,mode:CAM.pos.mode,odaId:CAM.pos.odaId,duty:CAM.pos.duty,site:CAM.pos.site,
-  face:{score:m.score,dist:+m.d.toFixed(3),ms:m.ms,live:POLICY.faceLive==='off'?'off':'passed',demo:!!m.demo},device:(navigator.userAgentData&&navigator.userAgentData.mobile)||/Mobi|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop',src:'Face match + GPS'};
- stopCam();PUNCHES.push(p);savePunches();
- log(`Punch ${p.type} ${ME} · ${now.toLocaleTimeString('en-IN')} · face match ${m.score}% in ${m.ms} ms${m.demo?' (DEMO simulation)':''} · ${p.lat.toFixed(4)},${p.lng.toFixed(4)} ±${p.acc}m · ${p.mode==='OUTDOOR'?'OUTDOOR DUTY ('+p.duty+')':p.wfh?'WFH':'office: '+p.site} · ${p.device}`,emp(ME).name);
- const w=$('#camwrap');if(w)w.innerHTML=`<div class="fdone"><div>✓</div><b>${emp(ME).name}</b><span>Punch ${p.type} · ${tStr(p.ts)}</span></div>`;const s2=$('#camst');
- const b=$('#pbtns');if(b)b.innerHTML='';setTimeout(()=>{closeM();toast(`Punch ${p.type} marked at ${tStr(p.ts)} · face ${m.score}%`);render()},900)}
+// SECURITY-FIRST (direct instruction): UI/animation/text/flow stay demo-identical, but the punch is
+// only ever saved once the server has independently verified the face descriptor distance against the
+// stored template (POLICY.faceTh), liveness, GPS geofence and server clock - confirmPunch never trusts
+// a locally-computed match. The one exception is the DEMO-ONLY "simulate match" button (demoFace(),
+// gated to AP_LOCAL_STORE via POLICY.demoMode - see apBridgeService), whose CAM.match carries demo:true
+// and has no real descriptor to verify - that path is left exactly as it was, synchronous and local.
+async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
+ if(m.demo){
+  const now=new Date();const st=todayState(ME);const p={id:Date.now(),emp:ME,type:CAM.type,date:ymd(now),sd:CAM.type==='OUT'&&st.open?st.sd:ymd(now),ts:now.toISOString(),lat:CAM.pos.lat,lng:CAM.pos.lng,acc:CAM.pos.acc,dist:CAM.pos.dist,inside:CAM.pos.inside,wfh:CAM.pos.wfh,mode:CAM.pos.mode,odaId:CAM.pos.odaId,duty:CAM.pos.duty,site:CAM.pos.site,
+   face:{score:m.score,dist:+m.d.toFixed(3),ms:m.ms,live:POLICY.faceLive==='off'?'off':'passed',demo:true},device:(navigator.userAgentData&&navigator.userAgentData.mobile)||/Mobi|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop',src:'Face match + GPS'};
+  stopCam();PUNCHES.push(p);savePunches();
+  log(`Punch ${p.type} ${ME} · ${now.toLocaleTimeString('en-IN')} · face match ${m.score}% in ${m.ms} ms (DEMO simulation) · ${p.lat.toFixed(4)},${p.lng.toFixed(4)} ±${p.acc}m · ${p.mode==='OUTDOOR'?'OUTDOOR DUTY ('+p.duty+')':p.wfh?'WFH':'office: '+p.site} · ${p.device}`,emp(ME).name);
+  const w=$('#camwrap');if(w)w.innerHTML=`<div class="fdone"><div>✓</div><b>${emp(ME).name}</b><span>Punch ${p.type} · ${tStr(p.ts)}</span></div>`;
+  const b=$('#pbtns');if(b)b.innerHTML='';setTimeout(()=>{closeM();toast(`Punch ${p.type} marked at ${tStr(p.ts)} · face ${m.score}%`);render()},900);
+  return}
+ stopCam();const st=$('#camst');if(st){st.textContent='Verifying…';st.className='camst ok'}
+ let result;
+ try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:CAM.type,lat:CAM.pos.lat,lng:CAM.pos.lng,accuracyM:CAM.pos.acc,faceDescriptor:m.descriptor,livenessPassed:CAM.live.ok,clientTimestamp:new Date().toISOString()})});result=await res.json()}
+ catch(e){result={ok:false,error:'Could not reach the server — check connection and retry.'}}
+ if(!result||!result.ok){CAM.match=null;CAM.done=false;const ring=$('#fring');if(ring)ring.className='fring bad';
+  if(st){st.textContent='⚠ '+((result&&result.error)||'Verification failed');st.className='camst bad'}
+  const b=$('#pbtns');if(b)b.innerHTML=`<button class="btn p" onclick="punchSheet('${CAM.type}')">↻ Try again</button><button class="btn" onclick="closeM()">Cancel</button>`;
+  return}
+ const r=result.record;
+ const p={id:r.id,emp:ME,type:r.type,date:ymd(new Date(r.serverTs)),sd:r.shiftDate,ts:new Date(r.serverTs).toISOString(),lat:r.lat,lng:r.lng,acc:r.accuracyM,dist:r.distanceM,inside:r.mode==='OFFICE',wfh:r.mode==='WFH',mode:r.mode,odaId:r.outdoorAccessId,duty:r.duty,site:r.site,
+  face:{score:r.face.score,dist:r.face.dist,ms:m.ms,live:r.face.live,demo:false},device:(navigator.userAgentData&&navigator.userAgentData.mobile)||/Mobi|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop',src:'Face match + GPS'};
+ PUNCHES.push(p);savePunches();
+ log(`Punch ${p.type} ${ME} · ${new Date(p.ts).toLocaleTimeString('en-IN')} · face match ${p.face.score}% · ${p.lat.toFixed(4)},${p.lng.toFixed(4)} ±${p.acc}m · ${p.mode==='OUTDOOR'?'OUTDOOR DUTY ('+p.duty+')':p.wfh?'WFH':'office: '+p.site} · ${p.device}`,emp(ME).name);
+ const w=$('#camwrap');if(w)w.innerHTML=`<div class="fdone"><div>✓</div><b>${emp(ME).name}</b><span>Punch ${p.type} · ${tStr(p.ts)}</span></div>`;
+ const b=$('#pbtns');if(b)b.innerHTML='';setTimeout(()=>{closeM();toast(`Punch ${p.type} marked at ${tStr(p.ts)} · face ${p.face.score}%`);render()},900)}
 const faceChip=p=>p.face?`<span class="c ok" title="distance ${p.face.dist} · ${p.face.ms} ms">✓ Face ${p.face.score}%${p.face.demo?' · demo':''}</span>`:p.photo?'<span class="c grey">Photo (legacy)</span>':'<span class="muted">—</span>';
 function punchTable(list){if(!list.length)return '<div class="muted" style="font-size:12.5px">No live punches yet — punch IN from the Dashboard to see the evidence here.</div>';
  return `<div class="tw"><table><thead><tr><th>Verification</th><th>Punch</th><th>Date & time</th><th>Location</th><th>Punch mode</th><th>Device</th></tr></thead><tbody>${list.map(p=>`<tr><td>${faceChip(p)}${p.face?`<div class="muted" style="font-size:11px">${p.face.ms} ms · liveness ${p.face.live}</div>`:''}</td><td><b>${p.type}</b><div class="muted" style="font-size:11px">${emp(p.emp).name}</div></td><td>${fdy(p.date)}<br><b>${new Date(p.ts).toLocaleTimeString('en-IN')}</b></td><td>${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}<br><span class="muted">±${p.acc} m</span> <a href="https://maps.google.com/?q=${p.lat},${p.lng}" target="_blank" rel="noopener">Map ↗</a></td><td>${p.mode==='OUTDOOR'?'<span class="c teal">🧭 Outdoor duty</span>':p.wfh?'<span class="c ok">🏠 WFH</span>':p.inside?'<span class="c ok">Office</span>':'<span class="c warn">Outside</span>'}<div class="muted" style="font-size:11px">${fmtDist(p.dist)} · ${p.site.split(' (')[0]}</div></td><td class="muted">${p.device}</td></tr>`).join('')}</tbody></table></div><div class="muted" style="font-size:11.5px;margin-top:6px">🔒 Read-only. No role (employee, manager or HR) can edit or delete a punch. No camera image is stored.</div>`}
