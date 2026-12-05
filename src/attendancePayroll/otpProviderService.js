@@ -11,7 +11,35 @@
 // enforced by check-whatsapp-gateway-facade.js.
 const whatsappGatewayFacade = require('../whatsappGatewayFacade');
 
+// AP_TEST_WHATSAPP_ALLOWLIST (your own direct instruction) - scoped ONLY to
+// this file's own real WhatsApp send (AP's OTP), never touching SUBH's own
+// whatsappGatewayFacade sends elsewhere. Unset (the normal/production
+// state): zero behaviour change, every real employee's number is sent to as
+// before. Set to a comma-separated list of numbers (any format
+// normalizePhone accepts): a target NOT on the list never reaches the real
+// gateway at all - logged clearly and returned as {ok:true, skipped:true},
+// never treated as a send failure (devMode's own DEV OTP console fallback
+// already covers local login regardless of this).
+function allowlistedPhones() {
+  const raw = process.env.AP_TEST_WHATSAPP_ALLOWLIST;
+  if (!raw) return null;
+  const set = new Set();
+  raw.split(',').forEach((p) => {
+    const normalized = whatsappGatewayFacade.normalizePhone(p.trim());
+    if (normalized) set.add(normalized);
+  });
+  return set;
+}
+
 async function sendViaWhatsApp(phone, code) {
+  const allowlist = allowlistedPhones();
+  if (allowlist) {
+    const normalized = whatsappGatewayFacade.normalizePhone(phone);
+    if (!allowlist.has(normalized)) {
+      console.log('[AttendX OTP] AP_TEST_WHATSAPP_ALLOWLIST set - skipped real WhatsApp send to ' + phone + ' (not on the allowlist)');
+      return { ok: true, skipped: true, reason: 'not_in_ap_test_whatsapp_allowlist' };
+    }
+  }
   const text = 'Your AttendX login code is ' + code + '. It is valid for 5 minutes. Do not share this code with anyone.';
   return whatsappGatewayFacade.sendWhatsAppMessage(phone, text);
 }

@@ -56,7 +56,8 @@ async function callAttendxRoute(router, method, routePath, { body, params, empCo
 const FAKE_EMPLOYEES = [
   { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000001' },
   { employeeId: 'E2', name: 'Priyanka Das', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000002' },
-  { employeeId: 'E3', name: 'No Phone Employee', department: 'Sales', status: 'ACTIVE', contactNumber: '' }
+  { employeeId: 'E3', name: 'No Phone Employee', department: 'Sales', status: 'ACTIVE', contactNumber: '' },
+  { employeeId: 'E4', name: 'Allowlist Test Employee', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000004' }
 ];
 function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
 
@@ -109,6 +110,41 @@ async function main() {
       try { await otpProviderService.sendOtp('9830000001', '123456'); } catch (err) { threw = /not configured/i.test(err.message); }
       delete process.env.AP_OTP_SMS_ENABLED;
       return threw;
+    });
+
+    console.log('='.repeat(70));
+    console.log('AP_TEST_WHATSAPP_ALLOWLIST - local/manual-testing safety net, scoped to AP\'s own WhatsApp OTP send only');
+    console.log('='.repeat(70));
+    check('unset by default (no behaviour change unless explicitly configured)', !process.env.AP_TEST_WHATSAPP_ALLOWLIST);
+    await checkAsync('with no allowlist set, a real send still goes out to any phone', async () => {
+      sentMessages.length = 0;
+      await otpProviderService.sendOtp('9830000002', '111111');
+      return sentMessages.some((m) => m.phone === '9830000002');
+    });
+    await checkAsync('with an allowlist set, a phone NOT on it is skipped - never reaches the real gateway', async () => {
+      process.env.AP_TEST_WHATSAPP_ALLOWLIST = '9830000099';
+      sentMessages.length = 0;
+      const result = await otpProviderService.sendOtp('9830000002', '222222');
+      delete process.env.AP_TEST_WHATSAPP_ALLOWLIST;
+      return result.ok === true && result.skipped === true && sentMessages.length === 0;
+    });
+    await checkAsync('with an allowlist set, a phone ON it (any reasonable format) still sends for real', async () => {
+      process.env.AP_TEST_WHATSAPP_ALLOWLIST = '+91 98300-00099, 9830000111';
+      sentMessages.length = 0;
+      const result = await otpProviderService.sendOtp('9830000099', '333333');
+      delete process.env.AP_TEST_WHATSAPP_ALLOWLIST;
+      return result.ok === true && !result.skipped && sentMessages.some((m) => m.phone === '9830000099' && m.text.includes('333333'));
+    });
+    await checkAsync('requestOtp still succeeds (and dev mode still logs the code) for a real employee skipped by the allowlist', async () => {
+      // A dedicated fake employee (E4, 9830000004), never reused by any
+      // other test in this file - requestOtp's own 60s resend cooldown/
+      // lockout state is per-phone, so reusing E1/E2's number here would
+      // make a LATER test (their own first real requestOtp call) fail.
+      process.env.AP_TEST_WHATSAPP_ALLOWLIST = '9830000099';
+      sentMessages.length = 0;
+      const result = await employeeAuthService.requestOtp('9830000004');
+      delete process.env.AP_TEST_WHATSAPP_ALLOWLIST;
+      return result.ok === true && sentMessages.length === 0;
     });
 
     console.log('='.repeat(70));
