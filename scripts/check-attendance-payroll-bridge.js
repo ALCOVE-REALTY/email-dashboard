@@ -113,6 +113,20 @@ async function main() {
         return r.demoModeAllowed === true && r.script.includes('demoMode:true');
       } finally { apStore.isLocalStoreEnabled = orig; }
     });
+    await checkAsync('RV (shift rules) is always real - ruleVersionEngine.listVersions() self-seeds, so it is never empty - the real HO/SALES/SITE seed values show up (byte-identical to the demo\'s own SH0/GRP0, confirmed by ruleVersionEngine.js\'s own header)', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.rvBridged === true && r.script.includes('"General Shift"') && r.script.includes('"HO1"');
+    });
+    await checkAsync('SITES falls back to the demo\'s own 5 fixed Kolkata addresses when no real office location is configured yet (never an empty array that would crash nearestSite())', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.sitesBridged === false && r.script.includes("let SITES=[{n:'The Curve");
+    });
+    await checkAsync('SITES is real once a real office location exists (officeLocationService)', async () => {
+      const officeLocationService = require('../src/attendancePayroll/officeLocationService');
+      await officeLocationService.upsertLocation({ name: 'Real Test Office', lat: 12.3456, lng: 78.9012, radiusM: 100, by: 'owner@test.local' });
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.sitesBridged === true && r.script.includes('"Real Test Office"') && !r.script.includes("let SITES=[{n:'The Curve");
+    });
     await checkAsync('a real approved leave for the bridged department shows up in the templated LEAVES', async () => {
       const leaveRequestService = require('../src/attendancePayroll/leaveRequestService');
       const ruleVersionEngine = require('../src/attendancePayroll/ruleVersionEngine');

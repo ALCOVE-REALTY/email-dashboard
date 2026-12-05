@@ -106,6 +106,34 @@ async function buildPunchesFor(empCodes) {
   return all;
 }
 
+// RV - the demo's own versioned {SH (shifts), GRP (policies), ASG
+// (assignments)} snapshot array. The REAL ruleVersionEngine.js was
+// itself ported from this exact demo (see its own header comment) - its
+// listVersions() already returns {shifts,policies,assignments,from,...}
+// in the SAME shape, just different key names, so this is a rename, not
+// a re-derivation.
+async function buildRv() {
+  const ruleVersionEngine = require('./ruleVersionEngine');
+  const versions = await ruleVersionEngine.listVersions();
+  return versions.map((v) => ({
+    from: v.from,
+    SH: v.shifts,
+    GRP: v.policies,
+    ASG: Object.fromEntries(Object.entries(v.assignments || {}).map(([empCode, a]) => [empCode, { grp: a.policyCode, sh: a.shiftOverride }])),
+    on: new Date(v.changedAt).toISOString().slice(0, 10),
+    by: v.changedBy || 'System'
+  }));
+}
+
+// SITES - the real office locations (officeLocationService, Phase 2),
+// never the demo's own 5 fixed Kolkata addresses. Critical for the punch
+// flow's own geofencing to mean anything real.
+async function buildSites() {
+  const officeLocationService = require('./officeLocationService');
+  const records = await officeLocationService.listRecords().catch(() => []);
+  return records.map((r) => ({ n: r.name, lat: r.lat, lng: r.lng, r: r.radiusM }));
+}
+
 // Builds the templated engine script for ONE logged-in employee -
 // substitutes ME/EMPS/PUNCHES (and, best-effort, LEAVES for THIS
 // employee's own department window) with real data; every other global
@@ -128,6 +156,12 @@ async function buildTemplatedEngineScript(empCode) {
   const holidays = await apHolidaysService.listHolidays().catch(() => []);
   const hol = {}; const holt = {};
   holidays.forEach((h) => { hol[h.date] = h.name; holt[h.date] = h.type; });
+  // Both fall back to the demo's own fixture (never inject an empty/null
+  // array - RV=[]/SITES=[] would make the demo's own rv()/nearestSite()
+  // throw or behave nonsensically) when there's genuinely nothing real
+  // configured yet, or the fetch itself fails.
+  const rv = await buildRv().catch(() => []);
+  const sites = await buildSites().catch(() => []);
 
   // ME - the one real employee this whole page is for. Never read from
   // localStorage at all now (a cleaner, more robust substitute for the
@@ -162,6 +196,27 @@ async function buildTemplatedEngineScript(empCode) {
     /let HOLT=\{[\s\S]*?\};let HOL=\{[\s\S]*?\};/,
     'let HOLT=' + jsLiteral(holt) + ';let HOL=' + jsLiteral(hol) + ';'
   );
+  // RV - the real, versioned shift/policy/assignment snapshot
+  // (ruleVersionEngine.js) - CRITICAL for shift timing/late/grace/comp-
+  // off math to reflect the real company's own rules rather than the
+  // demo's own HO/SALES/SITE sample. Skipped (keeps the demo's own
+  // fixture) only if nothing real exists yet at all.
+  if (rv.length) {
+    src = src.replace(
+      /let RV=\[\{from:'2000-01-01',SH:clone\(SH0\),GRP:clone\(GRP0\),ASG:clone\(ASG0\),on:'2026-04-01',by:'System'\}\];/,
+      'let RV=' + jsLiteral(rv) + ';'
+    );
+  }
+  // SITES - the real office locations (officeLocationService) - CRITICAL
+  // for the punch flow's own geofencing to check against real addresses,
+  // not the demo's 5 fixed Kolkata sites. Skipped (keeps the demo's own
+  // fixture) only if no real office location is configured yet at all.
+  if (sites.length) {
+    src = src.replace(
+      /let SITES=\[\{n:'The Curve[\s\S]*?\}\];/,
+      'let SITES=' + jsLiteral(sites) + ';'
+    );
+  }
   // POLICY.demoMode - your own direct instruction (C.8): the demo's own
   // "Demo only · simulate match" button (demoBtn(), gated on this ONE
   // flag already in the demo's own code - nothing to add, just flip the
@@ -175,7 +230,7 @@ async function buildTemplatedEngineScript(empCode) {
   const demoModeAllowed = apStore.isLocalStoreEnabled();
   src = src.replace(/demoMode:true/, 'demoMode:' + demoModeAllowed);
 
-  return { script: src, me, emps, demoModeAllowed };
+  return { script: src, me, emps, demoModeAllowed, rvBridged: rv.length > 0, sitesBridged: sites.length > 0 };
 }
 
 module.exports = { buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor };
