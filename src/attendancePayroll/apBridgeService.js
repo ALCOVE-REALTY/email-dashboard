@@ -134,6 +134,47 @@ async function buildSites() {
   return records.map((r) => ({ n: r.name, lat: r.lat, lng: r.lng, r: r.radiusM }));
 }
 
+// ODA (approved outdoor-duty access) / ODR (outdoor-duty requests) - real
+// outdoorAccessService/outdoorRequestService data, scoped to the bridged
+// department window (same empCodes as EMPS/PUNCHES/LEAVES above).
+async function buildOutdoor(empCodes) {
+  const outdoorAccessService = require('./outdoorAccessService');
+  const outdoorRequestService = require('./outdoorRequestService');
+  const allAccess = await outdoorAccessService.listRecords().catch(() => []);
+  const oda = allAccess.filter((a) => empCodes.includes(a.empCode)).map((a) => ({
+    id: a.id, emp: a.empCode, from: a.from, to: a.to, duty: a.duty, place: a.place, ref: a.ref,
+    by: a.by, on: payCycleService.ymd(new Date(a.on)), revoked: a.revoked ? { at: payCycleService.ymd(new Date(a.revoked.at)), by: a.revoked.by } : null
+  }));
+  const allRequests = await outdoorRequestService.listRecords().catch(() => []);
+  const odr = allRequests.filter((r) => empCodes.includes(r.empCode)).map((r) => ({
+    id: r.id, emp: r.empCode, from: r.from, to: r.to, duty: r.duty, place: r.place, reason: r.reason,
+    status: r.status, reqOn: new Date(r.reqOn).toISOString().slice(0, 16).replace('T', ' '),
+    apFrom: r.apFrom, apTo: r.apTo, remark: r.remark
+  }));
+  return { oda, odr };
+}
+
+// FACES - registration STATUS only (registered: yes/no, since-when) -
+// deliberately NEVER the real encrypted template/descriptor/thumbnail.
+// The demo's own client-side face comparison (FACES[ME].d against a live
+// descriptor, entirely in the browser) is exactly the design this whole
+// project's own earlier handover explicitly rejected for the real app
+// (DPDP Act 2023 - "the server re-verifies, a live descriptor is used
+// in-memory and discarded, never trusted from the client"). Real face
+// verification for an actual punch SAVE must still go through the
+// existing, already-secure, server-side punchService/faceTemplateService
+// path - wiring THAT redirect is the write-path bridge (not built in this
+// increment - see PROGRESS_REPORT.md's own parity table, item C.6).
+async function buildFaces(empCodes) {
+  const faceTemplateService = require('./faceTemplateService');
+  const faces = {};
+  for (const empCode of empCodes) {
+    const meta = await faceTemplateService.getMeta(empCode).catch(() => null);
+    if (meta) faces[empCode] = { demo: false, on: payCycleService.ymd(new Date(meta.registeredAt)) };
+  }
+  return faces;
+}
+
 // Builds the templated engine script for ONE logged-in employee -
 // substitutes ME/EMPS/PUNCHES (and, best-effort, LEAVES for THIS
 // employee's own department window) with real data; every other global
@@ -162,6 +203,8 @@ async function buildTemplatedEngineScript(empCode) {
   // configured yet, or the fetch itself fails.
   const rv = await buildRv().catch(() => []);
   const sites = await buildSites().catch(() => []);
+  const { oda, odr } = await buildOutdoor(empCodes).catch(() => ({ oda: [], odr: [] }));
+  const faces = await buildFaces(empCodes).catch(() => ({}));
 
   // ME - the one real employee this whole page is for. Never read from
   // localStorage at all now (a cleaner, more robust substitute for the
@@ -217,6 +260,25 @@ async function buildTemplatedEngineScript(empCode) {
       'let SITES=' + jsLiteral(sites) + ';'
     );
   }
+  // ODA/ODR - real outdoor-duty access/requests (outdoorAccessService/
+  // outdoorRequestService), scoped to this employee's own bridged
+  // department window - same reasoning as LEAVES above (every OTHER demo
+  // fixture employee outside this department has nothing stale left to
+  // show once EMPS itself is narrowed).
+  src = src.replace(
+    /let ODA=\[[\s\S]*?\];\nlet ODR=/,
+    'let ODA=' + jsLiteral(oda) + ';\nlet ODR='
+  );
+  src = src.replace(
+    /let ODR=\[[\s\S]*?\}\];\ntry\{const rv=JSON\.parse\(localStorage\.getItem\('attendx_odr'\)\|\|'null'\);if\(Array\.isArray\(rv\)\)ODR=rv\}catch\(_\)\{\}/,
+    'let ODR=' + jsLiteral(odr) + ';'
+  );
+  // FACES - registration STATUS only, never a real template/descriptor -
+  // see buildFaces's own header for why.
+  src = src.replace(
+    /let FACES=\{\};try\{FACES=JSON\.parse\(localStorage\.getItem\('attendx_faces'\)\|\|'\{\}'\)\}catch\(_\)\{FACES=\{\}\}/,
+    'let FACES=' + jsLiteral(faces) + ';'
+  );
   // POLICY.demoMode - your own direct instruction (C.8): the demo's own
   // "Demo only · simulate match" button (demoBtn(), gated on this ONE
   // flag already in the demo's own code - nothing to add, just flip the
@@ -230,7 +292,11 @@ async function buildTemplatedEngineScript(empCode) {
   const demoModeAllowed = apStore.isLocalStoreEnabled();
   src = src.replace(/demoMode:true/, 'demoMode:' + demoModeAllowed);
 
-  return { script: src, me, emps, demoModeAllowed, rvBridged: rv.length > 0, sitesBridged: sites.length > 0 };
+  return {
+    script: src, me, emps, demoModeAllowed,
+    rvBridged: rv.length > 0, sitesBridged: sites.length > 0,
+    odaCount: oda.length, odrCount: odr.length, facesCount: Object.keys(faces).length
+  };
 }
 
 module.exports = { buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor };

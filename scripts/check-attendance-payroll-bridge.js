@@ -127,6 +127,22 @@ async function main() {
       const r = await apBridgeService.buildTemplatedEngineScript('E1');
       return r.sitesBridged === true && r.script.includes('"Real Test Office"') && !r.script.includes("let SITES=[{n:'The Curve");
     });
+    await checkAsync('ODA/ODR start empty (no real outdoor access/requests yet) - never crashes, never shows the demo\'s own fixture rows', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.odaCount === 0 && r.odrCount === 0 && !r.script.includes('Alipore Judges Court') && !r.script.includes('KMC Building Dept');
+    });
+    await checkAsync('a real outdoor-duty request shows up in the templated ODR once one exists for this bridged department', async () => {
+      const outdoorRequestService = require('../src/attendancePayroll/outdoorRequestService');
+      await outdoorRequestService.createRequest({ empCode: 'E1', from: '2099-04-01', to: '2099-04-02', duty: 'Official Work', place: 'Test Registry Office', reason: 'test', by: 'E1' });
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.odrCount === 1 && r.script.includes('Test Registry Office');
+    });
+    await checkAsync('FACES carries ONLY a registration status/date, never a real template/descriptor/thumbnail', async () => {
+      const faceTemplateService = require('../src/attendancePayroll/faceTemplateService');
+      await faceTemplateService.registerFace({ empCode: 'E1', descriptor: new Array(128).fill(0.1), consent: true, registeredBy: 'owner@test.local' });
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.facesCount === 1 && r.script.includes('"E1":{"demo":false') && !r.script.includes('templateEncrypted');
+    });
     await checkAsync('a real approved leave for the bridged department shows up in the templated LEAVES', async () => {
       const leaveRequestService = require('../src/attendancePayroll/leaveRequestService');
       const ruleVersionEngine = require('../src/attendancePayroll/ruleVersionEngine');
