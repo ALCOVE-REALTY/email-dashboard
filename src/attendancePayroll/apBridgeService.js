@@ -162,8 +162,20 @@ async function buildTemplatedEngineScript(empCode) {
     /let HOLT=\{[\s\S]*?\};let HOL=\{[\s\S]*?\};/,
     'let HOLT=' + jsLiteral(holt) + ';let HOL=' + jsLiteral(hol) + ';'
   );
+  // POLICY.demoMode - your own direct instruction (C.8): the demo's own
+  // "Demo only · simulate match" button (demoBtn(), gated on this ONE
+  // flag already in the demo's own code - nothing to add, just flip the
+  // default) and its random seed/genSes-based fake punch generation must
+  // only ever be reachable under AP_LOCAL_STORE=1. A surgical one-field
+  // substitution within the POLICY object literal, not a full POLICY
+  // bridge (POLICY's other fields - pfCeiling/esicLimit/wfhCap/etc. - are
+  // still the demo's own defaults for now, a separate, larger task - see
+  // PROGRESS_REPORT.md).
+  const apStore = require('./apStore');
+  const demoModeAllowed = apStore.isLocalStoreEnabled();
+  src = src.replace(/demoMode:true/, 'demoMode:' + demoModeAllowed);
 
-  return { script: src, me, emps };
+  return { script: src, me, emps, demoModeAllowed };
 }
 
 module.exports = { buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor };

@@ -100,6 +100,19 @@ async function main() {
       const r = await apBridgeService.buildTemplatedEngineScript('E1');
       return r.script.includes('"2099-01-01":"Test Holiday"') && !r.script.includes('"Republic Day"');
     });
+    await checkAsync('POLICY.demoMode (gates the "Demo only · simulate match" button) is false outside AP_LOCAL_STORE - this suite\'s own testBootstrap already forces AP_LOCAL_STORE off', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.demoModeAllowed === false && r.script.includes('demoMode:false');
+    });
+    await checkAsync('POLICY.demoMode is true when AP_LOCAL_STORE=1 is genuinely set (simulated here via apStore\'s own test seam, same convention as check-attendance-payroll-dev-otp.js)', async () => {
+      const apStore = require('../src/attendancePayroll/apStore');
+      const orig = apStore.isLocalStoreEnabled;
+      apStore.isLocalStoreEnabled = () => true;
+      try {
+        const r = await apBridgeService.buildTemplatedEngineScript('E1');
+        return r.demoModeAllowed === true && r.script.includes('demoMode:true');
+      } finally { apStore.isLocalStoreEnabled = orig; }
+    });
     await checkAsync('a real approved leave for the bridged department shows up in the templated LEAVES', async () => {
       const leaveRequestService = require('../src/attendancePayroll/leaveRequestService');
       const ruleVersionEngine = require('../src/attendancePayroll/ruleVersionEngine');
