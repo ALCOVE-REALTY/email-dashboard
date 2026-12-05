@@ -462,6 +462,42 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('"catch-up on reconnect" (LIVE INCIDENT, 2026-12) - a genuine not-ok -> ok transition also triggers an immediate /events poll, not just the next scheduled tick');
+    console.log('='.repeat(70));
+    await checkAsync('a genuine recovery (close -> open) triggers an immediate /events fetch, not just a pill update', async () => {
+      process.env.WHATSAPP_GATEWAY = 'new'; // pollEvents()'s own gate - unrelated to processEvent's own handling
+      await receive.processEvent({ eventId: 'ev-reconnect-pre-1', event: 'number.status', data: { numberId: 'fake-number-id', state: 'close' } });
+      const originalFetch = global.fetch;
+      let eventsCalled = false;
+      global.fetch = async (url, opts) => {
+        if (String(url).includes('/events')) { eventsCalled = true; return { ok: true, json: async () => ({ events: [], nextAfter: 0, hasMore: false }) }; }
+        return originalFetch(url, opts);
+      };
+      try {
+        await receive.processEvent({ eventId: 'ev-reconnect-1', event: 'number.status', data: { numberId: 'fake-number-id', state: 'open' } });
+        // pollEvents() is fired-and-forgotten (never blocks the webhook
+        // ack) - give its microtask/fetch a brief moment to actually run.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return eventsCalled;
+      } finally { global.fetch = originalFetch; delete process.env.WHATSAPP_GATEWAY; }
+    });
+    await checkAsync('a routine repeat (open -> open, already healthy) does NOT trigger an extra /events fetch', async () => {
+      process.env.WHATSAPP_GATEWAY = 'new';
+      await receive.processEvent({ eventId: 'ev-no-reconnect-pre-1', event: 'number.status', data: { numberId: 'fake-number-id', state: 'open' } });
+      const originalFetch = global.fetch;
+      let eventsCalled = false;
+      global.fetch = async (url, opts) => {
+        if (String(url).includes('/events')) { eventsCalled = true; return { ok: true, json: async () => ({ events: [], nextAfter: 0, hasMore: false }) }; }
+        return originalFetch(url, opts);
+      };
+      try {
+        await receive.processEvent({ eventId: 'ev-no-reconnect-1', event: 'number.status', data: { numberId: 'fake-number-id', state: 'open' } });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return !eventsCalled;
+      } finally { global.fetch = originalFetch; delete process.env.WHATSAPP_GATEWAY; }
+    });
+
+    console.log('='.repeat(70));
     console.log('whatsappGatewayFacade.listMessages/listChats - old passthrough, new translation');
     console.log('='.repeat(70));
     await checkAsync('old gateway (unset): listMessages delegates straight to whatsapp.listMessages', async () => {

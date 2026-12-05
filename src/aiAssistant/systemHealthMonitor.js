@@ -154,14 +154,21 @@ function interpretWebhookNumberState(state) {
   if (state === 'replaced') return { healthy: false, level: 'bad', reason: 'status is "replaced" (device replaced/reset)' };
   return { healthy: true, level: 'unknown', reason: state ? ('unrecognized state "' + state + '"') : 'no state field present' };
 }
+// LIVE INCIDENT fix (2026-12, "catch-up on reconnect") - callers (the
+// webhook handler) use wasRecovery to decide whether to also trigger an
+// immediate /events catch-up poll, rather than only on the next
+// scheduled tick - "transitioned from not-ok to ok" is a genuine
+// reconnect, never just a routine repeat of the same healthy state.
 function pushGatewayStatusFromWebhook(state) {
+  const wasOk = latestGatewayV1Session ? Boolean(latestGatewayV1Session.ok) : true; // no prior session recorded - never treat the very first sighting as "recovered from" anything
   const interpreted = interpretWebhookNumberState(state);
   const pushed = {
     ok: interpreted.healthy,
     status: { status: state === 'open' ? 'active' : state },
     health: null, decryptionFailures: 0, duplicatesSuppressed: 0,
     pushedFromWebhookAt: Date.now(),
-    error: interpreted.healthy ? null : interpreted.reason
+    error: interpreted.healthy ? null : interpreted.reason,
+    wasRecovery: interpreted.healthy && !wasOk
   };
   latestGatewayV1Session = pushed;
   return pushed;

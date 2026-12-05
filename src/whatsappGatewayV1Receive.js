@@ -349,7 +349,20 @@ async function processEvent(evt) {
   // gate) to notice. The periodic pull-based check keeps running
   // unchanged as the authority for anything this push doesn't cover.
   if (evt && evt.event === 'number.status' && evt.data) {
-    try { require('./aiAssistant/systemHealthMonitor').pushGatewayStatusFromWebhook(evt.data.state || null); } catch (err) { /* best effort - the periodic check still covers this */ }
+    let wasRecovery = false;
+    try { wasRecovery = Boolean(require('./aiAssistant/systemHealthMonitor').pushGatewayStatusFromWebhook(evt.data.state || null).wasRecovery); } catch (err) { /* best effort - the periodic check still covers this */ }
+    // LIVE INCIDENT fix (2026-12, "catch-up on reconnect") - a genuine
+    // recovery (not-ok -> ok, never just a routine repeat "open") also
+    // runs an immediate /events catch-up poll right now, instead of
+    // waiting for the scheduler's own next tick - this is exactly the
+    // gap bug 5 described: a real incident where status never visibly
+    // flipped in OUR OWN connection-tracking (so the existing
+    // catchUpAfterGap('reconnect') mechanism in whatsappAssistant.js,
+    // gated on that flip, never had a reason to fire). Fire-and-forget -
+    // pollEvents() already has its own scheduler-level timeout/safety net
+    // (whatsappPollScheduler.js), so this must never make the webhook ack
+    // itself wait on it.
+    if (wasRecovery) pollEvents().catch((err) => console.error('[whatsapp-gateway-v1] immediate catch-up poll on reconnect failed (next scheduled tick still covers it): ' + err.message));
     return { kept: false, reason: 'number.status pushed to pill (no message payload (not a message.received/updated event))' };
   }
   const rawMessage = evt && evt.data && evt.data.message;
