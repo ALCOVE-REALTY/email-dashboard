@@ -967,7 +967,14 @@ async function updateGatewayPillState(gatewayCheckResult, opts) {
     debounce.alertSentForIncident = false;
     debounce.ownAlertSent = false;
   }
-  if (isFailing && persistedMs >= persistBeforeAlertMs() && (!debounce.alertSentForIncident || now - debounce.lastAlertSentAt > RE_ALERT_INTERVAL_MS)) {
+  // LIVE INCIDENT fix (2026-12, "stuck alert repeats") - the FIRST alert
+  // for a new incident always fires immediately, any time of day (never
+  // suppressed); only a REPEAT (a reminder that the SAME incident is
+  // still ongoing) also requires it currently being working hours, so a
+  // reminder can never land at 2am even if the 24h mark falls then (it
+  // just waits for the next tick that's both >=24h and in working hours).
+  const isRepeatReAlert = isFailing && persistedMs >= persistBeforeAlertMs() && debounce.alertSentForIncident && now - debounce.lastAlertSentAt > RE_ALERT_INTERVAL_MS;
+  if (isFailing && persistedMs >= persistBeforeAlertMs() && (!debounce.alertSentForIncident || (isRepeatReAlert && await isWithinWorkingHoursNowForAlerts()))) {
     if (!suppressAlert) {
       await sendGatewayDownAlert(gatewayCheckResult, debounce.failingSince, opts && opts.lastIncomingAt).catch(() => {});
       debounce.ownAlertSent = true;
@@ -1164,7 +1171,12 @@ async function updateCheckAlertState(checkKey, checkResult, opts) {
     }
     debounce.alertSentForIncident = false;
   }
-  if (isFailing && persistedMs >= persistBeforeAlertMs() && (!debounce.alertSentForIncident || now - debounce.lastAlertSentAt > RE_ALERT_INTERVAL_MS)) {
+  // LIVE INCIDENT fix (2026-12, "stuck alert repeats") - same reasoning
+  // as updateGatewayPillState's own identical change: the first alert
+  // for a new incident always fires immediately; a REPEAT reminder also
+  // requires it currently being working hours.
+  const isRepeatReAlert = isFailing && persistedMs >= persistBeforeAlertMs() && debounce.alertSentForIncident && now - debounce.lastAlertSentAt > RE_ALERT_INTERVAL_MS;
+  if (isFailing && persistedMs >= persistBeforeAlertMs() && (!debounce.alertSentForIncident || (isRepeatReAlert && await isWithinWorkingHoursNowForAlerts()))) {
     const text = opts.downText ? opts.downText(checkResult, debounce) : ('⚠️ ' + label + ': ' + (checkResult.error || 'unknown problem'));
     await sendToAlertRecipients(text, '⚠️ SUBH: ' + label, side).catch(() => {});
     debounce.lastAlertSentAt = now;
@@ -1273,11 +1285,27 @@ async function checkGatewayEventsPoll() {
 }
 
 // Durable in KV (2026-11-24, direct instruction - see the module comment
-// above for why this changed from in-memory). Re-alerts at most once
-// every 30 minutes while a failure persists, instead of every single
-// 2-minute tick - and now that "while a failure persists" genuinely
-// means persists, not "since this particular process happened to start."
-const RE_ALERT_INTERVAL_MS = 30 * 60 * 1000;
+// above for why this changed from in-memory).
+// LIVE INCIDENT fix (2026-12, "stuck alert repeats") - was 30 minutes,
+// which is a deliberate, working-as-designed reminder cadence, not a
+// bug - but direct instruction (after the 4-5 Dec incident alerted every
+// 30 min for 15 straight hours) changes this to "one alert when it
+// starts, one Recovered when it clears, at most one reminder per day
+// while still failing" - for every health check, not just this one.
+// Combined with requireWorkingHoursForReAlert below (checked at the call
+// site), a reminder can also never land outside working hours.
+const RE_ALERT_INTERVAL_MS = 24 * 60 * 60 * 1000;
+// A repeat alert only ever actually SENDS during working hours (checked
+// live at send time, never just at the 24h mark) - if the 24h mark lands
+// outside working hours, lastAlertSentAt simply stays put until the next
+// tick that's both >=24h AND within working hours, so a reminder can
+// never land at 2am.
+async function isWithinWorkingHoursNowForAlerts() {
+  try {
+    const whatsappAssistant = require('./whatsappAssistant');
+    return await whatsappAssistant.isWithinWorkingHoursNow();
+  } catch (err) { return true; } // fail open - never silently suppress a real alert over a helper error
+}
 // HARDENING (2026-11-25, direct instruction) - "when a problem is
 // detected... for more than 5 minutes, send once." Test-only override
 // seam (HEALTH_ALERT_PERSIST_MS) - same convention as this codebase's
