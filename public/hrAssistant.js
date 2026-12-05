@@ -6221,11 +6221,25 @@
   // own backupNowResult reset, the one extra line this page had).
   // LIVE BUG FIX (2026-11) - closePanel(true): see that same function's
   // own comment for why.
+  // LIVE INCIDENT fix (2026-12, "pill lag") - the gateway pill now also
+  // updates immediately via a webhook push (see processEvent's own
+  // comment), but that's only useful if the OPEN page actually re-fetches
+  // soon after - before this, the card only ever refreshed once, when
+  // first opened. Same always-on-while-ever-opened-once pattern as
+  // commsPollTimer above (started once, left running - this is one
+  // small JSON fetch, same cost class). Guarded so re-opening this page
+  // never stacks a second timer.
+  let systemHealthPollTimer = null;
+  function startSystemHealthPolling() {
+    if (systemHealthPollTimer) return;
+    systemHealthPollTimer = setInterval(loadSystemHealthCard, 8000);
+  }
   window.__hrAssistantOpenDataBackups = function () {
     if (window.__hrAssistantClosePanel) window.__hrAssistantClosePanel(true);
     if (window.setView) window.setView('dataBackups', { resetHistory: true });
     if (backupNowResult) backupNowResult.innerHTML = '';
     loadDataBackupsPage();
+    startSystemHealthPolling();
   };
 
   // Settings history (TASK 3, 2026-11, direct instruction) - every

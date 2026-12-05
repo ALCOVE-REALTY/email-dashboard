@@ -341,6 +341,17 @@ async function processEvent(evt) {
     await recordMessageStatus(evt.data.waKey, { status: evt.data.status || null, reason: evt.data.reason || null, at: evt.data.at || null });
     return { kept: false, reason: 'message.status recorded (not a conversation message)' };
   }
+  // LIVE INCIDENT fix (2026-12, "pill lag") - a number.status event
+  // (`{numberId, state: "open"|"close"|"replaced", code}`) means our own
+  // session state just changed; push it straight to the System health
+  // card's own pill status instead of waiting up to ~6 minutes for the
+  // next periodic check (2-min tick + its own 2-tick recovery-confirm
+  // gate) to notice. The periodic pull-based check keeps running
+  // unchanged as the authority for anything this push doesn't cover.
+  if (evt && evt.event === 'number.status' && evt.data) {
+    try { require('./aiAssistant/systemHealthMonitor').pushGatewayStatusFromWebhook(evt.data.state || null); } catch (err) { /* best effort - the periodic check still covers this */ }
+    return { kept: false, reason: 'number.status pushed to pill (no message payload (not a message.received/updated event))' };
+  }
   const rawMessage = evt && evt.data && evt.data.message;
   if (!rawMessage) return { kept: false, reason: 'no message payload (not a message.received/updated event)' };
   const message = normalizeMessage(rawMessage);

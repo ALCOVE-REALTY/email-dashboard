@@ -134,6 +134,39 @@ function getLatestMetrics() { return latestMetrics; }
 let latestGatewayV1Session = null;
 function getLatestGatewayV1Session() { return latestGatewayV1Session; }
 
+// LIVE INCIDENT fix (2026-12, "pill lag") - the gateway pushes a
+// number.status WEBHOOK EVENT the instant its own session state changes
+// (`{numberId, state: "open"|"close"|"replaced", code}` - a different,
+// simpler vocabulary than the HTTP GET /numbers/{id} status endpoint's
+// own `status` field, which is what checkGatewayV1Session's periodic
+// pull-based check and interpretNumberStatus both read). Before this fix,
+// the pill only ever updated on the next 2-minute tick (plus a 2-tick
+// recovery-confirm gate) - up to ~6 minutes of lag after a real recovery.
+// This lets the webhook push an immediate update to the SAME
+// latestGatewayV1Session the pill already reads, bypassing that wait
+// entirely - the periodic pull-based check keeps running unchanged as
+// the fallback/authority for anything the webhook push doesn't cover
+// (e.g. a missed webhook delivery, or decryptionFailures/duplicates
+// counts, which only the HTTP health endpoint reports).
+function interpretWebhookNumberState(state) {
+  if (state === 'open') return { healthy: true, level: 'healthy', reason: null };
+  if (state === 'close') return { healthy: false, level: 'bad', reason: 'status is "close"' };
+  if (state === 'replaced') return { healthy: false, level: 'bad', reason: 'status is "replaced" (device replaced/reset)' };
+  return { healthy: true, level: 'unknown', reason: state ? ('unrecognized state "' + state + '"') : 'no state field present' };
+}
+function pushGatewayStatusFromWebhook(state) {
+  const interpreted = interpretWebhookNumberState(state);
+  const pushed = {
+    ok: interpreted.healthy,
+    status: { status: state === 'open' ? 'active' : state },
+    health: null, decryptionFailures: 0, duplicatesSuppressed: 0,
+    pushedFromWebhookAt: Date.now(),
+    error: interpreted.healthy ? null : interpreted.reason
+  };
+  latestGatewayV1Session = pushed;
+  return pushed;
+}
+
 // UI fix (2026-11), direct instruction - "Incoming pipeline: OK / STUCK at
 // <stage>" aggregate status for the Data & Backups page's new compact
 // card. Same "never trigger a fresh check just from viewing the card"
@@ -1426,7 +1459,7 @@ async function runHealthCheck() {
 
 module.exports = {
   runHealthCheck, checkKv, checkReplyPipeline, checkSchedulerHeartbeat, checkSendFlushHeartbeat, checkFailedSends,
-  checkKvLatency, checkEventLoopLag, checkAiFallbackStreak, checkGatewayV1Session, getLatestGatewayV1Session, getIncomingPipelineStatus, startMetricsLog, getLatestMetrics, recordKvLatency, kvLatencyP95Ms,
+  checkKvLatency, checkEventLoopLag, checkAiFallbackStreak, checkGatewayV1Session, getLatestGatewayV1Session, pushGatewayStatusFromWebhook, getIncomingPipelineStatus, startMetricsLog, getLatestMetrics, recordKvLatency, kvLatencyP95Ms,
   getAlertDebounceState, setAlertDebounceState,
   isGatewayConsecutivelyBad,
   getGatewayPillStatus, getGatewayPillDebounceState, setGatewayPillDebounceState, updateGatewayPillState, persistBeforeAlertMs,

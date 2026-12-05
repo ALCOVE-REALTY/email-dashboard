@@ -428,6 +428,40 @@ async function main() {
       }
     });
     console.log('='.repeat(70));
+    console.log('"pill lag" (LIVE INCIDENT, 2026-12) - a number.status webhook event pushes the pill status immediately, bypassing the periodic check');
+    console.log('='.repeat(70));
+    await checkAsync('processEvent: a number.status "open" event immediately marks the pill healthy, with no message payload kept', async () => {
+      const systemHealthMonitor = require('../src/aiAssistant/systemHealthMonitor');
+      const result = await receive.processEvent({ eventId: 'ev-pill-open-1', event: 'number.status', data: { numberId: 'fake-number-id', state: 'open', code: null } });
+      const session = systemHealthMonitor.getLatestGatewayV1Session();
+      return result.kept === false && /number.status/.test(result.reason) && Boolean(session) && session.ok === true;
+    });
+    await checkAsync('processEvent: a number.status "close" event immediately marks the pill unhealthy', async () => {
+      const systemHealthMonitor = require('../src/aiAssistant/systemHealthMonitor');
+      const result = await receive.processEvent({ eventId: 'ev-pill-close-1', event: 'number.status', data: { numberId: 'fake-number-id', state: 'close', code: null } });
+      const session = systemHealthMonitor.getLatestGatewayV1Session();
+      return result.kept === false && Boolean(session) && session.ok === false && /close/.test(session.error || '');
+    });
+    await checkAsync('processEvent: a number.status "replaced" event also marks the pill unhealthy (device replaced/reset)', async () => {
+      const systemHealthMonitor = require('../src/aiAssistant/systemHealthMonitor');
+      await receive.processEvent({ eventId: 'ev-pill-open-2', event: 'number.status', data: { numberId: 'fake-number-id', state: 'open' } });
+      const result = await receive.processEvent({ eventId: 'ev-pill-replaced-1', event: 'number.status', data: { numberId: 'fake-number-id', state: 'replaced' } });
+      const session = systemHealthMonitor.getLatestGatewayV1Session();
+      return result.kept === false && session.ok === false && /replaced/.test(session.error || '');
+    });
+    await checkAsync('processEvent: an unrecognized number.status state fails open (never a false alarm on an unseen shape) and is still visible by name', async () => {
+      const systemHealthMonitor = require('../src/aiAssistant/systemHealthMonitor');
+      await receive.processEvent({ eventId: 'ev-pill-unknown-1', event: 'number.status', data: { numberId: 'fake-number-id', state: 'something_new' } });
+      const session = systemHealthMonitor.getLatestGatewayV1Session();
+      return session.ok === true && session.error === null;
+    });
+    await checkAsync('regression: a normal message.received event is completely unaffected by the number.status handling added alongside it', async () => {
+      const result = await receive.processEvent({ eventId: 'ev-pill-regression-1', event: 'message.received', data: { message: { waKey: 'true_pill_regression_1', fromMe: false, type: 'text', text: 'still works', chat: { kind: 'user', phone: '919800005070' } } } });
+      const rows = await feed.listContactFeed('919800005070', 5);
+      return result.kept === true && rows.some((r) => r.content.text === 'still works');
+    });
+
+    console.log('='.repeat(70));
     console.log('whatsappGatewayFacade.listMessages/listChats - old passthrough, new translation');
     console.log('='.repeat(70));
     await checkAsync('old gateway (unset): listMessages delegates straight to whatsapp.listMessages', async () => {
