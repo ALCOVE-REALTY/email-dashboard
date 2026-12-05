@@ -48,6 +48,9 @@ router.get('/demo-engine.js', employeeAuthService.requireEmployeeAuth, async (re
 router.get('/demo.css', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'demo.css'));
 });
+router.get('/bridge-write.js', employeeAuthService.requireEmployeeAuth, (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'apBridgeWrite.js'));
+});
 
 router.post('/auth/request-otp', async (req, res) => {
   const result = await employeeAuthService.requestOtp((req.body || {}).phone);

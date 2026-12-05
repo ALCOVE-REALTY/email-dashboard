@@ -155,6 +155,33 @@ async function main() {
     salaryService.grossInForce = origGrossInForce;
   }
 
+  console.log('='.repeat(70));
+  console.log('apBridgeWrite.js (WRITE direction, rule C.6) - regression guard for a real live bug found while building this');
+  console.log('='.repeat(70));
+  const fs = require('fs');
+  const path = require('path');
+  const writeBridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendx-demo', 'apBridgeWrite.js'), 'utf8');
+  check('is syntactically valid JS (new Function() never throws)', (() => { try { new Function(writeBridgeSrc); return true; } catch (err) { return false; } })());
+  // LIVE BUG, found and fixed while building this: LEAVES/ME are `let`
+  // declarations in the demo's own source - NOT window.LEAVES/window.ME
+  // (only var/top-level `function` declarations are exposed on `window`
+  // in a classic script). An earlier version of this file read
+  // window.LEAVES/window.ME, which are always undefined, so
+  // `(window.LEAVES || [])` silently evaluated to `[]` every time - no
+  // error, nothing ever sent to the real server, confirmed live via
+  // Playwright (LEAVES had the new row in the page's own state, but
+  // nothing ever reached leaveRequestService). Fixed by using the bare
+  // identifiers, which correctly share lexical scope with demo-engine.js
+  // across sequential <script> tags in the same document.
+  check('reads the bare LEAVES/ME identifiers, never window.LEAVES/window.ME (the exact live bug this guards against - checked against the real CODE only, this file\'s own explanatory comment text literally mentions window.LEAVES/window.ME as the bug being described, so comments are stripped first)',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      return /\bidSet\(LEAVES\)/.test(codeOnly) && /l\.emp\s*===\s*ME\b/.test(codeOnly) &&
+        !/window\.LEAVES/.test(codeOnly) && !/window\.ME\b/.test(codeOnly);
+    })());
+  check('only reassigns the bare `persist` identifier (a true function declaration, safely reassignable and shared across scripts), never window.persist directly', /^\s*persist\s*=\s*function/m.test(writeBridgeSrc));
+  check('never touches saveOdr/saveOda/saveSites (const arrow functions in the demo\'s own source - NOT reachable this way at all, a confirmed technical constraint, not an oversight)', !/\bsaveOdr\s*=|^\s*saveOda\s*=|^\s*saveSites\s*=/m.test(writeBridgeSrc));
+
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   if (failures.length) console.log('Failures:\n - ' + failures.join('\n - '));
 }

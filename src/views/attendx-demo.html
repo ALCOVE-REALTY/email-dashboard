@@ -51,6 +51,15 @@
       var s = document.createElement('script');
       s.src = '/api/attendx/demo-engine.js';
       s.onerror = function () { window.location.href = '/attendx'; };
+      s.onload = function () {
+        // WRITE direction (rule C.6) - loaded only after the engine
+        // script above has already run once, so every global it wraps
+        // already exists. Never touches a single engine function body -
+        // see apBridgeWrite.js's own header.
+        var w = document.createElement('script');
+        w.src = '/api/attendx/bridge-write.js';
+        document.body.appendChild(w);
+      };
       document.body.appendChild(s);
     })();
   </script>
