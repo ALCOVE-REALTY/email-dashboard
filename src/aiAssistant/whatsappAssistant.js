@@ -11690,6 +11690,19 @@ function isWorkingDaySync(year, month, day, holidaySet) {
   if (dayOfWeek === 0) return false;
   return !holidaySet.has(istCalendarDateKey(year, month, day));
 }
+// LIVE INCIDENT fix (2026-12, "flow-health alert") - "is RIGHT NOW within
+// working hours" (09:30-19:00 IST, Mon-Sat, excl. Holidays-list dates) -
+// a simple boolean, reusing the exact same window/holiday logic as
+// workingHoursElapsedSince above rather than a second copy of it.
+async function isWithinWorkingHoursNow(atDate) {
+  const now = atDate || new Date();
+  const reminderService = require('./reminderService');
+  const { year, month, day } = reminderService.istParts(now);
+  const holidaySet = await fetchHolidayDateSet();
+  if (!isWorkingDaySync(year, month, day, holidaySet)) return false;
+  const { start, end } = workingHoursWindowForIstDay(year, month, day);
+  return now >= start && now < end;
+}
 // Minutes of actual WORKING-HOURS time between fromDate and now - time
 // outside 09:30-19:00 IST, or any Sunday/Holidays-list date, never counts
 // toward the elapsed total (so "3 working hours" after a Friday-evening
@@ -19800,6 +19813,7 @@ module.exports = {
   nextWorkingDay10AmIst,
   isPastEndOfNextWorkingDayIst,
   fetchHolidayDateSet,
+  isWithinWorkingHoursNow,
   extractPersonReference,
   HR_FLOW_CONTEXT_CLARIFY,
   queuePersonFieldApproval,

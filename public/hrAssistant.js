@@ -5906,7 +5906,15 @@
       gatewayStatusPill.classList.remove('green', 'amber', 'red');
       if (severity) gatewayStatusPill.classList.add(severity);
     }
-    if (gatewayStatusLabel) gatewayStatusLabel.textContent = (severity && GATEWAY_STATUS_LABEL[severity]) || 'Connected';
+    // LIVE INCIDENT fix (2026-12, "flow-health alert") - the gateway
+    // itself is genuinely connected here (only message flow has gone
+    // silent) - "Reconnecting" would be actively misleading for this
+    // specific amber case, so it gets its own exact label instead.
+    if (gatewayStatusLabel) {
+      gatewayStatusLabel.textContent = (severity === 'amber' && status && Number.isFinite(status.flowSilenceMinutes))
+        ? ('Connected · no messages for ' + status.flowSilenceMinutes + ' min')
+        : (severity && GATEWAY_STATUS_LABEL[severity]) || 'Connected';
+    }
     if (gatewayStatusSince) {
       if (severity && severity !== 'green' && status.sinceMs) {
         gatewayStatusSince.textContent = 'since ' + attnDateTime(status.sinceMs);

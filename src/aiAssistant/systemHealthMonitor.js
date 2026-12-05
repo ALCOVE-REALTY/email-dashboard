@@ -133,6 +133,15 @@ function getLatestMetrics() { return latestMetrics; }
 // {ok, status, health, decryptionFailures, duplicatesSuppressed} shape.
 let latestGatewayV1Session = null;
 function getLatestGatewayV1Session() { return latestGatewayV1Session; }
+// LIVE INCIDENT fix (2026-12, "flow-health alert") - same "last tick's
+// own result, never a fresh call on read" rule as latestGatewayV1Session.
+let latestFlowHealthCheck = null;
+function getLatestFlowHealthCheck() { return latestFlowHealthCheck; }
+// Test-hygiene only (same role as _resetKvCommandStatsForTest) - lets a
+// test exercise getGatewayPillStatus's own flow-health folding without
+// running the full runHealthCheck tick (which touches many unrelated
+// checks) just to set this one in-memory value.
+function __setLatestFlowHealthCheckForTest(value) { latestFlowHealthCheck = value; }
 
 // LIVE INCIDENT fix (2026-12, "pill lag") - the gateway pushes a
 // number.status WEBHOOK EVENT the instant its own session state changes
@@ -570,6 +579,40 @@ async function checkReplyPipeline() {
   }
 }
 
+// LIVE INCIDENT fix (2026-12, "flow-health alert") - the gateway pill's
+// "Connected" only ever reflects session/link health, never actual
+// message throughput at all - exactly the "Connected but totally silent"
+// paradox the 4-5 Dec outage exposed (WhatsApp itself stopped delivering
+// to the gateway while its own number status stayed "active" throughout,
+// so nothing already built would have caught it within the hour). Checks
+// ONLY during working hours (a quiet Sunday night, or simply nobody
+// messaging in, must never alarm) and ONLY when the gateway's own session
+// already reads healthy (a genuine connection failure is already a
+// separate, gateway-connection alert - this never doubles up on that).
+const FLOW_HEALTH_SILENCE_THRESHOLD_MS = 60 * 60 * 1000;
+async function checkIncomingMessageFlow() {
+  try {
+    if (!gatewayModeV1.isNewGatewayEnabled()) return { ok: true, note: 'new gateway not enabled' };
+    if (!latestGatewayV1Session || !latestGatewayV1Session.ok) return { ok: true, note: 'gateway session itself is not healthy - covered by the gateway-connection alert instead' };
+    const whatsappAssistant = require('./whatsappAssistant');
+    const isWorkingNow = await whatsappAssistant.isWithinWorkingHoursNow().catch(() => false);
+    if (!isWorkingNow) return { ok: true, note: 'outside working hours' };
+    const feed = await withTimeout(whatsappSend.listMessages(null, 30), HEALTH_CHECK_TIMEOUT_MS);
+    const incoming = feed.filter((m) => m.direction === 'incoming' && !whatsapp.isGroupChat(m.recipient));
+    const lastIncomingAt = incoming.length ? Math.max(...incoming.map((m) => (m.created_at ? new Date(m.created_at).getTime() : 0))) : 0;
+    const ageMs = lastIncomingAt ? (Date.now() - lastIncomingAt) : Infinity;
+    const ok = ageMs < FLOW_HEALTH_SILENCE_THRESHOLD_MS;
+    return {
+      ok,
+      error: ok ? null : ('status says connected, but no incoming message has arrived in ' + Math.round(ageMs / 60000) + ' min (during working hours)'),
+      lastIncomingAt: lastIncomingAt || null,
+      silenceMs: Number.isFinite(ageMs) ? ageMs : null
+    };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
 // LIVE INCIDENT FOLLOW-UP (2026-11, direct instruction - "SUBH stopped
 // receiving WhatsApp messages") - a real structural gap: checkKv/
 // checkGateway/checkReplyPipeline above all assume the poll loop is
@@ -964,10 +1007,25 @@ async function getGatewayPillStatus() {
     severity = persistedMs >= persistBeforeAlertMs() ? 'red' : 'amber';
     note = activeCheck.error || null;
   }
+  // LIVE INCIDENT fix (2026-12, "flow-health alert") - "Connected" alone
+  // never reflected actual message throughput (exactly the "Connected
+  // but totally silent" paradox the 4-5 Dec outage exposed) - folds in
+  // the same tick's own flow-health verdict so a healthy-but-silent
+  // gateway shows amber here too, with its own distinct wording, never
+  // just a plain green dot. Only applies when the connection itself
+  // reads green - a real connection failure already has its own (worse)
+  // severity from the block above, never downgraded by this.
+  let flowSilenceMinutes = null;
+  if (severity === 'green' && latestFlowHealthCheck && !latestFlowHealthCheck.ok && Number.isFinite(latestFlowHealthCheck.silenceMs)) {
+    severity = 'amber';
+    flowSilenceMinutes = Math.round(latestFlowHealthCheck.silenceMs / 60000);
+    note = 'no messages for ' + flowSilenceMinutes + ' min';
+  }
   const recentlyRecovered = Boolean(debounce.recoveredAt) && (now - debounce.recoveredAt) < GATEWAY_PILL_RECOVERED_BADGE_MS;
   return {
     severity,
     note,
+    flowSilenceMinutes,
     sinceMs: (!activeCheck || activeCheck.ok) ? null : (debounce.failingSince || null),
     recentlyRecovered,
     recoveredAt: debounce.recoveredAt || null,
@@ -1284,6 +1342,24 @@ async function runHealthCheck() {
     checkKv(), checkReplyPipeline(), checkSchedulerHeartbeat(), checkSendFlushHeartbeat(), checkFailedSends(),
     checkKvLatency(), checkEventLoopLag(), checkAiFallbackStreak(), checkGatewayV1Session(), checkGatewayDecryptionFailures(), checkGatewayEventsPoll()
   ]);
+  // LIVE INCIDENT fix (2026-12, "flow-health alert") - run AFTER the
+  // above (checkIncomingMessageFlow itself reads latestGatewayV1Session,
+  // which gatewayV1Session's own result sets just below - must observe
+  // THIS tick's session, not a stale one from 2 minutes ago).
+  latestGatewayV1Session = gatewayV1Session;
+  const incomingFlow = await checkIncomingMessageFlow().catch((err) => ({ ok: false, error: err.message }));
+  latestFlowHealthCheck = incomingFlow;
+  // Gateway-side (side:'both': owner AND IT) - a gateway reporting
+  // healthy while delivering nothing is a gateway-side problem by
+  // nature, same routing as gateway-decryption/gateway-events-poll just
+  // above. Deliberately never added to `failures` below (same reasoning
+  // as those two - its own independent incident/alert lifecycle, never
+  // pooled into the legacy combined alert).
+  const incomingFlowAlert = await updateCheckAlertState('incoming-message-flow', incomingFlow, {
+    label: 'WhatsApp status active but no incoming messages', side: 'both',
+    downText: (r) => '⚠️ SUBH WhatsApp: ' + r.error + '. Gateway issue — inform IT.',
+    recoveredText: () => 'SUBH WhatsApp incoming messages flowing normally again'
+  }).catch(() => ({ alertSent: false }));
   // LIVE INCIDENT (2026-12), direct instruction, health-alerts overhaul -
   // gateway decryption failures are now a fully independent check/alert
   // (updateCheckAlertState below, gateway-side/owner+IT, its own 3+/hour
@@ -1368,7 +1444,6 @@ async function runHealthCheck() {
   if (!eventLoopLag.ok) failures.push(eventLoopLag.error);
   if (!aiFallbackStreak.ok) failures.push(aiFallbackStreak.error);
   if (!gatewayV1Session.ok) failures.push(gatewayV1Session.error);
-  latestGatewayV1Session = gatewayV1Session;
   latestIncomingPipelineChecks = { schedulerHeartbeat, replyPipeline, gatewayV1Session, ts: Date.now() };
   const isFailing = failures.length > 0;
   const now = Date.now();
@@ -1466,7 +1541,7 @@ async function runHealthCheck() {
 
 module.exports = {
   runHealthCheck, checkKv, checkReplyPipeline, checkSchedulerHeartbeat, checkSendFlushHeartbeat, checkFailedSends,
-  checkKvLatency, checkEventLoopLag, checkAiFallbackStreak, checkGatewayV1Session, getLatestGatewayV1Session, pushGatewayStatusFromWebhook, getIncomingPipelineStatus, startMetricsLog, getLatestMetrics, recordKvLatency, kvLatencyP95Ms,
+  checkKvLatency, checkEventLoopLag, checkAiFallbackStreak, checkGatewayV1Session, getLatestGatewayV1Session, pushGatewayStatusFromWebhook, checkIncomingMessageFlow, getLatestFlowHealthCheck, __setLatestFlowHealthCheckForTest, getIncomingPipelineStatus, startMetricsLog, getLatestMetrics, recordKvLatency, kvLatencyP95Ms,
   getAlertDebounceState, setAlertDebounceState,
   isGatewayConsecutivelyBad,
   getGatewayPillStatus, getGatewayPillDebounceState, setGatewayPillDebounceState, updateGatewayPillState, persistBeforeAlertMs,
