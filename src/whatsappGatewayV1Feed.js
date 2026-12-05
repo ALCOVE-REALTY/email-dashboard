@@ -52,6 +52,43 @@ async function nextFeedId() {
   return redis.incr(FEED_ID_COUNTER_KEY);
 }
 
+// LIVE INCIDENT fix (2026-12, "edit-before-original") - a message.updated
+// (edit/delete/reaction) legitimately targets an ALREADY-RECORDED
+// message, but during the 4-5 Dec outage one message's real FIRST
+// delivery (its own message.received) was itself dropped/delayed, and
+// its true content only ever reached us packaged as an "edit" of a
+// message we had never seen - silently discarded as "just an edit" with
+// no reply sent for ~6 minutes. This checks whether an original,
+// non-update entry for the same message_id already exists in that
+// contact's own feed (bounded to FEED_CONTACT_CAP, same list the normal
+// per-contact read already uses) BEFORE this update event is recorded -
+// computed ONCE here so neither consumer (pollOnce/catchUpAfterGap in
+// whatsappAssistant.js) can drift from the other, same "one place"
+// discipline as normalizeMessage()'s own header comment.
+async function hasOriginalMessageBeenRecorded(recipient, messageId) {
+  // No reliable way to check -> default to the safe assumption (a known
+  // edit, never auto-reply) rather than risk treating something as
+  // brand new on uncertain/missing data.
+  if (!recipient || !messageId) return true;
+  const redis = gatewayV1.getRedisClient();
+  if (!redis) return true;
+  try {
+    const raw = await redis.lrange(FEED_CONTACT_PREFIX + recipient, 0, FEED_CONTACT_CAP - 1);
+    return (raw || []).some((r) => {
+      try {
+        const e = typeof r === 'string' ? JSON.parse(r) : r;
+        return Boolean(e && e.message_id === messageId && !e.updateKind);
+      } catch (err) { return false; }
+    });
+  } catch (err) {
+    // Fail toward "treat as a genuine edit of something already seen"
+    // (never auto-reply) rather than toward "treat as brand new" on an
+    // uncertain read - a missed auto-reply is recoverable from the
+    // logged entry; an unwanted extra auto-reply to a real edit is not.
+    return true;
+  }
+}
+
 // Media is pre-downloaded HERE, at record time (the new gateway's media
 // URLs need our own API key and expire after 15 minutes - the generic
 // `fetch(mediaUrl)` every old-shape media consumer in whatsappAssistant.js
@@ -96,6 +133,9 @@ async function recordFromNormalizedMessage(message, opts) {
   if (!redis || !message) return null;
   const id = await nextFeedId();
   const recipient = (message.chat && message.chat.phone) || (message.sender && message.sender.phone) || null;
+  const updateKind = (opts && opts.updateKind) || null;
+  const messageIdForMatch = message.id || message.waKey || null;
+  const originalEverSeen = updateKind ? await hasOriginalMessageBeenRecorded(recipient, messageIdForMatch) : true;
   const entry = {
     id,
     direction: message.fromMe ? 'outgoing' : 'incoming',
@@ -111,7 +151,7 @@ async function recordFromNormalizedMessage(message, opts) {
     // distinct, so "is this the real send time or a received-now
     // substitute" is never ambiguous downstream.
     waTimestamp: message.waTimestamp || null,
-    message_id: message.id || message.waKey || null,
+    message_id: messageIdForMatch,
     content: await buildOldShapeContent(message, opts),
     // Health-alerts overhaul (2026-12), direct instruction - an edit/
     // delete/reaction on an EXISTING message (gateway event
@@ -123,7 +163,12 @@ async function recordFromNormalizedMessage(message, opts) {
     // poll loop (pollOnce/catchUpAfterGap, which already legitimately
     // owns that dependency) reads it and marks the entry handled/
     // automatic without ever running it through AI classification.
-    updateKind: (opts && opts.updateKind) || null
+    updateKind,
+    // LIVE INCIDENT fix (2026-12, "edit-before-original") - see
+    // hasOriginalMessageBeenRecorded's own comment. true for every
+    // ordinary (non-update) entry - the question only makes sense for an
+    // edit/delete/reaction.
+    originalEverSeen
   };
   const serialized = JSON.stringify(entry);
   const ttl = feedRetentionSeconds();

@@ -18269,13 +18269,19 @@ async function catchUpAfterGap(trigger) {
         // if it were new text, or counted as a media-only backlog with
         // nothing to say).
         if (m.updateKind) {
-          await logInboxEvent({
-            chatId: contactId, name: await resolveSenderName(contactId).catch(() => null) || contactId, isGroup: false,
-            messageSummary: '[' + m.updateKind + ' on an earlier message]',
-            aCase: null, sentText: null, outcome: 'automatic',
-            arrivedAt: catchupMessageTimestamp(m), seenAt: Date.now()
-          });
-          continue;
+          if (m.originalEverSeen) {
+            await logInboxEvent({
+              chatId: contactId, name: await resolveSenderName(contactId).catch(() => null) || contactId, isGroup: false,
+              messageSummary: '[' + m.updateKind + ' on an earlier message]',
+              aCase: null, sentText: null, outcome: 'automatic',
+              arrivedAt: catchupMessageTimestamp(m), seenAt: Date.now()
+            });
+            continue;
+          }
+          // LIVE INCIDENT fix (2026-12, "edit-before-original") - same
+          // reasoning as pollOnce's own matching branch - falls through
+          // to missed.push(m) below instead of being silently discarded.
+          console.warn('[whatsapp] catch-up: message.updated with no recorded original - treating as new content, contact ' + contactId + ', id ' + m.id);
         }
         // Health-alerts overhaul (2026-12), direct instruction - these
         // types were previously dropped by the filter above before ever
@@ -18665,13 +18671,22 @@ async function pollOnce() {
         // ever being mistaken for a stuck reply - no change needed there
         // for this case, only this marker.
         if (msg.updateKind) {
-          await logInboxEvent({
-            chatId: contactId, name, isGroup: false,
-            messageSummary: '[' + msg.updateKind + ' on an earlier message]',
-            aCase: null, sentText: null, outcome: 'automatic',
-            arrivedAt: catchupMessageTimestamp(msg), seenAt: Date.now()
-          });
-          continue;
+          if (msg.originalEverSeen) {
+            await logInboxEvent({
+              chatId: contactId, name, isGroup: false,
+              messageSummary: '[' + msg.updateKind + ' on an earlier message]',
+              aCase: null, sentText: null, outcome: 'automatic',
+              arrivedAt: catchupMessageTimestamp(msg), seenAt: Date.now()
+            });
+            continue;
+          }
+          // LIVE INCIDENT fix (2026-12, "edit-before-original") - this
+          // update event is the ONLY copy of this message's real content
+          // we ever received (its own message.received was dropped/
+          // delayed) - treat it as a genuinely new incoming message
+          // instead of silently discarding it as "just an edit". Falls
+          // through to the normal handling below.
+          console.warn('[whatsapp] message.updated with no recorded original - treating as new content, contact ' + contactId + ', id ' + msg.id);
         }
         // Health-alerts overhaul (2026-12), direct instruction - same
         // reasoning as catchUpAfterGap's own matching branch just above:

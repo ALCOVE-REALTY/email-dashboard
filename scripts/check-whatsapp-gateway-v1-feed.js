@@ -153,6 +153,55 @@ async function main() {
       const second = await receive.processEvent({ eventId: 'ev-dup-reg-1b', event: 'message.received', data: { message: { waKey, fromMe: false, type: 'text', text: 'dup test', chat: { kind: 'user', phone: '919000005022' } } } });
       return first.kept === true && second.kept === false && second.reason === 'duplicate waKey';
     });
+
+    console.log('='.repeat(70));
+    console.log('"edit-before-original" (LIVE INCIDENT, 2026-12) - a message.updated whose own message.received was itself dropped/delayed must never be silently discarded as "just an edit"');
+    console.log('='.repeat(70));
+    await checkAsync('recordFromNormalizedMessage: a message.updated with NO prior original in that contact\'s feed is marked originalEverSeen:false', async () => {
+      const e = await feed.recordFromNormalizedMessage({ waKey: 'true_edit_no_original', fromMe: false, type: 'text', text: 'the real content, arriving as an edit', chat: { phone: '919000005030' } }, { updateKind: 'edit' });
+      return e.originalEverSeen === false;
+    });
+    await checkAsync('recordFromNormalizedMessage: a message.updated WITH a real prior original in that contact\'s feed is marked originalEverSeen:true (regression - genuine edits never change behavior)', async () => {
+      const waKey = 'true_edit_with_original';
+      await feed.recordFromNormalizedMessage({ waKey, fromMe: false, type: 'text', text: 'original content', chat: { phone: '919000005031' } });
+      const e = await feed.recordFromNormalizedMessage({ waKey, fromMe: false, type: 'text', text: 'original content (edited)', chat: { phone: '919000005031' } }, { updateKind: 'edit' });
+      return e.originalEverSeen === true;
+    });
+    await checkAsync('recordFromNormalizedMessage: an ordinary (non-update) entry is always originalEverSeen:true', async () => {
+      const e = await feed.recordFromNormalizedMessage({ waKey: 'true_plain_1', fromMe: false, type: 'text', text: 'plain', chat: { phone: '919000005032' } });
+      return e.originalEverSeen === true;
+    });
+    await checkAsync('pollOnce: message.updated with NO prior original is NOT logged as "[edit on an earlier message]" (never silently discarded)', async () => {
+      process.env.WHATSAPP_GATEWAY = 'new';
+      const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
+      try {
+        const waKey = 'true_edit_no_original_poll';
+        const phone = '919000005033';
+        // The edit event is the ONLY delivery this message ever gets -
+        // its own message.received never arrives, exactly like the real
+        // incident (the real "Subhodeep k?" content only ever reached us
+        // packaged as an edit).
+        await receive.processEvent({ eventId: 'ev-edit-no-orig-1', event: 'message.updated', data: { message: { waKey, fromMe: false, type: 'text', text: 'Subhodeep k?', waTimestamp: new Date().toISOString(), chat: { kind: 'user', phone } }, change: { kind: 'edit' } } });
+        await whatsappAssistant.pollOnce();
+        const log = await whatsappAssistant.listInboxLog(100);
+        const editSkipEntry = log.find((e) => e.chatId === phone && e.outcome === 'automatic' && /edit on an earlier message/.test(e.messageSummary || ''));
+        return !editSkipEntry; // must NOT have been silently discarded as "just an edit"
+      } finally { delete process.env.WHATSAPP_GATEWAY; }
+    });
+    await checkAsync('pollOnce: message.updated WITH a real prior original is still logged as "[edit on an earlier message]" (regression - genuine edits are unaffected by this fix)', async () => {
+      process.env.WHATSAPP_GATEWAY = 'new';
+      const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
+      try {
+        const waKey = 'true_edit_with_original_poll';
+        const phone = '919000005034';
+        await receive.processEvent({ eventId: 'ev-edit-orig-poll-1a', event: 'message.received', data: { message: { waKey, fromMe: false, type: 'text', text: 'hello before edit', waTimestamp: new Date(Date.now() - 9000).toISOString(), chat: { kind: 'user', phone } } } });
+        await whatsappAssistant.pollOnce();
+        await receive.processEvent({ eventId: 'ev-edit-orig-poll-1b', event: 'message.updated', data: { message: { waKey, fromMe: false, type: 'text', text: 'hello before edit (edited)', waTimestamp: new Date(Date.now() - 5000).toISOString(), chat: { kind: 'user', phone } }, change: { kind: 'edit' } } });
+        await whatsappAssistant.pollOnce();
+        const log = await whatsappAssistant.listInboxLog(100);
+        return log.some((e) => e.chatId === phone && e.outcome === 'automatic' && /edit on an earlier message/.test(e.messageSummary || ''));
+      } finally { delete process.env.WHATSAPP_GATEWAY; }
+    });
     await checkAsync('pollOnce: an updateKind feed entry is logged with outcome "automatic" (never classified or replied to)', async () => {
       process.env.WHATSAPP_GATEWAY = 'new';
       const whatsappAssistant = require('../src/aiAssistant/whatsappAssistant');
