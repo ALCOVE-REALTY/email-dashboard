@@ -4,7 +4,7 @@
 // approved (possibly narrowed/different, with a remark) date range -
 // HR can also grant access directly without a prior request (that path
 // is outdoorAccessService.grantAccess called on its own).
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const employeeService = require('../employeeService');
 const outdoorAccessService = require('./outdoorAccessService');
@@ -14,10 +14,7 @@ const IDS_KEY = 'ap-outdoor-request-ids';
 const AUDIT_GROUP = 'attendance-payroll-outdoor-requests';
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

@@ -14,6 +14,7 @@ const workforceRoutes = require('./src/workforceRoutes');
 const insuranceRoutes = require('./src/insuranceRoutes');
 const attendancePayrollRoutes = require('./src/attendancePayrollRoutes');
 const attendxRoutes = require('./src/attendxRoutes');
+const { registerDevLogin } = require('./src/attendancePayroll/devLogin');
 const hrAuth = require('./src/hrAuth');
 const hrUserStore = require('./src/hrUserStore');
 const emailService = require('./src/emailService');
@@ -447,6 +448,10 @@ app.use('/api/attendance', hrAuth.requireHrAuth, attendancePayrollRoutes);
 // except the OTP request/verify endpoints which must be reachable before
 // any session exists.
 app.use('/api/attendx', attendxRoutes);
+// Attendance & Payroll - DEV-ONLY local login shortcut (your own direct
+// instruction). Registers nothing at all unless AP_LOCAL_STORE=1 and
+// NODE_ENV isn't production - see devLogin.js for the full gating.
+registerDevLogin(app);
 // requireInterviewPanelAccess (not requireHrAuth) - an Interview-Panel-
 // scoped team member needs this, but nothing else above/below it.
 app.use('/api/interview-panel', hrAuth.requireInterviewPanelAccess, interviewPanelRoutes);

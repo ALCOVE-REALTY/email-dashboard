@@ -7,7 +7,7 @@
 // handover asks for per department: who the HOD is (an existing
 // employee's own employeeId) and whether that HOD also gets AttendX
 // "manager access" (DEPTS[].mgr in the demo).
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const employeeService = require('../employeeService');
 
@@ -16,10 +16,7 @@ const NAMES_KEY = 'ap-department-names';
 const AUDIT_GROUP = 'attendance-payroll-departments';
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 
 async function listDepartmentNamesFromEmployees() {

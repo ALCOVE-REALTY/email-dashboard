@@ -4,40 +4,39 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>AttendX</title>
-  <meta name="theme-color" content="#4C55E8" />
+  <meta name="theme-color" content="#0f2747" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="AttendX" />
-  <link rel="stylesheet" href="/css/wi-theme.css?v=10" />
-  <link rel="stylesheet" href="/css/attendance-payroll.css?v=1" />
-  <link rel="stylesheet" href="/css/attendx.css?v=1" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" /><link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/attendx.css?v=2" />
 </head>
 <body>
   <div id="axApp">
     <section id="axLoginView">
       <div class="ax-login-card">
-        <h1>AttendX</h1>
+        <h1>Alcove <span style="color:var(--gold)">AttendX</span></h1>
 
         <div id="axLoginPhoneStep">
-          <label class="wf-rem-field"><span>Mobile number</span><input type="tel" id="axPhoneInput" autocomplete="tel" placeholder="10-digit mobile number" /></label>
-          <div class="wf-auto-err hidden" id="axPhoneErr"></div>
-          <button type="button" class="wf-ai-action-btn download" id="axRequestOtpBtn" style="width:100%;margin-top:10px"><span>Send code</span></button>
-          <button type="button" class="plain" id="axOneTimeCodeLinkBtn" style="margin-top:14px">Have a one-time code from HR instead?</button>
+          <div class="ax-field"><span>Mobile number</span><input type="tel" id="axPhoneInput" autocomplete="tel" placeholder="10-digit mobile number" /></div>
+          <div class="ax-err hidden" id="axPhoneErr"></div>
+          <button type="button" class="ax-btn" id="axRequestOtpBtn">Send code</button>
+          <button type="button" class="ax-link-btn" id="axOneTimeCodeLinkBtn">Have a one-time code from HR instead?</button>
         </div>
 
         <div id="axLoginOtpStep" hidden>
-          <div class="wf-auto-hint" id="axOtpSentNote"></div>
-          <label class="wf-rem-field" style="margin-top:10px"><span>6-digit code</span><input type="text" inputmode="numeric" maxlength="6" id="axOtpInput" autocomplete="one-time-code" /></label>
-          <div class="wf-auto-err hidden" id="axOtpErr"></div>
-          <button type="button" class="wf-ai-action-btn download" id="axVerifyOtpBtn" style="width:100%;margin-top:10px"><span>Verify</span></button>
-          <button type="button" class="plain" id="axResendOtpBtn" style="margin-top:14px" disabled>Resend code</button>
+          <div class="ax-note" id="axOtpSentNote"></div>
+          <div class="ax-field"><span>6-digit code</span><input type="text" inputmode="numeric" maxlength="6" id="axOtpInput" autocomplete="one-time-code" /></div>
+          <div class="ax-err hidden" id="axOtpErr"></div>
+          <button type="button" class="ax-btn" id="axVerifyOtpBtn">Verify</button>
+          <button type="button" class="ax-link-btn" id="axResendOtpBtn" disabled>Resend code</button>
         </div>
 
         <div id="axLoginOneTimeCodeStep" hidden>
-          <label class="wf-rem-field"><span>One-time code from HR</span><input type="text" id="axOneTimeCodeInput" autocomplete="off" /></label>
-          <div class="wf-auto-err hidden" id="axOneTimeCodeErr"></div>
-          <button type="button" class="wf-ai-action-btn download" id="axVerifyOneTimeCodeBtn" style="width:100%;margin-top:10px"><span>Log in</span></button>
-          <button type="button" class="plain" id="axBackToPhoneBtn" style="margin-top:14px">Back</button>
+          <div class="ax-field"><span>One-time code from HR</span><input type="text" id="axOneTimeCodeInput" autocomplete="off" /></div>
+          <div class="ax-err hidden" id="axOneTimeCodeErr"></div>
+          <button type="button" class="ax-btn" id="axVerifyOneTimeCodeBtn">Log in</button>
+          <button type="button" class="ax-link-btn" id="axBackToPhoneBtn">Back</button>
         </div>
       </div>
     </section>
@@ -45,35 +44,90 @@
     <section id="axMainView" hidden>
       <header class="ax-top">
         <div class="ax-top-name" id="axEmpName">—</div>
-        <button type="button" class="plain" id="axLogoutBtn" style="color:#fff">Logout</button>
+        <button type="button" class="plain" id="axLogoutBtn">Logout</button>
       </header>
-      <div class="ax-hero">
-        <div class="ax-hero-status" id="axPunchStatusLine">Loading…</div>
-        <button type="button" id="axPunchBtn" class="ax-punch-btn" disabled>…</button>
-        <div class="ax-hero-sub" id="axPunchSubLine"></div>
-        <div class="wf-auto-err hidden" id="axPunchErr" style="margin-top:10px"></div>
-      </div>
 
-      <div class="ap-section-title" style="padding:0 16px">Recent punches</div>
-      <div id="axPunchHistoryList" style="padding:0 16px 24px"></div>
+      <div class="ax-view">
+        <!-- Home -->
+        <div id="axViewHome">
+          <div class="mhero">
+            <div class="ax-greet-row">
+              <div>
+                <div class="ax-day" id="axDayLine"></div>
+                <div class="ax-hi" id="axHiLine">Hi <span class="wave">👋</span></div>
+              </div>
+              <span class="ax-shift-chip" id="axShiftChip">—</span>
+            </div>
+            <button type="button" id="axPunchBtn" class="punch" disabled>
+              <span><b id="axPunchLabel">…</b><small id="axPunchSub"></small></span>
+            </button>
+            <div class="mstat">
+              <div><b id="axStatIn">--:--</b><span>IN TIME</span></div>
+              <div><b id="axStatOut">--:--</b><span>OUT TIME</span></div>
+              <div><b id="axStatWorked">—</b><span>WORKED</span></div>
+            </div>
+          </div>
 
-      <div style="padding:0 16px;display:flex;align-items:center;justify-content:space-between">
-        <span class="ap-section-title" style="padding:0;margin:0">My requests</span>
-        <button type="button" class="plain" id="axApplyBtn">+ Apply</button>
-      </div>
-      <div id="axMyRequestsList" style="padding:0 16px 24px"></div>
+          <div class="card">
+            <div class="qa">
+              <button type="button" data-ax-qa="PL"><i>✈</i>Leave</button>
+              <button type="button" data-ax-qa="WFH"><i>🏠</i>WFH</button>
+              <button type="button" data-ax-qa="OUTDOOR"><i>🧭</i>Outdoor</button>
+              <button type="button" data-ax-qa="payslip"><i>₹</i>Payslip</button>
+            </div>
+          </div>
 
-      <div style="padding:0 16px;display:flex;align-items:center;justify-content:space-between">
-        <span class="ap-section-title" style="padding:0;margin:0">My payslip</span>
-        <button type="button" class="plain" id="axPayslipLoadBtn">View</button>
+          <div class="ax-sec">Leave balance</div>
+          <div class="lb" id="axLeaveBalanceGrid"></div>
+
+          <div id="axPayslipSection" hidden>
+            <div class="ax-sec">My payslip</div>
+            <div id="axPayslipBox"></div>
+          </div>
+
+          <div class="ax-sec">Recent punches</div>
+          <div id="axPunchHistoryList"></div>
+
+          <div class="ax-sec">My requests<button type="button" id="axApplyBtn">+ Apply</button></div>
+          <div id="axMyRequestsList"></div>
+        </div>
       </div>
-      <div id="axPayslipBox" style="padding:0 16px 24px"></div>
     </section>
 
-    <div id="axApplySheet" hidden>
-      <div class="ax-punch-modal-inner" style="text-align:left;max-width:380px">
-        <div class="wf-ai-sheet-title" style="margin-bottom:10px">Apply</div>
-        <label class="wf-rem-field">
+    <nav class="bnav hidden" id="axBnav">
+      <button type="button" class="on"><i>🏠</i>Home</button>
+      <div class="fabw"><button type="button" class="fab" id="axFabBtn">+</button></div>
+      <button type="button" id="axLogoutNavBtn"><i>⎋</i>Logout</button>
+    </nav>
+
+    <div class="ax-modal hidden" id="axPunchModal">
+      <div class="ax-mc">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+          <div><h3 style="margin:0;color:var(--navy);font-size:15px">Punch <span id="axPunchModalType"></span> · face verification</h3>
+            <div class="wf-auto-hint" style="margin:2px 0 0">Look at the camera — attendance is marked automatically once your face matches.</div>
+          </div>
+        </div>
+        <div class="pclock" id="axPclock">--:--:--</div>
+        <div class="ax-pdate" id="axPdate"></div>
+        <div class="camwrap">
+          <video id="axPunchVideo" autoplay playsinline muted></video>
+          <div class="fring" id="axFring"></div>
+          <div class="camst" id="axCamst">Starting camera…</div>
+        </div>
+        <div class="fsteps"><span id="axFs1">● Face</span><span id="axFs2">● Live</span><span id="axFs3">● Location</span></div>
+        <div class="locbox" id="axLocBox">📍 Getting your current location…</div>
+        <div class="wf-auto-err hidden" id="axPunchErr"></div>
+        <div class="ax-punch-foot" id="axPunchFoot">
+          <button type="button" class="ax-btn outline" id="axPunchCancelBtn">Cancel</button>
+        </div>
+        <div class="ax-punch-note">No photo is saved — only the match result, time and location. Time is recorded by the server.</div>
+      </div>
+    </div>
+
+    <div class="ax-modal hidden" id="axApplySheet">
+      <div class="ax-mc">
+        <h3 style="margin:0 0 10px;color:var(--navy)">Apply</h3>
+        <div class="ax-form-field">
           <span>Type</span>
           <select id="axApplyTypeSelect">
             <option value="PL">PL - Privilege Leave</option>
@@ -81,31 +135,23 @@
             <option value="ML">ML - Marriage Leave</option>
             <option value="BL">BL - Bereavement Leave</option>
             <option value="WFH">WFH - Work From Home</option>
+            <option value="OUTDOOR">Outdoor Duty</option>
           </select>
-        </label>
-        <label class="wf-rem-field"><span>From</span><input type="date" id="axApplyFromInput" /></label>
-        <label class="wf-rem-field"><span>To</span><input type="date" id="axApplyToInput" /></label>
-        <label class="wf-rem-field">
+        </div>
+        <div class="ax-form-field"><span>From</span><input type="date" id="axApplyFromInput" /></div>
+        <div class="ax-form-field"><span>To</span><input type="date" id="axApplyToInput" /></div>
+        <div class="ax-form-field" id="axApplySessionWrap">
           <span>Session</span>
           <select id="axApplySessionSelect"><option value="full">Full day</option><option value="h1">First half</option><option value="h2">Second half</option></select>
-        </label>
-        <label class="wf-rem-field"><span>Reason</span><input type="text" id="axApplyReasonInput" /></label>
-        <label class="wf-rem-field" id="axApplyWorkPlanWrap" style="display:none"><span>Work plan (required for WFH)</span><input type="text" id="axApplyWorkPlanInput" /></label>
+        </div>
+        <div class="ax-form-field"><span>Reason</span><input type="text" id="axApplyReasonInput" /></div>
+        <div class="ax-form-field hidden" id="axApplyWorkPlanWrap"><span>Work plan (required for WFH)</span><input type="text" id="axApplyWorkPlanInput" /></div>
         <div class="wf-auto-err hidden" id="axApplyErr"></div>
-        <button type="button" class="wf-ai-action-btn download" id="axApplySubmitBtn" style="width:100%;margin-top:8px"><span>Submit</span></button>
-        <button type="button" class="wf-ai-action-btn outline" id="axApplyCancelBtn" style="width:100%;margin-top:8px">Cancel</button>
-      </div>
-    </div>
-
-    <div id="axPunchModal" hidden>
-      <div class="ax-punch-modal-inner">
-        <div id="axPunchModalStatus">Starting camera…</div>
-        <video id="axPunchVideo" autoplay playsinline muted></video>
-        <canvas id="axPunchCanvas" hidden></canvas>
-        <button type="button" class="wf-ai-action-btn outline" id="axPunchCancelBtn" style="width:100%;margin-top:6px">Cancel</button>
+        <button type="button" class="ax-btn" id="axApplySubmitBtn">Submit</button>
+        <button type="button" class="ax-btn outline" id="axApplyCancelBtn">Cancel</button>
       </div>
     </div>
   </div>
-  <script src="/js/attendx.js?v=1"></script>
+  <script src="/js/attendx.js?v=2"></script>
 </body>
 </html>

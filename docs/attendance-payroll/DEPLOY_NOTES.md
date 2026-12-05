@@ -1,0 +1,70 @@
+# Attendance & Payroll (WI) + AttendX — Deploy Notes
+
+For Alcove's IT/deploy team. This feature is additive to the existing
+Workforce Intelligence (WI) app — it does not change how the app as a
+whole is built, started, or deployed. These notes cover only what's new
+or needs attention for this feature specifically.
+
+## Branch
+
+`feature/attendance-payroll` — not merged to `main` yet. Do not deploy
+this branch until told it has been reviewed and approved for go-live.
+
+## Build / run
+
+No build step. Same as the existing app:
+```
+npm install
+npm start      # runs: node server.js
+```
+
+## Required environment variables (NAMES ONLY — values are set directly
+on the server, never committed, never shared in chat/email)
+
+Existing (already required for the rest of WI/SUBH — unchanged by this
+feature):
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`
+- `GOOGLE_SERVICE_ACCOUNT_JSON` (Employee Data / Sheets access)
+- `PORT`
+- `HR_OTP_SECRET`, `HR_SESSION_SECRET`
+- `WHATSAPP_API_BASE`, `WHATSAPP_PRODUCT_ID`, `WHATSAPP_PHONE_ID`, `WHATSAPP_TOKEN`
+- `OPENAI_API_KEY`, `OPENAI_MODEL_FAST`, `OPENAI_MODEL_MAIN` (or the Claude equivalents: `ANTHROPIC_API_KEY`, `AI_PROVIDER`, `CLAUDE_MODEL_FAST`, `CLAUDE_MODEL_MAIN`)
+- `SUBH_MEMORY_OWNER_EMAIL`, `SUBH_DRIVE_REFRESH_TOKEN`
+- `KV_REST_API_URL`, `KV_REST_API_TOKEN` (the real production KV/"subh-store" — every `ap_*` data store below lives here too)
+
+New, added for this feature:
+- `AP_OWNER_EMAIL` — the one account with permanent "Owner" access to Attendance & Payroll, no stored grant row needed.
+- `AP_EMP_SESSION_SECRET` — signs AttendX's own employee session cookie (`ap_emp_session`), independent of `HR_SESSION_SECRET`.
+- `AP_FACE_ENCRYPTION_KEY` — encrypts stored face-match templates at rest (AES-256-GCM).
+- `AP_SALARY_ENCRYPTION_KEY` — encrypts Salary Master revision history at rest (AES-256-GCM), independent of the face key.
+- `AP_OTP_SMS_ENABLED` — optional, defaults off. Only set to `1` once a real SMS provider is actually wired in; WhatsApp OTP is the active channel today.
+
+**Must NEVER be set in production — local developer testing only:**
+- `AP_LOCAL_STORE` — when set to `1`, Attendance & Payroll's own data (shift rules, punches, leave, salary, etc.) is read/written to a local JSON file on disk instead of the real KV store, and a dev-only `/dev-login` bypass becomes reachable from localhost. This must be absent (or any value other than `1`) in every real deployment. The code double-checks this at request time as well, but it should never be relied on — simply never set this variable outside a developer's own machine.
+- Confirm `NODE_ENV=production` is set in the real deployment. This is a second, independent guard on the same dev-only login shortcut above (it only activates when `AP_LOCAL_STORE=1` **and** `NODE_ENV` is not `production`) — belt-and-braces, not a substitute for leaving `AP_LOCAL_STORE` unset.
+
+## Database / migration
+
+No SQL/Mongo migration — this app is entirely Upstash-Redis-backed (the
+same `KV_REST_API_URL`/`KV_REST_API_TOKEN` above). This feature's own
+data lives under new `ap-*`-prefixed keys and needs no schema setup —
+the first request that needs a given store creates it.
+
+One migration step is still pending and gated on the owner's explicit
+"ok" before it runs against real data: copying SUBH's existing holiday
+list into this feature's own `ap_holidays` store (§6b of the handover).
+It has not happened yet as of this branch. When it does, it will be a
+copy-only operation (nothing in SUBH's existing holiday data is deleted
+or modified), backed up to `docs/backups/` first.
+
+## Rollback
+
+Since this feature is fully additive (new routes, new views, new Redis
+key prefixes — no existing WI/SUBH route, view, or stored data is
+modified), rolling back is a plain revert to the `main` branch /
+previous deployed commit. No data cleanup is required: the new `ap-*`
+Redis keys simply stop being read, and nothing pre-existing was ever
+touched. The one exception is the holiday migration above — if that has
+already been run in production at the time of a rollback, no action is
+needed either way, since it is copy-only and never altered SUBH's own
+holiday data.

@@ -1,0 +1,131 @@
+// Attendance & Payroll - common storage adapter (your own direct
+// instruction: "ek-i interface jate code-er baki ongsho kichu bujhte na
+// pare kon store cholche"). Every ap_*Service.js in this folder gets its
+// Redis-like client from here instead of building its own `new Redis(...)`
+// inline, so this is the ONE place that decides real vs. local-test store.
+//
+// Normally (AP_LOCAL_STORE unset) getClient() does EXACTLY what every
+// ap_*Service.js used to do inline: read KV_REST_API_URL/TOKEN (or the
+// UPSTASH_REDIS_REST_* aliases) and return a real @upstash/redis client,
+// or null if unconfigured. Production/live behavior is byte-identical to
+// before this file existed - see check-attendance-payroll-local-store.js.
+//
+// Set AP_LOCAL_STORE=1 (local dev .env only - never set in production)
+// to swap in a JSON-file-backed store under .local-store/attendance-test/
+// (gitignored) implementing the same get/set/del/sadd/srem/smembers/
+// mget/incr surface this feature's services actually call. This is
+// SEPARATE from, and does not touch, "subh-store" (the real production
+// KV backend - see src/kvInstrumentation.js) or any pre-existing
+// SUBH/WI file - every other feature (SUBH, Employee Data, Mediclaim,
+// Doer Management, Interview Panel, holidaysService, etc.) keeps using
+// its own independent real-Redis getClient() exactly as before.
+const fs = require('fs');
+const path = require('path');
+
+const LOCAL_STORE_DIR = path.join(__dirname, '..', '..', '.local-store', 'attendance-test');
+const LOCAL_STORE_FILE = path.join(LOCAL_STORE_DIR, 'store.json');
+
+function isLocalStoreEnabled() {
+  return process.env.AP_LOCAL_STORE === '1';
+}
+
+if (isLocalStoreEnabled()) {
+  // Printed once at module load (required transitively by every ap_*
+  // service as soon as server.js mounts attendancePayrollRoutes.js /
+  // attendxRoutes.js), i.e. at server start, per your explicit request.
+  console.log('Attendance & Payroll: LOCAL TEST STORE in use');
+}
+
+function loadLocalData() {
+  try {
+    return JSON.parse(fs.readFileSync(LOCAL_STORE_FILE, 'utf8'));
+  } catch (err) {
+    return { values: {}, sets: {} };
+  }
+}
+function saveLocalData(data) {
+  fs.mkdirSync(LOCAL_STORE_DIR, { recursive: true });
+  fs.writeFileSync(LOCAL_STORE_FILE, JSON.stringify(data), 'utf8');
+}
+
+let localClientSingleton = null;
+function makeLocalClient() {
+  const data = loadLocalData();
+  const values = data.values || {}; // key -> { v: string, exp: epochMs|null }
+  const sets = data.sets || {};     // key -> string[]
+  function persist() { saveLocalData({ values, sets }); }
+  function isExpired(entry) { return Boolean(entry && entry.exp && Date.now() > entry.exp); }
+
+  return {
+    async get(key) {
+      const entry = values[key];
+      if (!entry) return null;
+      if (isExpired(entry)) { delete values[key]; persist(); return null; }
+      return entry.v;
+    },
+    async set(key, value, opts) {
+      const ex = opts && opts.ex ? Date.now() + opts.ex * 1000 : null;
+      values[key] = { v: value, exp: ex };
+      persist();
+      return 'OK';
+    },
+    async del(key) {
+      const existed = Object.prototype.hasOwnProperty.call(values, key);
+      delete values[key];
+      persist();
+      return existed ? 1 : 0;
+    },
+    async mget(...keys) {
+      return keys.map((k) => {
+        const entry = values[k];
+        if (!entry || isExpired(entry)) return null;
+        return entry.v;
+      });
+    },
+    async incr(key) {
+      const entry = values[key];
+      const current = entry && !isExpired(entry) ? (parseInt(entry.v, 10) || 0) : 0;
+      const next = current + 1;
+      values[key] = { v: String(next), exp: entry ? entry.exp : null };
+      persist();
+      return next;
+    },
+    async sadd(key, ...members) {
+      const arr = sets[key] || [];
+      let added = 0;
+      for (const m of members) { if (!arr.includes(m)) { arr.push(m); added++; } }
+      sets[key] = arr;
+      persist();
+      return added;
+    },
+    async srem(key, ...members) {
+      const arr = sets[key] || [];
+      let removed = 0;
+      for (const m of members) { const idx = arr.indexOf(m); if (idx !== -1) { arr.splice(idx, 1); removed++; } }
+      sets[key] = arr;
+      persist();
+      return removed;
+    },
+    async smembers(key) {
+      return (sets[key] || []).slice();
+    }
+  };
+}
+
+function getRealClient() {
+  const { Redis } = require('@upstash/redis');
+  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) return null;
+  return new Redis({ url, token });
+}
+
+function getClient() {
+  if (isLocalStoreEnabled()) {
+    if (!localClientSingleton) localClientSingleton = makeLocalClient();
+    return localClientSingleton;
+  }
+  return getRealClient();
+}
+
+module.exports = { getClient, isLocalStoreEnabled };

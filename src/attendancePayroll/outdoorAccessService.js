@@ -4,7 +4,7 @@
 // via outdoorRequestService's own approval, which calls grantAccess
 // below. Access auto-expires purely by date comparison (from/to), no
 // cron needed, same as the demo's own odaStatus.
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 
 const PREFIX = 'ap-outdoor-access:';
@@ -12,10 +12,7 @@ const IDS_KEY = 'ap-outdoor-access-ids';
 const AUDIT_GROUP = 'attendance-payroll-outdoor-access';
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

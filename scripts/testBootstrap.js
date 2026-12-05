@@ -13,6 +13,17 @@
 // warning so it's never done by accident.
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
+// Attendance & Payroll's own AP_LOCAL_STORE=1 (a local, on-disk file
+// store for manual dev-server testing only - see src/attendancePayroll/
+// apStore.js) must never leak into these automated suites: apStore.js
+// checks it BEFORE looking at KV_REST_API_URL, so if a developer's own
+// .env permanently sets it, every ap_*Service call would bypass this
+// file's own fake-Upstash isolation below and hit the real on-disk file
+// instead - and since suites run as separate parallel processes
+// (run-pre-push-checks.js), they'd then collide on that one shared
+// file. Forced off here regardless of ambient config, same precedent as
+// run-pre-push-checks.js's own RUN_REAL_MODEL clearing.
+delete process.env.AP_LOCAL_STORE;
 // Direct instruction (2026-11) - the owner keeps ANTHROPIC_API_KEY_TEST
 // (added only for the duration of a real-model run, removed right after,
 // per the $1 cumulative cost-cap rule) in the PARENT folder's .env (one

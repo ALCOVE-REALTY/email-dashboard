@@ -6,7 +6,7 @@
 // with no stored row at all - a fixed identity, never revocable through
 // this store, same pattern memoryService.isOwner's own env-var-gated
 // owner check already uses elsewhere in this app.
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 
 const PREFIX = 'ap-section-access:';
@@ -14,10 +14,7 @@ const EMAILS_KEY = 'ap-section-access-emails';
 const AUDIT_GROUP = 'attendance-payroll-section-access';
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 
 function normalizeEmail(email) {

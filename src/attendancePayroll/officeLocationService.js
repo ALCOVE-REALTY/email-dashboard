@@ -2,7 +2,7 @@
 // ap_office_locations, §10 GPS/geofence - "20 m - 5 km" radius, stored in
 // metres). Plain per-record id-SET CRUD, same convention as
 // attendanceRequestService.js.
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 
 const PREFIX = 'ap-office-location:';
@@ -12,10 +12,7 @@ const MIN_RADIUS_M = 20;
 const MAX_RADIUS_M = 5000;
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

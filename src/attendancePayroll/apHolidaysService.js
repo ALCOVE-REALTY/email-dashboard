@@ -8,7 +8,7 @@
 // gated step per the user's own rule ("existing data migration needs an
 // 'ok' first") - this store starts empty and stands alone until that
 // step is approved and run.
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const payCycleService = require('./payCycleService');
 
@@ -19,10 +19,7 @@ const TYPES = ['National', 'Festival', 'Company'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 
 // Validated against LOCAL wall-clock fields, never toISOString() (which

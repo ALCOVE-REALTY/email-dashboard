@@ -1,13 +1,31 @@
 // AttendX (handover §7) - the employee/manager app's own client logic:
-// OTP login (+ one-time-code fallback), and the punch flow (camera +
-// face-api.js on-device descriptor extraction + liveness + GPS). The
+// OTP login (+ one-time-code fallback), dashboard, punch flow (camera +
+// face-api.js on-device descriptor extraction + liveness + GPS, ported
+// closely from the user's own reference demo -
+// docs/attendance-payroll/Alcove_AttendX_Employee_App.html's punchSheet/
+// startCam/faceLoop/getLoc), leave/WFH/outdoor apply, and payslip. The
 // live descriptor is sent to the server for matching - this page never
 // holds or compares against the employee's own stored template; the
 // server (faceTemplateService.verifyMatch) is the only place a real
 // match decision is made (handover §6d - "the server re-checks").
+//
+// Every network-dependent step (face-api.js load, camera open) is
+// wrapped with a 10s timeout - a genuine failure shows a clear message
+// and a Retry button rather than hanging on "Starting camera…" forever,
+// and every failure is also logged to console.error so it shows up in
+// DevTools for diagnosis.
 (function () {
   function escapeHtml(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function withTimeout(promise, ms, label) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        console.error('[AttendX] timed out after ' + ms + 'ms: ' + label);
+        reject(new Error('timeout: ' + label));
+      }, ms);
+      promise.then((v) => { clearTimeout(timer); resolve(v); }, (err) => { clearTimeout(timer); reject(err); });
+    });
   }
 
   function getDeviceId() {
@@ -22,8 +40,16 @@
   }
   const deviceId = getDeviceId();
 
-  function showLogin() { document.getElementById('axLoginView').hidden = false; document.getElementById('axMainView').hidden = true; }
-  function showMain() { document.getElementById('axLoginView').hidden = true; document.getElementById('axMainView').hidden = false; }
+  function showLogin() {
+    document.getElementById('axLoginView').hidden = false;
+    document.getElementById('axMainView').hidden = true;
+    document.getElementById('axBnav').classList.add('hidden');
+  }
+  function showMain() {
+    document.getElementById('axLoginView').hidden = true;
+    document.getElementById('axMainView').hidden = false;
+    document.getElementById('axBnav').classList.remove('hidden');
+  }
 
   async function checkSession() {
     try {
@@ -32,9 +58,15 @@
       const data = await res.json();
       document.getElementById('axEmpName').textContent = data.name + (data.department ? ' · ' + data.department : '');
       showMain();
-      await refreshPunchStatus();
-      await refreshHistory();
-    } catch (err) { showLogin(); }
+      renderGreeting(data.name);
+      await Promise.all([refreshPunchStatus(), refreshHistory(), refreshMyRequests(), refreshLeaveBalances()]);
+    } catch (err) { console.error('[AttendX] checkSession failed', err); showLogin(); }
+  }
+
+  function renderGreeting(name) {
+    const d = new Date();
+    document.getElementById('axDayLine').textContent = d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
+    document.getElementById('axHiLine').innerHTML = 'Hi ' + escapeHtml((name || '').split(' ')[0] || '') + ' <span class="wave">👋</span>';
   }
 
   // ---------------- Login ----------------
@@ -64,7 +96,7 @@
       document.getElementById('axLoginPhoneStep').hidden = true;
       document.getElementById('axLoginOtpStep').hidden = false;
       startResendCooldown();
-    } catch (err) { errEl.textContent = 'Could not send code.'; errEl.hidden = false; }
+    } catch (err) { console.error('[AttendX] requestOtp failed', err); errEl.textContent = 'Could not send code.'; errEl.hidden = false; }
   }
   document.getElementById('axRequestOtpBtn').addEventListener('click', () => {
     const phone = document.getElementById('axPhoneInput').value.trim();
@@ -81,7 +113,7 @@
       const data = await res.json();
       if (!data.ok) { errEl.textContent = data.error || 'Could not verify.'; errEl.hidden = false; return; }
       await checkSession();
-    } catch (err) { errEl.textContent = 'Could not verify.'; errEl.hidden = false; }
+    } catch (err) { console.error('[AttendX] verifyOtp failed', err); errEl.textContent = 'Could not verify.'; errEl.hidden = false; }
   });
   document.getElementById('axOneTimeCodeLinkBtn').addEventListener('click', () => {
     document.getElementById('axLoginPhoneStep').hidden = true;
@@ -100,26 +132,49 @@
       const data = await res.json();
       if (!data.ok) { errEl.textContent = data.error || 'Invalid code.'; errEl.hidden = false; return; }
       await checkSession();
-    } catch (err) { errEl.textContent = 'Invalid code.'; errEl.hidden = false; }
+    } catch (err) { console.error('[AttendX] verifyOneTimeCode failed', err); errEl.textContent = 'Invalid code.'; errEl.hidden = false; }
   });
-  document.getElementById('axLogoutBtn').addEventListener('click', async () => {
+  async function doLogout() {
     try { await fetch('/api/attendx/auth/logout', { method: 'POST' }); } finally { location.reload(); }
-  });
+  }
+  document.getElementById('axLogoutBtn').addEventListener('click', doLogout);
+  document.getElementById('axLogoutNavBtn').addEventListener('click', doLogout);
+
+  // ---------------- Leave balances ----------------
+  const LEAVE_TYPE_LABELS = { PL: 'Privilege Leave', CO: 'Comp Off', ML: 'Marriage Leave', BL: 'Bereavement Leave' };
+  async function refreshLeaveBalances() {
+    const gridEl = document.getElementById('axLeaveBalanceGrid');
+    try {
+      const res = await fetch('/api/attendx/leave-balances');
+      const data = await res.json();
+      const b = data.balances || {};
+      gridEl.innerHTML = Object.keys(LEAVE_TYPE_LABELS).map((t) =>
+        '<div class="lbc"><div class="t">' + LEAVE_TYPE_LABELS[t] + '</div><div class="v">' + (b[t] || 0) + '</div></div>'
+      ).join('');
+    } catch (err) { console.error('[AttendX] refreshLeaveBalances failed', err); gridEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
 
   // ---------------- Punch status / history ----------------
   async function refreshPunchStatus() {
-    const res = await fetch('/api/attendx/punch/status');
-    const data = await res.json();
-    const btn = document.getElementById('axPunchBtn');
-    const statusLine = document.getElementById('axPunchStatusLine');
-    if (data.state && data.state.next === 'OUT') {
-      btn.textContent = 'OUT'; btn.classList.add('ax-out');
-      statusLine.textContent = 'Punched IN' + (data.state.openSince ? ' at ' + new Date(data.state.openSince).toLocaleTimeString() : '');
-    } else {
-      btn.textContent = 'IN'; btn.classList.remove('ax-out');
-      statusLine.textContent = 'Not punched in yet';
-    }
-    btn.disabled = false;
+    try {
+      const res = await fetch('/api/attendx/punch/status');
+      const data = await res.json();
+      const btn = document.getElementById('axPunchBtn');
+      const label = document.getElementById('axPunchLabel');
+      const sub = document.getElementById('axPunchSub');
+      if (data.state && data.state.next === 'OUT') {
+        btn.classList.add('ax-out');
+        label.textContent = 'Punch OUT';
+        sub.textContent = 'Face match';
+        document.getElementById('axStatIn').textContent = data.state.openSince ? new Date(data.state.openSince).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--';
+      } else {
+        btn.classList.remove('ax-out');
+        label.textContent = 'Punch IN';
+        sub.textContent = 'Face match';
+        document.getElementById('axStatIn').textContent = '--:--';
+      }
+      btn.disabled = false;
+    } catch (err) { console.error('[AttendX] refreshPunchStatus failed', err); }
   }
   function historyRowHtml(r) {
     const time = new Date(r.serverTs).toLocaleString();
@@ -127,19 +182,25 @@
       '<span>' + escapeHtml(r.site || r.mode || '') + '</span><span>' + time + '</span></div>';
   }
   async function refreshHistory() {
-    const res = await fetch('/api/attendx/punch/history');
-    const data = await res.json();
     const listEl = document.getElementById('axPunchHistoryList');
-    if (!data.items || !data.items.length) { listEl.innerHTML = '<div class="wf-rem-empty">No punches yet.</div>'; return; }
-    listEl.innerHTML = data.items.map(historyRowHtml).join('');
+    try {
+      const res = await fetch('/api/attendx/punch/history');
+      const data = await res.json();
+      if (!data.items || !data.items.length) { listEl.innerHTML = '<div class="wf-rem-empty">No punches yet.</div>'; return; }
+      listEl.innerHTML = data.items.map(historyRowHtml).join('');
+      const latest = data.items[0];
+      if (latest) document.getElementById('axStatOut').textContent = latest.type === 'OUT' ? new Date(latest.serverTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--';
+    } catch (err) { console.error('[AttendX] refreshHistory failed', err); listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
   }
 
   // ---------------- Punch flow: camera + face-api.js + GPS ----------------
   const FACE_CDN = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15';
+  const FACE_API_TIMEOUT_MS = 10000;
+  const CAMERA_TIMEOUT_MS = 10000;
   let faceApiLoadPromise = null;
-  function loadFaceApi() {
+  function loadFaceApiRaw() {
     if (faceApiLoadPromise) return faceApiLoadPromise;
-    faceApiLoadPromise = new Promise((resolve) => {
+    faceApiLoadPromise = new Promise((resolve, reject) => {
       const go = async () => {
         try {
           const fa = window.faceapi;
@@ -149,13 +210,13 @@
             fa.nets.faceRecognitionNet.loadFromUri(FACE_CDN + '/model')
           ]);
           resolve(true);
-        } catch (err) { faceApiLoadPromise = null; resolve(false); }
+        } catch (err) { faceApiLoadPromise = null; console.error('[AttendX] face-api model load failed', err); reject(err); }
       };
       if (window.faceapi) { go(); return; }
       const script = document.createElement('script');
       script.src = FACE_CDN + '/dist/face-api.js';
       script.onload = go;
-      script.onerror = () => { faceApiLoadPromise = null; resolve(false); };
+      script.onerror = (err) => { faceApiLoadPromise = null; console.error('[AttendX] face-api.js script failed to load from CDN', err); reject(new Error('script load failed')); };
       document.head.appendChild(script);
     });
     return faceApiLoadPromise;
@@ -175,110 +236,201 @@
     return { ear, yaw };
   }
 
-  let punchState = null;
+  let CAM = null;
   let punchSubmitted = false;
+  function fStep(id, cls) { const el = document.getElementById(id); if (el) el.className = cls || ''; }
+  function camStatus(text, cls) { const el = document.getElementById('axCamst'); if (el) { el.textContent = text; el.className = 'camst' + (cls ? ' ' + cls : ''); } }
+  function ringClass(cls) { const el = document.getElementById('axFring'); if (el) el.className = 'fring' + (cls ? ' ' + cls : ''); }
+  function punchFootRetryCancel(type) {
+    document.getElementById('axPunchFoot').innerHTML =
+      '<button type="button" class="ax-btn" id="axPunchRetryBtn">↻ Retry</button><button type="button" class="ax-btn outline" id="axPunchCancelBtn2">Cancel</button>';
+    document.getElementById('axPunchRetryBtn').addEventListener('click', () => startPunch(type));
+    document.getElementById('axPunchCancelBtn2').addEventListener('click', stopPunchCamera);
+  }
+  function camFail(message, type) {
+    console.error('[AttendX] punch failed:', message);
+    camStatus('⚠ ' + message, 'bad');
+    punchFootRetryCancel(type);
+  }
+
   function stopPunchCamera() {
-    if (punchState && punchState.stream) punchState.stream.getTracks().forEach((t) => t.stop());
-    punchState = null;
-    document.getElementById('axPunchModal').hidden = true;
+    if (CAM) {
+      if (CAM.clockTimer) clearInterval(CAM.clockTimer);
+      if (CAM.stream) CAM.stream.getTracks().forEach((t) => t.stop());
+      CAM.loop = false;
+    }
+    CAM = null;
+    document.getElementById('axPunchModal').classList.add('hidden');
   }
   document.getElementById('axPunchCancelBtn').addEventListener('click', stopPunchCamera);
-  function setModalStatus(text) { document.getElementById('axPunchModalStatus').textContent = text; }
 
-  function getGps() {
-    return new Promise((resolve) => {
-      if (!navigator.geolocation) return resolve(null);
-      navigator.geolocation.getCurrentPosition(
-        (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracyM: pos.coords.accuracy }),
-        () => resolve(null),
-        { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
-      );
-    });
+  function getLoc() {
+    const el = document.getElementById('axLocBox');
+    el.className = 'locbox';
+    el.innerHTML = '📍 Getting your current location…';
+    fStep('axFs3', 'wait');
+    if (!navigator.geolocation || !window.isSecureContext) {
+      el.innerHTML = '⚠ Location is blocked in this viewer - attendance cannot be marked here.';
+      el.className = 'locbox bad';
+      fStep('axFs3', 'bad');
+      console.error('[AttendX] geolocation unavailable or insecure context');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (!CAM) return;
+        const { latitude: lat, longitude: lng, accuracy: acc } = pos.coords;
+        CAM.gps = { lat, lng, accuracyM: acc };
+        el.innerHTML = '<b>📍 ' + lat.toFixed(5) + ', ' + lng.toFixed(5) + '</b> <span class="muted">±' + Math.round(acc) + ' m</span>';
+        el.className = 'locbox';
+        fStep('axFs3', 'ok');
+        tryAutoPunch();
+      },
+      (err) => {
+        console.error('[AttendX] getCurrentPosition failed', err);
+        el.innerHTML = '⚠ Could not get your location (' + (err && err.message || 'error') + '). Move to open sky and retry.';
+        el.className = 'locbox bad';
+        fStep('axFs3', 'bad');
+      },
+      { enableHighAccuracy: true, timeout: CAMERA_TIMEOUT_MS, maximumAge: 0 }
+    );
   }
 
   async function submitPunch() {
-    if (punchSubmitted || !punchState) return;
+    if (punchSubmitted || !CAM) return;
     punchSubmitted = true;
-    punchState.loopActive = false;
-    setModalStatus('Recording punch…');
+    CAM.loop = false;
+    camStatus('Recording punch…');
     const body = {
-      type: punchState.type,
-      lat: punchState.gps.lat, lng: punchState.gps.lng, accuracyM: punchState.gps.accuracyM,
-      faceDescriptor: punchState.descriptor, livenessPassed: true,
+      type: CAM.type,
+      lat: CAM.gps.lat, lng: CAM.gps.lng, accuracyM: CAM.gps.accuracyM,
+      faceDescriptor: CAM.descriptor, livenessPassed: true,
       clientTimestamp: Date.now()
     };
-    const errEl = document.getElementById('axPunchErr');
     try {
       const res = await fetch('/api/attendx/punch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const data = await res.json();
       stopPunchCamera();
-      if (!data.ok) { errEl.textContent = data.error || 'Could not record punch.'; errEl.hidden = false; }
-      else { errEl.hidden = true; }
+      if (!data.ok) {
+        console.error('[AttendX] punch rejected by server:', data.error);
+        const errEl = document.getElementById('axPunchErr');
+        errEl.textContent = data.error || 'Could not record punch.'; errEl.hidden = false;
+      }
     } catch (err) {
+      console.error('[AttendX] punch request failed', err);
       stopPunchCamera();
-      errEl.textContent = 'Could not record punch.'; errEl.hidden = false;
     }
     await refreshPunchStatus();
     await refreshHistory();
   }
 
+  function tryAutoPunch() {
+    if (!CAM || CAM.done || !CAM.descriptor || !CAM.live.ok || !CAM.gps) return false;
+    CAM.done = true;
+    submitPunch();
+    return true;
+  }
+
   async function faceLoop() {
-    if (!punchState || !punchState.loopActive) return;
+    if (!CAM || !CAM.loop) return;
     const video = document.getElementById('axPunchVideo');
-    if (!video.videoWidth) { setTimeout(faceLoop, 100); return; }
+    if (!video.videoWidth) { setTimeout(faceLoop, 80); return; }
     let result = null;
     try {
       result = await window.faceapi.detectSingleFace(video, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 }))
         .withFaceLandmarks(true).withFaceDescriptor();
-    } catch (err) { /* keep looping */ }
-    if (!punchState || !punchState.loopActive) return;
-    if (!result) { setModalStatus('Position your face in the frame'); setTimeout(faceLoop, 120); return; }
+    } catch (err) { /* transient per-frame detection error - keep looping */ }
+    if (!CAM || !CAM.loop) return;
+    if (!result) { camStatus('Position your face inside the circle'); ringClass(''); setTimeout(faceLoop, 60); return; }
+    const bw = result.detection.box.width / video.videoWidth;
+    if (bw < 0.22) { camStatus('Move a little closer'); ringClass('warn'); setTimeout(faceLoop, 60); return; }
     const m = livenessMetrics(result.landmarks);
-    const lv = punchState.liveness;
+    const lv = CAM.live;
     lv.n++; lv.eMax = Math.max(lv.eMax, m.ear); lv.eMin = Math.min(lv.eMin, m.ear);
     lv.yMin = Math.min(lv.yMin, m.yaw); lv.yMax = Math.max(lv.yMax, m.yaw);
     if (!lv.ok && lv.n >= 3 && ((lv.eMax > 0 && lv.eMin < lv.eMax * 0.72) || (lv.yMax - lv.yMin) > 0.12)) lv.ok = true;
-    punchState.descriptor = Array.from(result.descriptor);
+    CAM.descriptor = Array.from(result.descriptor);
+    fStep('axFs1', 'ok');
+    ringClass('ok');
     if (lv.ok) {
-      if (punchState.gps) { submitPunch(); return; }
-      setModalStatus('✓ Face verified · waiting for location…');
+      fStep('axFs2', 'ok');
+      if (CAM.gps) { if (tryAutoPunch()) return; }
+      else camStatus('✓ Face verified · waiting for location…', 'ok');
     } else {
-      setModalStatus('Blink once or turn your head slightly');
+      camStatus('✓ Face verified · blink once or turn your head slightly', 'wait');
+      fStep('axFs2', 'wait');
     }
-    setTimeout(faceLoop, 120);
+    setTimeout(faceLoop, 60);
   }
 
   async function startPunch(type) {
     punchSubmitted = false;
     document.getElementById('axPunchErr').hidden = true;
-    document.getElementById('axPunchModal').hidden = false;
-    setModalStatus('Loading face engine…');
-    punchState = { stream: null, loopActive: true, type, gps: null, descriptor: null, liveness: { n: 0, eMax: 0, eMin: 1, yMin: 0, yMax: 0, ok: false } };
-    getGps().then((gps) => { if (punchState) punchState.gps = gps; });
-    const ok = await loadFaceApi();
-    if (!punchState) return; // cancelled while loading
-    if (!ok) { setModalStatus('Face engine could not load. Check your connection and try again.'); return; }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setModalStatus('Camera is not available in this browser.'); return; }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } }, audio: false });
-      if (!punchState) { stream.getTracks().forEach((t) => t.stop()); return; }
-      punchState.stream = stream;
-      document.getElementById('axPunchVideo').srcObject = stream;
-      setModalStatus('Look straight at the camera');
-      faceLoop();
-    } catch (err) {
-      setModalStatus('Camera permission denied or unavailable.');
+    document.getElementById('axPunchModalType').textContent = type;
+    document.getElementById('axPunchFoot').innerHTML = '<button type="button" class="ax-btn outline" id="axPunchCancelBtn">Cancel</button>';
+    document.getElementById('axPunchCancelBtn').addEventListener('click', stopPunchCamera);
+    camStatus('Starting camera…');
+    ringClass('');
+    fStep('axFs1', ''); fStep('axFs2', ''); fStep('axFs3', '');
+    document.getElementById('axPunchModal').classList.remove('hidden');
+
+    CAM = { stream: null, loop: true, type, gps: null, descriptor: null, done: false, clockTimer: null, live: { n: 0, eMax: 0, eMin: 1, yMin: 0, yMax: 0, ok: false } };
+    const clockEl = document.getElementById('axPclock'), dateEl = document.getElementById('axPdate');
+    const tick = () => { const n = new Date(); clockEl.textContent = n.toLocaleTimeString(); dateEl.textContent = n.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }); };
+    tick();
+    CAM.clockTimer = setInterval(tick, 1000);
+
+    getLoc();
+
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      camFail('Camera is blocked in this viewer. Open AttendX in Chrome/Safari over HTTPS.', type);
+      return;
     }
+
+    camStatus('Loading face engine…');
+    let faceOk;
+    try {
+      faceOk = await withTimeout(loadFaceApiRaw(), FACE_API_TIMEOUT_MS, 'face-api model load');
+    } catch (err) {
+      if (!CAM) return;
+      camFail('Face engine could not load (' + err.message + '). Check your internet connection and retry.', type);
+      return;
+    }
+    if (!CAM) return; // cancelled while loading
+    if (!faceOk) { camFail('Face engine could not load. Check your internet connection and retry.', type); return; }
+
+    let stream;
+    try {
+      stream = await withTimeout(
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } }, audio: false }),
+        CAMERA_TIMEOUT_MS, 'camera getUserMedia'
+      );
+    } catch (err) {
+      if (!CAM) return;
+      const msg = err && err.name === 'NotAllowedError' ? 'Camera permission denied. Allow camera access to mark attendance.' :
+        (err && err.message === 'timeout: camera getUserMedia' ? 'Camera did not respond in time. Check camera permissions and retry.' :
+        'Camera not available (' + (err && (err.name || err.message) || 'error') + ').');
+      camFail(msg, type);
+      return;
+    }
+    if (!CAM) { stream.getTracks().forEach((t) => t.stop()); return; }
+    CAM.stream = stream;
+    const video = document.getElementById('axPunchVideo');
+    video.srcObject = stream;
+    try { await video.play(); } catch (err) { /* autoplay may already be in effect */ }
+    camStatus('Look straight at the camera', 'ok');
+    faceLoop();
   }
   document.getElementById('axPunchBtn').addEventListener('click', () => {
-    startPunch(document.getElementById('axPunchBtn').textContent.trim() === 'OUT' ? 'OUT' : 'IN');
+    startPunch(document.getElementById('axPunchBtn').classList.contains('ax-out') ? 'OUT' : 'IN');
   });
 
   // ---------------- Apply (leave / WFH / outdoor) ----------------
   function myRequestRowHtml(r) {
     const range = r.from === r.to ? r.from : (r.from + ' → ' + r.to);
     const label = r.kind === 'outdoor' ? 'Outdoor (' + escapeHtml(r.duty || '') + ')' : escapeHtml(r.type);
-    return '<div class="ax-history-row"><span>' + label + '</span><span>' + escapeHtml(range) + '</span><span>' + escapeHtml(r.status) + '</span></div>';
+    return '<div class="rqc"><div class="ax-history-row" style="border:0;padding:0"><span><b>' + label + '</b></span><span>' + escapeHtml(r.status) + '</span></div>' +
+      '<div class="wf-auto-hint" style="margin-top:2px">' + escapeHtml(range) + '</div></div>';
   }
   async function refreshMyRequests() {
     const listEl = document.getElementById('axMyRequestsList');
@@ -291,19 +443,33 @@
         .concat((outdoorRes.items || []).map((r) => Object.assign({ kind: 'outdoor' }, r)))
         .sort((a, b) => (b.appliedAt || b.reqOn || 0) - (a.appliedAt || a.reqOn || 0));
       listEl.innerHTML = rows.length ? rows.map(myRequestRowHtml).join('') : '<div class="wf-rem-empty">No requests yet.</div>';
-    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+    } catch (err) { console.error('[AttendX] refreshMyRequests failed', err); listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
   }
 
-  function openApplySheet() { document.getElementById('axApplyErr').hidden = true; document.getElementById('axApplySheet').hidden = false; }
-  function closeApplySheet() { document.getElementById('axApplySheet').hidden = true; }
-  document.getElementById('axApplyBtn').addEventListener('click', openApplySheet);
+  function openApplySheet(presetType) {
+    document.getElementById('axApplyErr').classList.add('hidden');
+    if (presetType && presetType !== 'payslip') document.getElementById('axApplyTypeSelect').value = presetType;
+    document.getElementById('axApplyTypeSelect').dispatchEvent(new Event('change'));
+    document.getElementById('axApplySheet').classList.remove('hidden');
+  }
+  function closeApplySheet() { document.getElementById('axApplySheet').classList.add('hidden'); }
+  document.getElementById('axApplyBtn').addEventListener('click', () => openApplySheet());
+  document.getElementById('axFabBtn').addEventListener('click', () => openApplySheet());
   document.getElementById('axApplyCancelBtn').addEventListener('click', closeApplySheet);
   document.getElementById('axApplyTypeSelect').addEventListener('change', (e) => {
-    document.getElementById('axApplyWorkPlanWrap').style.display = e.target.value === 'WFH' ? '' : 'none';
+    document.getElementById('axApplyWorkPlanWrap').classList.toggle('hidden', e.target.value !== 'WFH');
+    document.getElementById('axApplySessionWrap').classList.toggle('hidden', e.target.value === 'OUTDOOR');
+  });
+  document.querySelectorAll('[data-ax-qa]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const type = btn.dataset.axQa;
+      if (type === 'payslip') { document.getElementById('axPayslipSection').hidden = false; loadPayslip(); return; }
+      openApplySheet(type);
+    });
   });
   document.getElementById('axApplySubmitBtn').addEventListener('click', async () => {
     const errEl = document.getElementById('axApplyErr');
-    errEl.hidden = true;
+    errEl.classList.add('hidden');
     const type = document.getElementById('axApplyTypeSelect').value;
     const from = document.getElementById('axApplyFromInput').value;
     const to = document.getElementById('axApplyToInput').value;
@@ -317,14 +483,14 @@
     try {
       const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const data = await res.json();
-      if (!data.ok) { errEl.textContent = data.error || 'Could not submit.'; errEl.hidden = false; return; }
+      if (!data.ok) { errEl.textContent = data.error || 'Could not submit.'; errEl.classList.remove('hidden'); return; }
       closeApplySheet();
-      await refreshMyRequests();
-    } catch (err) { errEl.textContent = 'Could not submit.'; errEl.hidden = false; }
+      await Promise.all([refreshMyRequests(), refreshLeaveBalances()]);
+    } catch (err) { console.error('[AttendX] apply submit failed', err); errEl.textContent = 'Could not submit.'; errEl.classList.remove('hidden'); }
   });
 
   // ---------------- My payslip (own only - no empCode ever sent) ----------------
-  document.getElementById('axPayslipLoadBtn').addEventListener('click', async () => {
+  async function loadPayslip() {
     const box = document.getElementById('axPayslipBox');
     box.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
     try {
@@ -332,19 +498,15 @@
       const data = await res.json();
       if (!data.ok) { box.innerHTML = '<div class="wf-auto-err">' + escapeHtml(data.error || 'Could not load.') + '</div>'; return; }
       const p = data.payslip;
-      box.innerHTML = '<div class="ax-history-row"><span>Gross</span><span>₹' + p.gross + '</span></div>' +
+      box.innerHTML = '<div class="card">' +
+        '<div class="ax-history-row"><span>Gross</span><span>₹' + p.gross + '</span></div>' +
         '<div class="ax-history-row"><span>Earned (Basic+Flexi)</span><span>₹' + p.earnedGross + '</span></div>' +
         '<div class="ax-history-row"><span>PF</span><span>₹' + p.pf + '</span></div>' +
         '<div class="ax-history-row"><span>ESIC</span><span>₹' + p.esicEe + '</span></div>' +
         '<div class="ax-history-row"><span>PT</span><span>₹' + p.pt + '</span></div>' +
-        '<div class="ax-history-row"><span><strong>Net pay</strong></span><span><strong>₹' + p.netPay + '</strong></span></div>';
-    } catch (err) { box.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
-  });
-
-  const origCheckSession = checkSession;
-  async function checkSessionAndRequests() {
-    await origCheckSession();
-    if (!document.getElementById('axMainView').hidden) await refreshMyRequests();
+        '<div class="ax-history-row"><span><strong>Net pay</strong></span><span><strong>₹' + p.netPay + '</strong></span></div></div>';
+    } catch (err) { console.error('[AttendX] loadPayslip failed', err); box.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
   }
-  checkSessionAndRequests();
+
+  checkSession();
 })();

@@ -7,7 +7,7 @@
 // effective-from must be exactly "this pay cycle" or "next pay cycle" -
 // never an arbitrary past date, so a closed/paid cycle's own payroll
 // figures can never change after the fact.
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const employeeService = require('../employeeService');
 const payCycleService = require('./payCycleService');
@@ -19,10 +19,7 @@ const AUDIT_GROUP = 'attendance-payroll-salary';
 const KEY_ENV = 'AP_SALARY_ENCRYPTION_KEY';
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

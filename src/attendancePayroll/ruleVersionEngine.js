@@ -13,7 +13,7 @@
 // Sales shift-rule docs: every number here is simply the version-1 ROW,
 // changeable by HR afterward through the normal save path with no code
 // change, exactly like every other version.
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const employeeService = require('../employeeService');
 
@@ -39,10 +39,7 @@ const SEED_POLICIES = {
 };
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

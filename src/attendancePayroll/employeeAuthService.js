@@ -17,7 +17,7 @@
 //   - HR fallback (no-WhatsApp employees): a one-time login code HR
 //     generates from the console, audit-logged, single-use.
 const crypto = require('crypto');
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const employeeService = require('../employeeService');
 const whatsapp = require('../whatsappService');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
@@ -38,10 +38,7 @@ const EPOCH_PREFIX = 'ap-emp-session-epoch:';
 const ONE_TIME_CODE_PREFIX = 'ap-onetime-code:';
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 function requireSecret() {
   const secret = process.env.AP_EMP_SESSION_SECRET;
@@ -87,11 +84,31 @@ async function saveOtpRecord(phone, record) {
   await redis.set(OTP_PREFIX + phone, JSON.stringify(record), { ex: Math.ceil((OTP_TTL_MS + OTP_LOCKOUT_MS) / 1000) });
 }
 
+// Local dev-only diagnostics + bypass (your own direct instruction) -
+// gated identically to devLogin.js's own devLoginEnabled(), so this never
+// activates anywhere but a developer's own machine: never in production
+// (NODE_ENV==='production' always wins, regardless of AP_LOCAL_STORE),
+// and never when AP_LOCAL_STORE isn't explicitly '1'.
+function devModeEnabled() {
+  return apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
+}
+
 async function requestOtp(phoneInput) {
+  const devMode = devModeEnabled();
   const normalized = whatsapp.normalizePhone(phoneInput);
   if (!normalized) return { ok: false, error: 'Enter a valid mobile number.' };
   const emp = await findEmployeeByPhone(normalized);
-  if (!emp) return { ok: false, error: 'This number is not on file in Employee Data. Please contact HR.' };
+  if (!emp) {
+    if (devMode) {
+      const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+      console.log('[AttendX OTP][dev] no employee matched ' + normalized + ' among ' + (employees || []).length + ' employees loaded from Employee Data.');
+      // Dev-only, detailed message (your own instruction) - production
+      // uses a generic message instead (below) so a wrong/guessed number
+      // can never be used to learn whether it exists in Employee Data.
+      return { ok: false, error: 'Number not found in Employee Data — contact HR' };
+    }
+    return { ok: false, error: 'If this number is registered with HR, you will receive a login code shortly.' };
+  }
   const now = Date.now();
   const existing = await getOtpRecord(normalized);
   if (existing && existing.lockedUntil && now < existing.lockedUntil) {
@@ -102,9 +119,32 @@ async function requestOtp(phoneInput) {
   }
   const code = randomOtp();
   await saveOtpRecord(normalized, { code, empCode: emp.employeeId, expiresAt: now + OTP_TTL_MS, attempts: 0, lockedUntil: null, lastSentAt: now });
+  let sendResult = null;
+  let sendError = null;
   try {
-    await otpProviderService.sendOtp(normalized, code);
+    sendResult = await otpProviderService.sendOtp(normalized, code);
+    if (!sendResult || sendResult.ok === false) {
+      // Never logs the OTP itself - only the gateway's own error/status,
+      // so this is safe to print in every environment, not just dev.
+      console.log('[AttendX OTP] WhatsApp send FAILED for employee ' + emp.employeeId + ': ' +
+        (sendResult && sendResult.error) + (sendResult && sendResult.httpStatus ? ' (HTTP ' + sendResult.httpStatus + ')' : ''));
+    } else {
+      console.log('[AttendX OTP] WhatsApp send ok for employee ' + emp.employeeId + (sendResult.gatewayMessageId ? ' (id ' + sendResult.gatewayMessageId + ')' : ''));
+    }
   } catch (err) {
+    sendError = err;
+    console.log('[AttendX OTP] WhatsApp send threw for employee ' + emp.employeeId + ': ' + err.message);
+  }
+  if (devMode) {
+    // Printed regardless of whether the WhatsApp send above succeeded or
+    // failed (your own instruction) - local testing must never depend on
+    // WhatsApp actually being deliverable. NEVER printed when devMode is
+    // false - see check-attendance-payroll-dev-login.js-style proof in
+    // check-attendance-payroll-dev-otp.js.
+    console.log('DEV OTP for ' + normalized + ': ' + code);
+    return { ok: true, maskedPhone: maskPhone(normalized) };
+  }
+  if (sendError || !sendResult || sendResult.ok === false) {
     return { ok: false, error: 'Could not send the code right now. Please try again shortly.' };
   }
   return { ok: true, maskedPhone: maskPhone(normalized) };

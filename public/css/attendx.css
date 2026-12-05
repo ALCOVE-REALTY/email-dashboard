@@ -1,68 +1,143 @@
-/* AttendX (handover §7) - the employee/manager app's own shell CSS.
-   Reuses WI's wi-theme.css tokens directly (loaded first in attendx.html)
-   for every real component (inputs, buttons); only the app-shell layout
-   below (login card, hero, punch button, camera modal, bottom list) is
-   new, since AttendX has no WI page to inherit that layout from. */
-* { box-sizing: border-box; }
-html, body {
-  margin: 0; padding: 0; min-height: 100%;
-  background: var(--wi-bg, #FAFAFB);
-  font-family: var(--wi-font, 'Nunito', sans-serif);
-  color: var(--wi-text, #1E1D3A);
+/* AttendX (handover §7) - the employee/manager app's own design system,
+   ported faithfully from the user's own reference demo
+   (docs/attendance-payroll/Alcove_AttendX_Employee_App.html) - its base
+   navy/gold/teal tokens and mobile-shell rules (the demo's own
+   @media max-width:768px block), applied here UNCONDITIONALLY since this
+   whole app is phone-first by design (handover §7), not WI's wi-theme.css
+   (that overlay only ever applied in the demo's console/HR mode, never
+   its employee app mode). A light desktop wrapper (centered column) is
+   added at the bottom for when this is opened on a wide screen - the
+   demo itself only handled desktop via a full HR-console sidebar, which
+   doesn't fit a phone-first employee app at all. */
+:root{
+  --navy:#0f2747;--navy2:#16355f;--gold:#c9a227;--teal:#0f8b8d;--teal-l:#e3f3f3;
+  --bg:#f4f6fa;--card:#fff;--ink:#1b2432;--muted:#6b7686;--line:#e4e8ef;
+  --ok:#1f9d55;--okl:#e5f6ec;--warn:#d98a00;--warnl:#fff4dc;--bad:#d23b3b;--badl:#fde8e8;
+  --info:#2f6fde;--infol:#e7effd;--pur:#7a4fd1;--purl:#efe8fb;--grey:#9aa4b2;--greyl:#eef1f5;--cy:#1e88a8;--cyl:#e1f2f8;
+  --r:12px;--sh:0 1px 2px rgba(16,24,40,.05),0 2px 8px rgba(16,24,40,.06);
 }
-#axApp { min-height: 100vh; padding-bottom: env(safe-area-inset-bottom); }
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;font-family:"Nunito","Segoe UI",Inter,system-ui,-apple-system,Roboto,Arial,sans-serif;background:#eef2f7;color:var(--ink);font-size:14px;line-height:1.45}
+button,input,select,textarea{font:inherit}
+.hidden{display:none !important}
 
-.ax-login-card {
-  max-width: 420px; margin: 0 auto; padding: 48px 20px 24px;
-}
-.ax-login-card h1 {
-  text-align: center; color: var(--wi-primary, #4C55E8); margin-bottom: 24px; font-size: 1.6rem;
-}
+/* ---- shell / top bar ---- */
+#axApp{min-height:100vh}
+.ax-top{position:sticky;top:0;z-index:40;background:var(--navy);color:#fff;display:flex;align-items:center;gap:10px;padding:10px 14px;padding-top:calc(10px + env(safe-area-inset-top))}
+.ax-top-name{flex:1;min-width:0;font-weight:800;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ax-top-name small{display:block;font-weight:400;font-size:11px;color:#9fb2cc}
+.ax-top button.plain{color:#fff;background:none;border:0;font-weight:700;font-size:12.5px;cursor:pointer}
 
-.ax-top {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: calc(14px + env(safe-area-inset-top)) 16px 14px;
-  background: var(--wi-primary, #4C55E8); color: #fff;
-}
-.ax-top-name { font-weight: 800; font-size: 0.95rem; }
-.ax-top #axLogoutBtn { color: #fff; }
+.ax-view{padding:14px 14px calc(92px + env(safe-area-inset-bottom))}
 
-.ax-hero {
-  display: flex; flex-direction: column; align-items: center;
-  padding: 32px 16px 20px; text-align: center;
-}
-.ax-hero-status { font-weight: 700; font-size: 0.9rem; margin-bottom: 18px; color: var(--wi-muted, #5F5E73); }
-.ax-hero-sub { font-size: 0.78rem; color: var(--wi-muted, #5F5E73); margin-top: 14px; min-height: 1.2em; }
+/* ---- login ---- */
+.ax-login-card{max-width:420px;margin:0 auto;padding:48px 20px 24px}
+.ax-login-card h1{text-align:center;color:var(--navy);margin-bottom:22px;font-size:1.5rem;font-weight:800}
+.ax-field{margin-bottom:12px}
+.ax-field span{display:block;font-size:12px;color:var(--muted);font-weight:700;margin-bottom:5px}
+.ax-field input,.ax-field select{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 11px;background:#fff;color:var(--ink);font-size:14px}
+.ax-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;border:0;border-radius:10px;padding:11px;font-weight:800;font-size:14px;cursor:pointer;background:var(--navy);color:#fff;margin-top:6px}
+.ax-btn.outline{background:#fff;color:var(--navy);border:1.5px solid var(--line)}
+.ax-btn:disabled{opacity:.5;cursor:not-allowed}
+.ax-link-btn{display:block;width:100%;text-align:center;background:none;border:0;color:var(--teal);font-weight:700;font-size:12.5px;cursor:pointer;margin-top:14px}
+.ax-note{font-size:12px;color:var(--muted);background:var(--infol);border:1px solid #c7d8fa;border-radius:8px;padding:8px 10px;margin-bottom:10px}
+.ax-err{font-size:12px;color:var(--bad);background:var(--badl);border:1px solid #f5c3c3;border-radius:8px;padding:8px 10px;margin:6px 0}
 
-.ax-punch-btn {
-  width: 140px; height: 140px; border-radius: 50%;
-  border: none; cursor: pointer;
-  background: linear-gradient(145deg, var(--wi-primary, #4C55E8), var(--wi-primary-700, #3138B8));
-  color: #fff; font-weight: 800; font-size: 1.1rem; letter-spacing: 0.04em;
-  box-shadow: 0 10px 30px rgba(76, 85, 232, 0.35);
-}
-.ax-punch-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.ax-punch-btn.ax-out { background: linear-gradient(145deg, #FF5B37, #C7431F); box-shadow: 0 10px 30px rgba(255, 91, 55, 0.35); }
+/* ---- dashboard (demo's own .mhero / .punch / .mstat) ---- */
+.mhero{background:linear-gradient(135deg,var(--navy),#1d4a7d);color:#fff;border-radius:18px;padding:16px;margin-bottom:14px}
+.mhero .ax-greet-row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:nowrap}
+.mhero .ax-day{font-size:11.5px;color:#b9c8de}
+.mhero .ax-hi{font-size:18px;font-weight:800}
+.mhero .ax-shift-chip{background:rgba(255,255,255,.14);color:#fff;border-radius:20px;padding:2px 10px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.wave{display:inline-block;transform-origin:70% 75%;animation:wave 2.6s ease-in-out infinite}
+@keyframes wave{0%,60%,100%{transform:rotate(0)}8%{transform:rotate(16deg)}16%{transform:rotate(-10deg)}24%{transform:rotate(14deg)}32%{transform:rotate(-6deg)}40%{transform:rotate(10deg)}48%{transform:rotate(0)}}
 
-#axPunchModal, #axApplySheet {
-  position: fixed; inset: 0; z-index: 500;
-  background: rgba(3, 2, 41, 0.75);
-  display: flex; align-items: center; justify-content: center;
-  overflow-y: auto; padding: 20px 0;
-}
-.ax-punch-modal-inner {
-  background: var(--wi-surface, #fff); border-radius: var(--wi-r-modal, 26px);
-  padding: 18px; width: 92%; max-width: 360px; text-align: center;
-}
-#axPunchVideo { width: 100%; border-radius: 16px; background: #000; margin: 10px 0; transform: scaleX(-1); }
-#axPunchModalStatus { font-weight: 700; font-size: 0.86rem; min-height: 1.4em; }
+.punch{width:132px;height:132px;border-radius:50%;margin:14px auto 18px;display:grid;place-items:center;text-align:center;
+  background:radial-gradient(circle at 30% 30%,#e8c552,var(--gold));color:var(--navy);font-weight:800;font-size:18px;line-height:1.15;
+  box-shadow:0 0 0 10px rgba(201,162,39,.22),0 0 0 22px rgba(201,162,39,.08);cursor:pointer;border:0;animation:halo 2.6s ease-in-out infinite}
+.punch.ax-out{background:radial-gradient(circle at 30% 30%,#20b3b5,var(--teal));color:#fff;box-shadow:0 0 0 10px rgba(15,139,141,.22),0 0 0 22px rgba(15,139,141,.08)}
+.punch small{font-size:11px;font-weight:600;display:block}
+.punch:active{transform:scale(.97)}
+@keyframes halo{0%,100%{box-shadow:0 0 0 10px rgba(201,162,39,.22),0 0 0 22px rgba(201,162,39,.08)}50%{box-shadow:0 0 0 14px rgba(201,162,39,.14),0 0 0 26px rgba(201,162,39,.05)}}
+@media (prefers-reduced-motion:reduce){.wave,.punch{animation:none}}
 
-.ax-history-row {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 10px 0; border-bottom: 1px solid var(--wi-border, #EDEDF3);
-  font-size: 0.8rem;
+.mstat{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.mstat div{background:rgba(255,255,255,.1);border-radius:10px;padding:8px 4px;text-align:center}
+.mstat b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
+.mstat span{font-size:10px;color:#b9c8de;letter-spacing:.5px}
+
+/* ---- generic card / section / list rows ---- */
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh);padding:14px}
+.ax-sec{font-size:13px;font-weight:800;color:var(--navy);margin:18px 2px 8px;display:flex;justify-content:space-between;align-items:center}
+.ax-sec button.plain{background:none;border:0;color:var(--teal);font-weight:700;font-size:12px;cursor:pointer}
+.wf-rem-empty{color:var(--muted);font-size:12.5px;padding:8px 0}
+.wf-auto-err{color:var(--bad);font-size:12.5px}
+.wf-auto-hint{color:var(--muted);font-size:12.5px}
+
+.ax-history-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.ax-history-row:last-child{border-bottom:none}
+.ax-history-type{font-weight:800}
+.ax-history-type.in{color:var(--ok)}
+.ax-history-type.out{color:var(--bad)}
+
+.rqc{border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin-bottom:10px;background:#fff;font-size:12.5px}
+
+/* ---- leave balance cards (demo's own .lb/.lbc) ---- */
+.lb{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.lbc{border:1px solid var(--line);border-radius:10px;padding:12px;background:#fff}
+.lbc .t{font-size:11.5px;color:var(--muted);font-weight:600}
+.lbc .v{font-size:20px;font-weight:700;color:var(--navy)}
+
+/* ---- quick-action grid ---- */
+.qa{display:grid;grid-template-columns:repeat(4,1fr);gap:12px 6px}
+.qa button{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11px;color:var(--ink);text-align:center;cursor:pointer;background:none;border:0;padding:4px}
+.qa button i{font-style:normal;width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:19px;background:var(--teal-l)}
+
+/* ---- bottom nav (demo's own .bnav, always on since this app is always mobile-shell) ---- */
+.bnav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fff;border-top:1px solid var(--line);
+  padding:6px 4px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -4px 18px rgba(15,39,71,.08)}
+.bnav button{flex:1;text-align:center;font-size:10.5px;color:var(--muted);background:none;border:0;display:flex;flex-direction:column;align-items:center;gap:1px;cursor:pointer;position:relative;padding-top:2px}
+.bnav button i{font-style:normal;font-size:20px;line-height:24px}
+.bnav button.on{color:var(--navy);font-weight:700}
+.bnav button.on i{color:var(--teal)}
+.bnav .fabw{flex:1;display:flex;justify-content:center}
+.bnav .fab{width:56px;height:56px;border-radius:50%;background:linear-gradient(135deg,var(--gold),#e0bb45);color:var(--navy);font-size:28px;font-weight:700;border:4px solid #fff;margin-top:-28px;box-shadow:0 6px 16px rgba(201,162,39,.45);cursor:pointer;line-height:1}
+
+/* ---- modals / sheets (demo's own .modal/.mc, mobile bottom-sheet style) ---- */
+.ax-modal{position:fixed;inset:0;z-index:100;background:rgba(15,39,71,.45);display:flex;align-items:flex-end;justify-content:center;padding:0}
+.ax-mc{background:#fff;border-radius:20px 20px 0 0;max-width:none;width:100%;max-height:92vh;overflow:auto;padding:18px 16px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -16px 40px rgba(0,0,0,.18);animation:ax-up .25s}
+.ax-mc:before{content:"";display:block;width:40px;height:4px;border-radius:4px;background:#d5dbe4;margin:-6px auto 14px}
+@keyframes ax-up{from{transform:translateY(60px);opacity:.3}to{transform:none;opacity:1}}
+
+/* ---- face punch camera (demo's own .camwrap/.fring/.fsteps/.locbox, byte-for-byte) ---- */
+.pclock{font-size:28px;font-weight:800;text-align:center;color:var(--navy);font-variant-numeric:tabular-nums;letter-spacing:1px;margin-top:4px}
+.ax-pdate{color:var(--muted);text-align:center;font-size:11.5px}
+.camwrap{position:relative;width:220px;height:220px;max-width:72vw;max-height:72vw;margin:12px auto;border-radius:50%;overflow:hidden;background:#0f2747;border:4px solid var(--teal)}
+.camwrap video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.camst{position:absolute;left:0;right:0;bottom:14px;text-align:center;color:#fff;font-size:12px;padding:0 20px;text-shadow:0 1px 3px #000}
+.camst.bad{bottom:auto;top:50%;transform:translateY(-50%);font-size:12.5px}
+.camst.ok{color:#bdf5d8}
+.fring{position:absolute;inset:8%;border-radius:50%;border:3px dashed rgba(255,255,255,.55);transition:border-color .2s,transform .2s;pointer-events:none}
+.fring.ok{border:3px solid #22c58b;transform:scale(1.03)}
+.fring.warn{border-color:#f5b83d}
+.fring.bad{border:3px solid #ef4444}
+.fsteps{display:flex;justify-content:center;gap:14px;font-size:11.5px;font-weight:700;color:#9aa3b5;margin:10px 0 8px}
+.fsteps span.ok{color:#14a06b}
+.fsteps span.wait{color:#c98a00}
+.fsteps span.bad{color:#e04848}
+.locbox{background:#f5f7fa;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.6}
+.locbox.bad{background:var(--badl);border-color:#f5c3c3;color:#8f2424}
+.ax-punch-foot{display:flex;gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap}
+.ax-punch-note{font-size:11px;color:var(--muted);text-align:center;margin-top:8px}
+
+/* ---- apply / leave form ---- */
+.ax-form-field{margin-bottom:12px}
+.ax-form-field span{display:block;font-size:12px;color:var(--muted);font-weight:700;margin-bottom:5px}
+.ax-form-field input,.ax-form-field select{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-size:14px}
+
+/* ---- desktop: a centered phone-width column, since this app is phone-first ---- */
+@media (min-width:640px){
+  body{background:#dfe6ef}
+  #axApp{max-width:430px;margin:0 auto;min-height:100vh;box-shadow:0 0 40px rgba(15,39,71,.15);background:#eef2f7}
 }
-.ax-history-row:last-child { border-bottom: none; }
-.ax-history-type { font-weight: 800; }
-.ax-history-type.in { color: var(--wi-green, #22B573); }
-.ax-history-type.out { color: var(--wi-red, #FF5B37); }

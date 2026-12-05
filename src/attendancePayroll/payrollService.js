@@ -25,7 +25,7 @@ const policyService = require('./policyService');
 const payCycleService = require('./payCycleService');
 const employeeService = require('../employeeService');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 
 const PREFIX = 'ap-payroll-run:';
 const CYCLES_KEY = 'ap-payroll-run-cycles';
@@ -34,10 +34,7 @@ const STEP_ORDER = ['freeze', 'exceptions', 'lop', 'earnings', 'statutory', 'var
 const APPROVAL_TIERS = ['hr', 'hrHead', 'md'];
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 
 async function getRun(cycle) {

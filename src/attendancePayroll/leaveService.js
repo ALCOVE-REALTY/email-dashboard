@@ -4,7 +4,7 @@
 // shift codes) and the Leave ledger (ap_leave_ledger - HR-credited PL/ML/
 // BL adjustments only; Comp-off is NEVER credited here - it is engine-
 // only, see handover §5/§6.1 and Phase 4's coLedger port).
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const employeeService = require('../employeeService');
 
@@ -30,10 +30,7 @@ const DEFAULT_LEAVE_TYPES = [
 const LEDGER_TYPES = ['PL', 'ML', 'BL'];
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

@@ -3,7 +3,7 @@
 // Phase 3 only needs the face-match/liveness fields for the punch flow;
 // the full Policy Engine admin page (PF/ESIC/PT constants, PL/WFH
 // defaults, cutoff day) is a later phase's UI on top of this same store.
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 
 const POLICY_KEY = 'ap-policy';
@@ -39,10 +39,7 @@ function wbProfessionalTax(monthlyGross) {
 }
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 
 async function getPolicy() {

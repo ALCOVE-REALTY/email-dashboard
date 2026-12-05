@@ -4,7 +4,7 @@
 // date lock (handover §8.5), and a balance check at BOTH apply and
 // approve time (handover §9 - "Comp-off balance never goes below zero",
 // and the same discipline for PL/ML/BL).
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const employeeService = require('../employeeService');
 const ruleVersionEngine = require('./ruleVersionEngine');
@@ -17,10 +17,7 @@ const REQUEST_TYPES = ['PL', 'ML', 'BL', 'CO', 'WFH'];
 const BALANCE_CHECKED_TYPES = ['PL', 'ML', 'BL', 'CO']; // WFH is capacity-capped elsewhere, not a day-balance type
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

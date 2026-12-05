@@ -5,7 +5,7 @@
 // .env.example). No camera image is ever stored - only a small thumbnail
 // (already cropped/resized client-side to 96px by the browser, same as
 // the demo) for HR to visually confirm who a registration belongs to.
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const cryptoUtil = require('./cryptoUtil');
 
@@ -23,10 +23,7 @@ const DUPLICATE_DISTANCE_THRESHOLD = 0.45;
 const DESCRIPTOR_LENGTH = 128;
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 
 function encryptDescriptor(floatArray) {

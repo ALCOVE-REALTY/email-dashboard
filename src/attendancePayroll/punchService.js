@@ -7,7 +7,7 @@
 // update or delete function here, for any role, by design (handover
 // §6d/§9 acceptance checklist), and no image or raw face descriptor is
 // ever stored - only the match result.
-const { Redis } = require('@upstash/redis');
+const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const officeLocationService = require('./officeLocationService');
 const faceTemplateService = require('./faceTemplateService');
@@ -23,10 +23,7 @@ const OPEN_IN_PREFIX = 'ap-punch-open-in:'; // empCode -> the punch record curre
 const REJECTION_AUDIT_GROUP = 'attendance-payroll-punch-rejections';
 
 function getClient() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return new Redis({ url, token });
+  return apStore.getClient();
 }
 function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
