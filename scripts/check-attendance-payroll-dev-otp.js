@@ -43,11 +43,30 @@ const FAKE_EMPLOYEES = [
   { employeeId: 'E1', name: 'Test Employee', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000099' }
 ];
 
-function captureConsole(fn) {
+// Required at module level (Node caches it - the same object main() also
+// requires below) purely so captureConsole, defined before main()'s own
+// local const, can reach __waitForLastBackgroundSendForTest.
+const employeeAuthService = require('../src/attendancePayroll/employeeAuthService');
+
+// requestOtp() now fires its real WhatsApp send in the BACKGROUND (never
+// awaited - see employeeAuthService.js's own "speed fix" comment), so a
+// line logged from THAT chain (e.g. "WhatsApp send FAILED...") can land
+// well after requestOtp() itself has already resolved - this app's test
+// harness runs a REAL local HTTP fake-Upstash server (testBootstrap.js),
+// so that background chain is genuine async I/O, not just a microtask or
+// two. __waitForLastBackgroundSendForTest (employeeAuthService's own
+// test-only hook) deterministically waits for the LAST requestOtp()
+// call's background send to actually settle before we stop capturing -
+// a real wait on real completion, never a guessed fixed delay.
+async function captureConsole(fn) {
   const lines = [];
   const orig = console.log;
   console.log = (...args) => { lines.push(args.join(' ')); };
-  return Promise.resolve(fn()).finally(() => { console.log = orig; }).then(() => lines);
+  try {
+    await fn();
+    await employeeAuthService.__waitForLastBackgroundSendForTest();
+  } finally { console.log = orig; }
+  return lines;
 }
 
 const ORIGINAL_NODE_ENV = process.env.NODE_ENV;
@@ -101,9 +120,23 @@ async function main() {
     await resetOtpRecord();
     let result;
     lines = await captureConsole(async () => { result = await employeeAuthService.requestOtp(PHONE); });
-    check('AP_LOCAL_STORE unset + WhatsApp send fails -> requestOtp reports ok:false with the generic message', result.ok === false && /try again/i.test(result.error));
+    // Speed fix (your own direct instruction): the real WhatsApp send now
+    // happens in the BACKGROUND, never awaited by requestOtp - so a send
+    // failure no longer turns requestOtp itself into ok:false. The OTP
+    // page still shows (code+record are already saved); the failure
+    // instead surfaces via getOtpSendStatus (tested below) so the OTP
+    // screen can show "Code could not be sent - tap Resend" without ever
+    // blocking on the real gateway call first.
+    check('AP_LOCAL_STORE unset + WhatsApp send fails -> requestOtp STILL reports ok:true (send is backgrounded, never blocks this response)', result.ok === true);
+    check('AP_LOCAL_STORE unset + WhatsApp send fails -> no devCode field present outside dev mode', result.devCode === undefined);
     check('AP_LOCAL_STORE unset + WhatsApp send fails -> no "DEV OTP for" line printed', !lines.some((l) => l.includes('DEV OTP for')));
     check('AP_LOCAL_STORE unset -> the real gateway error is logged server-side (for diagnosis) without ever logging the OTP code itself', lines.some((l) => l.includes('simulated gateway rejection')) && !lines.some((l) => /DEV OTP/.test(l)));
+    check('AP_LOCAL_STORE unset + WhatsApp send fails -> getOtpSendStatus reports "failed" once the background send has settled', (await employeeAuthService.getOtpSendStatus(PHONE)).sendStatus === 'failed');
+
+    sendShouldFail = false;
+    await resetOtpRecord();
+    await captureConsole(() => employeeAuthService.requestOtp(PHONE));
+    check('AP_LOCAL_STORE unset + WhatsApp send succeeds -> getOtpSendStatus reports "sent" once the background send has settled', (await employeeAuthService.getOtpSendStatus(PHONE)).sendStatus === 'sent');
 
     const unknownResult = await employeeAuthService.requestOtp('9999999999');
     check('AP_LOCAL_STORE unset -> unknown number gets the GENERIC message (never reveals a match/no-match)', unknownResult.ok === false && !/not found in Employee Data/i.test(unknownResult.error));
@@ -113,8 +146,10 @@ async function main() {
     process.env.NODE_ENV = 'production';
     sendShouldFail = false;
     await resetOtpRecord();
-    lines = await captureConsole(() => employeeAuthService.requestOtp(PHONE));
+    let prodResult;
+    lines = await captureConsole(async () => { prodResult = await employeeAuthService.requestOtp(PHONE); });
     check('NODE_ENV=production + AP_LOCAL_STORE=1 -> dev mode still OFF, no "DEV OTP for" line (defense in depth)', !lines.some((l) => l.includes('DEV OTP for')));
+    check('NODE_ENV=production + AP_LOCAL_STORE=1 -> no devCode field present either (defense in depth matches the console-log guard)', prodResult.devCode === undefined);
     const prodUnknownResult = await employeeAuthService.requestOtp('9999999999');
     check('NODE_ENV=production -> unknown number still gets the generic message, even with AP_LOCAL_STORE=1', !/not found in Employee Data/i.test(prodUnknownResult.error));
 
@@ -127,13 +162,33 @@ async function main() {
     lines = await captureConsole(async () => { devResult = await employeeAuthService.requestOtp(PHONE); });
     check('dev mode + WhatsApp send succeeds -> "DEV OTP for 919830000099: <6 digits>" is printed', lines.some((l) => devOtpLinePattern.test(l)));
     check('dev mode + WhatsApp send succeeds -> requestOtp still reports ok:true', devResult.ok === true);
+    check('dev mode -> response carries a devCode (so the OTP screen can show it in a dev-only box) matching the printed console line', /^\d{6}$/.test(devResult.devCode) && devOtpLinePattern.test('DEV OTP for ' + NORMALIZED_PHONE + ': ' + devResult.devCode));
 
     sendShouldFail = true;
     await resetOtpRecord();
     lines = await captureConsole(async () => { devResult = await employeeAuthService.requestOtp(PHONE); });
     check('dev mode + WhatsApp send FAILS -> "DEV OTP for ..." is still printed (your own instruction: regardless of WhatsApp outcome)', lines.some((l) => devOtpLinePattern.test(l)));
     check('dev mode + WhatsApp send FAILS -> requestOtp still reports ok:true (console OTP is the fallback)', devResult.ok === true);
+    check('dev mode + WhatsApp send FAILS -> devCode is still present (the dev box must show it regardless of delivery outcome)', /^\d{6}$/.test(devResult.devCode));
     check('dev mode + WhatsApp send FAILS -> the real gateway error is still logged for diagnosis', lines.some((l) => l.includes('simulated gateway rejection')));
+    check('dev mode + WhatsApp send FAILS -> getOtpSendStatus reports "failed" here too (the dev console fallback never hides a real delivery failure from otp-send-status)', (await employeeAuthService.getOtpSendStatus(PHONE)).sendStatus === 'failed');
+
+    // The core speed fix itself (your own instruction - "button hang,
+    // kichukkhon por hotath porer page khule"): requestOtp must resolve
+    // promptly even if the real WhatsApp send never settles at all -
+    // proven directly, not inferred, by making the mock hang forever and
+    // racing requestOtp against a short timeout.
+    sendShouldFail = false;
+    await resetOtpRecord();
+    const origSendForHangTest = whatsappGatewayFacade.sendWhatsAppMessage;
+    whatsappGatewayFacade.sendWhatsAppMessage = () => new Promise(() => {}); // never resolves/rejects
+    try {
+      const fastResult = await Promise.race([
+        employeeAuthService.requestOtp(PHONE),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('requestOtp did not resolve within 200ms - it is still blocking on the WhatsApp send')), 200))
+      ]);
+      check('requestOtp resolves promptly even when the real WhatsApp send hangs forever (the exact live bug this fixes)', fastResult.ok === true);
+    } finally { whatsappGatewayFacade.sendWhatsAppMessage = origSendForHangTest; }
 
     lines = await captureConsole(() => employeeAuthService.requestOtp('9999999999'));
     const devUnknownResult = await employeeAuthService.requestOtp('9999999999');

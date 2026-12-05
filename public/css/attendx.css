@@ -43,6 +43,10 @@ button,input,select,textarea{font:inherit}
 .ax-link-btn{display:block;width:100%;text-align:center;background:none;border:0;color:var(--teal);font-weight:700;font-size:12.5px;cursor:pointer;margin-top:14px}
 .ax-note{font-size:12px;color:var(--muted);background:var(--infol);border:1px solid #c7d8fa;border-radius:8px;padding:8px 10px;margin-bottom:10px}
 .ax-err{font-size:12px;color:var(--bad);background:var(--badl);border:1px solid #f5c3c3;border-radius:8px;padding:8px 10px;margin:6px 0}
+.ax-dev-otp{font-size:12px;font-weight:700;color:#7a5b00;background:#fff3cd;border:1px solid #ffe08a;border-radius:8px;padding:8px 10px;margin-bottom:10px}
+.ax-spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:ax-spin-rotate .7s linear infinite;vertical-align:-2px}
+.ax-btn.outline .ax-spin{border-color:rgba(15,39,71,.25);border-top-color:var(--navy)}
+@keyframes ax-spin-rotate{to{transform:rotate(360deg)}}
 
 /* ---- dashboard (demo's own .mhero / .punch / .mstat) ---- */
 .mhero{background:linear-gradient(135deg,var(--navy),#1d4a7d);color:#fff;border-radius:18px;padding:16px;margin-bottom:14px}

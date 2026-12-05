@@ -28,6 +28,48 @@
     });
   }
 
+  // ---------------- Button busy state (spinner + disable) + a 15s
+  // network timeout, shared by every action button on this page (your own
+  // instruction - "Send code"/"Verify"/Punch/Submit leave etc. all looked
+  // frozen with no feedback while a slow request was in flight). A button
+  // already mid-request is never double-triggered (disabled for the
+  // duration); a request that doesn't settle within 15s aborts client-side
+  // and restores the button rather than leaving it stuck forever.
+  const NETWORK_TIMEOUT_MS = 15000;
+  function setButtonBusy(btn, busyText) {
+    if (!btn || btn.dataset.axBusy === '1') return;
+    btn.dataset.axBusy = '1';
+    btn.dataset.axOrigHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="ax-spin"></span>' + escapeHtml(busyText);
+  }
+  function clearButtonBusy(btn) {
+    if (!btn || btn.dataset.axBusy !== '1') return;
+    btn.innerHTML = btn.dataset.axOrigHtml;
+    delete btn.dataset.axOrigHtml;
+    delete btn.dataset.axBusy;
+    btn.disabled = false;
+  }
+  // Wraps one fetch with the busy state above plus the 15s timeout -
+  // returns {ok:true, res} on a real response, or {ok:false, timedOut:true}
+  // / {ok:false, err} otherwise. The button is always restored in
+  // `finally`, regardless of outcome, before the caller even looks at it.
+  async function fetchBusy(btn, busyText, url, opts) {
+    setButtonBusy(btn, busyText);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), NETWORK_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, Object.assign({}, opts || {}, { signal: controller.signal }));
+      return { ok: true, res };
+    } catch (err) {
+      if (err && err.name === 'AbortError') return { ok: false, timedOut: true };
+      return { ok: false, timedOut: false, err };
+    } finally {
+      clearTimeout(timer);
+      clearButtonBusy(btn);
+    }
+  }
+
   function getDeviceId() {
     try {
       let id = localStorage.getItem('attendx_device_id');
@@ -84,36 +126,95 @@
       btn.textContent = 'Resend code (' + secondsLeft + 's)';
     }, 1000);
   }
+  // Dev-mode-only (AP_LOCAL_STORE=1 + non-production) - requestOtp's own
+  // response carries `devCode` ONLY in that mode (see employeeAuthService.
+  // requestOtp's own production guard) - shown here so local testing never
+  // needs real WhatsApp delivery. Never shown/present otherwise.
+  function showDevOtpBox(code) {
+    const box = document.getElementById('axDevOtpBox');
+    if (!box) return;
+    // classList, not the native `.hidden` property - this element's own
+    // initial markup also carries the CSS class "hidden" (display:none
+    // !important), which a property toggle alone can never remove (see
+    // the sibling fix on axPhoneErr/axOtpErr/axOneTimeCodeErr/axPunchErr
+    // below - same bug, same fix, found while building this).
+    if (code) { box.textContent = 'DEV MODE — test code: ' + code; box.classList.remove('hidden'); }
+    else { box.classList.add('hidden'); box.textContent = ''; }
+  }
+  // Polls the background WhatsApp send's own outcome (fire-and-forget on
+  // the server - see requestOtp/sendOtpInBackground) so a genuine send
+  // failure still reaches the OTP screen, without ever blocking it from
+  // showing in the first place.
+  let otpStatusPollTimer = null;
+  function pollOtpSendStatus(phone) {
+    clearInterval(otpStatusPollTimer);
+    let tries = 0;
+    otpStatusPollTimer = setInterval(async () => {
+      tries++;
+      if (tries > 10 || lastOtpPhone !== phone) { clearInterval(otpStatusPollTimer); return; }
+      try {
+        const res = await fetch('/api/attendx/auth/otp-send-status?phone=' + encodeURIComponent(phone));
+        const data = await res.json();
+        if (data.sendStatus === 'failed') {
+          clearInterval(otpStatusPollTimer);
+          const errEl = document.getElementById('axOtpErr');
+          errEl.textContent = 'Code could not be sent — tap Resend.';
+          errEl.classList.remove('hidden');
+        } else if (data.sendStatus === 'sent') {
+          clearInterval(otpStatusPollTimer);
+        }
+      } catch (err) { /* best-effort only - never blocks the OTP screen */ }
+    }, 1000);
+  }
+  // NOTE on every errEl.classList.(add|remove)('hidden') below: a plain
+  // errEl.hidden = true/false (the native property) was tried first, but
+  // axPhoneErr/axOtpErr/axOneTimeCodeErr/axPunchErr ALL also carry the CSS
+  // class "hidden" (display:none !important) in their own initial markup -
+  // a property toggle never removes that class, so the message silently
+  // never appeared, a real pre-existing bug found while building this
+  // (confirmed live: computed display stayed "none" even with the native
+  // attribute correctly removed). classList is the fix, matching the
+  // already-correct convention this same file already uses for axBnav/
+  // axPunchModal/axApplySheet/axApplyErr.
   async function requestOtp(phone) {
     const errEl = document.getElementById('axPhoneErr');
-    errEl.hidden = true;
+    errEl.classList.add('hidden');
+    const btn = document.getElementById('axRequestOtpBtn');
+    const { ok, res, timedOut } = await fetchBusy(btn, 'Sending…', '/api/attendx/auth/request-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone }) });
+    if (timedOut) { errEl.textContent = 'Network is slow — please try again.'; errEl.classList.remove('hidden'); return; }
+    if (!ok) { errEl.textContent = 'Could not send code.'; errEl.classList.remove('hidden'); return; }
     try {
-      const res = await fetch('/api/attendx/auth/request-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone }) });
       const data = await res.json();
-      if (!data.ok) { errEl.textContent = data.error || 'Could not send code.'; errEl.hidden = false; return; }
+      if (!data.ok) { errEl.textContent = data.error || 'Could not send code.'; errEl.classList.remove('hidden'); return; }
       lastOtpPhone = phone;
       document.getElementById('axOtpSentNote').textContent = 'Code sent to ' + data.maskedPhone;
       document.getElementById('axLoginPhoneStep').hidden = true;
       document.getElementById('axLoginOtpStep').hidden = false;
+      document.getElementById('axOtpErr').classList.add('hidden');
+      showDevOtpBox(data.devCode);
       startResendCooldown();
-    } catch (err) { console.error('[AttendX] requestOtp failed', err); errEl.textContent = 'Could not send code.'; errEl.hidden = false; }
+      pollOtpSendStatus(phone);
+    } catch (err) { console.error('[AttendX] requestOtp failed', err); errEl.textContent = 'Could not send code.'; errEl.classList.remove('hidden'); }
   }
   document.getElementById('axRequestOtpBtn').addEventListener('click', () => {
     const phone = document.getElementById('axPhoneInput').value.trim();
-    if (!phone) { const e = document.getElementById('axPhoneErr'); e.textContent = 'Enter your mobile number.'; e.hidden = false; return; }
+    if (!phone) { const e = document.getElementById('axPhoneErr'); e.textContent = 'Enter your mobile number.'; e.classList.remove('hidden'); return; }
     requestOtp(phone);
   });
   document.getElementById('axResendOtpBtn').addEventListener('click', () => { if (lastOtpPhone) requestOtp(lastOtpPhone); });
   document.getElementById('axVerifyOtpBtn').addEventListener('click', async () => {
     const errEl = document.getElementById('axOtpErr');
-    errEl.hidden = true;
+    errEl.classList.add('hidden');
     const code = document.getElementById('axOtpInput').value.trim();
+    const btn = document.getElementById('axVerifyOtpBtn');
+    const { ok, res, timedOut } = await fetchBusy(btn, 'Verifying…', '/api/attendx/auth/verify-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: lastOtpPhone, code, deviceId }) });
+    if (timedOut) { errEl.textContent = 'Network is slow — please try again.'; errEl.classList.remove('hidden'); return; }
+    if (!ok) { errEl.textContent = 'Could not verify.'; errEl.classList.remove('hidden'); return; }
     try {
-      const res = await fetch('/api/attendx/auth/verify-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: lastOtpPhone, code, deviceId }) });
       const data = await res.json();
-      if (!data.ok) { errEl.textContent = data.error || 'Could not verify.'; errEl.hidden = false; return; }
+      if (!data.ok) { errEl.textContent = data.error || 'Could not verify.'; errEl.classList.remove('hidden'); return; }
       await checkSession();
-    } catch (err) { console.error('[AttendX] verifyOtp failed', err); errEl.textContent = 'Could not verify.'; errEl.hidden = false; }
+    } catch (err) { console.error('[AttendX] verifyOtp failed', err); errEl.textContent = 'Could not verify.'; errEl.classList.remove('hidden'); }
   });
   document.getElementById('axOneTimeCodeLinkBtn').addEventListener('click', () => {
     document.getElementById('axLoginPhoneStep').hidden = true;
@@ -125,14 +226,17 @@
   });
   document.getElementById('axVerifyOneTimeCodeBtn').addEventListener('click', async () => {
     const errEl = document.getElementById('axOneTimeCodeErr');
-    errEl.hidden = true;
+    errEl.classList.add('hidden');
     const code = document.getElementById('axOneTimeCodeInput').value.trim();
+    const btn = document.getElementById('axVerifyOneTimeCodeBtn');
+    const { ok, res, timedOut } = await fetchBusy(btn, 'Verifying…', '/api/attendx/auth/verify-one-time-code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, deviceId }) });
+    if (timedOut) { errEl.textContent = 'Network is slow — please try again.'; errEl.classList.remove('hidden'); return; }
+    if (!ok) { errEl.textContent = 'Invalid code.'; errEl.classList.remove('hidden'); return; }
     try {
-      const res = await fetch('/api/attendx/auth/verify-one-time-code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, deviceId }) });
       const data = await res.json();
-      if (!data.ok) { errEl.textContent = data.error || 'Invalid code.'; errEl.hidden = false; return; }
+      if (!data.ok) { errEl.textContent = data.error || 'Invalid code.'; errEl.classList.remove('hidden'); return; }
       await checkSession();
-    } catch (err) { console.error('[AttendX] verifyOneTimeCode failed', err); errEl.textContent = 'Invalid code.'; errEl.hidden = false; }
+    } catch (err) { console.error('[AttendX] verifyOneTimeCode failed', err); errEl.textContent = 'Invalid code.'; errEl.classList.remove('hidden'); }
   });
   async function doLogout() {
     try { await fetch('/api/attendx/auth/logout', { method: 'POST' }); } finally { location.reload(); }
@@ -261,6 +365,7 @@
     }
     CAM = null;
     document.getElementById('axPunchModal').classList.add('hidden');
+    document.getElementById('axPunchBtn').disabled = false; // re-enable - matches the disable set right before startPunch()
   }
   document.getElementById('axPunchCancelBtn').addEventListener('click', stopPunchCamera);
 
@@ -314,7 +419,7 @@
       if (!data.ok) {
         console.error('[AttendX] punch rejected by server:', data.error);
         const errEl = document.getElementById('axPunchErr');
-        errEl.textContent = data.error || 'Could not record punch.'; errEl.hidden = false;
+        errEl.textContent = data.error || 'Could not record punch.'; errEl.classList.remove('hidden');
       }
     } catch (err) {
       console.error('[AttendX] punch request failed', err);
@@ -365,7 +470,7 @@
 
   async function startPunch(type) {
     punchSubmitted = false;
-    document.getElementById('axPunchErr').hidden = true;
+    document.getElementById('axPunchErr').classList.add('hidden');
     document.getElementById('axPunchModalType').textContent = type;
     document.getElementById('axPunchFoot').innerHTML = '<button type="button" class="ax-btn outline" id="axPunchCancelBtn">Cancel</button>';
     document.getElementById('axPunchCancelBtn').addEventListener('click', stopPunchCamera);
@@ -422,7 +527,10 @@
     faceLoop();
   }
   document.getElementById('axPunchBtn').addEventListener('click', () => {
-    startPunch(document.getElementById('axPunchBtn').classList.contains('ax-out') ? 'OUT' : 'IN');
+    const btn = document.getElementById('axPunchBtn');
+    if (btn.disabled) return; // already open/opening - never a second camera session from a double-tap
+    btn.disabled = true;
+    startPunch(btn.classList.contains('ax-out') ? 'OUT' : 'IN');
   });
 
   // ---------------- Apply (leave / WFH / outdoor) ----------------
@@ -480,8 +588,11 @@
     const body = type === 'OUTDOOR'
       ? { from, to, duty: reason, place: workPlan, reason }
       : { type, session, from, to, reason, workPlan };
+    const btn = document.getElementById('axApplySubmitBtn');
+    const { ok, res, timedOut } = await fetchBusy(btn, 'Submitting…', endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (timedOut) { errEl.textContent = 'Network is slow — please try again.'; errEl.classList.remove('hidden'); return; }
+    if (!ok) { errEl.textContent = 'Could not submit.'; errEl.classList.remove('hidden'); return; }
     try {
-      const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const data = await res.json();
       if (!data.ok) { errEl.textContent = data.error || 'Could not submit.'; errEl.classList.remove('hidden'); return; }
       closeApplySheet();

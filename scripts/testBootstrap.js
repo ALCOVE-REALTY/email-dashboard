@@ -24,6 +24,17 @@ require('dotenv').config();
 // file. Forced off here regardless of ambient config, same precedent as
 // run-pre-push-checks.js's own RUN_REAL_MODEL clearing.
 delete process.env.AP_LOCAL_STORE;
+// Same reasoning as AP_LOCAL_STORE above - AP_TEST_WHATSAPP_ALLOWLIST is a
+// manual-local-testing-only safety net (otpProviderService.js), never
+// meant to change what a deterministic suite's own MOCKED gateway sees.
+// Left set in a developer's own .env (e.g. while manually testing AttendX
+// login), it would silently skip every test's own fake
+// whatsappGatewayFacade.sendWhatsAppMessage call before that mock is ever
+// reached - found live: this exact leak made check-attendance-payroll-
+// dev-otp.js's "WhatsApp send fails" scenarios see a skipped/ok result
+// instead of the mocked failure, since the real phone numbers these
+// suites use never match a developer's own allowlisted test number.
+delete process.env.AP_TEST_WHATSAPP_ALLOWLIST;
 // Direct instruction (2026-11) - the owner keeps ANTHROPIC_API_KEY_TEST
 // (added only for the duration of a real-model run, removed right after,
 // per the $1 cumulative cost-cap rule) in the PARENT folder's .env (one

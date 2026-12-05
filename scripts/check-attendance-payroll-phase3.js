@@ -45,9 +45,9 @@ async function callAttendanceRoute(router, method, routePath, { body, params, em
   await handler(req, res);
   return { status: res.statusCode, body: res._json };
 }
-async function callAttendxRoute(router, method, routePath, { body, params, empCode } = {}) {
+async function callAttendxRoute(router, method, routePath, { body, params, query, empCode } = {}) {
   const handler = findRouteHandler(router, method, routePath);
-  const req = { body: body || {}, query: {}, params: params || {}, apEmployee: empCode ? { empCode } : undefined, headers: {} };
+  const req = { body: body || {}, query: query || {}, params: params || {}, apEmployee: empCode ? { empCode } : undefined, headers: {} };
   const res = fakeRes();
   await handler(req, res);
   return { status: res.statusCode, body: res._json };
@@ -57,7 +57,8 @@ const FAKE_EMPLOYEES = [
   { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000001' },
   { employeeId: 'E2', name: 'Priyanka Das', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000002' },
   { employeeId: 'E3', name: 'No Phone Employee', department: 'Sales', status: 'ACTIVE', contactNumber: '' },
-  { employeeId: 'E4', name: 'Allowlist Test Employee', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000004' }
+  { employeeId: 'E4', name: 'Allowlist Test Employee', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000004' },
+  { employeeId: 'E5', name: 'Otp Status Test Employee', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000005' }
 ];
 function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
 
@@ -155,6 +156,12 @@ async function main() {
     await checkAsync('requestOtp succeeds for a real employee\'s own number and actually sends a code', async () => {
       sentMessages.length = 0;
       const r = await employeeAuthService.requestOtp('9830000001');
+      // The real send is now backgrounded (never awaited by requestOtp -
+      // see employeeAuthService.js's own speed fix) and this harness's
+      // fake KV is a REAL local HTTP server (testBootstrap.js), so a
+      // bare microtask flush isn't enough - wait for the real background
+      // send to actually settle via its own test-only hook.
+      await employeeAuthService.__waitForLastBackgroundSendForTest();
       return r.ok === true && sentMessages.length === 1;
     });
     await checkAsync('requestOtp again immediately is blocked by the 60s resend cooldown', async () => (await employeeAuthService.requestOtp('9830000001')).ok === false);
@@ -178,6 +185,7 @@ async function main() {
       // number is deliberately left locked here, proven separately.
       sentMessages.length = 0;
       await employeeAuthService.requestOtp('9830000002');
+      await employeeAuthService.__waitForLastBackgroundSendForTest();
       const code = sentMessages[0].text.match(/\d{6}/)[0];
       const v = await employeeAuthService.verifyOtp({ phone: '9830000002', code, deviceId: 'device-A' });
       if (!v.ok) return false;
@@ -187,6 +195,24 @@ async function main() {
       const sessionReq = { headers: { cookie: cookieHeader.split(';')[0] } };
       const session = await employeeAuthService.readSession(sessionReq);
       return session && session.empCode === 'E2' && session.deviceId === 'device-A';
+    });
+
+    console.log('='.repeat(70));
+    console.log('GET /auth/otp-send-status - the background WhatsApp send\'s own status, polled by the OTP screen');
+    console.log('='.repeat(70));
+    await checkAsync('otp-send-status reports "sent" via the real route once a background send has settled', async () => {
+      // A dedicated fake employee (E5, 9830000005) - E1/E2 already carry
+      // lockout/cooldown state from earlier tests in this file by this
+      // point, which would make this call fail for an unrelated reason.
+      sentMessages.length = 0;
+      await employeeAuthService.requestOtp('9830000005');
+      await employeeAuthService.__waitForLastBackgroundSendForTest();
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/auth/otp-send-status', { query: { phone: '9830000005' } });
+      return res.status === 200 && res.body.sendStatus === 'sent';
+    });
+    await checkAsync('otp-send-status reports {sendStatus:null} for a phone with no pending OTP record at all', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/auth/otp-send-status', { query: { phone: '9800000000' } });
+      return res.status === 200 && res.body.sendStatus === null;
     });
 
     console.log('='.repeat(70));

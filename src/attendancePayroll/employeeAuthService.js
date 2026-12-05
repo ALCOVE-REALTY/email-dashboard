@@ -93,6 +93,24 @@ function devModeEnabled() {
   return apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
 }
 
+// Test-only hook (never read by production code) - lets a test
+// deterministically wait for the LAST requestOtp() call's own background
+// send to actually settle, instead of guessing with a fixed delay. Races
+// against a bounded timeout rather than awaiting the raw promise forever -
+// a test that deliberately mocks a send that never resolves (proving
+// requestOtp itself doesn't block on it - see check-attendance-payroll-
+// dev-otp.js's own "hangs forever" scenario) must never leave a LATER,
+// unrelated call to this same hook stuck waiting on that same stale
+// promise for the rest of the suite.
+let lastBackgroundSendPromise = null;
+async function __waitForLastBackgroundSendForTest() {
+  if (!lastBackgroundSendPromise) return;
+  await Promise.race([
+    lastBackgroundSendPromise.catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, 3000))
+  ]);
+}
+
 async function requestOtp(phoneInput) {
   const devMode = devModeEnabled();
   const normalized = whatsapp.normalizePhone(phoneInput);
@@ -118,36 +136,76 @@ async function requestOtp(phoneInput) {
     return { ok: false, error: 'Please wait a few seconds before requesting another code.' };
   }
   const code = randomOtp();
-  await saveOtpRecord(normalized, { code, empCode: emp.employeeId, expiresAt: now + OTP_TTL_MS, attempts: 0, lockedUntil: null, lastSentAt: now });
+  await saveOtpRecord(normalized, { code, empCode: emp.employeeId, expiresAt: now + OTP_TTL_MS, attempts: 0, lockedUntil: null, lastSentAt: now, sendStatus: 'pending' });
+  if (devMode) {
+    // Printed immediately, never waiting on the real WhatsApp send below
+    // (your own instruction) - local testing must never depend on, or
+    // wait on, WhatsApp actually being deliverable. NEVER printed/
+    // returned when devMode is false - see check-attendance-payroll-dev-
+    // otp.js's own proof.
+    console.log('DEV OTP for ' + normalized + ': ' + code);
+  }
+  // The real WhatsApp send now happens in the BACKGROUND, never blocking
+  // this response (your own instruction - "sathe sathe OTP page,
+  // WhatsApp send background-e") - previously this function awaited the
+  // real gateway call before ever responding, so a slow/hanging gateway
+  // left the Send-code button looking frozen for however long that call
+  // took (the exact live bug reported: "click korle mone hoy kichu
+  // hoyni... kichukkhon por hotath porer page khule"). The OTP page now
+  // shows right away; sendOtpInBackground updates this SAME record's
+  // sendStatus so a genuine failure still reaches the employee (surfaced
+  // via GET .../auth/otp-send-status as the "tap Resend" message),
+  // without ever holding up this response.
+  // Captured (never awaited here) purely so tests can deterministically
+  // wait for this fire-and-forget background work to actually settle,
+  // via __waitForLastBackgroundSendForTest below - this app's own test
+  // harness runs a REAL local HTTP fake-Upstash server (see testBootstrap.js),
+  // so the background chain involves genuine async I/O, not just
+  // microtask hops a bare setImmediate flush could wait out.
+  lastBackgroundSendPromise = sendOtpInBackground(normalized, code, now, emp.employeeId);
+  const result = { ok: true, maskedPhone: maskPhone(normalized) };
+  if (devMode) result.devCode = code; // never set outside devMode - see devModeEnabled()'s own production guard
+  return result;
+}
+
+// Fire-and-forget (deliberately never awaited by requestOtp above) -
+// updates the SAME OTP record's sendStatus once the real send settles,
+// correlated by lastSentAt so a later Resend's own fresh record can never
+// be overwritten by a stale earlier attempt's result landing late.
+async function sendOtpInBackground(phone, code, sentAt, empCode) {
   let sendResult = null;
   let sendError = null;
   try {
-    sendResult = await otpProviderService.sendOtp(normalized, code);
+    sendResult = await otpProviderService.sendOtp(phone, code);
     if (!sendResult || sendResult.ok === false) {
       // Never logs the OTP itself - only the gateway's own error/status,
       // so this is safe to print in every environment, not just dev.
-      console.log('[AttendX OTP] WhatsApp send FAILED for employee ' + emp.employeeId + ': ' +
+      console.log('[AttendX OTP] WhatsApp send FAILED for employee ' + empCode + ': ' +
         (sendResult && sendResult.error) + (sendResult && sendResult.httpStatus ? ' (HTTP ' + sendResult.httpStatus + ')' : ''));
     } else {
-      console.log('[AttendX OTP] WhatsApp send ok for employee ' + emp.employeeId + (sendResult.gatewayMessageId ? ' (id ' + sendResult.gatewayMessageId + ')' : ''));
+      console.log('[AttendX OTP] WhatsApp send ok for employee ' + empCode + (sendResult.gatewayMessageId ? ' (id ' + sendResult.gatewayMessageId + ')' : '') + (sendResult.skipped ? ' (skipped - AP_TEST_WHATSAPP_ALLOWLIST)' : ''));
     }
   } catch (err) {
     sendError = err;
-    console.log('[AttendX OTP] WhatsApp send threw for employee ' + emp.employeeId + ': ' + err.message);
+    console.log('[AttendX OTP] WhatsApp send threw for employee ' + empCode + ': ' + err.message);
   }
-  if (devMode) {
-    // Printed regardless of whether the WhatsApp send above succeeded or
-    // failed (your own instruction) - local testing must never depend on
-    // WhatsApp actually being deliverable. NEVER printed when devMode is
-    // false - see check-attendance-payroll-dev-login.js-style proof in
-    // check-attendance-payroll-dev-otp.js.
-    console.log('DEV OTP for ' + normalized + ': ' + code);
-    return { ok: true, maskedPhone: maskPhone(normalized) };
-  }
-  if (sendError || !sendResult || sendResult.ok === false) {
-    return { ok: false, error: 'Could not send the code right now. Please try again shortly.' };
-  }
-  return { ok: true, maskedPhone: maskPhone(normalized) };
+  const failed = Boolean(sendError) || !sendResult || sendResult.ok === false;
+  try {
+    const record = await getOtpRecord(phone);
+    if (!record || record.lastSentAt !== sentAt) return; // superseded by a newer resend already - never clobber it
+    await saveOtpRecord(phone, Object.assign({}, record, { sendStatus: failed ? 'failed' : 'sent' }));
+  } catch (err) { /* best-effort status update only - the OTP itself is already saved and still usable either way */ }
+}
+
+// Polled by the OTP screen (GET .../auth/otp-send-status) so a background
+// send failure can still show "Code could not be sent - tap Resend"
+// without ever blocking the initial request-otp response above.
+async function getOtpSendStatus(phoneInput) {
+  const normalized = whatsapp.normalizePhone(phoneInput);
+  if (!normalized) return { sendStatus: null };
+  const record = await getOtpRecord(normalized);
+  if (!record) return { sendStatus: null };
+  return { sendStatus: record.sendStatus || null };
 }
 
 async function currentEpoch(empCode) {
@@ -252,7 +310,7 @@ async function requireEmployeeAuth(req, res, next) {
 
 module.exports = {
   findEmployeeByPhone, findEmployeeByCode,
-  requestOtp, verifyOtp, issueSession, readSession, destroySession, logout,
+  requestOtp, getOtpSendStatus, verifyOtp, issueSession, readSession, destroySession, logout,
   revokeEmployeeSessions, generateOneTimeCode, verifyOneTimeCode,
-  requireEmployeeAuth
+  requireEmployeeAuth, __waitForLastBackgroundSendForTest
 };

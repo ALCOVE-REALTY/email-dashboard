@@ -21,6 +21,11 @@ router.post('/auth/request-otp', async (req, res) => {
   res.json(result);
 });
 
+router.get('/auth/otp-send-status', async (req, res) => {
+  const result = await employeeAuthService.getOtpSendStatus(req.query.phone);
+  res.json(result);
+});
+
 router.post('/auth/verify-otp', async (req, res) => {
   const { phone, code, deviceId } = req.body || {};
   const result = await employeeAuthService.verifyOtp({ phone, code, deviceId });
