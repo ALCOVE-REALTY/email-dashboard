@@ -1,0 +1,169 @@
+// AttendX "copy, don't rebuild" bridge (your own direct instruction,
+// 2026-12). The demo's own engine (docs/attendance-payroll/
+// Alcove_AttendX_Employee_App.html, extracted verbatim to
+// public/attendx-demo/demo-engine.js) is served completely UNCHANGED -
+// every function (evalDay, summ, coLedger, getDays, cycleStart, calendar,
+// punchSheet, confirmPunch, odrSend, the face module, etc.) is byte-for-
+// byte the demo's own code. The ONLY thing this file does is fill a few
+// of the demo's own top-level DATA globals (ME, EMPS, PUNCHES, LEAVES,
+// HOL/HOLT so far - more to follow) with real server data before the
+// script is sent to the browser - never a function body.
+//
+// Why server-side templating, not a client-side bridge script: EMPS/HOL/
+// HOLT are plain `const`/`let` array-or-object LITERALS in the demo's own
+// source - they are never read from localStorage at all (only LEAVES/
+// POLICY/DEPTS/RV/COAPP/HOL/HOLT/LADJ/HRUSERS/WISH/AUDIT go through
+// persist()/restore(), and even those run synchronously at the very top
+// of the SAME script, before any separately-loaded script could inject
+// data in time). The only way to "fill the demo's own globals with real
+// data" without touching a single function is to substitute these
+// specific literal declarations with real JSON before the script ever
+// reaches the browser - same effect as the demo's own restore(), just
+// applied server-side instead of via localStorage.
+const fs = require('fs');
+const path = require('path');
+const employeeService = require('../employeeService');
+const punchService = require('./punchService');
+const leaveRequestService = require('./leaveRequestService');
+const apHolidaysService = require('./apHolidaysService');
+const payCycleService = require('./payCycleService');
+
+const ENGINE_TEMPLATE_PATH = path.join(__dirname, '..', '..', 'public', 'attendx-demo', 'demo-engine.js');
+
+const TEAM_WINDOW_MAX = 20;
+
+function jsLiteral(value) {
+  // Demo source is plain JS (not JSON) but every value we substitute here
+  // is itself a JSON-safe literal (string/number/boolean/null/array/object) -
+  // JSON.stringify produces valid JS source for all of these.
+  return JSON.stringify(value);
+}
+
+async function buildEmpsAndMgrMap(empCode) {
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  const me = (employees || []).find((e) => e.employeeId === empCode);
+  const dept = me ? me.department : null;
+  const colleagues = (employees || [])
+    .filter((e) => e.status === 'ACTIVE' && (dept == null || e.department === dept))
+    .slice(0, TEAM_WINDOW_MAX);
+  if (me && !colleagues.some((e) => e.employeeId === me.employeeId)) colleagues.unshift(me);
+
+  const salaryService = require('./salaryService');
+  const todayYmd = payCycleService.ymd(new Date());
+  const cycleStart = payCycleService.ymd(payCycleService.cycleStartForDate(new Date()));
+  const ruleVersionEngine = require('./ruleVersionEngine');
+
+  const nameToId = new Map(colleagues.map((e) => [String(e.name || '').trim().toLowerCase(), e.employeeId]));
+
+  const emps = await Promise.all(colleagues.map(async (e) => {
+    const gross = await salaryService.grossInForce(e.employeeId, cycleStart).catch(() => null);
+    const policy = await ruleVersionEngine.policyOf(e.employeeId, todayYmd).catch(() => null);
+    const mgrId = (e.reportingDoer && nameToId.get(String(e.reportingDoer).trim().toLowerCase())) || e.employeeId;
+    return {
+      id: e.employeeId,
+      name: e.name || e.employeeId,
+      desig: e.designation || '',
+      dept: e.department || '',
+      site: e.companyLocation || '',
+      ou: e.companyLocation || '',
+      co: e.company || '',
+      gross: gross != null ? gross : 0,
+      mgr: mgrId,
+      // seed/late ONLY ever matter for the demo's own genSes() fallback -
+      // used exclusively for a date with no real punch at all (see
+      // getDaysRaw's own `const real=PUNCHES.some(...)` check, which the
+      // demo's own code already prefers real data for whenever it
+      // exists). Deterministic per employee (not random per page load),
+      // never read for any date that has a real punch.
+      seed: String(e.employeeId).split('').reduce((a, c) => a + c.charCodeAt(0), 0) % 100,
+      late: 0.15,
+      ot: Boolean(policy && policy.otCO),
+      tds: 0,
+      doj: e.doj ? payCycleService.ymd(new Date(e.doj)) : '2020-01-01',
+      dob: '1990-01-01'
+    };
+  }));
+  return { emps, me };
+}
+
+async function buildPunchesFor(empCodes) {
+  const all = [];
+  for (const empCode of empCodes) {
+    const rows = await punchService.listForEmployee(empCode, { limit: 500 }).catch(() => []);
+    for (const r of rows) {
+      all.push({
+        id: r.id, emp: r.empCode, type: r.type,
+        date: payCycleService.ymd(new Date(r.serverTs)), sd: r.shiftDate,
+        ts: new Date(r.serverTs).toISOString(),
+        lat: r.lat, lng: r.lng, acc: r.accuracyM,
+        dist: r.distanceM, inside: r.mode === 'OFFICE', wfh: r.mode === 'WFH',
+        mode: r.mode, odaId: r.outdoorAccessId, duty: r.duty, site: r.site,
+        face: { score: r.face ? r.face.score : null, dist: r.face ? r.face.dist : null, ms: 0, live: r.face ? r.face.live : 'passed', demo: false },
+        device: 'Mobile', src: 'Face match + GPS'
+      });
+    }
+  }
+  return all;
+}
+
+// Builds the templated engine script for ONE logged-in employee -
+// substitutes ME/EMPS/PUNCHES (and, best-effort, LEAVES for THIS
+// employee's own department window) with real data; every other global
+// (HOL/HOLT/DEPTS/RV/POLICY/COAPP/LADJ/HRUSERS/WISH/AUDIT/SITES/ODA/ODR/
+// FACES) is still the demo's own fixture for now - see
+// PROGRESS_REPORT.md's own parity table for exactly which are bridged.
+async function buildTemplatedEngineScript(empCode) {
+  let src = fs.readFileSync(ENGINE_TEMPLATE_PATH, 'utf8');
+
+  const { emps, me } = await buildEmpsAndMgrMap(empCode);
+  const empCodes = emps.map((e) => e.id);
+  const punches = await buildPunchesFor(empCodes);
+  const leaveRows = await Promise.all(empCodes.map((c) => leaveRequestService.listForEmployee(c).catch(() => [])));
+  const leaves = leaveRows.flat().map((l) => ({
+    id: l.id, emp: l.empCode, type: l.type, ses: l.session, from: l.from, to: l.to, days: l.days,
+    reason: l.reason, plan: l.workPlan,
+    status: l.status, applied: payCycleService.ymd(new Date(l.appliedAt)),
+    trail: (l.trail || []).map((t) => ({ s: t.s, by: t.by, at: new Date(t.at).toLocaleString('en-IN') }))
+  }));
+  const holidays = await apHolidaysService.listHolidays().catch(() => []);
+  const hol = {}; const holt = {};
+  holidays.forEach((h) => { hol[h.date] = h.name; holt[h.date] = h.type; });
+
+  // ME - the one real employee this whole page is for. Never read from
+  // localStorage at all now (a cleaner, more robust substitute for the
+  // demo's own IIFE, which only ever existed to read a DEMO-chosen user
+  // out of localStorage for its own "switch employee" picker).
+  src = src.replace(
+    /let ME=\(\(\)=>\{[\s\S]*?\}\)\(\);/,
+    'let ME=' + jsLiteral(empCode) + ';'
+  );
+  // EMPS - ends right before the next real statement, `const UPPER=`.
+  src = src.replace(
+    /const EMPS=\[[\s\S]*?\];\nconst UPPER=/,
+    'const EMPS=' + jsLiteral(emps) + ';\nconst UPPER='
+  );
+  // PUNCHES - a single line in the source (its own restore is inline,
+  // not via the shared persist()/restore() pair).
+  src = src.replace(
+    /let PUNCHES=\[\];try\{PUNCHES=JSON\.parse\(localStorage\.getItem\('attendx_punches'\)\|\|'\[\]'\)\}catch\(_\)\{\}/,
+    'let PUNCHES=' + jsLiteral(punches) + ';'
+  );
+  // LEAVES - real for this employee + department colleagues; every OTHER
+  // demo fixture employee (outside this department) keeps no leave rows
+  // at all once EMPS itself is narrowed to just this department above,
+  // so there is nothing stale left over to show.
+  src = src.replace(
+    /let LEAVES=\[[\s\S]*?\];/,
+    'let LEAVES=' + jsLiteral(leaves) + ';'
+  );
+  // HOL/HOLT - the real holiday master (apHolidaysService / ap_holidays),
+  // never the demo's own fixed 2026 sample list.
+  src = src.replace(
+    /let HOLT=\{[\s\S]*?\};let HOL=\{[\s\S]*?\};/,
+    'let HOLT=' + jsLiteral(holt) + ';let HOL=' + jsLiteral(hol) + ';'
+  );
+
+  return { script: src, me, emps };
+}
+
+module.exports = { buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor };

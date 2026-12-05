@@ -93,15 +93,18 @@
     document.getElementById('axBnav').classList.remove('hidden');
   }
 
+  // "Copy, don't rebuild" (your own direct instruction, 2026-12) - this
+  // file's own home/attendance/analytics/etc. screens below are now
+  // unused dead code once a session exists (see PROGRESS_REPORT.md's own
+  // parity table) - the demo's own HTML/CSS/JS is served instead, at
+  // /api/attendx/app, with only its data globals bridged server-side
+  // (apBridgeService.js). This file's LOGIN screen is still the real,
+  // active entry point - the demo itself never had a login flow to copy.
   async function checkSession() {
     try {
       const res = await fetch('/api/attendx/me');
       if (!res.ok) { showLogin(); return; }
-      const data = await res.json();
-      document.getElementById('axEmpName').textContent = data.name + (data.department ? ' · ' + data.department : '');
-      showMain();
-      renderGreeting(data.name);
-      await Promise.all([refreshPunchStatus(), refreshHistory(), refreshMyRequests(), refreshLeaveBalances()]);
+      window.location.href = '/api/attendx/app';
     } catch (err) { console.error('[AttendX] checkSession failed', err); showLogin(); }
   }
 

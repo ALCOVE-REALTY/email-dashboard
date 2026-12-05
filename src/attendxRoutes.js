@@ -16,6 +16,38 @@ const payrollService = require('./attendancePayroll/payrollService');
 const payCycleService = require('./attendancePayroll/payCycleService');
 const reportsService = require('./attendancePayroll/reportsService');
 const apHolidaysService = require('./attendancePayroll/apHolidaysService');
+const apBridgeService = require('./attendancePayroll/apBridgeService');
+const fs = require('fs');
+const path = require('path');
+
+// ---------------- "Copy, don't rebuild" bridge (your own direct
+// instruction) - the demo's own HTML/CSS/JS, served unchanged, with only
+// a few top-level DATA globals (ME/EMPS/PUNCHES/LEAVES/HOL/HOLT so far)
+// substituted with real data server-side (apBridgeService.js's own header
+// explains why this has to happen server-side, not via a client bridge
+// script). Served from THIS router (not server.js) so mounting it needs
+// no change to any file outside AttendX's own surface. ----------------
+router.get('/app', async (req, res) => {
+  // A friendly redirect back to the real login page here, never the
+  // shared requireEmployeeAuth middleware's plain JSON 401 - this route
+  // serves an actual page a person navigates to directly, not an API call.
+  const session = await employeeAuthService.readSession(req);
+  if (!session) return res.redirect('/attendx');
+  res.sendFile(path.join(__dirname, 'views', 'attendx-demo.html'));
+});
+router.get('/demo-engine.js', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  try {
+    const { script } = await apBridgeService.buildTemplatedEngineScript(req.apEmployee.empCode);
+    res.set('Content-Type', 'application/javascript; charset=utf-8');
+    res.set('Cache-Control', 'no-store'); // this employee's own real data - never cached/shared
+    res.send(script);
+  } catch (err) {
+    res.status(500).set('Content-Type', 'application/javascript').send('console.error(' + JSON.stringify('AttendX bridge failed to load: ' + err.message) + ');');
+  }
+});
+router.get('/demo.css', (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'demo.css'));
+});
 
 router.post('/auth/request-otp', async (req, res) => {
   const result = await employeeAuthService.requestOtp((req.body || {}).phone);
@@ -55,6 +87,30 @@ router.get('/me', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   res.json({ ok: true, empCode: emp.employeeId, name: emp.name, department: emp.department, designation: emp.designation });
 });
 
+// ---------------- Profile ("More" sheet - demo's own essMore: Employee ID/
+// Department/Company/Work location/Shift/Approver/Face attendance/DOJ) ----------------
+router.get('/profile', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const emp = await employeeAuthService.findEmployeeByCode(req.apEmployee.empCode);
+  if (!emp) return res.status(404).json({ ok: false, error: 'Employee not found.' });
+  const ruleVersionEngine = require('./attendancePayroll/ruleVersionEngine');
+  const faceTemplateService = require('./attendancePayroll/faceTemplateService');
+  const todayYmd = payCycleService.ymd(new Date());
+  const [shift, faceMeta] = await Promise.all([
+    ruleVersionEngine.shiftOf(req.apEmployee.empCode, todayYmd).catch(() => null),
+    faceTemplateService.getMeta(req.apEmployee.empCode).catch(() => null)
+  ]);
+  res.json({
+    ok: true,
+    empCode: emp.employeeId, name: emp.name, department: emp.department, designation: emp.designation,
+    company: emp.company || null, companyLocation: emp.companyLocation || null,
+    doj: emp.doj || null,
+    approver: emp.reportingDoer || null,
+    shift: shift ? { code: shift.code, start: shift.s, end: shift.e, off: Boolean(shift.off) } : null,
+    // Never the encrypted template/thumbnail itself - status + date only.
+    faceRegistered: Boolean(faceMeta), faceRegisteredAt: faceMeta ? faceMeta.registeredAt : null
+  });
+});
+
 router.get('/punch/status', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   const state = await punchService.todayState(req.apEmployee.empCode);
   res.json({ ok: true, state });
@@ -79,16 +135,45 @@ router.post('/punch', employeeAuthService.requireEmployeeAuth, async (req, res) 
 // an arbitrary empCode from the client) - both the Attendance screen's
 // day list and the Att. Card screen render from this SAME report, never
 // two separate computations of the same thing ----------------
-function currentCycleRange(now) {
+// cycleKey is the cycle's own start date (ymd, always a 25th) - the SAME
+// convention /payslip already uses for its own ?cycle= param, so the demo's
+// own cycle switcher (cycbar) can reuse one shared key shape everywhere.
+function cycleRangeFor(cycleKey, now) {
   now = now || new Date();
-  const from = payCycleService.ymd(payCycleService.cycleStartForDate(now));
-  const cycleEnd = payCycleService.ymd(payCycleService.cycleEndForDate(now));
+  const start = cycleKey ? new Date(cycleKey + 'T00:00:00') : payCycleService.cycleStartForDate(now);
+  const from = payCycleService.ymd(start);
+  const cycleEnd = payCycleService.ymd(payCycleService.cycleEndForDate(start));
   const today = payCycleService.ymd(now);
-  const to = cycleEnd > today ? today : cycleEnd; // never report into the future
+  const to = cycleEnd > today ? today : cycleEnd; // never report into the future, even for the current cycle
   return { from, to };
 }
+// Demo's own CYCLES is a hardcoded, narrative-specific window (a fixed
+// start date for the demo's own story) - this is the real equivalent: a
+// bounded, always-fresh window of the last 12 cycles + the current one,
+// computed from a real Date every call, never hard-coded (same rule
+// payCycleService.js's own header already states for cycle dates generally).
+const CYCLE_WINDOW_COUNT = 13;
+function listRecentCycles(now) {
+  now = now || new Date();
+  const curStart = payCycleService.cycleStartForDate(now);
+  const cycles = [];
+  for (let i = CYCLE_WINDOW_COUNT - 1; i >= 0; i--) {
+    const start = new Date(curStart.getFullYear(), curStart.getMonth() - i, curStart.getDate());
+    const end = payCycleService.cycleEndForDate(start);
+    const key = payCycleService.ymd(start);
+    cycles.push({
+      key, startYmd: key, endYmd: payCycleService.ymd(end),
+      label: end.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) + ' cycle',
+      open: now >= start && now <= end
+    });
+  }
+  return cycles;
+}
+router.get('/cycles', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  res.json({ ok: true, items: listRecentCycles(), currentKey: payCycleService.ymd(payCycleService.cycleStartForDate(new Date())) });
+});
 router.get('/attendance-days', employeeAuthService.requireEmployeeAuth, async (req, res) => {
-  const { from, to } = currentCycleRange();
+  const { from, to } = cycleRangeFor(req.query.cycle);
   try {
     const report = await reportsService.employeeAttendanceReport(req.apEmployee.empCode, from, to);
     res.json({ ok: true, report });
@@ -111,22 +196,66 @@ function avgInAndHours(days) {
   return { avgIn, avgH };
 }
 router.get('/analytics', employeeAuthService.requireEmployeeAuth, async (req, res) => {
-  const now = new Date();
-  const cur = currentCycleRange(now);
-  const prevCycleDate = new Date(payCycleService.cycleStartForDate(now).getTime() - 24 * 60 * 60 * 1000); // one day before this cycle's own start = inside the PREVIOUS cycle
-  const prev = currentCycleRange(prevCycleDate);
+  const cur = cycleRangeFor(req.query.cycle);
+  const curStart = new Date(cur.from + 'T00:00:00');
+  const prevStart = new Date(curStart.getFullYear(), curStart.getMonth() - 1, curStart.getDate());
+  const prev = cycleRangeFor(payCycleService.ymd(prevStart));
   try {
     const [curReport, prevReport] = await Promise.all([
       reportsService.employeeAttendanceReport(req.apEmployee.empCode, cur.from, cur.to),
       reportsService.employeeAttendanceReport(req.apEmployee.empCode, prev.from, prev.to)
     ]);
+    const ruleVersionEngine = require('./attendancePayroll/ruleVersionEngine');
+    const todayYmd = payCycleService.ymd(new Date());
+    const [shift, policy] = await Promise.all([
+      ruleVersionEngine.shiftOf(req.apEmployee.empCode, todayYmd).catch(() => null),
+      ruleVersionEngine.policyOf(req.apEmployee.empCode, todayYmd).catch(() => null)
+    ]);
     res.json({
       ok: true,
       current: Object.assign({}, curReport, { derived: avgInAndHours(curReport.days) }),
-      previous: Object.assign({}, prevReport, { derived: avgInAndHours(prevReport.days) })
+      previous: Object.assign({}, prevReport, { derived: avgInAndHours(prevReport.days) }),
+      shift, policy
     });
   } catch (err) {
     res.status(400).json({ ok: false, error: 'Could not load your analytics for this cycle.' });
+  }
+});
+
+// Me vs team (demo's own "Me vs team benchmark") - every OTHER active
+// colleague in the same department, same cycle, averaged. Capped at the
+// first 20 colleagues found - a department benchmark, not an exhaustive
+// company-wide one; keeps this on-demand route's own response time bounded
+// regardless of department size.
+const TEAM_BENCHMARK_MAX_COLLEAGUES = 20;
+router.get('/analytics/team-benchmark', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const cur = cycleRangeFor(req.query.cycle);
+  try {
+    const me = await employeeAuthService.findEmployeeByCode(req.apEmployee.empCode);
+    if (!me) return res.status(404).json({ ok: false, error: 'Employee not found.' });
+    const employeeService = require('./employeeService');
+    const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+    const colleagues = (employees || [])
+      .filter((e) => e.status === 'ACTIVE' && e.employeeId !== me.employeeId && (e.department || null) === (me.department || null))
+      .slice(0, TEAM_BENCHMARK_MAX_COLLEAGUES);
+    const reports = await Promise.all(colleagues.map((e) =>
+      reportsService.employeeAttendanceReport(e.employeeId, cur.from, cur.to).catch(() => null)
+    ));
+    const valid = reports.filter(Boolean);
+    const avg = (fn) => (valid.length ? valid.reduce((a, r) => a + fn(r), 0) / valid.length : 0);
+    res.json({
+      ok: true,
+      teamSize: valid.length,
+      avgIn: avg((r) => avgInAndHours(r.days).avgIn || 0),
+      avgH: avg((r) => avgInAndHours(r.days).avgH),
+      punct: avg((r) => r.summary.punct),
+      late: avg((r) => r.summary.late),
+      co: avg((r) => r.summary.co),
+      lop: avg((r) => r.summary.lop),
+      attPct: avg((r) => r.summary.attPct)
+    });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not load the team benchmark.' });
   }
 });
 
@@ -153,6 +282,24 @@ router.post('/leave-requests', employeeAuthService.requireEmployeeAuth, async (r
   const result = await leaveRequestService.createRequest({ empCode: req.apEmployee.empCode, type, session, from, to, reason, workPlan, by: req.apEmployee.empCode });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
+});
+// Demo's own live preview (lvPrev/lvCalc/lvCheck) BEFORE the form is
+// actually submitted - reuses createRequest's own validation (never a
+// second, drifting copy of the same rules) and writes nothing.
+router.post('/leave-requests/preview', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const { type, session, from, to } = req.body || {};
+  const result = await leaveRequestService.previewRequest({ empCode: req.apEmployee.empCode, type, session, from, to });
+  res.json(result);
+});
+// Comp-off register (demo's own coCard) - earned/expiry/used/left, for
+// THIS employee's own ledger only.
+router.get('/co-ledger', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  try {
+    const ledger = await coLedgerService.buildLedger(req.apEmployee.empCode);
+    res.json({ ok: true, ledger });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not load your Comp-off register.' });
+  }
 });
 
 // ---------------- Outdoor duty requests ----------------

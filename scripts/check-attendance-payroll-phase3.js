@@ -30,11 +30,15 @@ function findRouteHandler(router, method, routePath) {
 function fakeRes() {
   const headers = {};
   return {
-    statusCode: 200, _json: null,
+    statusCode: 200, _json: null, _sent: null, _sentFile: null, _redirectedTo: null, _contentType: null,
     status(code) { this.statusCode = code; return this; },
     json(obj) { this._json = obj; return this; },
     append(name, value) { headers[name] = (headers[name] || []).concat([value]); },
     get(name) { return undefined; },
+    set(name, value) { if (String(name).toLowerCase() === 'content-type') this._contentType = value; return this; },
+    send(body) { this._sent = body; return this; },
+    sendFile(filePath) { this._sentFile = filePath; return this; },
+    redirect(url) { this._redirectedTo = url; return this; },
     _headers: headers
   };
 }
@@ -50,7 +54,7 @@ async function callAttendxRoute(router, method, routePath, { body, params, query
   const req = { body: body || {}, query: query || {}, params: params || {}, apEmployee: empCode ? { empCode } : undefined, headers: {} };
   const res = fakeRes();
   await handler(req, res);
-  return { status: res.statusCode, body: res._json };
+  return { status: res.statusCode, body: res._json, sent: res._sent, sentFile: res._sentFile, redirectedTo: res._redirectedTo, contentType: res._contentType };
 }
 
 const FAKE_EMPLOYEES = [
@@ -234,6 +238,85 @@ async function main() {
       await apHolidaysService.upsertHoliday({ date: '2026-12-25', name: 'Christmas', type: 'National', by: 'owner-test' });
       const res = await callAttendxRoute(attendxRoutes, 'get', '/holidays', { empCode: 'E1' });
       return res.status === 200 && res.body.ok === true && res.body.items.some((h) => h.date === '2026-12-25' && h.name === 'Christmas');
+    });
+
+    console.log('='.repeat(70));
+    console.log('Full demo parity build: cycle switcher, Analytics charts/team-benchmark, Leave/WFH preview, Comp-off register, full profile');
+    console.log('='.repeat(70));
+    await checkAsync('GET /cycles returns a bounded window ending at the real current cycle, oldest first', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/cycles', { empCode: 'E1' });
+      const items = res.body.items;
+      return res.status === 200 && res.body.ok === true && items.length === 13 &&
+        items[items.length - 1].key === res.body.currentKey &&
+        items[0].key < items[items.length - 1].key; // oldest-to-newest ordering
+    });
+    await checkAsync('GET /attendance-days?cycle=<a past key> reports THAT cycle, not the current one', async () => {
+      const cyclesRes = await callAttendxRoute(attendxRoutes, 'get', '/cycles', { empCode: 'E1' });
+      const pastKey = cyclesRes.body.items[0].key; // the oldest in the window
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/attendance-days', { empCode: 'E1', query: { cycle: pastKey } });
+      return res.status === 200 && res.body.report.from === pastKey;
+    });
+    await checkAsync('GET /analytics also reports today\'s shift+policy (null when unassigned, never a crash)', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/analytics', { empCode: 'E1' });
+      return res.status === 200 && res.body.ok === true && res.body.shift === null && res.body.policy === null;
+    });
+    await checkAsync('GET /analytics/team-benchmark averages E1\'s OWN department colleagues (E2/E4/E5 - also Finance), excluding E1 itself', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/analytics/team-benchmark', { empCode: 'E1' });
+      return res.status === 200 && res.body.ok === true && res.body.teamSize === 3; // E2, E4, E5 are the other Finance+ACTIVE fixtures
+    });
+    await checkAsync('GET /profile returns the richer More-sheet fields (company/location/DOJ/approver/shift/face), never crashing when some are unset', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/profile', { empCode: 'E1' });
+      // This fixture employee has no shift assignment/face registration/
+      // reportingDoer at all - every one of those must come back as a
+      // clean null/false, never a thrown error or a guessed value.
+      return res.status === 200 && res.body.ok === true && res.body.empCode === 'E1' &&
+        res.body.faceRegistered === false && res.body.faceRegisteredAt === null && res.body.shift === null;
+    });
+    await checkAsync('GET /co-ledger returns this employee\'s own Comp-off register shape (credits/uses/avail/lapsed/earned)', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/co-ledger', { empCode: 'E1' });
+      return res.status === 200 && res.body.ok === true && Array.isArray(res.body.ledger.credits) && typeof res.body.ledger.avail === 'number';
+    });
+    await checkAsync('POST /leave-requests/preview computes real days/workingDays and never creates a record, even when it rejects', async () => {
+      // A real shift assignment is needed for workingDaysCount to ever be
+      // non-zero - set directly here (the SAME assignment the later punch-
+      // flow tests below also set for E2, at this point in the file not
+      // yet run - a harmless, idempotent duplicate, not a conflicting one).
+      await ruleVersionEngine.setAssignment({ effectiveFrom: '2026-01-01', empCode: 'E2', policyCode: 'SITE', by: 'owner@test.local' });
+      const expectedWorkingDays = await leaveRequestService.workingDaysCount('E2', '2099-02-01', '2099-02-07');
+      const before = (await leaveRequestService.listForEmployee('E2')).length;
+      const preview = await callAttendxRoute(attendxRoutes, 'post', '/leave-requests/preview', { empCode: 'E2', body: { type: 'PL', session: 'full', from: '2099-02-01', to: '2099-02-07' } });
+      const afterPreviewCount = (await leaveRequestService.listForEmployee('E2')).length;
+      // E2 has no PL balance seeded in this fixture - previewRequest
+      // correctly rejects as "insufficient balance" (the SAME check the
+      // real submit path would make), while still reporting the real
+      // computed days/workingDays rather than giving up - proving the
+      // preview is genuinely computed, not just a pass-through.
+      return preview.status === 200 && expectedWorkingDays > 0 &&
+        preview.body.ok === false && /Insufficient PL balance/.test(preview.body.error) &&
+        preview.body.days === expectedWorkingDays && preview.body.workingDays === expectedWorkingDays &&
+        afterPreviewCount === before; // never created a record, rejected or not
+    });
+    await checkAsync('POST /leave-requests/preview succeeds for a type with no balance check (WFH)', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/leave-requests/preview', { empCode: 'E2', body: { type: 'WFH', session: 'full', from: '2099-02-01', to: '2099-02-07' } });
+      return res.status === 200 && res.body.ok === true && res.body.days > 0 && res.body.available === null;
+    });
+
+    console.log('='.repeat(70));
+    console.log('"Copy, don\'t rebuild" bridge routes (GET /app, /demo-engine.js, /demo.css)');
+    console.log('='.repeat(70));
+    await checkAsync('GET /app with no session redirects to the real login page (/attendx), never a bare 401', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/app', {});
+      return res.redirectedTo === '/attendx';
+    });
+    await checkAsync('GET /demo-engine.js returns a real, syntactically valid templated script for this employee', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/demo-engine.js', { empCode: 'E1' });
+      if (res.contentType && !/javascript/.test(res.contentType)) return false;
+      new Function(res.sent); // eslint-disable-line no-new-func
+      return res.sent.includes('function evalDay(') && res.sent.includes('"Arindam Saha"');
+    });
+    await checkAsync('GET /demo.css serves the demo\'s own extracted stylesheet file (no auth required - it\'s static CSS, no employee data in it)', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/demo.css', {});
+      return typeof res.sentFile === 'string' && res.sentFile.endsWith('demo.css');
     });
 
     console.log('='.repeat(70));

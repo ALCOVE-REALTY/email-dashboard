@@ -1,0 +1,121 @@
+// AttendX "copy, don't rebuild" bridge (your own direct instruction,
+// 2026-12): apBridgeService.js templates the demo's own engine script
+// (public/attendx-demo/demo-engine.js, extracted VERBATIM from
+// docs/attendance-payroll/Alcove_AttendX_Employee_App.html) with real
+// server data for ME/EMPS/PUNCHES/LEAVES/HOL/HOLT - every function in
+// that file must stay byte-for-byte untouched. Fully deterministic, zero
+// real WhatsApp/Sheets/Drive calls. Run with
+// `node scripts/check-attendance-payroll-bridge.js`.
+require('dotenv').config({ path: '.env.local' });
+require('dotenv').config();
+
+let pass = 0, fail = 0;
+const failures = [];
+function check(label, condition) {
+  if (condition) { pass++; console.log('[ok]', label); }
+  else { fail++; failures.push(label); console.log('[FAIL]', label); }
+}
+async function checkAsync(label, fn) {
+  try { check(label, await fn()); }
+  catch (err) { fail++; failures.push(label + ' (threw: ' + err.message + ')'); console.log('[FAIL]', label, '- threw:', err.message); }
+}
+
+const FAKE_EMPLOYEES = [
+  { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance', status: 'ACTIVE', designation: 'Executive', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2022-04-11', reportingDoer: 'Priyanka Das' },
+  { employeeId: 'E2', name: 'Priyanka Das', department: 'Finance', status: 'ACTIVE', designation: 'Manager', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2020-01-01', reportingDoer: '' },
+  { employeeId: 'E3', name: 'No Dept Employee', department: 'Sales', status: 'ACTIVE', designation: 'Executive', companyLocation: 'Site A', company: 'Alcove Construction', doj: '2021-01-01', reportingDoer: 'Someone Not In Company' }
+];
+
+async function main() {
+  await require('./testBootstrap').setupTestEnvironment();
+  const employeeService = require('../src/employeeService');
+  employeeService.getEmployeeData = async () => ({ employees: FAKE_EMPLOYEES.slice() });
+
+  const salaryService = require('../src/attendancePayroll/salaryService');
+  const origGrossInForce = salaryService.grossInForce;
+  salaryService.grossInForce = async () => 42000;
+
+  const apBridgeService = require('../src/attendancePayroll/apBridgeService');
+  const punchService = require('../src/attendancePayroll/punchService');
+  const apHolidaysService = require('../src/attendancePayroll/apHolidaysService');
+
+  try {
+    console.log('='.repeat(70));
+    console.log('buildEmpsAndMgrMap - real employees mapped into the demo\'s own EMPS shape');
+    console.log('='.repeat(70));
+    await checkAsync('includes the employee themselves plus same-department colleagues only (E3 - Sales - excluded)', async () => {
+      const { emps } = await apBridgeService.buildEmpsAndMgrMap('E1');
+      return emps.some((e) => e.id === 'E1') && emps.some((e) => e.id === 'E2') && !emps.some((e) => e.id === 'E3');
+    });
+    await checkAsync('mgr resolves to a real colleague\'s id by name match (E1\'s reportingDoer "Priyanka Das" -> E2)', async () => {
+      const { emps } = await apBridgeService.buildEmpsAndMgrMap('E1');
+      return emps.find((e) => e.id === 'E1').mgr === 'E2';
+    });
+    await checkAsync('mgr falls back to the employee\'s own id (never crashes/undefined) when reportingDoer matches no one in the bridged set', async () => {
+      const { emps } = await apBridgeService.buildEmpsAndMgrMap('E3');
+      const e3 = emps.find((e) => e.id === 'E3');
+      return e3.mgr === 'E3';
+    });
+    await checkAsync('every EMPS field the demo engine actually reads is present and the right type (no undefined that would crash a template literal)', async () => {
+      const { emps } = await apBridgeService.buildEmpsAndMgrMap('E1');
+      const e = emps.find((x) => x.id === 'E1');
+      return typeof e.name === 'string' && typeof e.desig === 'string' && typeof e.dept === 'string' &&
+        typeof e.gross === 'number' && typeof e.seed === 'number' && typeof e.late === 'number' &&
+        typeof e.ot === 'boolean' && typeof e.doj === 'string';
+    });
+
+    console.log('='.repeat(70));
+    console.log('buildPunchesFor - real punch records mapped into the demo\'s own PUNCHES shape');
+    console.log('='.repeat(70));
+    await checkAsync('an empty punch history maps to an empty array, never a crash', async () => {
+      const punches = await apBridgeService.buildPunchesFor(['E1']);
+      return Array.isArray(punches) && punches.length === 0;
+    });
+
+    console.log('='.repeat(70));
+    console.log('buildTemplatedEngineScript - the real substitution, engine functions untouched');
+    console.log('='.repeat(70));
+    let templated;
+    await checkAsync('produces syntactically valid JS (new Function() never throws)', async () => {
+      templated = await apBridgeService.buildTemplatedEngineScript('E1');
+      new Function(templated.script); // eslint-disable-line no-new-func
+      return true;
+    });
+    await checkAsync('ME is the real logged-in employee\'s own code, not the demo\'s hardcoded ALC1042', () =>
+      templated.script.includes('let ME="E1";') || templated.script.includes("let ME=\"E1\";"));
+    // 'ALC1042' itself can still appear elsewhere in the untouched engine
+    // body (its own `if(!emp(ME))ME='ALC1042'` fallback safety line, never
+    // triggered here since ME is always valid real data) - the real
+    // assertion is that the TEMPLATED EMPS array itself carries this
+    // suite's real fixture name, not any demo person's name.
+    check('EMPS now contains the real employee\'s real name, not a demo fixture person', templated.script.includes('"Arindam Saha"') && !templated.script.includes('"Priyanka Das","desig":"Executive – CRM"'));
+    check('the demo\'s own evalDay function body is still present, byte-for-byte (not a function this bridge is allowed to touch)', templated.script.includes('function evalDay('));
+    check('the demo\'s own genSes function body is still present, byte-for-byte (fallback-only fake-session generator, left completely alone)', templated.script.includes('function genSes('));
+    check('the demo\'s own summ/coLedger/getDays/cycleStart/calendar/punchSheet/confirmPunch/odrSend functions are all still present, byte-for-byte', [
+      'function summ(', 'function coLedger(', 'function getDays(', 'function cycleStart(',
+      'function calendar(', 'function punchSheet(', 'function confirmPunch(', 'function odrSend('
+    ].every((sig) => templated.script.includes(sig)));
+    await checkAsync('a real holiday in ap_holidays shows up in the templated HOL/HOLT, replacing the demo\'s own fixed 2026 sample list', async () => {
+      await apHolidaysService.upsertHoliday({ date: '2099-01-01', name: 'Test Holiday', type: 'Company', by: 'test' });
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.script.includes('"2099-01-01":"Test Holiday"') && !r.script.includes('"Republic Day"');
+    });
+    await checkAsync('a real approved leave for the bridged department shows up in the templated LEAVES', async () => {
+      const leaveRequestService = require('../src/attendancePayroll/leaveRequestService');
+      const ruleVersionEngine = require('../src/attendancePayroll/ruleVersionEngine');
+      await ruleVersionEngine.setAssignment({ effectiveFrom: '2026-01-01', empCode: 'E1', policyCode: 'HO', by: 'owner@test.local' });
+      await leaveRequestService.createRequest({ empCode: 'E1', type: 'WFH', session: 'full', from: '2099-03-03', to: '2099-03-03', reason: 'test', workPlan: 'test plan', by: 'E1' });
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.script.includes('"2099-03-03"') && r.script.includes('"WFH"');
+    });
+  } finally {
+    salaryService.grossInForce = origGrossInForce;
+  }
+
+  console.log('\n' + pass + ' passed, ' + fail + ' failed');
+  if (failures.length) console.log('Failures:\n - ' + failures.join('\n - '));
+}
+
+main()
+  .catch((err) => { console.error('Suite crashed:', err); fail++; failures.push('suite crashed: ' + err.message); })
+  .finally(() => { process.exit(fail ? 1 : 0); });

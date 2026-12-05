@@ -1,0 +1,21 @@
+<div class="app">
+  <aside class="sb" id="sb">
+    <div class="brand"><b>Alcove <span>AttendX</span></b><small>Attendance · Leave · Payroll Suite</small></div>
+    <nav class="nav" id="nav"></nav>
+    <div class="sbf">Attendance cutoff: <b>24th</b> of every month<br>Payroll cycle: 25th → 24th<br><span style="color:#5f7391">Demo · sample data</span></div>
+  </aside>
+  <div class="overlay" id="ov" onclick="toggleSb(false)"></div>
+  <div class="main">
+    <header class="wih" id="wih"></header>
+    <header class="top">
+      <button class="ham" onclick="toggleSb(true)">☰</button>
+      <h1 id="title">Dashboard<small></small></h1>
+      <select class="inp" id="cycleSel" onchange="S.cycle=this.value;render()"></select>
+      <div class="chipu"><div class="av" id="uav">AS</div><div class="nm"><b id="uname">Arindam Saha</b><div class="muted" id="urole" style="font-size:11px">Employee</div></div></div>
+    </header>
+    <section class="view" id="view"></section>
+  </div>
+</div>
+<nav class="bnav" id="bnav"></nav>
+<div class="modal hidden" id="modal" onclick="if(event.target===this)closeM()"><div class="mc" id="mc"></div></div>
+<div class="toast" id="toast"></div>

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>AttendX · Alcove Employee App</title>
+  <meta name="theme-color" content="#0f2747" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="AttendX" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" /><link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Demo's own CSS, copied byte-for-byte (public/attendx-demo/demo.css -
+       extracted verbatim from docs/attendance-payroll/Alcove_AttendX_Employee_App.html's
+       own <style> block). No class/size/color/spacing changed. -->
+  <link rel="stylesheet" href="/api/attendx/demo.css?v=1" />
+</head>
+<body>
+  <!-- Demo's own body shell, copied byte-for-byte (public/attendx-demo/demo-body.html). -->
+  <div class="app">
+    <aside class="sb" id="sb">
+      <div class="brand"><b>Alcove <span>AttendX</span></b><small>Attendance · Leave · Payroll Suite</small></div>
+      <nav class="nav" id="nav"></nav>
+      <div class="sbf">Attendance cutoff: <b>24th</b> of every month<br>Payroll cycle: 25th → 24th</div>
+    </aside>
+    <div class="overlay" id="ov" onclick="toggleSb(false)"></div>
+    <div class="main">
+      <header class="wih" id="wih"></header>
+      <header class="top">
+        <button class="ham" onclick="toggleSb(true)">☰</button>
+        <h1 id="title">Dashboard<small></small></h1>
+        <select class="inp" id="cycleSel" onchange="S.cycle=this.value;render()"></select>
+        <div class="chipu"><div class="av" id="uav">AS</div><div class="nm"><b id="uname">Arindam Saha</b><div class="muted" id="urole" style="font-size:11px">Employee</div></div></div>
+      </header>
+      <section class="view" id="view"></section>
+    </div>
+  </div>
+  <nav class="bnav" id="bnav"></nav>
+  <div class="modal hidden" id="modal" onclick="if(event.target===this)closeM()"><div class="mc" id="mc"></div></div>
+  <div class="toast" id="toast"></div>
+
+  <!-- This employee's own session identifies them server-side (ap_emp_session
+       cookie) - the templated engine script below already carries their real
+       data; nothing here ever asks "who am I" via localStorage. A 401 from
+       the engine-script request (not logged in) bounces to /attendx-login.html
+       equivalent - reuses the SAME login screen built for the custom AttendX
+       UI (see PROGRESS_REPORT.md - that UI is otherwise unused now, but its
+       login screen is the one piece still genuinely needed, since the demo
+       itself never had a real login flow at all). -->
+  <script>
+    (function () {
+      var s = document.createElement('script');
+      s.src = '/api/attendx/demo-engine.js';
+      s.onerror = function () { window.location.href = '/attendx'; };
+      document.body.appendChild(s);
+    })();
+  </script>
+</body>
+</html>

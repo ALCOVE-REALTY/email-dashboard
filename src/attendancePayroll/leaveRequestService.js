@@ -106,6 +106,30 @@ function anyDateInClosedCycle(from, to) {
   return false;
 }
 
+// Dry-run version of createRequest's own validation (demo's own lvCalc/
+// lvCheck live-preview, before the apply form is actually submitted) -
+// reuses the exact same helpers (workingDaysCount/availableBalanceFor/
+// anyDateInClosedCycle) so a preview can never disagree with what the
+// real submit would decide; writes nothing, ever.
+async function previewRequest({ empCode, type, session, from, to }) {
+  if (!REQUEST_TYPES.includes(type)) return { ok: false, error: 'Unknown leave type.' };
+  if (!from || !to || from > to) return { ok: false, error: 'Enter a valid date range.' };
+  const sess = session || 'full';
+  if (sess !== 'full' && from !== to) return { ok: false, error: 'A half-day session is only valid for a single date.' };
+  if (anyDateInClosedCycle(from, to)) return { ok: false, error: 'One or more of these dates are in a closed pay cycle and can no longer be applied for.' };
+  const workingDays = await workingDaysCount(empCode, from, to);
+  const days = sess === 'full' ? workingDays : 0.5;
+  if (days <= 0) return { ok: false, error: 'No working day falls in this date range.' };
+  let available = null;
+  if (BALANCE_CHECKED_TYPES.includes(type)) {
+    available = await availableBalanceFor(empCode, type, null);
+    if (days > available) {
+      return { ok: false, error: type === 'CO' ? 'No valid approved Comp-off credit covers this request.' : 'Insufficient ' + type + ' balance for this request.', days, workingDays, available };
+    }
+  }
+  return { ok: true, days, workingDays, available };
+}
+
 async function createRequest({ empCode, type, session, from, to, reason, workPlan, by }) {
   if (!REQUEST_TYPES.includes(type)) return { ok: false, error: 'Unknown leave type.' };
   const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
@@ -165,5 +189,5 @@ async function decideRequest(id, decision, by) {
 module.exports = {
   PREFIX, IDS_KEY, REQUEST_TYPES,
   listRecords, listForEmployee, getRecord, isWfhApprovedToday,
-  workingDaysCount, availableBalanceFor, createRequest, decideRequest
+  workingDaysCount, availableBalanceFor, createRequest, decideRequest, previewRequest
 };
