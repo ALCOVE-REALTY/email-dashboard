@@ -787,12 +787,12 @@ async function getGatewayDiagnostics() {
     lastPoll: poll,
     lastMessageWrittenToFeed: lastFeedIncoming ? { at: lastFeedIncoming.created_at, recipient: lastFeedIncoming.recipient } : null,
     lastMessageRepliedTo: lastFeedOutgoing ? { at: lastFeedOutgoing.created_at, recipient: lastFeedOutgoing.recipient } : null,
-    // Field names unconfirmed against a real /health response (docs only
-    // describe these in prose, never a literal example) - same "try
-    // every plausible spelling" caution already used for decryption
-    // failures/duplicates suppressed above.
-    gatewayLastReceivedAt: gh.lastReceivedAt || gh.last_received_at || (gh.lastReceived) || null,
-    gatewayLastSentAt: gh.lastSentAt || gh.last_sent_at || (gh.lastSent) || null
+    // LIVE INCIDENT fix (2026-12) - confirmed directly against a real
+    // /health response (previously guessed/unconfirmed field names,
+    // which is why this always showed "-- / --" on the dashboard): the
+    // real fields are lastMessageReceivedAt/lastMessageSentAt.
+    gatewayLastReceivedAt: gh.lastMessageReceivedAt || null,
+    gatewayLastSentAt: gh.lastMessageSentAt || null
   };
 }
 

@@ -428,6 +428,22 @@ async function main() {
         && Object.prototype.hasOwnProperty.call(diag, 'lastWebhookHit') && Object.prototype.hasOwnProperty.call(diag, 'lastPoll')
         && Object.prototype.hasOwnProperty.call(diag, 'lastMessageWrittenToFeed') && Object.prototype.hasOwnProperty.call(diag, 'lastMessageRepliedTo');
     });
+    await checkAsync('LIVE INCIDENT fix (2026-12, field-name mismatch) - getGatewayDiagnostics reads the REAL /health field names (lastMessageReceivedAt/lastMessageSentAt), confirmed against a real response - the dashboard\'s "Gateway\'s own last received/sent" row used to always show "--/--" because the old guessed field names never matched anything', async () => {
+      const origGetNumberHealth = gatewayV1.getNumberHealth;
+      gatewayV1.getNumberHealth = async () => ({ lastMessageReceivedAt: '2026-12-05T10:00:00.000Z', lastMessageSentAt: '2026-12-05T10:05:00.000Z' });
+      try {
+        const diag = await receive.getGatewayDiagnostics();
+        return diag.gatewayLastReceivedAt === '2026-12-05T10:00:00.000Z' && diag.gatewayLastSentAt === '2026-12-05T10:05:00.000Z';
+      } finally { gatewayV1.getNumberHealth = origGetNumberHealth; }
+    });
+    await checkAsync('getGatewayDiagnostics: a /health response missing these fields (or the call failing) reports null, never throws', async () => {
+      const origGetNumberHealth = gatewayV1.getNumberHealth;
+      gatewayV1.getNumberHealth = async () => { throw new Error('simulated /health failure'); };
+      try {
+        const diag = await receive.getGatewayDiagnostics();
+        return diag.gatewayLastReceivedAt === null && diag.gatewayLastSentAt === null;
+      } finally { gatewayV1.getNumberHealth = origGetNumberHealth; }
+    });
 
     console.log('='.repeat(70));
     console.log('handleWebhookRequest - the full Express handler, end to end');
