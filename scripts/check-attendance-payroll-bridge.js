@@ -128,6 +128,17 @@ async function main() {
         return r.demoModeAllowed === true && r.script.includes('demoMode:true');
       } finally { apStore.isLocalStoreEnabled = orig; }
     });
+    await checkAsync('CRITICAL SECURITY FIX (2026-12): POLICY.demoMode is ALWAYS false in production, even with AP_LOCAL_STORE=1 genuinely set - this is the exact gap that let "Demo only · simulate match" render in a real deployment', async () => {
+      const apStore = require('../src/attendancePayroll/apStore');
+      const origLocalStore = apStore.isLocalStoreEnabled;
+      const origNodeEnv = process.env.NODE_ENV;
+      apStore.isLocalStoreEnabled = () => true;
+      process.env.NODE_ENV = 'production';
+      try {
+        const r = await apBridgeService.buildTemplatedEngineScript('E1');
+        return r.demoModeAllowed === false && r.script.includes('demoMode:false');
+      } finally { apStore.isLocalStoreEnabled = origLocalStore; process.env.NODE_ENV = origNodeEnv; }
+    });
     await checkAsync('RV (shift rules) is always real - ruleVersionEngine.listVersions() self-seeds, so it is never empty - the real HO/SALES/SITE seed values show up (byte-identical to the demo\'s own SH0/GRP0, confirmed by ruleVersionEngine.js\'s own header)', async () => {
       const r = await apBridgeService.buildTemplatedEngineScript('E1');
       return r.rvBridged === true && r.script.includes('"General Shift"') && r.script.includes('"HO1"');

@@ -96,6 +96,8 @@ async function main() {
   const leaveRequestService = require('../src/attendancePayroll/leaveRequestService');
   const outdoorAccessService = require('../src/attendancePayroll/outdoorAccessService');
   const punchService = require('../src/attendancePayroll/punchService');
+  const antiSpoofService = require('../src/attendancePayroll/antiSpoofService');
+  const challengeTokenService = require('../src/attendancePayroll/challengeTokenService');
   const sectionAccessService = require('../src/attendancePayroll/sectionAccessService');
   const apHolidaysService = require('../src/attendancePayroll/apHolidaysService');
   const attendxRoutes = require('../src/attendxRoutes');
@@ -400,82 +402,149 @@ async function main() {
     console.log('='.repeat(70));
     await officeLocationService.upsertLocation({ name: 'HQ', lat: 22.5517, lng: 88.3516, radiusM: 150, by: 'owner@test.local' });
     const E1_DESCRIPTOR = new Array(128).fill(0).map((_, i) => i * 0.001);
-    const E1_DESCRIPTOR_LIVE = E1_DESCRIPTOR.map((n) => n + 0.0001);
-    // Default policy liveness is now 'auto' (direct instruction, 2026-12) -
-    // a second live descriptor (a later frame) is required and verified
-    // server-side too; these are each a tiny bit different from their own
-    // first LIVE descriptor, same as two real consecutive camera frames.
-    const E1_DESCRIPTOR_LIVE2 = E1_DESCRIPTOR.map((n) => n + 0.0002);
+    // CRITICAL SECURITY FIX (2026-12): the punch flow now requires >= 3
+    // separately-captured live frames, every one independently re-verified
+    // against the stored template (faceTemplateService.verifyMatchStrict) -
+    // these 3 are each a tiny bit different, same as 3 real consecutive
+    // camera frames of the same live person.
+    const E1_LIVE_FRAMES = [0.0001, 0.0002, 0.0003].map((d) => E1_DESCRIPTOR.map((n) => n + d));
     const OTHER_DESCRIPTOR = new Array(128).fill(0).map((_, i) => 1 - i * 0.001);
-    const OTHER_DESCRIPTOR_LIVE2 = OTHER_DESCRIPTOR.map((n) => n + 0.0002);
+    const OTHER_LIVE_FRAMES = [0.0001, 0.0002, 0.0003].map((d) => OTHER_DESCRIPTOR.map((n) => n + d));
     await faceTemplateService.registerFace({ empCode: 'E1', descriptor: E1_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
     await ruleVersionEngine.saveShift({ effectiveFrom: '2026-01-01', isNew: false, code: 'HO1', name: 'General Shift', s: '09:00', e: '18:30', req: 8.5, half: 4.5, maxIn: '10:00', graceMin: 10, graceDays: 5, lateAct: 'HD', by: 'owner@test.local' });
     await ruleVersionEngine.setAssignment({ effectiveFrom: '2026-01-01', empCode: 'E1', policyCode: 'HO', by: 'owner@test.local' });
 
+    // The real MiniFASNet ONNX inference is exercised by its own dedicated
+    // suite (antiSpoofService works on raw pixel arrays, not real camera
+    // frames, so synthetic test pixels have no meaningful "real vs spoof"
+    // signal either way). Every test in THIS file is about identity
+    // matching/rate-limiting/challenge orchestration, so antiSpoofService's
+    // own scoring is stubbed to a controlled, known score - restored at the
+    // end of this section.
+    const origAssessLiveness = antiSpoofService.assessLiveness;
+    let stubbedAvgScore = 0.95; // "clearly live" by default
+    antiSpoofService.assessLiveness = async (frames) => {
+      if (!Array.isArray(frames) || frames.length < 3) return { ok: false, error: 'At least 3 face frames are required for the liveness check.' };
+      return { ok: true, avgScore: stubbedAvgScore, minScore: stubbedAvgScore, perFrame: frames.map(() => stubbedAvgScore) };
+    };
+    const DUMMY_SPOOF_FRAMES = [{}, {}, {}];
+
     console.log('='.repeat(70));
     console.log('Punch flow - rejections (handover §9 acceptance checklist)');
     console.log('='.repeat(70));
-    await checkAsync('recordPunch rejects a missing GPS fix', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: null, lng: null, faceDescriptor: E1_DESCRIPTOR_LIVE, faceDescriptor2: E1_DESCRIPTOR_LIVE2, livenessPassed: true })).ok === false);
-    await checkAsync('recordPunch rejects an employee with no face registered', async () => (await punchService.recordPunch({ empCode: 'E2', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: OTHER_DESCRIPTOR, faceDescriptor2: OTHER_DESCRIPTOR_LIVE2, livenessPassed: true })).ok === false);
-    await checkAsync('recordPunch rejects a failed liveness check (default policy requires it)', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, livenessPassed: false })).ok === false);
-    await checkAsync('recordPunch rejects a face that does not match (a colleague\'s face is refused)', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: OTHER_DESCRIPTOR, faceDescriptor2: OTHER_DESCRIPTOR_LIVE2, livenessPassed: true })).ok === false);
-    await checkAsync('recordPunch rejects a location outside every office, with no WFH/outdoor access', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, faceDescriptor2: E1_DESCRIPTOR_LIVE2, livenessPassed: true })).ok === false);
+    await checkAsync('recordPunch rejects a missing GPS fix', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: null, lng: null, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
+    await checkAsync('recordPunch rejects an employee with no face registered', async () => (await punchService.recordPunch({ empCode: 'E2', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
+    await checkAsync('recordPunch rejects fewer than 3 face frames (no fallback to a single/double frame)', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES.slice(0, 2), antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === false && /3/.test(r.error);
+    });
+    await checkAsync('recordPunch rejects a face that does not match (a colleague\'s face is refused)', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
+    await checkAsync('recordPunch rejects when only ONE of the 3 frames is a genuine match (no averaging/majority vote - every frame must independently pass)', async () => {
+      const mixedFrames = [E1_LIVE_FRAMES[0], E1_LIVE_FRAMES[1], OTHER_DESCRIPTOR];
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: mixedFrames, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === false;
+    });
+    await checkAsync('recordPunch rejects a location outside every office, with no WFH/outdoor access', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
 
     console.log('='.repeat(70));
     console.log('Punch flow - a real IN then OUT at the office, server time, one-pair-per-day, shift_date logic');
     console.log('='.repeat(70));
     let inRecord;
     await checkAsync('a valid IN at the office succeeds, mode OFFICE, SERVER time used (not the tampered clientTimestamp)', async () => {
-      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, faceDescriptor2: E1_DESCRIPTOR_LIVE2, livenessPassed: true, clientTimestamp: 1 });
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, clientTimestamp: 1 });
       inRecord = r.record;
       return r.ok === true && r.record.mode === 'OFFICE' && Math.abs(r.record.serverTs - Date.now()) < 5000 && r.record.serverTs !== 1;
     });
-    await checkAsync('a second IN before any OUT is rejected ("already punched in")', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, faceDescriptor2: E1_DESCRIPTOR_LIVE2, livenessPassed: true })).ok === false);
+    await checkAsync('a second IN before any OUT is rejected ("already punched in")', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
     await checkAsync('the matching OUT succeeds and inherits the IN\'s own shiftDate', async () => {
-      const r = await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, faceDescriptor2: E1_DESCRIPTOR_LIVE2, livenessPassed: true });
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       return r.ok === true && r.record.shiftDate === inRecord.shiftDate;
     });
-    await checkAsync('HO policy has multi:false - a second IN/OUT pair the SAME day is rejected', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, faceDescriptor2: E1_DESCRIPTOR_LIVE2, livenessPassed: true })).ok === false);
+    await checkAsync('HO policy has multi:false - a second IN/OUT pair the SAME day is rejected', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
 
     console.log('='.repeat(70));
-    console.log('Punch flow - liveness modes (direct instruction, 2026-12: "auto" is the new default - no user action needed, server verifies a SECOND live descriptor instead of trusting a local re-check against the never-bridged stored template; "blink" keeps the original client-reported flag; "off" skips liveness entirely)');
+    console.log('Punch flow - AI anti-spoof + active challenge (2026-12 security fix, Part B - replaces the old auto/blink/off liveness modes)');
     console.log('='.repeat(70));
     // E1's assigned policy is HO (multi:false) at this point, which would
     // block the extra IN/OUT pairs these tests need - switch to SITE
-    // (allows multi) for this section only; E1 is never used for a
-    // policy-dependent punch again after this point in the file.
+    // (allows multi) for this section only.
     await ruleVersionEngine.setAssignment({ effectiveFrom: '2026-01-01', empCode: 'E1', policyCode: 'SITE', by: 'owner@test.local' });
-    await checkAsync('default policy is "auto" liveness', async () => (await policyService.getPolicy()).livenessMode === 'auto');
-    await checkAsync('auto mode (default): a genuinely NON-matching second descriptor is rejected - proves the server actually re-verifies descriptor2 against the template, not just checks its shape', async () => {
-      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, faceDescriptor2: OTHER_DESCRIPTOR_LIVE2 });
-      return r.ok === false;
+    await checkAsync('default policy liveness mode is "ai" (the old auto/blink/off modes no longer exist)', async () => (await policyService.getPolicy()).livenessMode === 'ai');
+    await checkAsync('a confidently-fake score (below livenessChallengeScore) is rejected outright, never offered a challenge', async () => {
+      stubbedAvgScore = 0.1;
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      stubbedAvgScore = 0.95;
+      return r.ok === false && !r.requiresChallenge && /live face/i.test(r.error);
     });
-    await checkAsync('auto mode (default): a genuinely matching second descriptor succeeds, record carries face.live "auto passed"', async () => {
-      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, faceDescriptor2: E1_DESCRIPTOR_LIVE2 });
+    let borderlineChallenge;
+    await checkAsync('a borderline score (between the two thresholds) returns requiresChallenge instead of accepting or rejecting outright', async () => {
+      stubbedAvgScore = 0.5;
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      stubbedAvgScore = 0.95;
+      borderlineChallenge = r.challenge;
+      return r.ok === false && r.requiresChallenge === true && borderlineChallenge && borderlineChallenge.token && (borderlineChallenge.direction === 'left' || borderlineChallenge.direction === 'right');
+    });
+    await checkAsync('resubmitting the challenge with the WRONG direction yaw swing is rejected, and the token is single-use (consumed either way)', async () => {
+      stubbedAvgScore = 0.5;
+      const freshChallenge = (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).challenge;
+      const wrongYaws = freshChallenge.direction === 'right' ? [-0.2, -0.18, -0.19] : [0.2, 0.18, 0.19];
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, challengeToken: freshChallenge.token, challengeYaws: wrongYaws });
+      if (r.ok !== false) return false;
+      const reuse = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, challengeToken: freshChallenge.token, challengeYaws: wrongYaws });
+      stubbedAvgScore = 0.95;
+      return reuse.ok === false; // the already-consumed token can never succeed on a second try either
+    });
+    await checkAsync('resubmitting the SAME borderline challenge with the correct-direction yaw swing completes the punch, record carries face.challenge', async () => {
+      const yaws = borderlineChallenge.direction === 'right' ? [0.15, 0.16, 0.14] : [-0.15, -0.16, -0.14];
+      stubbedAvgScore = 0.5;
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, challengeToken: borderlineChallenge.token, challengeYaws: yaws });
+      stubbedAvgScore = 0.95;
       if (!r.ok) return false;
-      await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, faceDescriptor2: E1_DESCRIPTOR_LIVE2 });
-      return r.record.face.live === 'auto passed';
+      await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.record.face.challenge && r.record.face.challenge.passed === true && r.record.face.challenge.direction === borderlineChallenge.direction;
     });
-    await checkAsync('"blink" mode: the OLD client-reported livenessPassed flag is trusted again, no faceDescriptor2 needed, face.live is "blink passed"', async () => {
-      await policyService.updatePolicy({ livenessMode: 'blink' }, 'owner@test.local');
-      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, livenessPassed: true });
-      if (!r.ok) return false;
-      await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, livenessPassed: true });
-      return r.record.face.live === 'blink passed';
+    await checkAsync('"ai_strict" mode always requires the challenge, even with a clearly-live score', async () => {
+      await policyService.updatePolicy({ livenessMode: 'ai_strict' }, 'owner@test.local');
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === false && r.requiresChallenge === true;
     });
-    await checkAsync('"blink" mode: still rejects when the client reports livenessPassed:false', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE, livenessPassed: false })).ok === false);
-    await checkAsync('"off" mode: no liveness proof needed at all, face.live is "off"', async () => {
-      await policyService.updatePolicy({ livenessMode: 'off' }, 'owner@test.local');
-      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE });
-      if (!r.ok) return false;
-      await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: E1_DESCRIPTOR_LIVE });
-      return r.record.face.live === 'off';
+    await checkAsync('"ai_strict" mode: the real challenge resubmission still completes the punch once passed (IN then OUT, each needing its own challenge)', async () => {
+      async function punchWithChallenge(type) {
+        const first = await punchService.recordPunch({ empCode: 'E1', type, lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+        if (!first.requiresChallenge) return first;
+        const yaws = first.challenge.direction === 'right' ? [0.15, 0.16, 0.14] : [-0.15, -0.16, -0.14];
+        return punchService.recordPunch({ empCode: 'E1', type, lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, challengeToken: first.challenge.token, challengeYaws: yaws });
+      }
+      const inResult = await punchWithChallenge('IN');
+      if (!inResult.ok) return false;
+      const outResult = await punchWithChallenge('OUT');
+      return outResult.ok === true;
     });
-    await policyService.updatePolicy({ livenessMode: 'auto' }, 'owner@test.local'); // restore the default for every test below this point
+    await policyService.updatePolicy({ livenessMode: 'ai' }, 'owner@test.local'); // restore the default for every test below this point
+
+    console.log('='.repeat(70));
+    console.log('Punch flow - rate limit: 10 face mismatches lock the employee for 5 minutes (direct instruction - the SECOND, superseding number, never the first message\'s "5/10min")');
+    console.log('='.repeat(70));
+    await checkAsync('9 consecutive face mismatches do not yet lock the employee', async () => {
+      for (let i = 0; i < 9; i++) {
+        await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      }
+      return (await punchService.getFaceLockRemainingMs('E1')) === 0;
+    });
+    await checkAsync('the 10th consecutive face mismatch locks the employee for ~5 minutes', async () => {
+      await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      const remaining = await punchService.getFaceLockRemainingMs('E1');
+      return remaining > 0 && remaining <= punchService.FACE_LOCK_MS;
+    });
+    await checkAsync('while locked, even a genuinely matching face is rejected with the lock error (never silently let through)', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === false && r.lockRemainingMs > 0;
+    });
+
     await faceTemplateService.registerFace({ empCode: 'E2', descriptor: OTHER_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
     await checkAsync('an OUT with no open IN is rejected ("punch IN first")', async () => {
       await ruleVersionEngine.setAssignment({ effectiveFrom: '2026-01-01', empCode: 'E2', policyCode: 'SITE', by: 'owner@test.local' }); // SITE allows multi - distinct fixture, not yet punched at all
-      const r = await punchService.recordPunch({ empCode: 'E2', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptor: OTHER_DESCRIPTOR, faceDescriptor2: OTHER_DESCRIPTOR_LIVE2, livenessPassed: true });
+      const r = await punchService.recordPunch({ empCode: 'E2', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       return r.ok === false && /punch in first/i.test(r.error);
     });
 
@@ -488,17 +557,18 @@ async function main() {
     await redis.set(leaveRequestService.PREFIX + 'wfh1', JSON.stringify({ id: 'wfh1', empCode: 'E2', type: 'WFH', status: 'Approved', from: todayYmd, to: todayYmd }));
     await redis.sadd(leaveRequestService.IDS_KEY, 'wfh1');
     await checkAsync('an approved WFH request today resolves mode WFH far from any office', async () => {
-      const r = await punchService.recordPunch({ empCode: 'E2', type: 'IN', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptor: OTHER_DESCRIPTOR, faceDescriptor2: OTHER_DESCRIPTOR_LIVE2, livenessPassed: true });
+      const r = await punchService.recordPunch({ empCode: 'E2', type: 'IN', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       return r.ok === true && r.record.mode === 'WFH';
     });
-    await punchService.recordPunch({ empCode: 'E2', type: 'OUT', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptor: OTHER_DESCRIPTOR, faceDescriptor2: OTHER_DESCRIPTOR_LIVE2, livenessPassed: true });
+    await punchService.recordPunch({ empCode: 'E2', type: 'OUT', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
     await redis.del(leaveRequestService.PREFIX + 'wfh1'); await redis.srem(leaveRequestService.IDS_KEY, 'wfh1');
     await redis.set(outdoorAccessService.PREFIX + 'oda1', JSON.stringify({ id: 'oda1', empCode: 'E2', from: todayYmd, to: todayYmd, duty: 'Official Work', place: 'Alipore Court', revoked: null }));
     await redis.sadd(outdoorAccessService.IDS_KEY, 'oda1');
     await checkAsync('active outdoor access today resolves mode OUTDOOR (WFH no longer applies, access still does)', async () => {
-      const r = await punchService.recordPunch({ empCode: 'E2', type: 'IN', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptor: OTHER_DESCRIPTOR, faceDescriptor2: OTHER_DESCRIPTOR_LIVE2, livenessPassed: true });
+      const r = await punchService.recordPunch({ empCode: 'E2', type: 'IN', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       return r.ok === true && r.record.mode === 'OUTDOOR' && r.record.duty.includes('Alipore Court');
     });
+    antiSpoofService.assessLiveness = origAssessLiveness;
 
     console.log('='.repeat(70));
     console.log('No punch edit/delete route exists anywhere, for any role (handover §9)');

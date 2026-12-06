@@ -333,7 +333,19 @@ async function buildTemplatedEngineScript(empCode) {
   // guessed) - they stay the demo's own fixture values, same as before.
   const apStore = require('./apStore');
   const policyService = require('./policyService');
-  const demoModeAllowed = apStore.isLocalStoreEnabled();
+  // CRITICAL SECURITY FIX (2026-12 - see PROGRESS_REPORT.md "Round 12"):
+  // this used to be ONLY `apStore.isLocalStoreEnabled()`, so if
+  // AP_LOCAL_STORE ever got set to '1' in a real deployment (a leftover env
+  // var, a copy-paste from a .env file - that mistake is exactly what this
+  // line can never be trusted to rule out on its own), the "Demo only ·
+  // simulate match" button would render in PRODUCTION, bypassing every real
+  // face/anti-spoof/GPS check entirely with a single tap. Every other
+  // local-dev-only gate in this feature (employeeAuthService.devModeEnabled)
+  // already combines BOTH checks - this one didn't, and that gap is the
+  // most likely explanation for how a punch succeeded with no real face
+  // check at all. NODE_ENV==='production' now always wins, exactly like
+  // every other dev-only gate in this feature.
+  const demoModeAllowed = apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
   const realPolicy = await policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY);
   src = src.replace(
     /let POLICY=\{faceTh:0\.5,faceLive:'auto',demoMode:true,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0\};/,

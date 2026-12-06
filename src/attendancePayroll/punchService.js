@@ -11,6 +11,8 @@ const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const officeLocationService = require('./officeLocationService');
 const faceTemplateService = require('./faceTemplateService');
+const antiSpoofService = require('./antiSpoofService');
+const challengeTokenService = require('./challengeTokenService');
 const policyService = require('./policyService');
 const ruleVersionEngine = require('./ruleVersionEngine');
 const leaveRequestService = require('./leaveRequestService');
@@ -21,6 +23,42 @@ const PREFIX = 'ap-punch:';
 const IDS_KEY = 'ap-punch-ids';
 const OPEN_IN_PREFIX = 'ap-punch-open-in:'; // empCode -> the punch record currently awaiting its OUT
 const REJECTION_AUDIT_GROUP = 'attendance-payroll-punch-rejections';
+
+// CRITICAL SECURITY FIX (2026-12 - see PROGRESS_REPORT.md "Round 12"), rate
+// limit per the direct instruction's SECOND (superseding) number - "Normal
+// face mismatch-e retry allowed. 10 bar fail → 5 min cooldown" - never the
+// first message's "5 bar → 10 min" figure, which was explicitly revised.
+const FACE_FAIL_PREFIX = 'ap-punch-face-fail:';
+const FACE_LOCK_PREFIX = 'ap-punch-face-lock:';
+const FACE_FAIL_WINDOW_SECONDS = 600;
+const FACE_FAIL_MAX = 10;
+const FACE_LOCK_MS = 5 * 60 * 1000;
+
+async function getFaceLockRemainingMs(empCode) {
+  const redis = getClient();
+  if (!redis) return 0;
+  const raw = await redis.get(FACE_LOCK_PREFIX + empCode);
+  if (!raw) return 0;
+  const until = Number(raw);
+  if (!until || until <= Date.now()) { await redis.del(FACE_LOCK_PREFIX + empCode); return 0; }
+  return until - Date.now();
+}
+async function recordFaceMismatch(empCode) {
+  const redis = getClient();
+  if (!redis) return;
+  const key = FACE_FAIL_PREFIX + empCode;
+  const n = await redis.incr(key);
+  if (n === 1 && typeof redis.expire === 'function') await redis.expire(key, FACE_FAIL_WINDOW_SECONDS);
+  if (n >= FACE_FAIL_MAX) {
+    await redis.set(FACE_LOCK_PREFIX + empCode, String(Date.now() + FACE_LOCK_MS));
+    await redis.del(key);
+    await settingsAuditLog.logSettingsAudit(REJECTION_AUDIT_GROUP, { action: 'rate_limited', before: null, after: { empCode, fails: n }, source: empCode }).catch(() => {});
+  }
+}
+async function clearFaceMismatches(empCode) {
+  const redis = getClient();
+  if (redis) await redis.del(FACE_FAIL_PREFIX + empCode);
+}
 
 function getClient() {
   return apStore.getClient();
@@ -103,33 +141,74 @@ async function resolveMode(empCode, lat, lng, accuracyM, todayYmd) {
 // recorded for reference only (tamper detection) - `serverTs` below,
 // stamped from this process's own clock, is the only timestamp the
 // engine (a later phase) will ever read.
-async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptor, faceDescriptor2, livenessPassed, clientTimestamp }) {
+//
+// CRITICAL SECURITY REWRITE (2026-12 - see PROGRESS_REPORT.md "Round 12"):
+// `faceDescriptor`/`faceDescriptor2`/`livenessPassed` are GONE - a single
+// client-reported boolean and a single/double descriptor pair are exactly
+// what let a static photo/screen-replay through before. The punch screen
+// now always captures >= 3 separate live frames and sends, for EACH one:
+// the face-api.js descriptor (faceDescriptors[i]) AND the two anti-spoof
+// crops (antiSpoofFrames[i].scale2p7Pixels/scale4p0Pixels, raw 80x80 RGBA
+// pixel arrays from <canvas>). `challengeToken`/`challengeYaws` are only
+// present on a SECOND call, resubmitted after the server asked for an
+// active left/right head-turn challenge.
+async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp }) {
   if (type !== 'IN' && type !== 'OUT') return { ok: false, error: 'Invalid punch type.' };
   if (lat == null || lng == null) { await logRejection(empCode, 'no_gps'); return { ok: false, error: 'Location is required to punch.' }; }
+
+  const lockRemainingMs = await getFaceLockRemainingMs(empCode);
+  if (lockRemainingMs > 0) {
+    await logRejection(empCode, 'rate_limited');
+    return { ok: false, error: 'Too many failed face checks. Please try again in a few minutes.', lockRemainingMs };
+  }
 
   const faceMeta = await faceTemplateService.getMeta(empCode);
   if (!faceMeta) { await logRejection(empCode, 'not_registered'); return { ok: false, error: 'Face not registered. Ask HR to register your face in Attendance & Payroll → Face Registration.' }; }
 
   const policy = await policyService.getPolicy();
-  // 'blink' - trust the client's own blink/head-turn detection (a real
-  // server re-check would need the raw video frames, which are never sent
-  // or stored). 'auto' (default, direct instruction 2026-12) - no local
-  // re-check against the stored template is possible client-side (the
-  // real descriptor is never bridged to the browser), so the client instead
-  // sends a SECOND live descriptor from a later frame - the server verifies
-  // BOTH independently below, which is what proves "the live face matched
-  // twice" rather than trusting a client-reported boolean. 'off' - no
-  // liveness check at all.
-  if (policy.livenessMode === 'blink' && !livenessPassed) { await logRejection(empCode, 'liveness_failed'); return { ok: false, error: 'Liveness check failed. Please try again (blink or turn your head slightly).' }; }
-  if (policy.livenessMode === 'auto' && !faceTemplateService.validateDescriptor(faceDescriptor2)) { await logRejection(empCode, 'liveness_failed'); return { ok: false, error: 'Liveness check failed. Please hold still and try again.' }; }
 
-  const faceResult = await faceTemplateService.verifyMatch(empCode, faceDescriptor, policy.faceThreshold);
-  if (!faceResult.ok) { await logRejection(empCode, 'face_error'); return { ok: false, error: faceResult.error || 'Face check failed.' }; }
-  if (!faceResult.matched) { await logRejection(empCode, 'face_no_match', { nearestOtherDistance: faceResult.nearestOtherDistance }); return { ok: false, error: 'Face does not match the registered employee. Please try again.' }; }
+  // 1:1 IDENTITY - every one of >= 3 separately-captured frames must
+  // INDEPENDENTLY clear the strict threshold and the nearest-other check
+  // (faceTemplateService.verifyMatchStrict - no averaging/majority vote).
+  const faceResult = await faceTemplateService.verifyMatchStrict(empCode, faceDescriptors, policy.faceThreshold);
+  if (!faceResult.ok) { await logRejection(empCode, 'face_error', { error: faceResult.error }); return { ok: false, error: faceResult.error || 'Face check failed.' }; }
+  if (!faceResult.matched) {
+    await logRejection(empCode, 'face_no_match', { frames: faceResult.frames });
+    await recordFaceMismatch(empCode);
+    return { ok: false, error: 'Face does not match the registered employee. Please try again.' };
+  }
 
-  if (policy.livenessMode === 'auto') {
-    const faceResult2 = await faceTemplateService.verifyMatch(empCode, faceDescriptor2, policy.faceThreshold);
-    if (!faceResult2.ok || !faceResult2.matched) { await logRejection(empCode, 'liveness_failed', { nearestOtherDistance: faceResult2.nearestOtherDistance }); return { ok: false, error: 'Liveness check failed. Please hold still and try again.' }; }
+  // AI ANTI-SPOOF (passive liveness) - a real MiniFASNet score per
+  // submitted frame, averaged (antiSpoofService.assessLiveness). A
+  // confidently-fake score rejects outright regardless of mode; a
+  // borderline score (or 'ai_strict' policy, which always requires this)
+  // needs one active challenge before the punch is accepted.
+  const liveness = await antiSpoofService.assessLiveness(antiSpoofFrames);
+  if (!liveness.ok) { await logRejection(empCode, 'liveness_error', { error: liveness.error }); return { ok: false, error: liveness.error || 'Live face not detected — please try again in good light.' }; }
+
+  if (liveness.avgScore < policy.livenessChallengeScore) {
+    await logRejection(empCode, 'spoof_detected', { avgScore: liveness.avgScore });
+    return { ok: false, error: 'Live face not detected — please try again in good light.' };
+  }
+
+  const needsChallenge = policy.livenessMode === 'ai_strict' || liveness.avgScore < policy.livenessPassScore;
+  let challengeResult = null;
+  if (needsChallenge) {
+    if (!challengeToken) {
+      const challenge = await challengeTokenService.issueChallenge(empCode);
+      return { ok: false, requiresChallenge: true, challenge };
+    }
+    const consumed = await challengeTokenService.consumeChallenge(challengeToken, empCode);
+    if (!consumed) {
+      await logRejection(empCode, 'challenge_expired');
+      return { ok: false, error: 'The liveness challenge expired. Please try again.' };
+    }
+    const passed = challengeTokenService.yawSwingMatchesDirection(consumed.direction, challengeYaws);
+    if (!passed) {
+      await logRejection(empCode, 'challenge_failed', { direction: consumed.direction });
+      return { ok: false, error: `Please turn your head ${consumed.direction} and try again.` };
+    }
+    challengeResult = { direction: consumed.direction, passed: true };
   }
 
   const now = Date.now();
@@ -159,13 +238,17 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptor,
     distanceM: modeResult.distanceM != null ? modeResult.distanceM : null,
     outdoorAccessId: modeResult.outdoorAccessId || null, duty: modeResult.duty || null, site: modeResult.site || null,
     face: {
-      score: faceResult.distance != null ? Math.max(0, Math.round((1 - faceResult.distance / 1.2) * 100)) : null,
-      dist: faceResult.distance != null ? Number(faceResult.distance.toFixed(3)) : null,
-      live: policy.livenessMode === 'off' ? 'off' : policy.livenessMode === 'blink' ? 'blink passed' : 'auto passed'
+      score: faceResult.maxDistance != null ? Math.max(0, Math.round((1 - faceResult.maxDistance / 1.2) * 100)) : null,
+      dist: faceResult.maxDistance != null ? Number(faceResult.maxDistance.toFixed(3)) : null,
+      liveScore: Number(liveness.avgScore.toFixed(3)),
+      livenessMode: policy.livenessMode,
+      challenge: challengeResult
+      // Never a photo/descriptor/pixel crop - only these summary numbers.
     },
     clientTimestamp: clientTimestamp || null
   };
   await saveRecord(record);
+  await clearFaceMismatches(empCode);
   if (type === 'IN') await setOpenIn(empCode, record);
   else await clearOpenIn(empCode);
   return { ok: true, record };
@@ -177,5 +260,6 @@ async function todayState(empCode) {
 }
 
 module.exports = {
-  listRecords, listForEmployee, recordPunch, todayState, resolveMode
+  listRecords, listForEmployee, recordPunch, todayState, resolveMode,
+  getFaceLockRemainingMs, FACE_FAIL_MAX, FACE_LOCK_MS
 };

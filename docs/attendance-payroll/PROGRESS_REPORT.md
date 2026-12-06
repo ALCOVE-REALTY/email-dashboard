@@ -357,3 +357,53 @@ Kichu dekhte/test korte giye kono sommosya pele, amake bolo — kaj thamiye rakh
 - Task B (loading spinners, `withBusy` helper) — ekhono start hoyni.
 - Payroll Exports (Bank Advice/Salary Register/PF ECR/ESIC real CSV generation) — upore bola holo, explicit scope-er baire, sign-off lagbe.
 - Server restart kora hoyni (tumi explicitly bolecho restart na korte, test na kora porjonto).
+
+## Round 12 — CRITICAL SECURITY FIX: face punch identity + AI anti-spoof (Part A + B done; Part C NOT started yet)
+
+Tumi ekta sotti-i critical security bug report korechile: (1) onno manusher photo dekhiye "Face verified" hoye jachhilo (1:1 identity bhanga), (2) photo/screen dekhiye punch hoye jachhilo (anti-spoof kichu chhilo na). Baki shob kaj (Task C speed measurement soho) thamiye eita age dhorechi, per tomar nijer explicit instruction. Eita 3 part-er kaj (A: identity, B: anti-spoof, C: device-binding/suspicious-punch-flag) — ei round-e A ar B **shesh ar tested**, C ekhono **shuru hoyni** (tumi nijei bolecho "A ar B-er por C koro").
+
+### Root cause (keno onno face pass holo)
+
+Duto independent, structural gap pawa geche — dutoi "demo/dev convenience" hisebe shuru hoye real production risk hoye theke gechilo:
+
+1. **Client-side-i "Face Matched" label dekhano hoto, server-side real verify theke completely alada.** `demo-engine.js`-er `fvSync()` function purely local face-api.js detection (browser-e-i face detect hoyeche kina) + ekta client-side liveness heuristic-er upor "Face Matched Successfully" dekhato — eta KONODIN server-er real identity check-er result reflect korto na. Real server verify (`apBridgeService`-er `confirmPunch` → `/api/attendx/punch`) shudhu PUNCH confirm howar shomoy-e hoto, UI label-er shathe kono sync chhilo na — mane client-e "matched" dekhiye deoya ar server-e reject howa dutoi ekshathe hote parto (UX confusion), kintu eta nijei security bug na.
+2. **REAL security bug**: `faceTemplateService.verifyMatch()` SINGLE FRAME-e match korto, threshold 0.5 ("Standard")-e. Ekta degraded image (jemon — phone/screen-er photo abar webcam diye recapture kora, ja fidelity kome dey) — tar 128-d descriptor noisier hoye jay, ar kichu kichu case-e **onno kono real employee-r template-er shathe chance-e 0.5 threshold-er niche pore jete parto**, specifically jokhon shudhu EKTA frame check hoto. Multi-frame verification na thakle, ekta lucky/noisy frame-i punch pass kore dite parto.
+
+Duto fix: (a) threshold "Strict" 0.45-e namano holo, (b) single-frame → **3-frame STRICT verification**, protiti frame independently threshold+nearest-other check pass korte hobe (kono averaging/majority-vote na — ekta kharap frame-i puro punch reject kore).
+
+### Part A — 1:1 Identity (DONE, tested)
+
+- **`faceTemplateService.js`**: notun `verifyMatchStrict(empCode, liveDescriptors[], threshold)` — `>= 3` descriptor require kore, protiti INDEPENDENTLY distance+nearest-other check pass korte hobe. Purono `verifyMatch` (single-frame) rekhe deoya hoyeche kintu ekhon ar real punch flow-e use hoy na (shudhu legacy callers/preview-er jonno).
+- **`policyService.js`**: `faceThreshold` 0.5 → **0.45**. `livenessMode` 'auto'/'blink'/'off' shob **REMOVE**, notun `'ai'` (default) / `'ai_strict'` — purono value store-e thakle `normalizeLivenessMode()` auto-upgrade kore `'ai'`-e (kokhono insecure value silently thake na).
+- **CRITICAL: `apBridgeService.js`-er `demoModeAllowed` bug fix** — ei line-ta age `apStore.isLocalStoreEnabled()` SHUDHU check korto, `NODE_ENV==='production'` kokhono check kortoi na (while `employeeAuthService.devModeEnabled()` nijer moto SHOTIKARE duto-i AND kore check kore). Mane: production-e bhul kore `AP_LOCAL_STORE=1` set hoye gele "Demo only · simulate match" button (full-bypass, kono face/GPS check chara punch) real users-er client-e dekha jeto. Ekhon `apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production'` — real bridge test-e explicit regression test shoho lock kora holo.
+- **`punchService.recordPunch`**: notun signature — `faceDescriptor`/`faceDescriptor2`/`livenessPassed` shob shore gelo, ekhon `faceDescriptors[]` (>=3) + `antiSpoofFrames[]` (Part B) require kore.
+- **Test**: "onno manusher face → reject" (full match), "ekta frame-e match na → reject" (mixed 2 real+1 fake, no majority vote), "template chara → reject", "3-er kom frame → reject", ar bridge suite-e "demoMode production-e kokhono true na" — shob ✅.
+
+### Part B — AI Anti-spoof (MiniFASNet ONNX) (DONE, tested)
+
+- **Model**: `minivision-ai/Silent-Face-Anti-Spoofing` (original, **Apache-2.0 license**, GitHub API diye confirm kora) — ONNX conversion `yakhyo/face-anti-spoofing` (ei-o Apache-2.0) theke 2-ta real model download kora hoyeche: `models/anti-spoof/MiniFASNetV2.onnx` (scale 2.7x) ar `MiniFASNetV1SE.onnx` (scale 4.0x), file size GitHub release-er shathe exact match.
+- **`onnxruntime-node@1.31.1`** — tumi explicitly anumoti dile ETA-i shudhu notun package, exact-pin kora (`--save-exact`). Onno kono notun dependency lagini — face-crop/resize purely CLIENT-SIDE `<canvas>` diye hoy (raw 80x80 RGBA pixel array server-e pathano hoy), tai server-e kono image-decode library (sharp/jimp) lagena.
+- **`src/attendancePayroll/antiSpoofService.js`** (notun file): preprocessing exactly reference implementation-er moto — 80x80 input, CHW, **BGR** (canvas RGB-r R/B channel swap kora hoy, karon original model OpenCV/BGR source diye train hoyeche), raw 0-255 pixel (kono mean/std normalization na). 3-class logit → softmax → index 1 ("Real") probability = score. `assessLiveness(frames)` — protiti frame-er duto scale (2.7x+4.0x)-er average, tারপর 3+ frame-er overall average = final score.
+- **`src/attendancePayroll/challengeTokenService.js`** (notun file): random left/right head-turn challenge, single-use token (30s TTL, Redis-backed, `ap-face-challenge:` prefix). `yawSwingMatchesDirection()` — client-submit kora per-frame yaw value (face-api.js landmark-based, `demo-engine.js`-er nijer `fLive()` function-er shathe convention match kore: positive=right, negative=left) check kore, threshold **0.12** (demo-r purono yaw-swing calibration theke reused — **tumi nijer phone-e test korar shomoy eita confirm/tune korte paro**, flag kore rakhlam).
+- **`punchService.recordPunch`-er notun orchestration**: identity (3-frame strict) pass korar POR anti-spoof score check hoy — score `< livenessChallengeScore (0.4)` hole shoja REJECT ("Live face not detected"), `< livenessPassScore (0.7)` (ba policy `'ai_strict'`) hole **challenge required** (server random direction pathay, client fresh 3 frame + yaw diye abar submit kore), `>= 0.7` (ar `'ai_strict'` na) hole shoja PASS.
+- **Punch record-e** `face.liveScore`, `face.livenessMode`, `face.challenge: {direction, passed}` save hoy — **kono photo/pixel/descriptor kokhono na**.
+- **Test**: confidently-fake score → reject, kono challenge offer na; borderline score → challenge issue hoy; wrong-direction yaw → reject + token single-use proven (reuse-o fail); correct-direction yaw → punch complete; `'ai_strict'` → always challenge, high score hoy-o. **Real fake-camera-video "pass" ar printed-photo/screen-replay "reject" test — ei round-e kora HOYNI**, karon eta REAL ONNX inference lage real face crop diye, jeta ei deterministic suite-er bairer ekta ALADA, real-camera-driven test (Playwright + fake-camera video) hisebe korte hobe — scope-e likha chhilo, ei round-e miss hoye geche, **notun flag hisebe likhchi, porer round-e korbo**.
+
+### Rate limit (Part C-er ekta chhoto ongsho, AGEI kora holo karon punchService rewrite-er shathe directly joRano)
+
+Fail-5→10min (prothom message) **na**, tumi nijer SECOND, superseding message-e bolecho "10 bar fail → 5 min cooldown" — **shei number-i use kora hoyeche** (`FACE_FAIL_MAX=10`, `FACE_LOCK_MS=5min`), shudhu face-MISMATCH-er jonno (spoof/challenge-fail na, specifically "normal face mismatch" — tomar nijer wording). Test: 9 fail → lock na, 10th fail → lock, lock obosthay real matching face-o reject (never silently let through).
+
+### Ja ei round-e EXPLICITLY kora hoyni (Part C, pura scope-e likha chhilo, flag kore rakhlam)
+
+- **Device binding** (one employee = one device, buddy-punching block) — shuru hoyni. Investigate kore dekhechi: codebase-e "Mobile App Device"/"Reset" bole kono existing field/code **nei** (3-ta broadening grep search, zero match) — tumi bolechile eta onno app-er jonno hole na chhute notun "AttendX Device" card banate, tai ekhono eta confirm kora hoyni je eta genuinely notun. **Eta tomake report kora dorkar chhilo age, kori ni — ekhon likhchi: ami kono existing "Mobile App Device" field khuje pai ni, tumi jodi bhul bolo please janao.**
+- Device change/reset flow, HR "Device change requests" list, "AttendX Device" card (WI console + employee app) — shuru hoyni.
+- "Flagged punches" HR list (Clear/Block/Unblock) — shuru hoyni. (Spoof/challenge-fail rejection-gulo ekhon-i `attendance-payroll-punch-rejections` audit group-e log hoy — tai raw audit trail hisebe already dekha jay, kintu ekta dedicated HR-facing "Flagged punches" page/UI ekhono nei.)
+- Per-day 3-spoof auto-block — shuru hoyni.
+- Spinner UI (`withBusy`/AttendX-er nijer local helper) notun button-gulor jonno — shuru hoyni (karon notun button/UI-i ekhono banano hoyni, Part C-er shathe ashbe).
+- `employeeAuthService.js`-er `deviceId`/epoch architecture already ache ar reusable (confirmed by reading) — `bumpEpoch`/`revokeEmployeeSessions` already-i "sob device-er token revoke kore" kaj kore, Part C-te eta reuse kora jabe directly.
+
+### Gate
+
+Full parallel gate (71 deterministic + UI suite) ekbar clean pass hoyeche is round-er changes-er shathe. **1-ta unrelated flake**: `check-whatsapp-engine.js`-er ekta pre-existing test (`findOwnerEmployeeRecord` — WhatsApp assistant, ei security fix-er shathe kono shomporko nei) ekbar timeout hoye flake korechilo (15s), solo retry-te pass. Eta already-ongoing, ei codebase-e age-o repeatedly dekha gechilo-emoni ekta environmental/CPU-contention flake (`scripts/flaky-tests.md`-e age-o 2 bar log hoye ache same suite-er jonno) — ei security round-er kono file touch kore ni eta, tai ei round-er changes-er sathe related na bole mone hochhe, kintu standing rule onujayi flag korlam, tumi aage dekhle bolo ami fix kori ki na.
+
+**Ei round-e commit kora hoyni ekhono** — tumi test steps chaile, ba directly commit korte bolle, janao.

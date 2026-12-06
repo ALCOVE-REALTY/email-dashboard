@@ -159,8 +159,45 @@ async function verifyMatch(empCode, liveDescriptor, threshold) {
   return { ok: true, matched, distance, nearestOtherDistance: nearestOther ? nearestOther.distance : null };
 }
 
+// CRITICAL SECURITY FIX (2026-12 - see PROGRESS_REPORT.md "Round 12"): a
+// SINGLE frame's distance occasionally fell under threshold by chance
+// against the WRONG person when the captured image was degraded (e.g. a
+// recaptured photo-of-a-screen loses fidelity, making the descriptor
+// noisier). `verifyMatch` above is kept only for callers that still need
+// a single-frame comparison (punch-reject preview, older tests) - the
+// real punch flow must use THIS function instead: every one of >= 3
+// separately-captured live frames must INDEPENDENTLY clear the threshold
+// and the nearest-other check. One bad frame is enough to reject the
+// whole punch - there is no averaging/majority vote, by design, since
+// averaging is exactly what would let one spoofed/degraded frame drag
+// a borderline match over the line.
+async function verifyMatchStrict(empCode, liveDescriptors, threshold) {
+  if (!Array.isArray(liveDescriptors) || liveDescriptors.length < 3) {
+    return { ok: false, error: 'At least 3 separately-captured face frames are required.' };
+  }
+  if (!liveDescriptors.every(validateDescriptor)) {
+    return { ok: false, error: 'No usable face descriptor was provided.' };
+  }
+  const meta = await getMeta(empCode);
+  if (!meta) return { ok: false, error: 'Face not registered.' };
+  const template = decryptDescriptor(meta.templateEncrypted);
+  const frames = [];
+  for (const liveDescriptor of liveDescriptors) {
+    const distance = descriptorDistance(liveDescriptor, template);
+    const nearestOther = await findNearestOther(liveDescriptor, empCode);
+    const matchesOtherInstead = Boolean(nearestOther && nearestOther.distance < distance && nearestOther.distance < threshold);
+    frames.push({
+      distance,
+      nearestOtherDistance: nearestOther ? nearestOther.distance : null,
+      matched: distance < threshold && !matchesOtherInstead
+    });
+  }
+  const matched = frames.every((f) => f.matched);
+  return { ok: true, matched, frames, maxDistance: Math.max(...frames.map((f) => f.distance)) };
+}
+
 module.exports = {
   DUPLICATE_DISTANCE_THRESHOLD, DESCRIPTOR_LENGTH,
   descriptorDistance, validateDescriptor,
-  listMeta, getMeta, registerFace, removeFace, findNearestOther, verifyMatch
+  listMeta, getMeta, registerFace, removeFace, findNearestOther, verifyMatch, verifyMatchStrict
 };

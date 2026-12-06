@@ -487,8 +487,9 @@ Failed checks:
 ```
 
 ## check-whatsapp-engine.js
-Flaked on 2026-12-05T19:35:50.139Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-06T07:49:01.570Z - failed once, passed on a lone solo retry.
 ```
+[ok] checkOutgoingSendGuards: with opts.automaticSend explicitly FALSE, still never blocked (only automaticSend === true opts in)
 [ok] recordOutgoingSend: with NO opts, never records anything into the local dedupe/frequency store at all (confirmed via the automaticSend:true guard seeing zero prior sends right after)
 — opt-in guards, with automaticSend:true (the ONLY way a caller can reach them) —
 [whatsapp] blocked a duplicate automatic send to 910000007002 - the exact same content was already sent within the last 6 hours
@@ -521,10 +522,9 @@ Flaked on 2026-12-05T19:35:50.139Z - failed once, passed on a lone solo retry.
 [ok] dismissBlockedSend: removes it from the pending list for good
 [whatsapp] send-frequency circuit breaker tripped for 910000007015 - pausing auto-sends, alerting owner
 [ok] sendBlockedSendAnyway: sends the EXACT held-back text (owner's own override) and then clears the card
-1081/1083 passed, 2 FAILED
+1082/1083 passed, 1 FAILED
 Failed checks:
  - findOwnerEmployeeRecord resolves to the owner's OWN record (Subhodeep Kundu Chowdhury), never a different employee - even though a plain exact-match on the LOGIN email (manager.hr@alcoverealty.in) would hit Radha Biswas Bhattacharjee's own "Email ID- Official" column instead (TIMED OUT after 15s)
- - own Aadhaar (banglish) from the registered number -> sent DIRECTLY, no approval card left behind, and the audit log never contains the real value
 Skipped 165 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
 Real API calls: 0 · cost $0.0000
 ======================================================================
@@ -592,9 +592,9 @@ SUITE CRASHED page.waitForFunction: Timeout 15000ms exceeded.
 ```
 
 ## check-duplicate-send-incident.js
-Flaked on 2026-12-06T03:40:33.842Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-06T08:01:36.226Z - failed once, passed on a lone solo retry.
 ```
-Using a local in-memory fake Upstash store (http://127.0.0.1:51187) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+Using a local in-memory fake Upstash store (http://127.0.0.1:50508) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
 ======================================================================
 LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
 ======================================================================

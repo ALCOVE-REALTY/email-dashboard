@@ -9,20 +9,47 @@ const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const POLICY_KEY = 'ap-policy';
 const AUDIT_GROUP = 'attendance-payroll-policy';
 
-// Handover §6d: "Standard 0.50 / Strict 0.45" - Standard is the default.
-// Phase 6 payroll constants - PF/ESIC thresholds are the standard
-// statutory figures; pt uses wbProfessionalTax() below, flagged exactly
-// like the demo's own comment (verify against the current WB
-// notification before go-live - not something to guess further here).
+// CRITICAL SECURITY FIX (2026-12, direct instruction after a live incident -
+// see docs/attendance-payroll/PROGRESS_REPORT.md "Round 12" for the full
+// root-cause writeup): the old 'auto' liveness mode ONLY required a face to
+// be detected on a second frame - it never verified the person was actually
+// LIVE in front of the camera, so a static printed photo or a phone/screen
+// held up to the camera satisfied it trivially. 'blink'/'off' were equally
+// weak (a client-side-only heuristic, or nothing at all). All three are now
+// REMOVED - only two options remain, both backed by a REAL server-side
+// passive anti-spoof model (antiSpoofService.js, MiniFASNet ONNX) that
+// independently scores whether the submitted face crops show a live person
+// or a print/replay attack:
+//   'ai'        - recommended default. A clearly-live score accepts
+//                 immediately; a borderline score requires one active
+//                 challenge (turn head left/right, server-assigned,
+//                 verified via the real yaw delta across the submitted
+//                 frames) before accepting; a clearly-fake score rejects
+//                 outright.
+//   'ai_strict' - every punch requires the active challenge, regardless of
+//                 how confident the passive anti-spoof score already is.
+// Any legacy stored value ('auto'/'blink'/'off') is upgraded to 'ai' on
+// read (normalizeLivenessMode below) - never silently kept insecure.
+//
+// faceThreshold also moves from the old "Standard 0.50" default to
+// "Strict 0.45" (handover §6d's own two named presets) - 1:1 identity
+// matching now additionally requires EVERY one of 3 separately-captured
+// live frames to independently clear this threshold (faceTemplateService.
+// verifyMatchStrict), not just a single frame, closing the other half of
+// the same incident (a single noisy/degraded frame occasionally fell
+// under the old looser 0.50 cutoff by chance).
 const DEFAULT_POLICY = {
-  faceThreshold: 0.5,
-  // 'auto' (default, direct instruction 2026-12) - no user action needed:
-  // the live face must match the stored template again on a LATER frame
-  // (punchService.js verifies BOTH descriptors server-side - see its own
-  // comment for why this replaces a local re-check against FACES[ME].d,
-  // which is never bridged to the client). 'blink' - stricter, the
-  // original blink/head-turn detection. 'off' - no liveness check at all.
-  livenessMode: 'auto', // 'auto' | 'blink' | 'off'
+  faceThreshold: 0.45,
+  livenessMode: 'ai', // 'ai' | 'ai_strict' - see comment above, nothing else is valid anymore
+  // Anti-spoof (MiniFASNet) thresholds - the real/spoof score is a 0-1
+  // "real" class probability, averaged across every submitted crop (see
+  // antiSpoofService.assessLiveness). >= livenessPassScore accepts
+  // immediately in 'ai' mode; between the two thresholds is "borderline"
+  // and requires the active challenge; below livenessChallengeScore
+  // rejects outright regardless of mode (not even a challenge can save a
+  // confidently-fake score).
+  livenessPassScore: 0.7,
+  livenessChallengeScore: 0.4,
   pfRate: 0.12,
   pfCeiling: 15000,
   esicLimit: 21000,
@@ -30,6 +57,13 @@ const DEFAULT_POLICY = {
   esicErRate: 0.0325,
   wfhMonthlyCap: 4
 };
+
+const LEGACY_LIVENESS_MODES = { auto: 'ai', blink: 'ai', off: 'ai' };
+function normalizeLivenessMode(mode) {
+  if (mode === 'ai' || mode === 'ai_strict') return mode;
+  if (LEGACY_LIVENESS_MODES[mode]) return LEGACY_LIVENESS_MODES[mode];
+  return DEFAULT_POLICY.livenessMode;
+}
 
 // FLAGGED, same as the demo's own source comment - "Verify slabs against
 // the current WB notification before go-live." A reasonable placeholder
@@ -55,7 +89,9 @@ async function getPolicy() {
     const raw = await redis.get(POLICY_KEY);
     if (!raw) { await redis.set(POLICY_KEY, JSON.stringify(DEFAULT_POLICY)); return Object.assign({}, DEFAULT_POLICY); }
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    return Object.assign({}, DEFAULT_POLICY, parsed);
+    const merged = Object.assign({}, DEFAULT_POLICY, parsed);
+    merged.livenessMode = normalizeLivenessMode(merged.livenessMode);
+    return merged;
   } catch (err) { return Object.assign({}, DEFAULT_POLICY); }
 }
 
@@ -64,9 +100,10 @@ async function updatePolicy(patch, by) {
   if (!redis) return { ok: false, error: 'Store unavailable.' };
   const before = await getPolicy();
   const after = Object.assign({}, before, patch);
+  after.livenessMode = normalizeLivenessMode(after.livenessMode);
   await redis.set(POLICY_KEY, JSON.stringify(after));
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'saved', before, after, source: by || null });
   return { ok: true, policy: after };
 }
 
-module.exports = { DEFAULT_POLICY, getPolicy, updatePolicy, wbProfessionalTax };
+module.exports = { DEFAULT_POLICY, getPolicy, updatePolicy, wbProfessionalTax, normalizeLivenessMode };
