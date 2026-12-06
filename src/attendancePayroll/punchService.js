@@ -103,7 +103,7 @@ async function resolveMode(empCode, lat, lng, accuracyM, todayYmd) {
 // recorded for reference only (tamper detection) - `serverTs` below,
 // stamped from this process's own clock, is the only timestamp the
 // engine (a later phase) will ever read.
-async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptor, livenessPassed, clientTimestamp }) {
+async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptor, faceDescriptor2, livenessPassed, clientTimestamp }) {
   if (type !== 'IN' && type !== 'OUT') return { ok: false, error: 'Invalid punch type.' };
   if (lat == null || lng == null) { await logRejection(empCode, 'no_gps'); return { ok: false, error: 'Location is required to punch.' }; }
 
@@ -111,11 +111,26 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptor,
   if (!faceMeta) { await logRejection(empCode, 'not_registered'); return { ok: false, error: 'Face not registered. Ask HR to register your face in Attendance & Payroll → Face Registration.' }; }
 
   const policy = await policyService.getPolicy();
-  if (policy.livenessMode !== 'off' && !livenessPassed) { await logRejection(empCode, 'liveness_failed'); return { ok: false, error: 'Liveness check failed. Please try again (blink or turn your head slightly).' }; }
+  // 'blink' - trust the client's own blink/head-turn detection (a real
+  // server re-check would need the raw video frames, which are never sent
+  // or stored). 'auto' (default, direct instruction 2026-12) - no local
+  // re-check against the stored template is possible client-side (the
+  // real descriptor is never bridged to the browser), so the client instead
+  // sends a SECOND live descriptor from a later frame - the server verifies
+  // BOTH independently below, which is what proves "the live face matched
+  // twice" rather than trusting a client-reported boolean. 'off' - no
+  // liveness check at all.
+  if (policy.livenessMode === 'blink' && !livenessPassed) { await logRejection(empCode, 'liveness_failed'); return { ok: false, error: 'Liveness check failed. Please try again (blink or turn your head slightly).' }; }
+  if (policy.livenessMode === 'auto' && !faceTemplateService.validateDescriptor(faceDescriptor2)) { await logRejection(empCode, 'liveness_failed'); return { ok: false, error: 'Liveness check failed. Please hold still and try again.' }; }
 
   const faceResult = await faceTemplateService.verifyMatch(empCode, faceDescriptor, policy.faceThreshold);
   if (!faceResult.ok) { await logRejection(empCode, 'face_error'); return { ok: false, error: faceResult.error || 'Face check failed.' }; }
   if (!faceResult.matched) { await logRejection(empCode, 'face_no_match', { nearestOtherDistance: faceResult.nearestOtherDistance }); return { ok: false, error: 'Face does not match the registered employee. Please try again.' }; }
+
+  if (policy.livenessMode === 'auto') {
+    const faceResult2 = await faceTemplateService.verifyMatch(empCode, faceDescriptor2, policy.faceThreshold);
+    if (!faceResult2.ok || !faceResult2.matched) { await logRejection(empCode, 'liveness_failed', { nearestOtherDistance: faceResult2.nearestOtherDistance }); return { ok: false, error: 'Liveness check failed. Please hold still and try again.' }; }
+  }
 
   const now = Date.now();
   const todayYmd = payCycleService.ymd(new Date(now));
@@ -146,7 +161,7 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptor,
     face: {
       score: faceResult.distance != null ? Math.max(0, Math.round((1 - faceResult.distance / 1.2) * 100)) : null,
       dist: faceResult.distance != null ? Number(faceResult.distance.toFixed(3)) : null,
-      live: policy.livenessMode === 'off' ? 'off' : 'passed'
+      live: policy.livenessMode === 'off' ? 'off' : policy.livenessMode === 'blink' ? 'blink passed' : 'auto passed'
     },
     clientTimestamp: clientTimestamp || null
   };

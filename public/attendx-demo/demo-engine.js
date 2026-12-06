@@ -27,7 +27,7 @@ function dl(name,rows){const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g
 /* ================= MASTER DATA ================= */
 const REALNOW=new Date();const TODAY=(()=>{const d=new Date(REALNOW.getFullYear(),REALNOW.getMonth(),REALNOW.getDate());return d>=new Date(2026,9,25)?d:new Date(2026,11,2)})();
 const APP='ess';let ME=(()=>{try{return localStorage.getItem('attendx_me')||'ALC1042'}catch(_){return 'ALC1042'}})();const MGR='ALC1001';
-let POLICY={faceTh:0.5,faceLive:'blink',demoMode:true,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0};
+let POLICY={faceTh:0.5,faceLive:'auto',demoMode:true,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0};
 /* pay cycles 25th → 24th, generated up to the cycle that contains today (rolls over automatically on the 25th) */
 const CYCLES=(()=>{const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];const fixed={'2026-09':3,'2026-10':4,'2026-11':1,'2026-12':2};const out=[];let n=5;
  const last=TODAY>new Date(2026,10,25)?TODAY:new Date(2026,10,25);for(let c=new Date(2026,7,25);c<=last;c=new Date(c.getFullYear(),c.getMonth()+1,25)){const e=new Date(c.getFullYear(),c.getMonth()+1,24);const key=e.getFullYear()+'-'+String(e.getMonth()+1).padStart(2,'0');
@@ -181,7 +181,7 @@ function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's 
 function fStep(id,st){const e=$('#'+id);if(e)e.className=st||'';if(typeof fvSync==='function')fvSync()}
 function fvSync(){const lv=$('#plocv');if(lv&&!CAM.done){const p=CAM.pos,pl=$('#ploc'),bad=pl&&/bad|block/.test(pl.className);lv.textContent=p?(p.allowed?(p.mode==='OUTDOOR'?'Outdoor duty · '+(p.duty||''):p.site):'Outside registered location'):bad?'Location unavailable':'Getting your location…';lv.className=p&&!p.allowed||bad?'bad':''}
  const st=$('#fvst');if(!st||CAM.done)return;const c=k=>($('#'+k)||{}).className||'';let cls='',t='Verifying your face…';
- if(!FACES[ME]){cls='bad';t='Face not registered'}else if(c('fs1')==='bad'){cls='bad';t='Face not matched'}else if(!CAM.match&&/bad/.test(c('camst'))){cls='bad';t='Unable to verify'}else if(CAM.match){cls='ok';t=!CAM.live.ok?'Face matched · blink once':!CAM.pos?'Face matched · waiting for location':CAM.pos.allowed?'Face Matched Successfully':'Face matched · location not allowed'}
+ if(!FACES[ME]){cls='bad';t='Face not registered'}else if(c('fs1')==='bad'){cls='bad';t='Face not matched'}else if(!CAM.match&&/bad/.test(c('camst'))){cls='bad';t='Unable to verify'}else if(CAM.match){cls='ok';t=!CAM.live.ok?(POLICY.faceLive==='blink'?'Face matched · blink once':'Verifying…'):!CAM.pos?'Face matched · waiting for location':CAM.pos.allowed?'Face Matched Successfully':'Face matched · location not allowed'}
  st.className='fvst '+cls;st.innerHTML=`<span class="fvdot">${cls==='ok'?'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>':cls==='bad'?'<svg viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="3" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg>':''}</span><b>${t}</b>`}
 async function startCam(){const st=$('#camst');
  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){camFail('Camera is blocked in this viewer. Open the app in Chrome / Safari over HTTPS.');$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
@@ -200,17 +200,22 @@ async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst
  if(!v.videoWidth){setTimeout(faceLoop,80);return}
  let r=null;try{r=await faceapi.detectSingleFace(v,fOpts(224)).withFaceLandmarks(true).withFaceDescriptor()}catch(e){}
  if(!CAM.loop||!$('#pvid'))return;
- if(!r){st.textContent='Position your face inside the circle';ring.className='fring';setTimeout(faceLoop,60);return}
+ if(!r){st.textContent='Position your face inside the frame';ring.className='fring';setTimeout(faceLoop,60);return}
  const bw=r.detection.box.width/v.videoWidth;
  if(bw<.22){st.textContent='Move a little closer';ring.className='fring warn';setTimeout(faceLoop,60);return}
  /* liveness: blink or slight head turn across frames */
  const L=fLive(r.landmarks),lv=CAM.live;lv.n++;lv.eMax=Math.max(lv.eMax,L.E);lv.eMin=Math.min(lv.eMin,L.E);lv.yMin=Math.min(lv.yMin,L.yaw);lv.yMax=Math.max(lv.yMax,L.yaw);
- if(!lv.ok&&lv.n>=3&&((lv.eMax>0&&lv.eMin<lv.eMax*.72)||(lv.yMax-lv.yMin)>.12)){lv.ok=true}
+ if(!lv.ok&&POLICY.faceLive==='blink'&&lv.n>=3&&((lv.eMax>0&&lv.eMin<lv.eMax*.72)||(lv.yMax-lv.yMin)>.12)){lv.ok=true}
+ /* automatic - SECURITY-FIRST (direct instruction): no local FACES[ME].d check (never bridged to the
+    client, by design). Captures a SECOND live descriptor on a later frame instead of re-checking distance
+    locally - confirmPunch sends BOTH descriptors to the server, which verifies both against the real
+    stored template (see punchService.js's own livenessMode==='auto' branch). */
+ if(!lv.ok&&POLICY.faceLive!=='blink'&&CAM.match&&lv.n>CAM.mn){CAM.match.descriptor2=Array.from(r.descriptor);lv.ok=true}
  /* match - SECURITY-FIRST (direct instruction): identity is verified server-side in confirmPunch(),
     never locally against FACES[ME].d (never bridged to the client at all, by design - see
     apBridgeService.buildFaces). This frame-quality capture only records a live descriptor to send. */
- if(!CAM.match){CAM.match={descriptor:Array.from(r.descriptor),ms:Math.round(performance.now()-CAM.t0)};fStep('fs1','ok')}
- if(CAM.match){ring.className='fring ok';if(lv.ok){fStep('fs2','ok')}else{st.textContent='✓ '+emp(ME).name.split(' ')[0]+' · blink once';fStep('fs2','wait')}}
+ if(!CAM.match){CAM.match={descriptor:Array.from(r.descriptor),ms:Math.round(performance.now()-CAM.t0)};CAM.mn=lv.n;fStep('fs1','ok')}
+ if(CAM.match){ring.className='fring ok';if(lv.ok){fStep('fs2','ok')}else{st.textContent='✓ '+emp(ME).name.split(' ')[0]+(POLICY.faceLive==='blink'?' · blink once':' · hold still');fStep('fs2','wait')}}
  if(tryAutoPunch())return;
  setTimeout(faceLoop,40)}
 function tryAutoPunch(){if(CAM.done||!CAM.match||!CAM.live.ok)return false;const st=$('#camst');
@@ -234,20 +239,23 @@ function getLoc(){const el=$('#ploc');if(!el)return;el.className='locbox';el.inn
 // SECURITY-FIRST (direct instruction): UI/animation/text/flow stay demo-identical, but the punch is
 // only ever saved once the server has independently verified the face descriptor distance against the
 // stored template (POLICY.faceTh), liveness, GPS geofence and server clock - confirmPunch never trusts
-// a locally-computed match. The one exception is the DEMO-ONLY "simulate match" button (demoFace(),
-// gated to AP_LOCAL_STORE via POLICY.demoMode - see apBridgeService), whose CAM.match carries demo:true
-// and has no real descriptor to verify - that path is left exactly as it was, synchronous and local.
+// a locally-computed match. In 'auto' liveness mode, a SECOND live descriptor (captured on a later
+// frame, see faceLoop's own liveness block) is sent alongside the first - the server verifies BOTH
+// independently (see punchService.js), since the real stored template is never bridged to the client to
+// re-check locally. The one exception is the DEMO-ONLY "simulate match" button (demoFace(), gated to
+// AP_LOCAL_STORE via POLICY.demoMode - see apBridgeService), whose CAM.match carries demo:true and has
+// no real descriptor to verify - that path is left exactly as it was, synchronous and local.
 async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
  if(m.demo){
   const now=new Date();const st=todayState(ME);const p={id:Date.now(),emp:ME,type:CAM.type,date:ymd(now),sd:CAM.type==='OUT'&&st.open?st.sd:ymd(now),ts:now.toISOString(),lat:CAM.pos.lat,lng:CAM.pos.lng,acc:CAM.pos.acc,dist:CAM.pos.dist,inside:CAM.pos.inside,wfh:CAM.pos.wfh,mode:CAM.pos.mode,odaId:CAM.pos.odaId,duty:CAM.pos.duty,site:CAM.pos.site,
-   face:{score:m.score,dist:+m.d.toFixed(3),ms:m.ms,live:POLICY.faceLive==='off'?'off':'passed',demo:true},device:(navigator.userAgentData&&navigator.userAgentData.mobile)||/Mobi|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop',src:'Face match + GPS'};
+   face:{score:m.score,dist:+m.d.toFixed(3),ms:m.ms,live:POLICY.faceLive==='off'?'off':POLICY.faceLive==='blink'?'blink passed':'auto passed',demo:true},device:(navigator.userAgentData&&navigator.userAgentData.mobile)||/Mobi|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop',src:'Face match + GPS'};
   CAM.snap=fvSnap();stopCam();PUNCHES.push(p);savePunches();
   log(`Punch ${p.type} ${ME} · ${now.toLocaleTimeString('en-IN')} · face match ${m.score}% in ${m.ms} ms (DEMO simulation) · ${p.lat.toFixed(4)},${p.lng.toFixed(4)} ±${p.acc}m · ${p.mode==='OUTDOOR'?'OUTDOOR DUTY ('+p.duty+')':p.wfh?'WFH':'office: '+p.site} · ${p.device}`,emp(ME).name);
   fvSuccess(p,now);setTimeout(()=>{closeM();toast(`Punch ${p.type} marked at ${tStr(p.ts)} · face ${m.score}%`);render()},2200);
   return}
  CAM.snap=fvSnap();stopCam();
  let result;
- try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:CAM.type,lat:CAM.pos.lat,lng:CAM.pos.lng,accuracyM:CAM.pos.acc,faceDescriptor:m.descriptor,livenessPassed:CAM.live.ok,clientTimestamp:new Date().toISOString()})});result=await res.json()}
+ try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:CAM.type,lat:CAM.pos.lat,lng:CAM.pos.lng,accuracyM:CAM.pos.acc,faceDescriptor:m.descriptor,faceDescriptor2:m.descriptor2||null,livenessPassed:CAM.live.ok,clientTimestamp:new Date().toISOString()})});result=await res.json()}
  catch(e){result={ok:false,error:'Could not reach the server — check connection and retry.'}}
  if(!result||!result.ok){CAM.match=null;CAM.done=false;const ring=$('#fring');if(ring)ring.className='fring bad';
   const st=$('#fvst');if(st){st.className='fvst bad';st.innerHTML=`<span class="fvdot"><svg viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="3" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span><b>${(result&&result.error)||'Verification failed'}</b>`}
@@ -310,7 +318,7 @@ function todayCard(){const e=emp(ME),t=todayState(),sh=shiftOf(t.sd),ti=tInfo(t)
 
 /* ---------- SHARED STORE (ESS app ⇄ WI console) ---------- */
 function persist(){try{localStorage.setItem('attendx_core4',JSON.stringify({LEAVES,POLICY,DEPTS,RV,COAPP,HOL,HOLT,LADJ,HRUSERS,WISH,AUDIT:AUDIT.slice(0,300)}))}catch(_){}}
-function restore(){try{const o=JSON.parse(localStorage.getItem('attendx_core4')||'null');if(!o)return;if(o.LEAVES){LEAVES=o.LEAVES;LID=Math.max(LID,...LEAVES.map(l=>+l.id||0))}if(o.POLICY)Object.assign(POLICY,o.POLICY);if(o.DEPTS)DEPTS=o.DEPTS;if(o.HOL)HOL=o.HOL;if(o.HOLT)HOLT=o.HOLT;if(o.RV&&o.RV.length){RV=o.RV;syncRV()}if(o.COAPP)COAPP=o.COAPP;if(o.LADJ)LADJ=o.LADJ;if(o.HRUSERS)HRUSERS=o.HRUSERS;if(o.WISH)WISH=o.WISH;if(o.AUDIT)AUDIT=o.AUDIT}catch(_){}
+function restore(){try{const o=JSON.parse(localStorage.getItem('attendx_core4')||'null');if(!o)return;if(o.LEAVES){LEAVES=o.LEAVES;LID=Math.max(LID,...LEAVES.map(l=>+l.id||0))}if(o.POLICY){Object.assign(POLICY,o.POLICY);if(!o.POLICY.faceLiveV2){POLICY.faceLive='auto';POLICY.faceLiveV2=1}}if(o.DEPTS)DEPTS=o.DEPTS;if(o.HOL)HOL=o.HOL;if(o.HOLT)HOLT=o.HOLT;if(o.RV&&o.RV.length){RV=o.RV;syncRV()}if(o.COAPP)COAPP=o.COAPP;if(o.LADJ)LADJ=o.LADJ;if(o.HRUSERS)HRUSERS=o.HRUSERS;if(o.WISH)WISH=o.WISH;if(o.AUDIT)AUDIT=o.AUDIT}catch(_){}
  const rd=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k)||'null');return Array.isArray(v)?v:d}catch(_){return d}};SITES=rd('attendx_sites',SITES);ODA=rd('attendx_oda',ODA);ODR=rd('attendx_odr',ODR);PUNCHES=rd('attendx_punches',PUNCHES)}
 
 /* ---------- WHATSAPP GREETINGS ---------- */
@@ -494,7 +502,13 @@ function getDaysRaw(empId,ck){
    if(o.status==='HD'||o.status==='MP'){o.status='P';o.note='½ day worked + '+hl;o.why.push(`Approved ${hl} covers the other half → Present (paid)`)}
    else if(o.status==='A'){o.status='HD';o.note='Absent half covered by '+hl;o.why.push(`Approved ${hl} → 0.5 paid, 0.5 LOP`)}
    else o.note=hl}
-  if(wf&&!sh.off){o.src='Mobile (Geo) · WFH';if(wf.ses==='full'&&o.status==='P')o.status='WFH';else o.note=(o.note?o.note+' · ':'')+(wf.ses==='full'?'WFH day':'½-day WFH')}
+  /* WFH (approved): office geo-fence is waived, but the employee still punches IN/OUT with face match and the shift rules apply */
+  if(wf&&!sh.off){o.src=(real?'Face match + GPS':'Mobile (Geo)')+' · WFH';const hw=wf.ses==='full'?'':(wf.ses==='h1'?'1st':'2nd')+' half ';
+   if(wf.ses==='full'){if(o.status==='P'){o.status='WFH';o.note='WFH day';o.why.push('Approved WFH · punched from home · shift hours met → Present (WFH)')}else{o.note='WFH day';o.why.push('Approved WFH — punch IN/OUT and shift rules still apply'+(o.status==='A'?' · no punch → Absent':''))}}
+   else if(lv&&lv.ses!=='full'&&o.status==='P'&&o.lses&&ev.status!=='A'){o.status='WFH';o.split={WFH:.5,L:.5};o.note='½ WFH + ½ '+lv.type;o.why.push(`Worked the ${hw}from home (approved WFH) + approved ½ ${LT[lv.type].name} → 0.5 Present + 0.5 Leave (paid)`)}
+   else o.note=(o.note?o.note+' · ':'')+hw+'WFH'}
+  if(wf&&sh.off){const kind=sh.hol?'holiday':'weekly off';o.note=(sh.hol?HOL[ds]:'Weekly off')+' · WFH';if(o.co>0){o.coWfh=wf.id;o.coWhy+=' · approved WFH'}
+   o.why.push(`Approved WFH on ${kind} — Comp-off as per hours punched from home`)}
   out.push(o)}
  return out}
 
@@ -502,6 +516,7 @@ function getDaysRaw(empId,ck){
 function coExpiry(empId,ds){const v=rv(ds).GRP[asgOf(empId,ds).grp].coValid;const d=pd(ds);if(v==='month')return ymd(new Date(d.getFullYear(),d.getMonth()+1,0));if(v==='cycle')return ymd(cycleEnd(ds));return ymd(addD(d,+v||30))}
 function coLedger(empId){const cr=[];
  CYCLES.forEach(c=>getDaysRaw(empId,c.key).forEach(d=>{if(d.co>0){const k=empId+'|'+d.date;let ap=COAPP[k];
+  if(!ap&&d.coWfh){const w=LEAVES.find(l=>l.id===d.coWfh),t=w&&[...(w.trail||[])].reverse().find(x=>x.s==='Approved');ap={st:'Approved',by:t?t.by:l1Name(empId),on:t?t.t:fd(d.date),wfh:true}}
   if(!ap){const auto=Math.round((TODAY-pd(d.date))/864e5)>=4;ap=auto?{st:'Approved',by:l1Name(empId),on:ymd(addD(pd(d.date),1))}:{st:'Pending'}}
   cr.push({key:k,emp:empId,date:d.date,days:d.co,why:d.coWhy,exp:coExpiry(empId,d.date),st:ap.st,by:ap.by,on:ap.on,rem:ap.st==='Approved'?d.co:0,used:0})}}));
  cr.sort((a,b)=>a.exp.localeCompare(b.exp)||a.date.localeCompare(b.date));
@@ -515,7 +530,7 @@ function coLedger(empId){const cr=[];
 function getDays(empId,ck){const days=getDaysRaw(empId,ck);if(days.some(d=>rv(d.date).GRP[d.grp].coAutoAdj)){const L=coLedger(empId);days.forEach(d=>{const u=L.use.find(x=>x.kind==='adj'&&x.ds===d.date);if(u&&u.got){d.coAdj=u.got;d.note='Absent adjusted with Comp-off';d.why=[...d.why,`Payroll auto-adjusted ${u.got} approved Comp-off against this absent day`]}})}return days}
 function summ(days){
  const s={total:days.length,WFH:0,P:0,HD:0,A:0,MP:0,L:0,LWP:0,WO:0,H:0,F:0,IN:0,TR:0,late:0,lateMin:0,early:0,earlyMin:0,ot:0,co:0,graceUsed:0,lateMarks:0,coAdj:0,inSum:0,inN:0,hSum:0,hN:0,byType:{}};
- days.forEach(d=>{s[d.status]=(s[d.status]||0)+1;if(d.status==='L')s.byType[d.lt]=(s.byType[d.lt]||0)+1;
+ days.forEach(d=>{if(d.split){Object.entries(d.split).forEach(([k,v])=>s[k]=(s[k]||0)+v);if(d.split.L)s.byType[d.lt]=(s.byType[d.lt]||0)+d.split.L}else{s[d.status]=(s[d.status]||0)+1;if(d.status==='L')s.byType[d.lt]=(s.byType[d.lt]||0)+1}
   if(d.late&&['P','HD','IN','WFH'].includes(d.status)){s.late++;s.lateMin+=d.lateMin}
   if(d.lateMark&&['P','HD','IN','WFH'].includes(d.status))s.lateMarks++;
   if(d.grace)s.graceUsed++;
@@ -607,7 +622,7 @@ function balances(empId){const used={},pend={};LEAVES.filter(l=>l.emp===empId).f
  b.LWP={used:0};return b}
 function actionsFor(d){const a=[];if(isLocked(d.date)||d.coAdj)return a;if(d.status==='A'||d.status==='MP')a.push(['leave','Apply Leave']);if(d.status==='HD'&&!d.lt)a.push(['half','½-day Leave']);return a}
 function actBtns(d){return actionsFor(d).map(x=>`<button class="btn sm" onclick="closeM();reqGo('${x[0]}','${d.date}')">${x[1]}</button>`).join(' ')}
-function wfhUsed(empId,ym){return LEAVES.filter(l=>l.emp===empId&&l.type==='WFH'&&['Approved','Pending','Forwarded','Review'].includes(l.status)&&l.from.slice(0,7)===ym).reduce((a,l)=>a+l.days,0)}
+function wfhUsed(empId,ym){return LEAVES.filter(l=>l.emp===empId&&l.type==='WFH'&&['Approved','Pending','Forwarded','Review'].includes(l.status)&&l.from.slice(0,7)===ym).reduce((a,l)=>a+(l.wdays??l.days),0)}
 function reqGo(t,ds){S.lf=ds||null;S.lto=ds||null;S.lvCat=t==='wfh'?'W':'N';S.lvType=t==='wfh'?'WFH':'PL';S.lvSes=t==='half'?'h2':'full';go('leave')}
 function dayModal(empId,ds){const d=getDays(empId,cycleOf(ds)).find(x=>x.date===ds);if(!d)return;const e=emp(empId);const sh=shiftOf(ds,empId);const V=rv(ds),G=V.GRP[sh.grp];
  const rule=sh.off?`${sh.hol?'Holiday':'Weekly off'} · Comp-off if worked ≥ ${G.offHalf}h (0.5) / ≥ ${G.offFull}h (1)`:`${sh.maxIn?'Flexi IN '+sh.s+'–'+sh.maxIn:'Starts '+sh.s} · Full ≥ ${sh.req}h · Half ≥ ${sh.half}h · ${lateRuleTxt(rv(ds).SH[sh.code])}${G.otCO?' · OT after '+sh.e+' → Comp-off':''}`;
@@ -801,7 +816,9 @@ function coCard(id){const L=coLedger(id);const td=ymd(TODAY);const G=rv().GRP[as
  ${L.cr.length?`<div class="tw"><table><thead><tr><th>Earned on</th><th>Basis</th><th class="n">Days</th><th>Expiry</th><th>Approval</th><th class="n">Used</th><th class="n">Left</th></tr></thead><tbody>${L.cr.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(c=>`<tr><td>${fd(c.date)}</td><td style="white-space:normal">${c.why}</td><td class="n">${c.days}</td><td>${fd(c.exp)}${c.exp<td&&c.rem>0?' <span class="c grey">lapsed</span>':''}</td><td>${c.st==='Approved'?'<span class="c ok">Approved</span> <span class="muted" style="font-size:11px">'+(c.by||'')+'</span>':c.st==='Rejected'?'<span class="c bad">Rejected</span>':'<span class="c warn">With HOD</span>'}</td><td class="n">${c.used}</td><td class="n"><b>${c.exp<td?0:c.rem}</b></td></tr>`).join('')}</tbody></table></div>`:'<div class="muted" style="font-size:12.5px">No Comp-off earned yet</div>'}</div>`}
 function lvCalc(){const t=$('#lt').value,ses=$('#ls')?$('#ls').value:'full',f=$('#lf').value,to=$('#lto').value;if(!f||!to||to<f)return {err:'Select a valid date range'};
  let work=0,offs=[],locked=[];for(let d=pd(f);d<=pd(to);d=addD(d,1)){const ds=ymd(d);if(isLocked(ds))locked.push(fd(ds));if(shiftOf(d,ME).off)offs.push(fd(ds));else work++}
- let days=work;if(ses!=='full')days=f===to&&work?0.5:days;return {t,f,to,days,work,offs,ses,locked}}
+ let days=work;if(ses!=='full')days=f===to&&work?0.5:days;
+ if(t==='WFH'){const wd=days,od=ses!=='full'?(f===to&&!work?0.5:0):offs.length;return {t,f,to,days:wd+od,wdays:wd,odays:od,work,offs,ses,locked}}
+ return {t,f,to,days,work,offs,ses,locked}}
 function lvCheck(c){const b=balances(ME),errs=[],warn=[];
  if(c.locked.length)errs.push(`🔒 Cycle closed — ${c.locked.join(', ')} ${c.locked.length>1?'are':'is'} locked after the 24th cut-off and stay Absent / LOP.`);
  if(!c.days)errs.push('No working day in the selected range (weekly off / holiday).');
@@ -815,18 +832,19 @@ function lvCheck(c){const b=balances(ME),errs=[],warn=[];
  return {errs,warn,b}}
 function lvPrev(){const c=lvCalc(),el=$('#lprev');if(!el)return;if(c.err){el.innerHTML=`<div class="note b">${c.err}</div>`;return}
  const k=lvCheck(c),b=k.b;const msgs=[];const nb=!b[c.t];
- msgs.push(`<div class="note"><b>${c.days} day(s)</b> · ${c.work} working day(s)${c.offs.length?' · '+c.offs.length+' off-day(s) not counted ('+c.offs.join(', ')+')':''}${!nb&&!k.errs.length?` · balance after: <b>${r1(b[c.t].avail-c.days)}</b>`:''}</div>`);
+ msgs.push(`<div class="note"><b>${c.days} day(s)</b> · ${c.work} working day(s)${c.offs.length?' · '+c.offs.length+' off-day(s) '+(c.t==='WFH'?'→ Comp-off':'not counted')+' ('+c.offs.join(', ')+')':''}${!nb&&!k.errs.length?` · balance after: <b>${r1(b[c.t].avail-c.days)}</b>`:''}</div>`);
  k.errs.forEach(e=>msgs.push(`<div class="note b mt">${e}</div>`));
- if(c.t==='WFH'){const used=wfhUsed(ME,c.f.slice(0,7));const left=POLICY.wfhCap-used;msgs.push(`<div class="note ${c.days>left?'b':'o'} mt">WFH in ${MON[pd(c.f).getMonth()]}: ${used} used / ${POLICY.wfhCap} allowed${c.days>left?` — exceeds the monthly cap by ${r1(c.days-left)} day(s); HOD sees a policy flag`:` · ${r1(left-c.days)} left after this`}</div>`);
-  msgs.push(`<div class="note mt">🏠 On WFH days you must still <b>Punch IN / OUT with face match</b>. Your shift rules (IN time, hours) still apply. No punch = Absent.</div>`)}
+ if(c.t==='WFH'){const used=wfhUsed(ME,c.f.slice(0,7));const left=POLICY.wfhCap-used,wd=c.wdays;if(wd)msgs.push(`<div class="note ${wd>left?'b':'o'} mt">WFH in ${MON[pd(c.f).getMonth()]}: ${used} used / ${POLICY.wfhCap} allowed${wd>left?` — exceeds the monthly cap by ${r1(wd-left)} day(s); HOD sees a policy flag`:` · ${r1(left-wd)} left after this`}</div>`);
+  msgs.push(`<div class="note mt">🏠 On WFH days you must still <b>Punch IN / OUT with face match</b> (office location check is waived). Your shift rules (IN time, hours) still apply. No punch = Absent.</div>`);
+  if(c.odays){const G=rv(c.f).GRP[asgOf(ME,c.f).grp];msgs.push(`<div class="note o mt">🎁 ${c.offs.join(', ')} ${c.offs.length>1?'are weekly offs / holidays':'is a weekly off / holiday'} — Comp-off is credited for the hours you punch from home: ≥ ${G.offHalf}h = 0.5 · ≥ ${G.offFull}h = 1 (already approved with this WFH).</div>`)}}
  if(c.t==='BL')msgs.push(`<div class="note mt">Bereavement leave — 4 days per qualifying event (parent, parent-in-law, spouse, child). HR credits it per event.</div>`);
  if(c.t==='ML')msgs.push(`<div class="note mt">Marriage leave — 4 days for own marriage, once in tenure. HR credits it on request.</div>`);
- msgs.push(`<div class="note o mt">Approval: <b>${approverOf(ME)}</b> · approved → balance deducted & day marked On Leave (${c.t}) · rejected → balance unchanged, day stays as per punches</div>`);
+ msgs.push(`<div class="note o mt">Approval: <b>${approverOf(ME)}</b> · ${c.t==='WFH'?'approved → punch from home allowed (location check waived) · rejected → office punch required':'approved → balance deducted & day marked On Leave ('+c.t+') · rejected → balance unchanged, day stays as per punches'}</div>`);
  const ov=LEAVES.filter(l=>l.emp!==ME&&emp(l.emp).dept===emp(ME).dept&&!['Rejected','Cancelled'].includes(l.status)&&l.from<=c.to&&l.to>=c.f);
  msgs.push(ov.length?`<div class="note w mt">Team overlap: ${ov.map(l=>emp(l.emp).name+' ('+fd(l.from)+')').join(', ')}</div>`:`<div class="note o mt">No one else from ${emp(ME).dept} is on leave on these dates.</div>`);
  el.innerHTML=msgs.join('')}
 function lvSubmit(){const c=lvCalc();if(c.err){toast(c.err);return}const k=lvCheck(c);if(k.errs.length){toast(k.errs[0].replace(/<[^>]+>/g,''));lvPrev();return}if(!$('#lr').value.trim()){toast('Reason is mandatory');return}if(c.t==='WFH'&&(!$('#lw')||!$('#lw').value.trim())){toast('Work plan is mandatory for WFH');return}
- LEAVES.push({id:++LID,emp:ME,type:c.t,ses:c.ses,from:c.f,to:c.to,days:c.days,reason:$('#lr').value,plan:$('#lw')?$('#lw').value:undefined,status:'Pending',applied:ymd(TODAY),trail:[tr('Applied',emp(ME).name,fd(TODAY))]});
+ LEAVES.push({id:++LID,emp:ME,type:c.t,ses:c.ses,from:c.f,to:c.to,days:c.days,...(c.t==='WFH'?{wdays:c.wdays,odays:c.odays}:{}),reason:$('#lr').value,plan:$('#lw')?$('#lw').value:undefined,status:'Pending',applied:ymd(TODAY),trail:[tr('Applied',emp(ME).name,fd(TODAY))]});
  log(`Applied ${c.t} ${fd(c.f)}–${fd(c.to)} (${c.days} day) → ${approverOf(ME)}`,emp(ME).name);S.lf=null;S.lto=null;S.lvType=null;S.lvSes=null;toast((c.t==='WFH'?'WFH request':'Leave')+' submitted → '+approverOf(ME));render()}
 
 V.analytics=()=>{const e=emp(ME),days=getDays(ME),s=summ(days);const W=wkShift();const wd=days.filter(d=>d.inM!=null&&!['WO','H'].includes(d.status));const grace=W.lateAfter;
@@ -967,8 +985,8 @@ function typHol(d,t){if(isLocked(d)){render();return}HOLT[d]=t;log(`Holiday type
 V.faces=()=>{const n=EMPS.filter(e=>FACES[e.id]&&!FACES[e.id].demo).length,dm=EMPS.filter(e=>FACES[e.id]&&FACES[e.id].demo).length;
  const row=e=>{const f=FACES[e.id];return {av:f&&f.thumb?`<img src="${f.thumb}" class="fthumb">`:`<div class="av">${ini(e.name)}</div>`,st:!f?'<span class="c warn">Not registered</span>':f.demo?'<span class="c grey">Demo sample</span>':'<span class="c ok">Registered</span>',meta:f?`${f.by} · ${fd(f.on)}${f.q?' · quality '+Math.round(f.q*100)+'%':''}`:'Cannot punch until registered',act:`<button class="btn sm ${f&&!f.demo?'':'p'}" onclick="faceReg('${e.id}')">${f&&!f.demo?'Re-register':'Register'}</button>${f?`<button class="btn sm no" onclick="faceDel('${e.id}')">Remove</button>`:''}`}};
  return `<div class="note mb">Each employee's face is registered <b>once</b> here. At punch time the app matches the live face with this registration in about a second and marks IN / OUT automatically — no photo is taken or stored daily. Only a 128-number face template and a small profile thumbnail are kept per employee. Get the employee's consent before registering (DPDP Act 2023).</div>
- <div class="grid g4 mb">${[['Registered',n+' / '+EMPS.length,'acc'],['Not registered',EMPS.length-n-dm,'red'],['Match strictness',+POLICY.faceTh<=.45?'Strict':'Standard',''],['Liveness check',POLICY.faceLive==='off'?'Off':'Blink / head turn','blue']].map(k=>`<div class="card kpi ${k[2]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('')}</div>
- <div class="card mb"><h3>Matching settings</h3><div class="rulel mt"><div><span>Match strictness</span><select class="inp" style="width:170px" onchange="setPol('faceTh',this.value,'number')"><option value="0.5" ${+POLICY.faceTh>.45?'selected':''}>Standard (0.50)</option><option value="0.45" ${+POLICY.faceTh<=.45?'selected':''}>Strict (0.45)</option></select></div><div><span>Liveness (anti-photo) check</span><select class="inp" style="width:170px" onchange="setPol('faceLive',this.value,'text')"><option value="blink" ${POLICY.faceLive!=='off'?'selected':''}>Blink or head turn</option><option value="off" ${POLICY.faceLive==='off'?'selected':''}>Off</option></select></div></div></div>
+ <div class="grid g4 mb">${[['Registered',n+' / '+EMPS.length,'acc'],['Not registered',EMPS.length-n-dm,'red'],['Match strictness',+POLICY.faceTh<=.45?'Strict':'Standard',''],['Liveness check',POLICY.faceLive==='off'?'Off':POLICY.faceLive==='blink'?'Blink / head turn':'Automatic','blue']].map(k=>`<div class="card kpi ${k[2]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('')}</div>
+ <div class="card mb"><h3>Matching settings</h3><div class="rulel mt"><div><span>Match strictness</span><select class="inp" style="width:170px" onchange="setPol('faceTh',this.value,'number')"><option value="0.5" ${+POLICY.faceTh>.45?'selected':''}>Standard (0.50)</option><option value="0.45" ${+POLICY.faceTh<=.45?'selected':''}>Strict (0.45)</option></select></div><div><span>Liveness (anti-photo) check</span><select class="inp" style="width:170px" onchange="setPol('faceLive',this.value,'text')"><option value="auto" ${POLICY.faceLive==='auto'?'selected':''}>Automatic — no action needed (recommended)</option><option value="blink" ${POLICY.faceLive==='blink'?'selected':''}>Blink or head turn (stricter)</option><option value="off" ${POLICY.faceLive==='off'?'selected':''}>Off</option></select></div></div></div>
  <div class="card"><h3>Employees</h3><div class="sub">Register from a clear front-facing photo or live camera · one face only · good light</div>
  ${isM()?`<div class="hodl">${EMPS.map(e=>{const r=row(e);return `<div class="hodr"><div class="row" style="flex-wrap:nowrap">${r.av}<div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:11.5px">${e.id} · ${e.dept}</div></div>${r.st}</div><div class="muted" style="font-size:11.5px">${r.meta}</div><div class="row">${r.act}</div></div>`}).join('')}</div>`
  :`<div class="tw"><table><thead><tr><th></th><th>Employee</th><th>Department</th><th>Status</th><th>Registered</th><th></th></tr></thead><tbody>${EMPS.map(e=>{const r=row(e);return `<tr><td>${r.av}</td><td><b>${e.name}</b><div class="muted" style="font-size:11px">${e.id}</div></td><td>${e.dept}</td><td>${r.st}</td><td class="muted">${r.meta}</td><td><div class="row" style="flex-wrap:nowrap">${r.act}</div></td></tr>`}).join('')}</tbody></table></div>`}</div>`};

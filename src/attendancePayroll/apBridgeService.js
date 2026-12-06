@@ -336,7 +336,7 @@ async function buildTemplatedEngineScript(empCode) {
   const demoModeAllowed = apStore.isLocalStoreEnabled();
   const realPolicy = await policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY);
   src = src.replace(
-    /let POLICY=\{faceTh:0\.5,faceLive:'blink',demoMode:true,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0\};/,
+    /let POLICY=\{faceTh:0\.5,faceLive:'auto',demoMode:true,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
       ',demoMode:' + demoModeAllowed + ',plAnnual:15,mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +

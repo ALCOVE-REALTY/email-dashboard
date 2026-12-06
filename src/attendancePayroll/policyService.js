@@ -16,7 +16,13 @@ const AUDIT_GROUP = 'attendance-payroll-policy';
 // notification before go-live - not something to guess further here).
 const DEFAULT_POLICY = {
   faceThreshold: 0.5,
-  livenessMode: 'blink', // 'blink' | 'off'
+  // 'auto' (default, direct instruction 2026-12) - no user action needed:
+  // the live face must match the stored template again on a LATER frame
+  // (punchService.js verifies BOTH descriptors server-side - see its own
+  // comment for why this replaces a local re-check against FACES[ME].d,
+  // which is never bridged to the client). 'blink' - stricter, the
+  // original blink/head-turn detection. 'off' - no liveness check at all.
+  livenessMode: 'auto', // 'auto' | 'blink' | 'off'
   pfRate: 0.12,
   pfCeiling: 15000,
   esicLimit: 21000,

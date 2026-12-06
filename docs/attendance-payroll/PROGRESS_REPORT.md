@@ -188,7 +188,30 @@ Tumi bug report korecho: local WI console-e Attendance & Payroll → Face Regist
 
 **Test**: notun headless UI check `check-attendance-payroll-face-detection-ui.js` (7/7, `UI_CHECKS`-e add kora) — REAL `attendance-payroll.js` file-ta ekta headless browser-e chalay, `window.faceapi` mock kore EXACT live-bug shape reproduce kore (416→0 face, 224→95%) ar confirm kore notun multi-size scan eta thik khuje pay; plus age-er-moto-working size (shudhu 416-e detectable) still thik kaj kore; high-confidence hit-e early-stop hoy; genuinely faceless photo-te still kichu pay na (false positive na).
 
-**EKHONO BAKI (honest gap)**: tumi bolecho "ami alada dicchi" (tumi nijer real test photo ALADA pathabe) — eta ekhono pawa jayni ei commit porjonto, tai tomar EXACT photo diye end-to-end verify kora hoyni. Algorithm/logic-ta demo-r SAME ar mock-diye thoroughly proven, kintu tomar REAL photo diye final confirm baki ache — tumi pathale immediately test kore janabo.
+**EKHONO BAKI (honest gap)**: tumi bolecho "ami alada dicchi" (tumi nijer real test photo ALADA pathabe) — eta ekhono pawa jayni ei commit porjonto, tai tomar EXACT photo diye end-to-end verify kora hoyni. Algorithm/logic-ta demo-r SAME ar mock-diye thoroughly proven, kintu tomar REAL photo diye final confirm baki ache — tumi pathale immediately test kore janabo. **Update**: `.local-store/test-photos/AR000356.jpeg` ekhono real-e file system-e paoa jayni (shudhu `.local-store/attendance-test/store.json` ache) — tomake flag kora hoyeche, confirm korle sathe sathe test kore janabo.
+
+## Round 9 — Task C: Liveness "auto" mode (default, no user action needed)
+
+**1. Text**: "Position your face inside the circle" → "Position your face inside the frame" — pure text change, standard demo sync-e automatically eshe geche (kono patch lagini, security-related na).
+
+**2. Liveness "auto" mode** (notun default, `POLICY.faceLive`): age `'blink'`/`'off'` duto option chhilo; ekhon `'auto'` (default) + `'blink'` (stricter) + `'off'`. Demo-r nijer logic: match howar PORER ekta frame-e abar match (FACES[ME].d-er against-e) hole lv.ok — kono user action lagena.
+
+**SECURITY adaptation** (tomar nijer explicit instruction onujayi): demo-r own auto-check `FACES[ME].d` (real stored descriptor) local-e dorkar hoy — amra kokhono eta client-e bridge kori na (security decision, Round 3-tei decided). Tai amader version: `faceLoop()`-e dwitiyo (later) frame-er descriptor-ta SHUDHU CAPTURE kora hoy (kono local distance check chara), confirmPunch() duto descriptor-i (`faceDescriptor` + `faceDescriptor2`) server-e pathay — **server duto-i REAL stored template-er against-e independently verify kore** (`punchService.js`-er notun `livenessMode==='auto'` branch) — eta tomar nijer message-e EXACTLY ja likhecho ("client theke 2-ta consecutive frame-er descriptor pathabe, server duto-i check korbe") tar hubohu implementation.
+
+- `policyService.js`: `DEFAULT_POLICY.livenessMode` ekhon `'auto'` (age `'blink'`).
+- `punchService.recordPunch()`: `'blink'` mode-e age-er moto (client-reported `livenessPassed` trust kora hoy — real-e server-e kono raw video frame pathano hoy na bole eta re-check kora jay na). `'auto'` mode-e `faceDescriptor2` MANDATORY, ar SECOND real `faceTemplateService.verifyMatch()` call hoy — duto-i match na korle reject. `'off'` mode-e kono liveness check-i hoy na. Record-er `face.live` field: `'auto passed'` / `'blink passed'` / `'off'` (demo-r nijer label-er SAME).
+- `attendxRoutes.js`: `/punch` route-e `faceDescriptor2` pass-through kora hoyeche.
+- **Console Policy dropdown/KPI label**: demo-r NIJER source-e already ache (`"Automatic — no action needed (recommended)"` ityadi) — eta WI-console-side Part B-r UI (ekhono banano hoyni, dead code), standard demo-sync-e automatically eshe geche, ALADA kono real console page banano lagini (policyService-er real admin UI-o ekhono deliberately deferred, age-theke-i documented).
+
+**Test** (`check-attendance-payroll-phase3.js`, notun 6-ta test, 71/71): default policy `'auto'` confirm; auto-mode-e genuinely NON-matching second descriptor reject hoy (proves server REAL-e verify kore, shudhu shape check na); auto-mode-e genuinely matching second descriptor success hoy, `face.live:'auto passed'`; `'blink'` mode-e old `livenessPassed` flag kaj kore, `face.live:'blink passed'`; `'blink'` mode-e `livenessPassed:false` reject hoy; `'off'` mode-e kono liveness proof chara-i success, `face.live:'off'`. Fixture-ordering issue pawa geche ar fix kora hoyeche (E1-er HO policy `multi:false`-er shathe conflict — test-gulo-ke SITE-policy (allows multi) window-e, ar "multi:false" test-er POR move kora hoyeche, jate "a real IN then OUT"-er own assumption (fresh day, zero pairs) na bhange).
+
+**Demo-engine.js-e ekta DIFFERENT, unrelated regex bug-o dhora porlo ar fix kora holo**: `apBridgeService.js`-er POLICY substitution regex `faceLive:'blink'`-er upor anchored chhilo — source-er default `'auto'`-e bodlanor por, regex silently NO-OP korchilo (kono error na, shudhu POLICY bridge na hoye demo-r nijer fixture thakto)! `check-attendance-payroll-bridge.js`-er EXISTING test (eita already ei exact regression dhorlo, run korar shathe shathe) — regex anchor update kore fix kora hoyeche (32/32 pass).
+
+**Honest note — ei commit-e server restart kora hoyni**: tumi explicitly bolecho "server ami test na kora porjonto bondho korbe na" — `punchService.js`/`policyService.js` server-side logic change (require()-cache lagbe restart korte), tai ei fix-gulo ekhono running server-e LIVE na. Tumi test shesh kore janale sathe sathe restart kore live-verify korbo.
+
+**Speed target (<1.5 sec, engine warm)**: EKHONO measure kora hoyni — ei kaj-ta queue-te porer dike (WFH correction, tarpor B shesh howar por) kora hobe, jokhon server restart kora jabe ar end-to-end real Playwright timing test চালানো jabe.
+
+**Notun queue order (tomar nijer message onujayi)**: A (photo confirm, pending) → C (ei round, mostly done — speed measurement baki) → tomar WFH CORRECTION prompt (asche) → B (spinner, ekhono shuru hoyni) → Punch/Face Verification baki kaj (jodi thake).
 
 ## Round 1 — items 1-6 (ager message-er order-e)
 
