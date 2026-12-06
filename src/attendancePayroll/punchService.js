@@ -21,8 +21,21 @@ const payCycleService = require('./payCycleService');
 
 const PREFIX = 'ap-punch:';
 const IDS_KEY = 'ap-punch-ids';
-const OPEN_IN_PREFIX = 'ap-punch-open-in:'; // empCode -> the punch record currently awaiting its OUT
 const REJECTION_AUDIT_GROUP = 'attendance-payroll-punch-rejections';
+
+// MULTIPLE PUNCH rule (2026-12, direct instruction - ported from the
+// demo's own sessionsFrom()/fiLo(), see Alcove_AttendX_Employee_App.html
+// line ~883's comment: "Multiple punches allowed in a day. Attendance
+// always uses the FIRST IN and the LAST OUT of the shift date"). There is
+// no more "day done"/"already punched in" locked state and no more
+// per-policy `multi` gate - every employee, on every policy, can punch
+// IN/OUT as many times as they like in a day; attendanceEngine.js's own
+// fiLo() collapse is what turns that into one first-IN/last-OUT session
+// for every calculation (late/HD/hours/OT/Comp-off). `ap_punches` stays
+// fully insert-only and append-only - there is no more separate
+// "open IN" record to maintain; the current state is always derived
+// fresh from the real punch rows themselves.
+const SPAM_WINDOW_MS = 60 * 1000; // point 6 - ignore a same-type punch within 1 minute (debounce/double-tap/retry)
 
 // CRITICAL SECURITY FIX (2026-12 - see PROGRESS_REPORT.md "Round 12"), rate
 // limit per the direct instruction's SECOND (superseding) number - "Normal
@@ -99,27 +112,52 @@ async function listForEmployee(empCode, { limit } = {}) {
   return limit ? all.slice(0, limit) : all;
 }
 
-async function getOpenIn(empCode) {
-  const redis = getClient();
-  if (!redis) return null;
-  try {
-    const raw = await redis.get(OPEN_IN_PREFIX + empCode);
-    if (!raw) return null;
-    return typeof raw === 'string' ? JSON.parse(raw) : raw;
-  } catch (err) { return null; }
+function t2mLocal(hhmm) {
+  const [h, m] = String(hhmm).split(':').map(Number);
+  return h * 60 + m;
 }
-async function setOpenIn(empCode, record) {
-  const redis = getClient();
-  if (redis) await redis.set(OPEN_IN_PREFIX + empCode, JSON.stringify(record));
-}
-async function clearOpenIn(empCode) {
-  const redis = getClient();
-  if (redis) await redis.del(OPEN_IN_PREFIX + empCode);
+// Same formula attendanceEngine.js already uses inline for overnight
+// hour-calculation (end <= start means the shift wraps past midnight) -
+// duplicated here (not imported) to avoid a circular require with
+// attendanceEngine.js, which itself requires this file.
+function isOvernightShift(shift) {
+  return Boolean(shift && !shift.off && t2mLocal(shift.e) <= t2mLocal(shift.s));
 }
 
-async function countCompletedPairsForDate(empCode, shiftDate) {
-  const rows = await listForEmployee(empCode);
-  return rows.filter((r) => r.shiftDate === shiftDate && r.type === 'OUT').length;
+// The real, derived "today state" for one employee's punches on a given
+// shiftDate - first IN overall, and the LAST OUT overall after that first
+// IN (sessionsFrom()'s own exact rule - an accidental early OUT is simply
+// overridden by a later real OUT). Nothing is cached/mutated - always
+// freshly derived from the real insert-only punch rows.
+async function sessionStateForDate(empCode, shiftDate) {
+  const rows = (await listForEmployee(empCode)).filter((r) => r.shiftDate === shiftDate).sort((a, b) => a.serverTs - b.serverTs);
+  const firstIn = rows.find((r) => r.type === 'IN') || null;
+  const lastOut = firstIn ? [...rows].reverse().find((r) => r.type === 'OUT' && r.serverTs > firstIn.serverTs) || null : null;
+  return { firstIn, lastOut, count: rows.length };
+}
+
+// An overnight shift (IN yesterday, no OUT recorded since) stays on
+// yesterday's shift date for every NEW punch (IN or OUT) - ported from
+// the demo's own todayState()'s `yOpen` check.
+async function resolveShiftDateForNewPunch(empCode, now) {
+  const todayYmd = payCycleService.ymd(new Date(now));
+  const yesterdayYmd = payCycleService.ymd(new Date(now - 24 * 60 * 60 * 1000));
+  const yState = await sessionStateForDate(empCode, yesterdayYmd);
+  if (yState.firstIn && !yState.lastOut) {
+    const yShift = await ruleVersionEngine.shiftOf(empCode, yesterdayYmd);
+    if (isOvernightShift(yShift)) return yesterdayYmd;
+  }
+  return todayYmd;
+}
+
+// point 6 - a same-type punch within SPAM_WINDOW_MS of the previous
+// same-type punch is treated as a duplicate tap/retry, never a second
+// real punch - the existing record is returned as-is, nothing new saved.
+async function findSpamDuplicate(empCode, shiftDate, type, now) {
+  const rows = (await listForEmployee(empCode)).filter((r) => r.shiftDate === shiftDate && r.type === type);
+  if (!rows.length) return null;
+  const latest = rows.reduce((a, b) => (b.serverTs > a.serverTs ? b : a));
+  return (now - latest.serverTs < SPAM_WINDOW_MS) ? latest : null;
 }
 
 async function logRejection(empCode, reason, extra) {
@@ -156,10 +194,28 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   if (type !== 'IN' && type !== 'OUT') return { ok: false, error: 'Invalid punch type.' };
   if (lat == null || lng == null) { await logRejection(empCode, 'no_gps'); return { ok: false, error: 'Location is required to punch.' }; }
 
+  const now = Date.now();
+  const todayYmd = payCycleService.ymd(new Date(now));
+  const shiftDate = await resolveShiftDateForNewPunch(empCode, now);
+
+  // point 6 - a same-type punch within 1 minute is a duplicate tap/retry,
+  // never a second real punch. Checked BEFORE the (slower) face/anti-spoof
+  // work, and returns the already-recorded punch as-is.
+  const spamDuplicate = await findSpamDuplicate(empCode, shiftDate, type, now);
+  if (spamDuplicate) return { ok: true, record: spamDuplicate, merged: true };
+
   const lockRemainingMs = await getFaceLockRemainingMs(empCode);
   if (lockRemainingMs > 0) {
     await logRejection(empCode, 'rate_limited');
     return { ok: false, error: 'Too many failed face checks. Please try again in a few minutes.', lockRemainingMs };
+  }
+
+  // Multiple IN/OUT is always allowed (no more "already punched in"/
+  // "already completed today" locked state) - only an OUT with no IN yet
+  // recorded for this shift date is rejected.
+  if (type === 'OUT') {
+    const state = await sessionStateForDate(empCode, shiftDate);
+    if (!state.firstIn) { await logRejection(empCode, 'no_open_in'); return { ok: false, error: 'Punch IN first.' }; }
   }
 
   const faceMeta = await faceTemplateService.getMeta(empCode);
@@ -211,25 +267,11 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     challengeResult = { direction: consumed.direction, passed: true };
   }
 
-  const now = Date.now();
-  const todayYmd = payCycleService.ymd(new Date(now));
+  // resolveMode's WFH/outdoor-access lookups are for TODAY (the real
+  // calendar day this punch is physically happening), independent of
+  // `shiftDate` (which can be YESTERDAY for an overnight carry-forward).
   const modeResult = await resolveMode(empCode, lat, lng, accuracyM, todayYmd);
   if (!modeResult.mode) { await logRejection(empCode, 'outside_location'); return { ok: false, error: 'You are not in a registered office location, and no WFH/outdoor access applies today.' }; }
-
-  const openIn = await getOpenIn(empCode);
-  let shiftDate;
-  if (type === 'IN') {
-    if (openIn) { await logRejection(empCode, 'already_in'); return { ok: false, error: "You're already punched in - punch OUT first." }; }
-    shiftDate = todayYmd;
-    const empPolicy = await ruleVersionEngine.policyOf(empCode, shiftDate);
-    if (empPolicy && !empPolicy.multi) {
-      const pairsToday = await countCompletedPairsForDate(empCode, shiftDate);
-      if (pairsToday > 0) { await logRejection(empCode, 'already_completed_today'); return { ok: false, error: 'Already punched IN and OUT today.' }; }
-    }
-  } else {
-    if (!openIn) { await logRejection(empCode, 'no_open_in'); return { ok: false, error: 'Punch IN first.' }; }
-    shiftDate = openIn.shiftDate; // §10 shift_date logic - an OUT always belongs to the IN it closes, correctly handling overnight shifts
-  }
 
   const record = {
     id: newId(), empCode, type, serverTs: now, shiftDate,
@@ -249,14 +291,27 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   };
   await saveRecord(record);
   await clearFaceMismatches(empCode);
-  if (type === 'IN') await setOpenIn(empCode, record);
-  else await clearOpenIn(empCode);
   return { ok: true, record };
 }
 
+// MULTIPLE PUNCH rule - the button state machine (point 3): no IN yet
+// today (or yesterday's still-open overnight shift) -> "Punch IN";
+// afterwards, always "Punch OUT" (every OUT just updates the LAST out).
+// Also carries firstIn/lastOut/punchCount for the Home screen's
+// "First IN hh:mm" / "Last OUT hh:mm" / "N punches ›" chips (point 4).
 async function todayState(empCode) {
-  const openIn = await getOpenIn(empCode);
-  return { open: Boolean(openIn), next: openIn ? 'OUT' : 'IN', openSince: openIn ? openIn.serverTs : null };
+  const now = Date.now();
+  const shiftDate = await resolveShiftDateForNewPunch(empCode, now);
+  const state = await sessionStateForDate(empCode, shiftDate);
+  return {
+    open: Boolean(state.firstIn) && !state.lastOut,
+    next: state.firstIn ? 'OUT' : 'IN',
+    openSince: state.firstIn ? state.firstIn.serverTs : null,
+    shiftDate,
+    firstInTs: state.firstIn ? state.firstIn.serverTs : null,
+    lastOutTs: state.lastOut ? state.lastOut.serverTs : null,
+    punchCount: state.count
+  };
 }
 
 module.exports = {

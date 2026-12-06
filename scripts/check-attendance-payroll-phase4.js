@@ -138,7 +138,7 @@ async function main() {
     await checkAsync('SALES IN 10:35 -> HD (zero grace)', async () => (await attendanceEngine.evalDay('SALE1E', MON, null, [{ i: 635, o: 1140 }])).status === 'HD');
 
     console.log('='.repeat(70));
-    console.log('§6a calculation table - SITE S1 (late-MARK rule, multi-login, OT->Comp-off)');
+    console.log('§6a calculation table - SITE S1 (late-MARK rule, MULTIPLE PUNCH first-IN/last-OUT, OT->Comp-off)');
     console.log('='.repeat(70));
     await checkAsync('S1 IN 08:10 -> no late mark (within grace)', async () => (await attendanceEngine.evalDay('SITE1E', MON, null, [{ i: 490, o: 1100 }])).lateMark === false);
     await checkAsync('S1 IN 08:20 -> late mark (past grace)', async () => (await attendanceEngine.evalDay('SITE1E', MON, null, [{ i: 500, o: 1100 }])).lateMark === true);
@@ -146,13 +146,25 @@ async function main() {
       const r = await attendanceEngine.evalDay('SITE1E', MON, null, [{ i: 480, o: 1740 }]);
       return r.status === 'P' && Math.abs(r.ot - 11) < 0.01 && r.co === 1;
     });
-    await checkAsync('S1 08-18 + 19-04(+1): OT 9h, 0.5 Comp-off (two sessions, multi-login)', async () => {
+    await checkAsync('S1 08-18 + 19-04(+1), multiple punches collapse to first IN(08:00)/last OUT(04:00+1): OT 10h, 1 Comp-off (point 2 - no multi-session summing)', async () => {
       const r = await attendanceEngine.evalDay('SITE1E', MON, null, [{ i: 480, o: 1080 }, { i: 1140, o: 1680 }]);
-      return Math.abs(r.ot - 9) < 0.01 && r.co === 0.5;
+      return Math.abs(r.ot - 10) < 0.01 && r.co === 1;
     });
     await checkAsync('S1 08:00 -> next-day 01:00: OT 7h, 0.5 Comp-off', async () => {
       const r = await attendanceEngine.evalDay('SITE1E', MON, null, [{ i: 480, o: 1500 }]);
       return Math.abs(r.ot - 7) < 0.01 && r.co === 0.5;
+    });
+
+    console.log('='.repeat(70));
+    console.log('§6a calculation table - MULTIPLE PUNCH rule, point 7 exact scenarios (2026-12, direct instruction)');
+    console.log('='.repeat(70));
+    await checkAsync('fiLo: IN-IN-OUT collapses to the FIRST IN of the lot, not a later one (point 2 - "ses=fiLo(ses) first line of evalDay")', () => {
+      const collapsed = attendanceEngine.fiLo([{ i: 530, o: null }, { i: 570, o: 1050 }]);
+      return collapsed.length === 1 && collapsed[0].i === 530 && collapsed[0].o === 1050;
+    });
+    await checkAsync('IN 09:50 -> OUT 09:55 (accidental early OUT, overridden) -> OUT 18:40: 8h50m, P (point 1 - every extra OUT just updates the last-out)', async () => {
+      const r = await attendanceEngine.evalDay('HO1E', MON, null, [{ i: 590, o: 1120 }]);
+      return Math.abs(r.work - (8 + 50 / 60)) < 0.01 && r.status === 'P';
     });
 
     console.log('='.repeat(70));

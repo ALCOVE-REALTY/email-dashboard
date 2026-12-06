@@ -30,23 +30,33 @@ function minutesFromMidnight(shiftDate, serverTs) {
   return Math.round((serverTs - midnight) / 60000);
 }
 
-// Real ap_punches for one employee/shift-date -> {i,o} pairs (o:null if
-// the matching OUT hasn't happened yet - e.g. evaluating "today" live).
+// MULTIPLE PUNCH rule (2026-12, direct instruction) - ported from the
+// demo's own sessionsFrom(): real ap_punches for one employee/shift-date
+// collapse to ONE session, the FIRST IN overall and the LAST OUT overall
+// after it (o:null if no OUT has happened yet - e.g. evaluating "today"
+// live, or only an IN was ever punched -> MP below). An accidental early
+// OUT is simply overridden by a later real OUT the same day - there is
+// no more per-IN/OUT pairing and no cap on how many punches a day can
+// have; extra INs in between are irrelevant to the calculation (only the
+// very first one matters), same as every extra OUT except the last.
 async function getSessionsForDate(empCode, shiftDate) {
   const rows = (await punchService.listForEmployee(empCode)).filter((r) => r.shiftDate === shiftDate).sort((a, b) => a.serverTs - b.serverTs);
-  const sessions = [];
-  let openIndex = -1;
-  for (const row of rows) {
-    const minutes = minutesFromMidnight(shiftDate, row.serverTs);
-    if (row.type === 'IN') {
-      sessions.push({ i: minutes, o: null });
-      openIndex = sessions.length - 1;
-    } else if (row.type === 'OUT' && openIndex !== -1) {
-      sessions[openIndex].o = minutes;
-      openIndex = -1;
-    }
-  }
-  return sessions;
+  const firstInRow = rows.find((r) => r.type === 'IN');
+  if (!firstInRow) return [];
+  const lastOutRow = [...rows].reverse().find((r) => r.type === 'OUT' && r.serverTs > firstInRow.serverTs) || null;
+  return [{ i: minutesFromMidnight(shiftDate, firstInRow.serverTs), o: lastOutRow ? minutesFromMidnight(shiftDate, lastOutRow.serverTs) : null }];
+}
+
+// Ported from the demo's own fiLo() - a defensive collapse applied at the
+// very start of evalDay (matching the demo's exact `ses=fiLo(ses)` first
+// line), so any session list reaching evalDay (real punches - already
+// collapsed to <= 1 by getSessionsForDate above - or a test fixture/
+// sample-data path passing several distinct {i,o} pairs directly) always
+// reduces to ONE first-IN/last-OUT session before any calculation runs.
+function fiLo(sessions) {
+  if (!sessions || sessions.length < 2) return sessions;
+  const lastWithOut = [...sessions].reverse().find((x) => x.o != null);
+  return [{ i: sessions[0].i, o: lastWithOut ? lastWithOut.o : null }];
 }
 
 // The shift effective for evalDay's own purposes, with the holiday
@@ -135,7 +145,7 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
   const r = { date: ds, status: 'NA', work: 0, late: false, lateMin: 0, grace: false, lateMark: false, ot: 0, co: 0, coWhy: '', reqOut: null, why: [] };
   if (!shift || !policy) { r.why.push('No shift/policy assigned for this date.'); return r; }
 
-  const ses = sessionsOverride || await getSessionsForDate(empCode, ds);
+  const ses = fiLo(sessionsOverride || await getSessionsForDate(empCode, ds));
   const done = ses.filter((x) => x.o != null && x.o > x.i);
   const open = ses.filter((x) => x.o == null);
 
@@ -281,4 +291,4 @@ function summ(empCode, days, policy) {
   return s;
 }
 
-module.exports = { t2m, minutesFromMidnight, getSessionsForDate, resolveShiftForEngine, evalDay, dateRange, evalRange, summ };
+module.exports = { t2m, minutesFromMidnight, getSessionsForDate, fiLo, resolveShiftForEngine, evalDay, dateRange, evalRange, summ };

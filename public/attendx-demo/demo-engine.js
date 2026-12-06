@@ -129,9 +129,9 @@ function todayState(id){id=id||ME;const td=ymd(TODAY),yd=ymd(addD(TODAY,-1));
  const sd=yOpen?yd:td;const ps=PUNCHES.filter(p=>p.emp===id&&sdOf(p)===sd).sort((a,b)=>a.ts.localeCompare(b.ts));const ses=sessionsFrom(ps.slice(),sd);
  const i=ps.find(p=>p.type==='IN'),o=[...ps].reverse().find(p=>p.type==='OUT');const last=ses[ses.length-1];const open=!!(last&&last.o==null);
  const grp=asgOf(id).grp;const multi=!!rv().GRP[grp].multi;
- const next=open?'OUT':!ses.length?'IN':multi?'IN':null;
+ const next=!ses.length?'IN':'OUT';
  const nowM=Math.round((new Date()-pd(sd))/60000);const worked=ses.reduce((a,x)=>a+Math.max(0,(x.o==null?nowM:x.o)-x.i),0)/60;
- return {ps,ses,sd,i,o,inM:ses.length?ses[0].i:null,outM:!open&&ses.length?last.o:null,next,open,worked,multi}}
+ return {ps,ses,sd,i,o,inM:ses.length?ses[0].i:null,outM:!open&&ses.length?last.o:null,next,open,worked,multi,nOut:ps.filter(p=>p.type==='OUT').length}}
 function hav(a,b,c,d){const R=6371000,r=x=>x*Math.PI/180;const x=Math.sin(r(c-a)/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(r(d-b)/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
 /* ================= FACE RECOGNITION (one-time registration · live match · no daily photos) =================
  Engine: face-api (TensorFlow.js) — tiny face detector + 68-point landmarks + 128-d face descriptor, all on-device.
@@ -152,6 +152,7 @@ const fOpts=s=>new faceapi.TinyFaceDetectorOptions({inputSize:s||224,scoreThresh
 const fDist=(a,b)=>{let s=0;for(let i=0;i<a.length;i++){const d=a[i]-b[i];s+=d*d}return Math.sqrt(s)};
 const fScore=d=>Math.max(0,Math.min(100,Math.round((1-d/1.2)*100)));
 const faceTh=()=>+POLICY.faceTh||0.5;
+function faceAntiSpoofCrop(video,box,scale,outSize){const srcW=video.videoWidth,srcH=video.videoHeight;const bw=box.width,bh=box.height;const sc=Math.min((srcH-1)/bh,Math.min((srcW-1)/bw,scale));const newW=bw*sc,newH=bh*sc;const cx=bw/2+box.x,cy=bh/2+box.y;let ltx=cx-newW/2,lty=cy-newH/2,rbx=cx+newW/2,rby=cy+newH/2;if(ltx<0){rbx-=ltx;ltx=0}if(lty<0){rby-=lty;lty=0}if(rbx>srcW-1){ltx-=rbx-srcW+1;rbx=srcW-1}if(rby>srcH-1){lty-=rby-srcH+1;rby=srcH-1}ltx=Math.max(0,Math.round(ltx));lty=Math.max(0,Math.round(lty));rbx=Math.min(srcW-1,Math.round(rbx));rby=Math.min(srcH-1,Math.round(rby));const cw=Math.max(1,rbx-ltx+1),ch=Math.max(1,rby-lty+1);const c=document.createElement('canvas');c.width=outSize;c.height=outSize;const ctx=c.getContext('2d');ctx.drawImage(video,ltx,lty,cw,ch,0,0,outSize,outSize);return ctx.getImageData(0,0,outSize,outSize).data}
 /* liveness signals from landmarks: eye openness (blink) and head-turn ratio */
 function fLive(lm){const p=lm.positions;const ear=(a,b,c,d,e,f)=>(Math.hypot(p[b].x-p[f].x,p[b].y-p[f].y)+Math.hypot(p[c].x-p[e].x,p[c].y-p[e].y))/(2*Math.hypot(p[a].x-p[d].x,p[a].y-p[d].y));
  const E=(ear(36,37,38,39,40,41)+ear(42,43,44,45,46,47))/2;const lx=(p[36].x+p[39].x)/2,rx=(p[42].x+p[45].x)/2;const yaw=(p[30].x-(lx+rx)/2)/Math.max(1,rx-lx);return {E,yaw}}
@@ -159,10 +160,10 @@ function fLive(lm){const p=lm.positions;const ear=(a,b,c,d,e,f)=>(Math.hypot(p[b
 function fNearestOther(desc,me){let best=null;Object.keys(FACES).forEach(id=>{if(id===me)return;const d=fDist(desc,FACES[id].d);if(!best||d<best.d)best={id,d}});return best}
 
 /* ---- punch flow ---- */
-let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,done:false};
+let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,done:false,frames:[],lastCapture:0,challenge:null};
 function stopCam(){CAM.loop=false;if(CAM.stream){CAM.stream.getTracks().forEach(t=>t.stop());CAM.stream=null}if(CAM.clock){clearInterval(CAM.clock);CAM.clock=null}}
-function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's IN and OUT are already marked");return}if(type==='OUT'&&!todayState().open){toast('Punch IN first');return}
- stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:POLICY.faceLive==='off'}});
+function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's IN and OUT are already marked");return}if(type==='OUT'&&!todayState().i){toast('Punch IN first');return}
+ stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,frames:[],lastCapture:0,challenge:null,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
  const reg=FACES[ME];
  openM(`<div class="fv"><div class="fvh"><button class="fvb" onclick="closeM()" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><div class="fvt"><b>Face Verification</b><span>Punch ${type}</span></div><button class="fvb" onclick="closeM();go('attendance')" aria-label="Attendance history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg></button></div>
  <div class="fvbody"><div class="camwrap" id="camwrap"><video id="pvid" autoplay playsinline muted></video><div class="fring" id="fring"><i></i><i></i><i></i><i></i></div><div class="fvok" id="fvok"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><div class="camst" id="camst">${reg?'Starting camera…':''}</div></div>
@@ -203,22 +204,22 @@ async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst
  if(!r){st.textContent='Position your face inside the frame';ring.className='fring';setTimeout(faceLoop,60);return}
  const bw=r.detection.box.width/v.videoWidth;
  if(bw<.22){st.textContent='Move a little closer';ring.className='fring warn';setTimeout(faceLoop,60);return}
- /* liveness: blink or slight head turn across frames */
+ /* SECURITY-FIRST (direct instruction): identity + anti-spoof are verified server-side only, in
+    confirmPunch() - never locally against FACES[ME].d (never bridged to the client, by design - see
+    apBridgeService.buildFaces). This loop only captures >=3 separately-timed live frames (face-api
+    descriptor + two-scale 80x80 anti-spoof crops, see faceAntiSpoofCrop) for confirmPunch to send. */
  const L=fLive(r.landmarks),lv=CAM.live;lv.n++;lv.eMax=Math.max(lv.eMax,L.E);lv.eMin=Math.min(lv.eMin,L.E);lv.yMin=Math.min(lv.yMin,L.yaw);lv.yMax=Math.max(lv.yMax,L.yaw);
- if(!lv.ok&&POLICY.faceLive==='blink'&&lv.n>=3&&((lv.eMax>0&&lv.eMin<lv.eMax*.72)||(lv.yMax-lv.yMin)>.12)){lv.ok=true}
- /* automatic - SECURITY-FIRST (direct instruction): no local FACES[ME].d check (never bridged to the
-    client, by design). Captures a SECOND live descriptor on a later frame instead of re-checking distance
-    locally - confirmPunch sends BOTH descriptors to the server, which verifies both against the real
-    stored template (see punchService.js's own livenessMode==='auto' branch). */
- if(!lv.ok&&POLICY.faceLive!=='blink'&&CAM.match&&lv.n>CAM.mn){CAM.match.descriptor2=Array.from(r.descriptor);lv.ok=true}
- /* match - SECURITY-FIRST (direct instruction): identity is verified server-side in confirmPunch(),
-    never locally against FACES[ME].d (never bridged to the client at all, by design - see
-    apBridgeService.buildFaces). This frame-quality capture only records a live descriptor to send. */
- if(!CAM.match){CAM.match={descriptor:Array.from(r.descriptor),ms:Math.round(performance.now()-CAM.t0)};CAM.mn=lv.n;fStep('fs1','ok')}
- if(CAM.match){ring.className='fring ok';if(lv.ok){fStep('fs2','ok')}else{st.textContent='✓ '+emp(ME).name.split(' ')[0]+(POLICY.faceLive==='blink'?' · blink once':' · hold still');fStep('fs2','wait')}}
+ if(!lv.ok&&((lv.eMax>0&&lv.eMin<lv.eMax*.72)||(lv.yMax-lv.yMin)>.12)){lv.ok=true}
+ const now2=performance.now(),minGap=CAM.challenge?350:300;
+ if(!CAM.match&&CAM.frames.length<3&&now2-CAM.lastCapture>minGap){
+  CAM.frames.push({descriptor:Array.from(r.descriptor),scale2p7Pixels:Array.from(faceAntiSpoofCrop(v,r.detection.box,2.7,80)),scale4p0Pixels:Array.from(faceAntiSpoofCrop(v,r.detection.box,4.0,80)),yaw:L.yaw});
+  CAM.lastCapture=now2;
+  if(CAM.frames.length>=3){CAM.match={ms:Math.round(performance.now()-CAM.t0)};fStep('fs1','ok')}}
+ if(CAM.match){ring.className='fring ok';if(lv.ok){fStep('fs2','ok')}else{st.textContent=CAM.challenge?'Turn your head '+CAM.challenge.direction+'…':'✓ '+emp(ME).name.split(' ')[0]+' · hold still';fStep('fs2','wait')}}
+ else if(CAM.challenge){st.textContent='Turn your head '+CAM.challenge.direction+'…';ring.className='fring warn'}
  if(tryAutoPunch())return;
  setTimeout(faceLoop,40)}
-function tryAutoPunch(){if(CAM.done||!CAM.match||!CAM.live.ok)return false;const st=$('#camst');
+function tryAutoPunch(){if(CAM.done||!CAM.match)return false;const st=$('#camst');
  if(!CAM.pos){if(st)st.textContent='✓ Face verified · waiting for location…';return false}
  if(!CAM.pos.allowed){if(st)st.textContent='✓ Face verified · location not allowed';return false}
  CAM.done=true;confirmPunch();return true}
@@ -236,34 +237,43 @@ function getLoc(){const el=$('#ploc');if(!el)return;el.className='locbox';el.inn
    log(`Punch ${CAM.type} blocked for ${ME} · outside registered location (${fmtDist(ns.d)} from ${ns.n})`,'System')}
   fStep('fs3',mode?'ok':'bad');tryAutoPunch()},
  e=>{const el2=$('#ploc');if(!el2)return;el2.innerHTML='⚠ '+(e.code===1?'Location permission denied. Turn on location to mark attendance.':'Could not get location ('+e.message+'). Move to open sky and retry.')+' <button class="btn sm" onclick="getLoc()">Retry</button>';el2.className='locbox bad';fStep('fs3','bad')},{enableHighAccuracy:true,timeout:20000,maximumAge:0})}
-// SECURITY-FIRST (direct instruction): UI/animation/text/flow stay demo-identical, but the punch is
-// only ever saved once the server has independently verified the face descriptor distance against the
-// stored template (POLICY.faceTh), liveness, GPS geofence and server clock - confirmPunch never trusts
-// a locally-computed match. In 'auto' liveness mode, a SECOND live descriptor (captured on a later
-// frame, see faceLoop's own liveness block) is sent alongside the first - the server verifies BOTH
-// independently (see punchService.js), since the real stored template is never bridged to the client to
-// re-check locally. The one exception is the DEMO-ONLY "simulate match" button (demoFace(), gated to
-// AP_LOCAL_STORE via POLICY.demoMode - see apBridgeService), whose CAM.match carries demo:true and has
-// no real descriptor to verify - that path is left exactly as it was, synchronous and local.
+function punchLog(){const t=todayState();openM(`<h3 style="margin:0 0 4px;color:var(--navy)">Today's punches</h3><div class="note mb">Attendance uses the <b>first IN</b> and the <b>last OUT</b>. An extra OUT just updates your OUT time.</div>${t.ps.map(p=>`<div class="lrow" onclick="photoM(${p.id})" style="cursor:pointer"><div class="l"><b>${p.type}</b> · ${tStr(p.ts)}<div class="s">${p.mode==='OUTDOOR'?'Outdoor duty':p.wfh?'WFH':p.site||''}${p.face?' · face '+p.face.score+'%':''}</div></div><span class="c ${p===t.i||p===t.o?'tl':''}">${p===t.i?'First IN':p===t.o?'Last OUT':'—'}</span></div>`).join('')}<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" onclick="closeM()">Close</button></div>`)}
 async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
  if(m.demo){
-  const now=new Date();const st=todayState(ME);const p={id:Date.now(),emp:ME,type:CAM.type,date:ymd(now),sd:CAM.type==='OUT'&&st.open?st.sd:ymd(now),ts:now.toISOString(),lat:CAM.pos.lat,lng:CAM.pos.lng,acc:CAM.pos.acc,dist:CAM.pos.dist,inside:CAM.pos.inside,wfh:CAM.pos.wfh,mode:CAM.pos.mode,odaId:CAM.pos.odaId,duty:CAM.pos.duty,site:CAM.pos.site,
-   face:{score:m.score,dist:+m.d.toFixed(3),ms:m.ms,live:POLICY.faceLive==='off'?'off':POLICY.faceLive==='blink'?'blink passed':'auto passed',demo:true},device:(navigator.userAgentData&&navigator.userAgentData.mobile)||/Mobi|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop',src:'Face match + GPS'};
+  const now=new Date();const st=todayState(ME);const p={id:Date.now(),emp:ME,type:CAM.type,date:ymd(now),sd:CAM.type==='OUT'&&st.i?st.sd:ymd(now),ts:now.toISOString(),lat:CAM.pos.lat,lng:CAM.pos.lng,acc:CAM.pos.acc,dist:CAM.pos.dist,inside:CAM.pos.inside,wfh:CAM.pos.wfh,mode:CAM.pos.mode,odaId:CAM.pos.odaId,duty:CAM.pos.duty,site:CAM.pos.site,
+   face:{score:m.score,dist:+m.d.toFixed(3),ms:m.ms,live:'auto passed',demo:true},device:(navigator.userAgentData&&navigator.userAgentData.mobile)||/Mobi|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop',src:'Face match + GPS'};
   CAM.snap=fvSnap();stopCam();PUNCHES.push(p);savePunches();
   log(`Punch ${p.type} ${ME} · ${now.toLocaleTimeString('en-IN')} · face match ${m.score}% in ${m.ms} ms (DEMO simulation) · ${p.lat.toFixed(4)},${p.lng.toFixed(4)} ±${p.acc}m · ${p.mode==='OUTDOOR'?'OUTDOOR DUTY ('+p.duty+')':p.wfh?'WFH':'office: '+p.site} · ${p.device}`,emp(ME).name);
   fvSuccess(p,now);setTimeout(()=>{closeM();toast(`Punch ${p.type} marked at ${tStr(p.ts)} · face ${m.score}%`);render()},2200);
   return}
- CAM.snap=fvSnap();stopCam();
+ /* SECURITY-FIRST (direct instruction): every one of the 3 captured frames (face-api descriptor +
+    both anti-spoof crops) is sent for the server to verify independently - identity/liveness are
+    never judged on-device. A borderline score asks the server for an active left/right head-turn
+    challenge; this keeps the camera running and resubmits 3 FRESH frames + the captured yaw swing,
+    never a stale frame. */
+ const body={type:CAM.type,lat:CAM.pos.lat,lng:CAM.pos.lng,accuracyM:CAM.pos.acc,
+  faceDescriptors:CAM.frames.map(f=>f.descriptor),
+  antiSpoofFrames:CAM.frames.map(f=>({scale2p7Pixels:f.scale2p7Pixels,scale4p0Pixels:f.scale4p0Pixels})),
+  challengeToken:CAM.challenge?CAM.challenge.token:undefined,
+  challengeYaws:CAM.challenge?CAM.frames.map(f=>f.yaw):undefined,
+  clientTimestamp:new Date().toISOString()};
  let result;
- try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:CAM.type,lat:CAM.pos.lat,lng:CAM.pos.lng,accuracyM:CAM.pos.acc,faceDescriptor:m.descriptor,faceDescriptor2:m.descriptor2||null,livenessPassed:CAM.live.ok,clientTimestamp:new Date().toISOString()})});result=await res.json()}
+ try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});result=await res.json()}
  catch(e){result={ok:false,error:'Could not reach the server — check connection and retry.'}}
- if(!result||!result.ok){CAM.match=null;CAM.done=false;const ring=$('#fring');if(ring)ring.className='fring bad';
+ if(result&&result.requiresChallenge){
+  CAM.challenge={token:result.challenge.token,direction:result.challenge.direction};
+  CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
+  const st2=$('#camst');if(st2)st2.textContent='One more check — turn your head '+CAM.challenge.direction+'…';
+  const ring2=$('#fring');if(ring2)ring2.className='fring warn';
+  faceLoop();return}
+ CAM.snap=fvSnap();stopCam();
+ if(!result||!result.ok){CAM.match=null;CAM.done=false;CAM.frames=[];CAM.challenge=null;const ring=$('#fring');if(ring)ring.className='fring bad';
   const st=$('#fvst');if(st){st.className='fvst bad';st.innerHTML=`<span class="fvdot"><svg viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="3" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span><b>${(result&&result.error)||'Verification failed'}</b>`}
   const b=$('#pbtns');if(b)b.innerHTML=`<button class="btn p" onclick="punchSheet('${CAM.type}')">↻ Try again</button><button class="btn" onclick="closeM()">Cancel</button>`;
   return}
  const r=result.record;const now=new Date(r.serverTs);
  const p={id:r.id,emp:ME,type:r.type,date:ymd(now),sd:r.shiftDate,ts:now.toISOString(),lat:r.lat,lng:r.lng,acc:r.accuracyM,dist:r.distanceM,inside:r.mode==='OFFICE',wfh:r.mode==='WFH',mode:r.mode,odaId:r.outdoorAccessId,duty:r.duty,site:r.site,
-  face:{score:r.face.score,dist:r.face.dist,ms:m.ms,live:r.face.live,demo:false},device:(navigator.userAgentData&&navigator.userAgentData.mobile)||/Mobi|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop',src:'Face match + GPS'};
+  face:{score:r.face.score,dist:r.face.dist,ms:m.ms,live:r.face.livenessMode,demo:false},device:(navigator.userAgentData&&navigator.userAgentData.mobile)||/Mobi|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop',src:'Face match + GPS'};
  PUNCHES.push(p);savePunches();
  log(`Punch ${p.type} ${ME} · ${now.toLocaleTimeString('en-IN')} · face match ${p.face.score}% · ${p.lat.toFixed(4)},${p.lng.toFixed(4)} ±${p.acc}m · ${p.mode==='OUTDOOR'?'OUTDOOR DUTY ('+p.duty+')':p.wfh?'WFH':'office: '+p.site} · ${p.device}`,emp(ME).name);
  fvSuccess(p,now);setTimeout(()=>{closeM();toast(`Punch ${p.type} marked at ${tStr(p.ts)} · face ${p.face.score}%`);render()},2200)}
@@ -314,7 +324,7 @@ function todayCard(){const e=emp(ME),t=todayState(),sh=shiftOf(t.sd),ti=tInfo(t)
  return `<div class="card today span2"><div class="hd"><div><h3>Good ${greet()}, ${emp(ME).name.split(' ')[0]} <span class="wave">👋</span></h3><div class="sub">${DOWF[TODAY.getDay()]}, ${fdy(TODAY)} · Shift ${shiftTxt(sh)} · ${e.site}</div></div><span class="c" style="background:#fff;color:var(--teal)">${!t.i?'Not punched in':t.open?'● On duty':'Day complete'}</span></div>
  <div class="row" style="gap:28px;align-items:flex-end"><div><div class="sub" style="margin:0">IN TIME</div><div class="big">${t.i?m2t(t.inM):'--:--'}</div>${late?'<span class="c bad">'+(ti.d.lateMark?'Late mark':'Late · Half day')+'</span>':ti.d&&ti.d.grace?'<span class="c warn">Grace used</span>':''}</div><div><div class="sub" style="margin:0">${ti.outLbl}</div><div class="big">${t.outM!=null?m2t(t.outM):'--:--'}</div></div><div><div class="sub" style="margin:0">WORKED</div><div class="big">${t.i?hm(worked):'—'}</div></div>
  ${t.ps.length?`<div class="row" style="gap:12px">${t.ps.map(p=>`<div style="text-align:center;font-size:10.5px;color:#cfd8e6"><span class="pchip" onclick="photoM(${p.id})">${p.face?"✓":"•"} ${p.type} ${tStr(p.ts)}</span></div>`).join('')}</div>`:''}</div>
- <div style="margin-top:12px" class="row">${t.next?`<button class="btn g glow" onclick="punchSheet('${t.next}')">🙂 Punch ${t.next}${t.multi&&t.next==='IN'&&t.ses.length?' again (OT login)':''} · face match + location</button>`:'<span class="pill">✔ IN & OUT marked — record locked</span>'}${t.i?`<span class="pill">${t.i.mode==='OUTDOOR'?'🧭 Outdoor duty · '+t.i.duty.split(' – ')[0]:t.i.wfh?'🏠 WFH · location recorded':'📍 '+t.i.site.split(' (')[0]+' · office location'}</span>`:''}<span class="pill">🔒 No manual time entry</span></div></div>`}
+ <div style="margin-top:12px" class="row">${t.next?`<button class="btn g glow" onclick="punchSheet('${t.next}')">🙂 Punch ${t.next} · face match + location</button>`:'<span class="pill">✔ IN & OUT marked — record locked</span>'}${t.i?`<span class="pill">${t.i.mode==='OUTDOOR'?'🧭 Outdoor duty · '+t.i.duty.split(' – ')[0]:t.i.wfh?'🏠 WFH · location recorded':'📍 '+t.i.site.split(' (')[0]+' · office location'}</span>`:''}<span class="pill">🔒 No manual time entry</span></div></div>`}
 
 /* ---------- SHARED STORE (ESS app ⇄ WI console) ---------- */
 function persist(){try{localStorage.setItem('attendx_core4',JSON.stringify({LEAVES,POLICY,DEPTS,RV,COAPP,HOL,HOLT,LADJ,HRUSERS,WISH,AUDIT:AUDIT.slice(0,300)}))}catch(_){}}
@@ -409,7 +419,7 @@ function lateRuleTxt(x){if(!x||x.off)return 'Weekly off';const b=x.maxIn||x.s,g=
 /* ---------- DAY EVALUATION — one function, used by every screen & payroll ----------
  ses = [{i,o}] minutes from 00:00 of the shift date (o can pass 1440 for overnight; o=null → OUT missing)
  ctx = {graceUsed} running counter of counted grace occasions in the pay cycle */
-function evalDay(id,ds,ses,ctx){ctx=ctx||{graceUsed:0};const sh=shiftOf(ds,id),G=rv(ds).GRP[sh.grp];
+function evalDay(id,ds,ses,ctx){ctx=ctx||{graceUsed:0};ses=fiLo(ses);const sh=shiftOf(ds,id),G=rv(ds).GRP[sh.grp];
  const r={status:'A',work:0,late:false,lateMin:0,grace:false,lateMark:false,ot:0,co:0,coWhy:'',reqOut:null,why:[]};
  const done=(ses||[]).filter(x=>x.o!=null&&x.o>x.i),open=(ses||[]).filter(x=>x.o==null);
  if(sh.off){const w=done.reduce((a,x)=>a+(x.o-x.i),0)/60;r.work=w;r.status=sh.hol?'H':'WO';
@@ -449,7 +459,11 @@ function evalDay(id,ds,ses,ctx){ctx=ctx||{graceUsed:0};const sh=shiftOf(ds,id),G
 /* ---------- PUNCH SESSIONS (live punches → shift date) ---------- */
 const pMin=(p,sd)=>Math.round((new Date(p.ts)-pd(sd))/60000);
 function sdOf(p){return p.sd||p.date}
-function sessionsFrom(list,sd){const ses=[];list.sort((a,b)=>a.ts.localeCompare(b.ts)).forEach(p=>{const m=pMin(p,sd);if(p.type==='IN')ses.push({i:m,o:null});else{const l=ses[ses.length-1];if(l&&l.o==null)l.o=m}});return ses}
+/* Multiple punches allowed in a day. Attendance always uses the FIRST IN and the LAST OUT of the shift date
+   (an accidental early OUT is simply overridden by the real OUT punched later). */
+function sessionsFrom(list,sd){list.sort((a,b)=>a.ts.localeCompare(b.ts));const fi=list.find(p=>p.type==='IN');if(!fi)return [];
+ const lo=[...list].reverse().find(p=>p.type==='OUT'&&p.ts>fi.ts);return [{i:pMin(fi,sd),o:lo?pMin(lo,sd):null}]}
+const fiLo=ses=>{if(!ses||ses.length<2)return ses;const o=[...ses].reverse().find(x=>x.o!=null);return [{i:ses[0].i,o:o?o.o:null}]};
 const punchSes=(id,sd)=>sessionsFrom(PUNCHES.filter(p=>p.emp===id&&sdOf(p)===sd),sd);
 
 /* ---------- SAMPLE PUNCH GENERATOR (demo data, follows each group's real pattern) ---------- */
@@ -735,7 +749,7 @@ function mDash(){const e=emp(ME),days=getDays(ME),s=summ(days),b=balances(ME);
  return `<div class="mhero"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><div style="font-size:11.5px;color:#b9c8de">${DOWF[TODAY.getDay()]}, ${fdy(TODAY)}</div><b style="font-size:18px">Hi ${emp(ME).name.split(' ')[0]} <span class="wave">👋</span></b></div><span class="c" style="background:rgba(255,255,255,.14);color:#fff">${sh.code}${sh.s?' · '+sh.s+'–'+sh.e:''}</span></div>
  <button class="punch ${t.next?'':'done'} ${t.next==='IN'?'pin':''}" onclick="${t.next?`punchSheet('${t.next}')`:"toast('IN & OUT already marked — record locked')"}"><span class="pl">${t.next?`<svg class="pico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V6.5A2.5 2.5 0 0 1 6.5 4H10M22 4h3.5A2.5 2.5 0 0 1 28 6.5V10M28 22v3.5a2.5 2.5 0 0 1-2.5 2.5H22M10 28H6.5A2.5 2.5 0 0 1 4 25.5V22"/><circle cx="16" cy="12.5" r="3.6"/><path d="M9.5 23.5c.9-3.6 3.4-5.4 6.5-5.4s5.6 1.8 6.5 5.4"/></svg><b>Punch ${t.next}</b>`:'<b>✓</b><small>Day done</small>'}</span></button>
  <div class="mstat"><div><b>${t.i?m2t(t.inM):'--:--'}</b><span>IN TIME</span></div><div><b>${t.outM!=null?m2t(t.outM):'--:--'}</b><span>${ti.outLbl}</span></div><div><b>${t.i?hm(worked):'—'}</b><span>WORKED</span></div></div>
- ${t.ps.length?`<div class="row" style="justify-content:center;gap:12px;margin-top:12px">${t.ps.map(p=>`<div style="text-align:center;font-size:10.5px;color:#cfd8e6"><span class="pchip" onclick="photoM(${p.id})">${p.face?"✓":"•"} ${p.type} ${tStr(p.ts)}</span></div>`).join('')}</div>`:''}
+ ${t.ps.length?`<div class="row" style="justify-content:center;gap:10px;margin-top:12px;flex-wrap:wrap">${[t.i,t.o&&t.o.ts>t.i.ts?t.o:null].filter(Boolean).map(p=>`<span class="pchip" onclick="photoM(${p.id})">${p.face?"✓":"•"} ${p.type===t.i.type&&p===t.i?'First IN':'Last OUT'} ${tStr(p.ts)}</span>`).join('')}${t.ps.length>2?`<span class="pchip" onclick="punchLog()">${t.ps.length} punches ›</span>`:''}</div>`:''}
  </div>
  ${odaBanner()}<div class="card"><div class="qa">${qa.map(q=>`<a onclick="${q[2]}"><i>${q[0]}</i>${q[1]}</a>`).join('')}</div></div>
  <div class="sec">${cyc().label.split(' (')[0]} summary <a onclick="go('analytics')">Analyse ›</a></div>
@@ -1124,7 +1138,7 @@ V.shifts=()=>{const SH=VV().SH,GRP=VV().GRP,vd=vDate();const depts=[...new Set(E
  const coV=v=>v==='month'?'Month-end':v==='cycle'?'Pay-cycle end':v+' days';
  const pol=g=>{const G=GRP[g];return `<div class="hodr"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div style="min-width:0"><b>${G.name}</b> <span class="muted" style="font-size:11.5px">· ${g} · ${cnt(g)} employee(s)</span></div><button class="btn sm" onclick="grpForm('${g}')">Edit</button></div>
   <div class="roster">${G.days.map((c,ix)=>`<div class="${SH[c]&&SH[c].off?'off':''}"><span>${DN[ix]}</span><b>${c}</b></div>`).join('')}</div>
-  <div class="muted" style="font-size:11.5px;line-height:1.6">Single punch = ${(G.pxLop??1)==0.5?'Half Day':'Absent'} · ${G.latePer?'Every '+G.latePer+' late marks = 1 day Absent':'No late-mark deduction'} · ${G.multi?'Multiple IN/OUT allowed':'One IN & one OUT'} · ${G.otCO?'OT → Comp-off ('+G.otHalf+'h = 0.5 · '+G.otFull+'h = 1)':'No OT Comp-off'} · Off-day work → Comp-off (${G.offHalf}h = 0.5 · ${G.offFull}h = 1) · Comp-off valid till ${coV(G.coValid)}${G.coAutoAdj?' · auto-adjusted against absent days':''}</div></div>`};
+  <div class="muted" style="font-size:11.5px;line-height:1.6">Single punch = ${(G.pxLop??1)==0.5?'Half Day':'Absent'} · ${G.latePer?'Every '+G.latePer+' late marks = 1 day Absent':'No late-mark deduction'} · Multiple punches · first IN & last OUT counted · ${G.otCO?'OT → Comp-off ('+G.otHalf+'h = 0.5 · '+G.otFull+'h = 1)':'No OT Comp-off'} · Off-day work → Comp-off (${G.offHalf}h = 0.5 · ${G.offFull}h = 1) · Comp-off valid till ${coV(G.coValid)}${G.coAutoAdj?' · auto-adjusted against absent days':''}</div></div>`};
  return `<div class="note mb">Everything here drives the attendance engine — create or change any shift or policy and the employee app, HOD view, attendance card and payroll recalculate on the same rules. No code change is needed. When you save, choose <b>This pay cycle</b> (from ${fdy(curFrom())}) or <b>Next pay cycle</b> (from ${fdy(nextFrom())}). Closed cycles never change.</div>
  ${hasNext()?`<div class="row mb" style="justify-content:space-between"><div class="seg"><button class="${S.rvView!=='next'?'on':''}" onclick="S.rvView='now';render()">In force now · from ${fd(curFrom())}</button><button class="${S.rvView==='next'?'on':''}" onclick="S.rvView='next';render()">Scheduled · from ${fd(nextFrom())}</button></div><span class="c warn">Changes scheduled for next cycle</span></div>`:''}
  <div class="card mb" id="shCard"><div class="hd"><div><h3>Shifts</h3><div class="sub">${work.length} working shift(s) · ${codes.length-work.length} weekly-off shift(s)</div></div><button class="btn p" onclick="shiftForm()">+ New shift</button></div>
@@ -1173,7 +1187,7 @@ function grpForm(g){const SH=VV().SH,GRP=VV().GRP;const G=g?GRP[g]:{name:'',days
  <h4 style="margin:14px 0 6px;color:var(--navy)">Rules</h4><div class="rulel">
  <div><span>Single punch (only IN, no OUT) counts as</span><select class="inp" id="g_px" style="width:150px"><option value="1" ${(G.pxLop??1)==1?'selected':''}>Absent · 1 LOP</option><option value="0.5" ${G.pxLop==0.5?'selected':''}>Half Day · 0.5 LOP</option></select></div>
  <div><span>Late marks for 1 day Absent <span class="muted" style="font-weight:500">(0 = none)</span></span><input class="inp" type="number" min="0" id="g_lp" value="${G.latePer||0}"></div>
- <div>${ck('g_multi',G.multi,'Allow multiple IN/OUT in a day (re-login)')}</div>
+ <div class="muted" style="font-size:12px">Multiple IN/OUT punches are always allowed — attendance uses the first IN and the last OUT of the day.</div>
  <div>${ck('g_ot',G.otCO,'OT after shift end earns Comp-off')}</div>
  <div><span>OT for 0.5 Comp-off ≥ (h)</span><input class="inp" type="number" step="0.5" id="g_oh" value="${G.otHalf}"></div><div><span>OT for 1 Comp-off ≥ (h)</span><input class="inp" type="number" step="0.5" id="g_of" value="${G.otFull}"></div>
  <div><span>Off-day / holiday work for 0.5 Comp-off ≥ (h)</span><input class="inp" type="number" step="0.5" id="g_wh" value="${G.offHalf}"></div><div><span>Off-day / holiday work for 1 Comp-off ≥ (h)</span><input class="inp" type="number" step="0.5" id="g_wf" value="${G.offFull}"></div>
@@ -1186,7 +1200,7 @@ function saveGrp(orig){const SH=VV().SH,GRP=VV().GRP;const v=id=>document.getEle
  const days=[0,1,2,3,4,5,6].map(i=>v('g_d'+i));if(!days.some(d=>SH[d]&&!SH[d].off)){toast('Roster needs at least one working day');return}
  const oh=+v('g_oh'),of=+v('g_of'),wh=+v('g_wh'),wf=+v('g_wf'),lp=Math.round(+v('g_lp')||0);if(!(oh>0&&of>oh)||!(wh>0&&wf>wh)){toast('Comp-off hours: the "1 Comp-off" value must be more than the "0.5" value');return}
  const cm=v('g_cm');const cv=cm==='days'?Math.max(1,Math.round(+v('g_cd')||30)):cm;
- const ef=v('g_eff');const ng={name,days,pxLop:+v('g_px'),latePer:lp,multi:c('g_multi'),otCO:c('g_ot'),otHalf:oh,otFull:of,offHalf:wh,offFull:wf,coValid:cv,coAutoAdj:c('g_adj')};applyObj(ef,'GRP',g,ng);
+ const ef=v('g_eff');const ng={name,days,pxLop:+v('g_px'),latePer:lp,otCO:c('g_ot'),otHalf:oh,otFull:of,offHalf:wh,offFull:wf,coValid:cv,coAutoAdj:c('g_adj')};applyObj(ef,'GRP',g,ng);
  log(`Shift policy ${g} ${orig?'updated':'created'} (${name} · roster ${days.join('/')} · late marks ${lp||'none'} · OT CO ${c('g_ot')?oh+'/'+of+'h':'off'} · off-day CO ${wh}/${wf}h · CO valid ${cv}) — ${effTxt(ef)}`);closeM();toast(`Policy ${name} saved — ${effTxt(ef)}`);render()}
 function delGrp(g){const ef=($('#g_eff')||{}).value||viewFrom();const GRP=rv(ef).GRP;const n=EMPS.filter(e=>asgOf(e.id,ef).grp===g).length;if(n){toast(`${n} employee(s) are on this policy — move them first`);return}if(Object.keys(GRP).length<2){toast('At least one policy is required');return}
  const nm=GRP[g].name;applyRV(ef,z=>{delete z.GRP[g]});log(`Shift policy ${g} (${nm}) deleted — ${effTxt(ef)}`);closeM();toast('Policy deleted');render()}

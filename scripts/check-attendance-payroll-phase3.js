@@ -1,9 +1,10 @@
 // Attendance & Payroll (WI) - Phase 3 regression suite: AttendX employee
 // auth (OTP + one-time-code fallback + device-bound/revocable session)
 // and the punch flow (server time, face re-verify, GPS mode resolution,
-// one-pair-per-day unless multi, shift_date logic, insert-only). Fully
-// deterministic, zero real WhatsApp sends (whatsapp.sendWhatsAppMessage
-// is mocked), zero real Sheets/Drive calls. Run with
+// MULTIPLE PUNCH - unlimited IN/OUT per day, 60s spam/duplicate merge,
+// overnight shift_date carry-forward, insert-only). Fully deterministic,
+// zero real WhatsApp sends (whatsapp.sendWhatsAppMessage is mocked), zero
+// real Sheets/Drive calls. Run with
 // `node scripts/check-attendance-payroll-phase3.js`.
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
@@ -447,28 +448,47 @@ async function main() {
     await checkAsync('recordPunch rejects a location outside every office, with no WFH/outdoor access', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
 
     console.log('='.repeat(70));
-    console.log('Punch flow - a real IN then OUT at the office, server time, one-pair-per-day, shift_date logic');
+    console.log('Punch flow - MULTIPLE PUNCH rule (2026-12, point 1/6): unlimited IN/OUT per day, server time, insert-only, 60s spam/duplicate merge');
     console.log('='.repeat(70));
+    // A controlled clock (Date.now mocked) is needed through this whole punch-flow
+    // section: point 6's spam/duplicate guard treats two SAME-TYPE punches within
+    // 60 seconds as a duplicate tap - real distinct punch attempts below must be
+    // spaced out past that window, while the duplicate-merge test itself
+    // deliberately keeps the clock still to prove the merge actually happens.
+    const origDateNow = Date.now;
+    let fakeNow = origDateNow();
+    Date.now = () => fakeNow;
+    function advanceClock(ms) { fakeNow += ms; }
+
     let inRecord;
     await checkAsync('a valid IN at the office succeeds, mode OFFICE, SERVER time used (not the tampered clientTimestamp)', async () => {
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, clientTimestamp: 1 });
       inRecord = r.record;
       return r.ok === true && r.record.mode === 'OFFICE' && Math.abs(r.record.serverTs - Date.now()) < 5000 && r.record.serverTs !== 1;
     });
-    await checkAsync('a second IN before any OUT is rejected ("already punched in")', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
+    await checkAsync('repeating the SAME-TYPE punch within 60s merges into the existing record (point 6 - spam/duplicate guard), never a new row', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === true && r.merged === true && r.record.id === inRecord.id;
+    });
+    advanceClock(70000);
+    await checkAsync('a second genuine IN, 70s later, before any OUT, is also accepted (MULTIPLE PUNCH point 1 - no more "already punched in")', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === true && r.record.id !== inRecord.id;
+    });
+    advanceClock(70000);
     await checkAsync('the matching OUT succeeds and inherits the IN\'s own shiftDate', async () => {
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       return r.ok === true && r.record.shiftDate === inRecord.shiftDate;
     });
-    await checkAsync('HO policy has multi:false - a second IN/OUT pair the SAME day is rejected', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
+    advanceClock(70000);
+    await checkAsync('a second OUT the same day is also accepted (MULTIPLE PUNCH point 1 - no more "multi:false blocks a second pair", HO policy included)', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === true);
+    advanceClock(70000);
 
     console.log('='.repeat(70));
     console.log('Punch flow - AI anti-spoof + active challenge (2026-12 security fix, Part B - replaces the old auto/blink/off liveness modes)');
     console.log('='.repeat(70));
-    // E1's assigned policy is HO (multi:false) at this point, which would
-    // block the extra IN/OUT pairs these tests need - switch to SITE
-    // (allows multi) for this section only.
-    await ruleVersionEngine.setAssignment({ effectiveFrom: '2026-01-01', empCode: 'E1', policyCode: 'SITE', by: 'owner@test.local' });
+    // E1 stays on its original HO policy throughout - MULTIPLE PUNCH applies
+    // regardless of policy now, GRP.multi is no longer read anywhere (point 5).
     await checkAsync('default policy liveness mode is "ai" (the old auto/blink/off modes no longer exist)', async () => (await policyService.getPolicy()).livenessMode === 'ai');
     await checkAsync('a confidently-fake score (below livenessChallengeScore) is rejected outright, never offered a challenge', async () => {
       stubbedAvgScore = 0.1;
@@ -500,9 +520,11 @@ async function main() {
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, challengeToken: borderlineChallenge.token, challengeYaws: yaws });
       stubbedAvgScore = 0.95;
       if (!r.ok) return false;
+      advanceClock(70000);
       await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       return r.record.face.challenge && r.record.face.challenge.passed === true && r.record.face.challenge.direction === borderlineChallenge.direction;
     });
+    advanceClock(70000);
     await checkAsync('"ai_strict" mode always requires the challenge, even with a clearly-live score', async () => {
       await policyService.updatePolicy({ livenessMode: 'ai_strict' }, 'owner@test.local');
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
@@ -517,9 +539,11 @@ async function main() {
       }
       const inResult = await punchWithChallenge('IN');
       if (!inResult.ok) return false;
+      advanceClock(70000);
       const outResult = await punchWithChallenge('OUT');
       return outResult.ok === true;
     });
+    advanceClock(70000);
     await policyService.updatePolicy({ livenessMode: 'ai' }, 'owner@test.local'); // restore the default for every test below this point
 
     console.log('='.repeat(70));
@@ -564,11 +588,38 @@ async function main() {
     await redis.del(leaveRequestService.PREFIX + 'wfh1'); await redis.srem(leaveRequestService.IDS_KEY, 'wfh1');
     await redis.set(outdoorAccessService.PREFIX + 'oda1', JSON.stringify({ id: 'oda1', empCode: 'E2', from: todayYmd, to: todayYmd, duty: 'Official Work', place: 'Alipore Court', revoked: null }));
     await redis.sadd(outdoorAccessService.IDS_KEY, 'oda1');
+    advanceClock(70000); // a distinct IN attempt for E2, past the spam window from the WFH IN above
     await checkAsync('active outdoor access today resolves mode OUTDOOR (WFH no longer applies, access still does)', async () => {
       const r = await punchService.recordPunch({ empCode: 'E2', type: 'IN', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       return r.ok === true && r.record.mode === 'OUTDOOR' && r.record.duty.includes('Alipore Court');
     });
+
+    console.log('='.repeat(70));
+    console.log('Punch flow - overnight shift carry-forward (MULTIPLE PUNCH point 3): an OUT after midnight still uses the IN\'s own shift date');
+    console.log('='.repeat(70));
+    const E3_DESCRIPTOR = new Array(128).fill(0).map((_, i) => 0.5 - i * 0.001);
+    const E3_LIVE_FRAMES = [0.0001, 0.0002, 0.0003].map((d) => E3_DESCRIPTOR.map((n) => n + d));
+    await faceTemplateService.registerFace({ empCode: 'E3', descriptor: E3_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
+    await ruleVersionEngine.saveShift({ effectiveFrom: '2026-01-01', isNew: true, code: 'NIGHT1', name: 'Night Shift', s: '22:00', e: '06:00', req: 8, half: 4, maxIn: '23:00', graceMin: 10, graceDays: 5, lateAct: 'HD', by: 'owner@test.local' });
+    await ruleVersionEngine.setAssignment({ effectiveFrom: '2026-01-01', empCode: 'E3', shiftOverride: 'NIGHT1', by: 'owner@test.local' });
+    // Fixed, explicit moments (not derived from the real test-run clock) so this
+    // deterministically crosses a real local midnight regardless of when the
+    // suite happens to run.
+    fakeNow = new Date('2026-06-15T23:30:00+05:30').getTime();
+    let overnightIn;
+    await checkAsync('an overnight-shift IN just before midnight succeeds, mode OFFICE', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E3', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E3_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      overnightIn = r.record;
+      return r.ok === true;
+    });
+    fakeNow = new Date('2026-06-16T01:30:00+05:30').getTime(); // 2h later, past midnight, well past the 60s spam window
+    await checkAsync('the OUT after midnight still carries the SAME shiftDate as the overnight IN (point 3 - "OUT punch-er sd = oi diner shift date, overnight soho")', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E3', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E3_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === true && r.record.shiftDate === overnightIn.shiftDate;
+    });
+
     antiSpoofService.assessLiveness = origAssessLiveness;
+    Date.now = origDateNow;
 
     console.log('='.repeat(70));
     console.log('No punch edit/delete route exists anywhere, for any role (handover §9)');

@@ -407,3 +407,35 @@ Fail-5→10min (prothom message) **na**, tumi nijer SECOND, superseding message-
 Full parallel gate (71 deterministic + UI suite) ekbar clean pass hoyeche is round-er changes-er shathe. **1-ta unrelated flake**: `check-whatsapp-engine.js`-er ekta pre-existing test (`findOwnerEmployeeRecord` — WhatsApp assistant, ei security fix-er shathe kono shomporko nei) ekbar timeout hoye flake korechilo (15s), solo retry-te pass. Eta already-ongoing, ei codebase-e age-o repeatedly dekha gechilo-emoni ekta environmental/CPU-contention flake (`scripts/flaky-tests.md`-e age-o 2 bar log hoye ache same suite-er jonno) — ei security round-er kono file touch kore ni eta, tai ei round-er changes-er sathe related na bole mone hochhe, kintu standing rule onujayi flag korlam, tumi aage dekhle bolo ami fix kori ki na.
 
 **Ei round-e commit kora hoyni ekhono** — tumi test steps chaile, ba directly commit korte bolle, janao.
+
+## Round 13 — MULTIPLE PUNCH rule (unlimited IN/OUT, first-IN/last-OUT) + demo-engine.js client contract fix
+
+Tumi notun instruction diyechile: single-pair-per-day "Day done"/locked state puro remove korte hobe — ekdin-e jotokhushi IN/OUT allow, attendance calculate hobe shudhu **first IN** ar **last OUT** diye. Ei kaj korar shomoy-e ekta critical bug dhora porlo: Round 12-er security rewrite (Part A+B) server-side contract (`faceDescriptors[]`/`antiSpoofFrames[]`/`challengeToken`/`challengeYaws`) **real client (`demo-engine.js`)-e kokhono wire hoyni** — mane tumi nijer phone-e jei manual test korchile, shei real punch attempt-i broken chhilo. Eta flag kore jiggesh korlam, tumi "Fix demo-engine.js now" bollé — tai MULTIPLE PUNCH-er age eta age fix korlam.
+
+### demo-engine.js client contract fix (blocking bug, fixed first)
+
+`public/attendx-demo/demo-engine.js` (real employee-ke serve kora file) ekhono purono `{faceDescriptor, faceDescriptor2, livenessPassed}` shape pathato — server notun shape chaichhilo, tai **every real punch fail hocchilo**. Fix: `faceLoop`/`confirmPunch` rewrite kora holo — 3-ta alada-somoy-e capture kora frame (descriptor + 2-scale 80x80 anti-spoof crop, notun `faceAntiSpoofCrop()` helper diye), server-er active-challenge retry (`requiresChallenge` hole camera off na kore fresh frame abar capture kore resubmit) — shob `scripts/check-attendance-payroll-demo-sync.js`-er approved-patch mechanism diye, source file (`Alcove_AttendX_Employee_App.html`) touch na kore.
+
+Ekta latent bug source file-er nijer `punchSheet()`-eo pawa gelo (`!todayState().open` check — ekhon collapsed-session model-e eta 2nd/3rd "Punch OUT" tap-ke bhul kore block korto) — **bridged copy-i** fix kora holo (`!todayState().i`), source file touch kora hoyni.
+
+### MULTIPLE PUNCH rule — client-side (free, already ache source-e)
+
+Source demo file (`Alcove_AttendX_Employee_App.html`) check kore dekha gelo — **client-side logic ta already fully implemented chhilo** (`sessionsFrom`/`fiLo`, `todayState`-er notun `next`/`nOut`, Home-screen "First IN"/"Last OUT"/"N punches ›" chip, `punchLog()` modal) — notun kore likhte hoyni, shudhu correct re-sync lagise.
+
+### MULTIPLE PUNCH rule — server-side (`src/attendancePayroll/`)
+
+- **`attendanceEngine.js`**: `evalDay`-er first line-e `ses=fiLo(ses)` — jekono session list (real punch ba test fixture) ekta first-IN/last-OUT session-e collapse hoy, calculation shuru hobar age. `getSessionsForDate` — real `ap_punches` theke directly first IN + shob-shesh OUT (first IN-er por-er) ber kore, ekta `{i,o}` session hisebe.
+- **`punchService.js`**: `recordPunch`-er notun flow — আর কোনো "already punched in"/"multi:false blocks a second pair" block nei (point 1); 60-second same-type spam/duplicate debounce (point 6 — same-type punch 60s-er modhye hole notun row na kore purono record-e merge hoy); overnight shift-e OUT-er shiftDate IN-er nijer shiftDate follow kore (point 3).
+- **`workforce.html`/`attendance-payroll.js`**: "Allow multiple IN/OUT" checkbox **remove** (point 5) — static info text + policy-summary line diye replace, `GRP.multi`/`policy.multi` field data-te thake kintu engine kokhono read/branch kore na (schema-te rekhe deoya holo, future-e dorkar porle).
+
+### Test (full gate, 3x consecutive clean)
+
+- `check-attendance-payroll-phase3.js`: **79/79** — notun test: 60s spam-merge, unlimited IN/OUT (2nd IN before OUT, 2nd OUT same day — shob accepted ekhon), overnight shiftDate carry-forward (notun `NIGHT1` shift fixture diye).
+- `check-attendance-payroll-phase4.js`: **71/71** — purono "two sessions, multi-login: OT 9h" test stale hoye giyechilo (old multi-session-sum model), fix kore notun fiLo-collapse-er shothik value (OT 10h, 1 Comp-off) diye update kora holo; notun 2-ta test tomar point 7-er exact scenario-r jonno: `fiLo` direct unit test (IN-IN-OUT → first IN-i thake), ar "IN 09:50→OUT 09:55→OUT 18:40 = 8h50m, P" (accidental early OUT override hoye jay last real OUT diye).
+- `check-attendance-payroll-demo-sync.js`: **13/13** (9 approved patch, notun 6-ta ei round-e — anti-spoof crop helper, CAM fields, punchSheet guard fix, tryAutoPunch, faceLoop/confirmPunch rewrite).
+- `check-attendance-payroll-bridge.js`: **33/33**, kono change lage ni.
+- `payrollService.js`/`coLedgerService.js`/`overviewService.js` — shob `evalDay`/`summ`-er output-i consume kore, kono nijer session logic nei, tai automatically notun rule inherit kore — kono code change lagini (confirmed by reading).
+
+### Commit
+
+`src/views/workforce.html`, `public/js/attendance-payroll.js`, `src/attendancePayroll/attendanceEngine.js`, `src/attendancePayroll/punchService.js`, `public/attendx-demo/demo-engine.js`, `scripts/check-attendance-payroll-demo-sync.js`, `scripts/check-attendance-payroll-phase3.js`, `scripts/check-attendance-payroll-phase4.js`, ei PROGRESS_REPORT.md — `feature/attendance-payroll`-e **local commit only, push/deploy kora hoyni**.

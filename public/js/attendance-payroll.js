@@ -577,8 +577,9 @@
     if (!codes.length) { listEl.innerHTML = '<div class="wf-rem-empty">No policies yet.</div>'; return; }
     listEl.innerHTML = codes.map((code) => {
       const g = apShiftsData.policies[code];
-      return '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
-        '<span><strong>' + escapeHtml(code) + '</strong> — ' + escapeHtml(g.name) + ' · roster ' + g.days.join('/') + '</span>' +
+      return '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between;flex-wrap:wrap">' +
+        '<span><strong>' + escapeHtml(code) + '</strong> — ' + escapeHtml(g.name) + ' · roster ' + g.days.join('/') +
+          '<br><small class="wf-muted">Multiple punches · first IN & last OUT counted</small></span>' +
         '<span><button type="button" class="plain" data-ap-edit-policy="' + escapeHtml(code) + '" style="margin-right:6px">Edit</button>' +
         '<button type="button" class="wf-site-alias-chip-delete" data-ap-delete-policy="' + escapeHtml(code) + '" aria-label="Delete">' +
           '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></span>' +
@@ -702,7 +703,6 @@
     }).join('');
     document.getElementById('apPolicyPxLopSelect').value = g ? String(g.pxLop) : '1';
     document.getElementById('apPolicyLatePerInput').value = g ? (g.latePer || 0) : 0;
-    document.getElementById('apPolicyMultiInput').checked = g ? Boolean(g.multi) : false;
     document.getElementById('apPolicyOtCoInput').checked = g ? Boolean(g.otCO) : false;
     document.getElementById('apPolicyOtHalfInput').value = g ? (g.otHalf || 5) : 5;
     document.getElementById('apPolicyOtFullInput').value = g ? (g.otFull || 10) : 10;
@@ -762,7 +762,6 @@
       days,
       pxLop: document.getElementById('apPolicyPxLopSelect').value,
       latePer: document.getElementById('apPolicyLatePerInput').value,
-      multi: document.getElementById('apPolicyMultiInput').checked,
       otCO: document.getElementById('apPolicyOtCoInput').checked,
       otHalf: document.getElementById('apPolicyOtHalfInput').value,
       otFull: document.getElementById('apPolicyOtFullInput').value,
