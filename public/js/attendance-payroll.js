@@ -1205,6 +1205,7 @@
     document.getElementById('apReportEmpSelect').innerHTML = employeeOptionsHtml(employees, null);
     document.getElementById('apPunchAuditEmpSelect').innerHTML = '<option value="">All</option>' +
       employees.map((e) => '<option value="' + escapeHtml(e.employeeId) + '">' + escapeHtml(e.name) + ' (' + escapeHtml(e.employeeId) + ')</option>').join('');
+    await apReqRepInit();
   }
   function reportDayRowHtml(d) {
     return '<div class="ap-row"><div class="ap-row-main">' + escapeHtml(d.date) + '<div class="ap-row-sub">' + escapeHtml(d.status) +
@@ -1248,6 +1249,170 @@
       listEl.innerHTML = (data.items || []).slice(0, 100).map(punchAuditRowHtml).join('') || '<div class="wf-rem-empty">No punches yet.</div>';
     }, { toastFn: () => { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }, resetAfterSuccess: true });
   });
+
+  // ---------------- Request Report (2026-12, direct instruction) ----------------
+  // Leave/WFH/Outdoor-Duty applications in one report, ported from the demo
+  // console's own V.reports/repEmpPick. Permission/team scoping (a HOD-level
+  // caller only ever seeing their own team) is enforced SERVER-SIDE
+  // (reportsService.resolveHodTeamEmpCodes) - this client never trusts its
+  // own filter state for that, it only ever shows what the server already
+  // scoped /reports/requests/employees to.
+  const REQ_REP_GROUPS = [['LeaveApply', 'Leave Application Report'], ['WFHApply', 'WFH Application Report'], ['ODApply', 'Outdoor Duty Report']];
+  let apReqRepEmps = []; // applied employee-code filter (empty = All)
+  let apRepEmpCache = null; // { fullAccess, employees: [{employeeId,name,department}] }
+  let apRepEmpPickTmp = []; // in-progress picker selection, before Apply
+  let apRepEmpSearchQ = '';
+  let apRepEmpDeptQ = 'All';
+
+  function apRepEmpName(id) {
+    const found = apRepEmpCache && apRepEmpCache.employees && apRepEmpCache.employees.find((e) => e.employeeId === id);
+    return found ? found.name : id;
+  }
+  async function apReqRepEnsureEmpCache() {
+    try {
+      const res = await fetch('/api/attendance/reports/requests/employees');
+      const data = await res.json();
+      if (data.ok) apRepEmpCache = { fullAccess: data.fullAccess, employees: data.employees || [] };
+    } catch (err) { /* picker/chips fall back to raw employee codes */ }
+  }
+  function apReqRepQuery() {
+    const params = new URLSearchParams();
+    params.set('type', document.getElementById('apReqRepType').value);
+    params.set('status', document.getElementById('apReqRepStatus').value);
+    const from = document.getElementById('apReqRepFrom').value;
+    const to = document.getElementById('apReqRepTo').value;
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    if (apReqRepEmps.length) params.set('empCodes', apReqRepEmps.join(','));
+    return params;
+  }
+  function apReqRepRowHtml(r) {
+    const trail = (r.trail || []).map((t) => escapeHtml(t.s) + ' · ' + escapeHtml(t.by || '') + ' · ' + new Date(t.at).toLocaleDateString()).join(' → ');
+    return '<tr><td><b>' + escapeHtml(r.empName) + '</b><div class="ap-row-sub">' + escapeHtml(r.empCode) + '</div></td>' +
+      '<td>' + escapeHtml(r.label) + '</td><td>' + escapeHtml(r.from) + '</td><td>' + escapeHtml(r.to) + '</td>' +
+      '<td>' + (r.days == null ? '' : r.days) + '</td>' +
+      '<td>' + escapeHtml(r.reason) + (trail ? '<div class="ap-req-trail">' + trail + '</div>' : '') + '</td>' +
+      '<td>' + (r.appliedOn ? new Date(r.appliedOn).toLocaleDateString() : '') + '</td><td>' + escapeHtml(r.status) + '</td></tr>';
+  }
+  function apReqRepGroupsHtml(rows, typeFilter) {
+    return REQ_REP_GROUPS.filter((g) => typeFilter === 'All' || typeFilter === g[0]).map((g) => {
+      const rr = rows.filter((r) => r.type === g[0]);
+      const body = rr.length
+        ? '<div class="ap-req-table-wrap"><table class="ap-req-table"><thead><tr><th>Employee</th><th>Request</th><th>From</th><th>To</th><th>Days</th><th>Reason</th><th>Applied</th><th>Status</th></tr></thead><tbody>' +
+          rr.map(apReqRepRowHtml).join('') + '</tbody></table></div>'
+        : '<div class="wf-rem-empty">No ' + escapeHtml(g[1]) + ' found</div>';
+      return '<div class="ap-section-title">' + escapeHtml(g[1]) + '</div>' + body;
+    }).join('');
+  }
+  function apReqRepRenderChips() {
+    const labelEl = document.getElementById('apReqRepEmpLabel');
+    const wrap = document.getElementById('apReqRepEmpChips');
+    if (!apReqRepEmps.length) { labelEl.textContent = 'All'; wrap.innerHTML = ''; return; }
+    labelEl.textContent = apReqRepEmps.length === 1 ? apRepEmpName(apReqRepEmps[0]) : apReqRepEmps.length + ' selected';
+    const shown = apReqRepEmps.slice(0, 8);
+    const extra = apReqRepEmps.length - shown.length;
+    wrap.innerHTML = shown.map((id) =>
+      '<span class="wf-site-alias-chip">' + escapeHtml(apRepEmpName(id)) +
+      ' <button type="button" class="wf-site-alias-chip-delete" data-ap-req-rep-remove-emp="' + escapeHtml(id) + '" aria-label="Remove">✕</button></span>'
+    ).join('') +
+      (extra > 0 ? '<a class="ap-emp-chip-more" id="apReqRepMoreLink">+' + extra + ' more</a>' : '') +
+      '<a class="ap-emp-chip-clear" id="apReqRepClearAllLink">Clear all</a>';
+  }
+  async function apReqRepLoad() {
+    const params = apReqRepQuery();
+    try {
+      const res = await fetch('/api/attendance/reports/requests?' + params.toString());
+      const data = await res.json();
+      const rows = data.ok ? data.items : [];
+      document.getElementById('apReqRepCount').textContent = rows.length + ' record' + (rows.length === 1 ? '' : 's');
+      document.getElementById('apReqRepGroups').innerHTML = apReqRepGroupsHtml(rows, document.getElementById('apReqRepType').value);
+    } catch (err) {
+      document.getElementById('apReqRepGroups').innerHTML = '<div class="wf-auto-err">Could not load.</div>';
+    }
+    document.getElementById('apReqRepExportBtn').href = '/api/attendance/reports/requests/export?' + params.toString();
+    apReqRepRenderChips();
+  }
+  async function apReqRepInit() {
+    apReqRepEmps = [];
+    await apReqRepEnsureEmpCache();
+    await apReqRepLoad();
+  }
+  function apRepEmpShown() {
+    const q = apRepEmpSearchQ.toLowerCase();
+    const all = (apRepEmpCache && apRepEmpCache.employees) || [];
+    return all.filter((e) => (apRepEmpDeptQ === 'All' || e.department === apRepEmpDeptQ) &&
+      (!q || e.name.toLowerCase().includes(q) || e.employeeId.toLowerCase().includes(q)));
+  }
+  function apRepEmpRenderList() {
+    const shown = apRepEmpShown();
+    document.getElementById('apRepEmpList').innerHTML = shown.map((e) =>
+      '<label class="ap-rep-emp-row"><input type="checkbox" data-ap-rep-emp-tog="' + escapeHtml(e.employeeId) + '" ' +
+      (apRepEmpPickTmp.includes(e.employeeId) ? 'checked' : '') + '><div><b>' + escapeHtml(e.name) + '</b>' +
+      '<div class="ap-row-sub">' + escapeHtml(e.employeeId) + ' · ' + escapeHtml(e.department || '') + '</div></div></label>'
+    ).join('') || '<div class="wf-rem-empty">No employee found</div>';
+    document.getElementById('apRepEmpCount').textContent = apRepEmpPickTmp.length ? apRepEmpPickTmp.length + ' selected' : 'All';
+    document.getElementById('apRepEmpSelectAll').checked = shown.length > 0 && shown.every((e) => apRepEmpPickTmp.includes(e.employeeId));
+  }
+  async function apRepEmpOpenPicker() {
+    apRepEmpPickTmp = apReqRepEmps.slice();
+    apRepEmpSearchQ = '';
+    apRepEmpDeptQ = 'All';
+    await apReqRepEnsureEmpCache();
+    const depts = Array.from(new Set(((apRepEmpCache && apRepEmpCache.employees) || []).map((e) => e.department).filter(Boolean))).sort();
+    document.getElementById('apRepEmpDept').innerHTML = '<option value="All">All depts</option>' +
+      depts.map((d) => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('');
+    document.getElementById('apRepEmpSearch').value = '';
+    apRepEmpRenderList();
+    document.getElementById('apRepEmpOverlay').hidden = false;
+  }
+  function apRepEmpClosePicker() { document.getElementById('apRepEmpOverlay').hidden = true; }
+
+  // Guarded as one block (not a bare getElementById().addEventListener
+  // chain per line) - this file's own established convention for a
+  // section's wiring, since attendance-payroll.js also loads in other,
+  // minimal test harnesses (e.g. check-attendance-payroll-face-detection-ui.js)
+  // that never render #apReportsView's markup at all; an unguarded chain
+  // would throw on the very first missing element and abort every line of
+  // setup after it in this whole file, not just this section.
+  const apReqRepTypeSel = document.getElementById('apReqRepType');
+  if (apReqRepTypeSel) {
+    apReqRepTypeSel.addEventListener('change', apReqRepLoad);
+    document.getElementById('apReqRepStatus').addEventListener('change', apReqRepLoad);
+    document.getElementById('apReqRepFrom').addEventListener('change', apReqRepLoad);
+    document.getElementById('apReqRepTo').addEventListener('change', apReqRepLoad);
+    document.getElementById('apReqRepEmpBtn').addEventListener('click', apRepEmpOpenPicker);
+    document.getElementById('apRepEmpCloseBtn').addEventListener('click', apRepEmpClosePicker);
+    document.getElementById('apRepEmpCancelBtn').addEventListener('click', apRepEmpClosePicker);
+    document.getElementById('apRepEmpOverlay').addEventListener('click', (e) => {
+      if (e.target.id === 'apRepEmpOverlay') apRepEmpClosePicker();
+    });
+    document.getElementById('apRepEmpApplyBtn').addEventListener('click', () => {
+      apReqRepEmps = apRepEmpPickTmp.slice();
+      apRepEmpClosePicker();
+      apReqRepLoad();
+    });
+    document.getElementById('apRepEmpSearch').addEventListener('input', (e) => { apRepEmpSearchQ = e.target.value; apRepEmpRenderList(); });
+    document.getElementById('apRepEmpDept').addEventListener('change', (e) => { apRepEmpDeptQ = e.target.value; apRepEmpRenderList(); });
+    document.getElementById('apRepEmpClearBtn').addEventListener('click', () => { apRepEmpPickTmp = []; apRepEmpRenderList(); });
+    document.getElementById('apRepEmpSelectAll').addEventListener('change', (e) => {
+      const ids = apRepEmpShown().map((x) => x.employeeId);
+      apRepEmpPickTmp = e.target.checked ? Array.from(new Set(apRepEmpPickTmp.concat(ids))) : apRepEmpPickTmp.filter((id) => !ids.includes(id));
+      apRepEmpRenderList();
+    });
+    document.getElementById('apRepEmpList').addEventListener('change', (e) => {
+      const cb = e.target.closest('[data-ap-rep-emp-tog]');
+      if (!cb) return;
+      const id = cb.dataset.apRepEmpTog;
+      apRepEmpPickTmp = cb.checked ? Array.from(new Set(apRepEmpPickTmp.concat([id]))) : apRepEmpPickTmp.filter((x) => x !== id);
+      apRepEmpRenderList();
+    });
+    document.getElementById('apReqRepEmpChips').addEventListener('click', (e) => {
+      const removeBtn = e.target.closest('[data-ap-req-rep-remove-emp]');
+      if (removeBtn) { apReqRepEmps = apReqRepEmps.filter((id) => id !== removeBtn.dataset.apReqRepRemoveEmp); apReqRepLoad(); return; }
+      if (e.target.id === 'apReqRepMoreLink') { apRepEmpOpenPicker(); return; }
+      if (e.target.id === 'apReqRepClearAllLink') { apReqRepEmps = []; apReqRepLoad(); }
+    });
+  }
 
   // ---------------- Audit Trail (Phase 5) ----------------
   async function loadAudit() {

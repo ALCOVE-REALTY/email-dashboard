@@ -449,6 +449,45 @@ router.get('/reports/attendance', async (req, res) => {
   res.json({ ok: true, report: await reportsService.employeeAttendanceReport(empCode, from, to) });
 });
 
+// Reports - Leave/WFH/Outdoor-Duty request report (2026-12, direct
+// instruction). `scope` is resolved HERE, server-side, from the gated
+// access result - a HOD/restricted caller's `empCodes` filter (and the
+// employee-picker list) is ALWAYS intersected with their own resolved
+// team by reportsService itself; this route never trusts a client-sent
+// "fullAccess"/"team" value.
+function reportScopeFor(access, req) {
+  return { fullAccess: Boolean(access.isOwner || access.permission === 'Full access'), hrEmail: req.hrUser && req.hrUser.email };
+}
+function parseEmpCodesParam(raw) {
+  if (!raw) return [];
+  return String(raw).split(',').map((s) => s.trim()).filter(Boolean);
+}
+router.get('/reports/requests', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const { type, status, from, to } = req.query;
+  const empCodes = parseEmpCodesParam(req.query.empCodes);
+  const rows = await reportsService.listRequestReport({ type, status, empCodes, from, to }, reportScopeFor(access, req));
+  res.json({ ok: true, items: rows });
+});
+router.get('/reports/requests/employees', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const scope = reportScopeFor(access, req);
+  res.json({ ok: true, fullAccess: scope.fullAccess, employees: await reportsService.reportableEmployees(scope) });
+});
+router.get('/reports/requests/export', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const { type, status, from, to } = req.query;
+  const empCodes = parseEmpCodesParam(req.query.empCodes);
+  const rows = await reportsService.listRequestReport({ type, status, empCodes, from, to }, reportScopeFor(access, req));
+  const csv = reportsService.requestReportCsv(rows);
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="request-report.csv"');
+  res.send(csv);
+});
+
 // ---------------- Audit Trail (apAudit) ----------------
 router.get('/audit', async (req, res) => {
   const access = await gateView(req, res, 'apAudit');

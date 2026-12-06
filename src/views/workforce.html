@@ -3957,7 +3957,84 @@
         <button type="button" class="wf-ai-action-btn outline" id="apPunchAuditLoadBtn">Load</button>
       </div>
       <div class="wf-rem-list" id="apPunchAuditList"></div>
+
+      <!-- Request Report (2026-12, direct instruction) - Leave/WFH/
+           Outdoor-Duty applications, ported from the demo console's own
+           V.reports. Filter by type/status/employee(s)/date range, with
+           CSV export honouring every active filter. -->
+      <div class="ap-section-title">Request Report</div>
+      <div class="ap-form-grid" style="padding:0 4px">
+        <label class="wf-rem-field">
+          <span>Request type</span>
+          <select id="apReqRepType">
+            <option value="All">All</option>
+            <option value="LeaveApply">Leave Apply</option>
+            <option value="WFHApply">WFH Apply</option>
+            <option value="ODApply">Outdoor Duty</option>
+          </select>
+        </label>
+        <label class="wf-rem-field">
+          <span>Status</span>
+          <select id="apReqRepStatus">
+            <option value="All">All</option>
+            <option value="Pending">Pending</option>
+            <option value="Approved">Approved</option>
+            <option value="Rejected">Rejected</option>
+          </select>
+        </label>
+        <label class="wf-rem-field">
+          <span>Employee</span>
+          <button type="button" class="ap-msel" id="apReqRepEmpBtn">
+            <span id="apReqRepEmpLabel">All</span>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+        </label>
+        <label class="wf-rem-field">
+          <span>Date range</span>
+          <div class="wf-rem-field-row" style="flex-wrap:nowrap">
+            <input type="date" id="apReqRepFrom" />
+            <input type="date" id="apReqRepTo" />
+          </div>
+        </label>
+      </div>
+      <div class="ap-emp-chips" id="apReqRepEmpChips"></div>
+      <div class="ap-row" style="border-bottom:none">
+        <span class="ap-row-sub" id="apReqRepCount">0 records</span>
+        <a class="wf-ai-action-btn outline small" id="apReqRepExportBtn" href="#" download>Export CSV</a>
+      </div>
+      <div id="apReqRepGroups"></div>
     </section>
+
+    <!-- Request Report employee picker (2026-12) - multi-select: search
+         by name/ID, department filter, select-all-shown, Clear/Cancel/
+         Apply. Reuses the existing .wf-modal-overlay/.wf-mail-compose
+         chrome every other WI picker overlay in this app already uses. -->
+    <div class="wf-modal-overlay" id="apRepEmpOverlay" hidden>
+      <div class="wf-mail-compose" role="dialog" aria-modal="true" aria-label="Select employees">
+        <div class="wf-mail-compose-head">
+          <h3>Select employees</h3>
+          <span class="ap-row-sub" id="apRepEmpCount"></span>
+          <button class="wf-icon-btn" id="apRepEmpCloseBtn" type="button" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="wf-mail-compose-body">
+          <div class="ap-rep-emp-filters">
+            <input type="text" id="apRepEmpSearch" placeholder="Search name or ID…" autocomplete="off" />
+            <select id="apRepEmpDept"><option value="All">All depts</option></select>
+          </div>
+          <div class="ap-rep-emp-toolbar">
+            <label class="ap-inline-check"><input type="checkbox" id="apRepEmpSelectAll" /> Select all shown</label>
+            <a class="ap-emp-chip-clear" id="apRepEmpClearBtn">Clear</a>
+          </div>
+          <div class="ap-rep-emp-list" id="apRepEmpList"></div>
+        </div>
+        <div class="wf-mail-compose-foot">
+          <button class="wf-clear-btn" id="apRepEmpCancelBtn" type="button">Cancel</button>
+          <button class="wf-send-mail-btn" id="apRepEmpApplyBtn" type="button"><span>Apply</span></button>
+        </div>
+      </div>
+    </div>
     <section id="apOrgView" class="wf-view" hidden>
       <div class="wf-page-head" data-wi-enter="block">
         <button class="wf-icon-btn" data-back-to-ap-hub aria-label="Back to Attendance & Payroll">

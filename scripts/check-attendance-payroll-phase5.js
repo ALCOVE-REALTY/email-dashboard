@@ -35,9 +35,15 @@ async function callRoute(router, method, routePath, { query, email } = {}) {
   return { status: res.statusCode, body: res._json };
 }
 
+const RP_DEPT = 'ReportsPhase5Dept';
+const RP_OTHER_DEPT = 'ReportsPhase5OtherDept';
+const RP_TEAM_IDS = Array.from({ length: 12 }, (_, i) => 'RP' + (i + 1));
 const FAKE_EMPLOYEES = [
   { employeeId: 'OV1', name: 'Overview Tester One', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
-  { employeeId: 'OV2', name: 'Overview Tester Two', department: 'Finance', status: 'ACTIVE', contactNumber: '' }
+  { employeeId: 'OV2', name: 'Overview Tester Two', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
+  { employeeId: 'RPHOD', name: 'Reports Hod Tester', department: RP_DEPT, status: 'ACTIVE', email: 'rphod@ap-phase5-test.local', emailPersonal: '' },
+  ...RP_TEAM_IDS.map((id, i) => ({ employeeId: id, name: 'Reports Team Member ' + (i + 1), department: RP_DEPT, status: 'ACTIVE', email: '', emailPersonal: '' })),
+  { employeeId: 'RPX', name: 'Reports Outsider', department: RP_OTHER_DEPT, status: 'ACTIVE', email: '', emailPersonal: '' }
 ];
 function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
 
@@ -55,6 +61,7 @@ async function main() {
   const sectionAccessService = require('../src/attendancePayroll/sectionAccessService');
   const leaveRequestService = require('../src/attendancePayroll/leaveRequestService');
   const outdoorRequestService = require('../src/attendancePayroll/outdoorRequestService');
+  const departmentService = require('../src/attendancePayroll/departmentService');
   const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');
 
   try {
@@ -132,6 +139,73 @@ async function main() {
     });
     await checkAsync('GET /audit - View only (has apAudit) gets through', async () => (await callRoute(attendancePayrollRoutes, 'get', '/audit', { email: 'viewonly-p5@test.local' })).status !== 403);
     await checkAsync('GET /audit - Approvals only (no apAudit in its list) gets 403', async () => (await callRoute(attendancePayrollRoutes, 'get', '/audit', { email: 'approvals-p5@test.local' })).status === 403);
+
+    console.log('='.repeat(70));
+    console.log('Reports - Request Report (2026-12): ODR type, multi-select, CSV export, HOD team-only scoping');
+    console.log('='.repeat(70));
+    await departmentService.setOverlay({ name: RP_DEPT, hodEmpCode: 'RPHOD', managerAccess: true, by: 'owner@test.local' });
+    for (const id of RP_TEAM_IDS.concat(['RPX'])) {
+      await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: id, policyCode: 'HO', by: 'owner@test.local' });
+    }
+    const leaveService = require('../src/attendancePayroll/leaveService');
+    await leaveService.creditLedger({ empCode: 'RP1', type: 'PL', days: 5, by: 'owner@test.local' });
+    await leaveService.creditLedger({ empCode: 'RP2', type: 'PL', days: 5, by: 'owner@test.local' });
+    await leaveService.creditLedger({ empCode: 'RPX', type: 'PL', days: 5, by: 'owner@test.local' });
+    const rp1Req = await leaveRequestService.createRequest({ empCode: 'RP1', type: 'PL', from: EFF, to: EFF, reason: 'RP1 leave' });
+    if (!rp1Req.ok) throw new Error('fixture setup failed (RP1 leave): ' + rp1Req.error);
+    const rp2Req = await leaveRequestService.createRequest({ empCode: 'RP2', type: 'PL', from: EFF, to: EFF, reason: 'RP2 leave' });
+    if (!rp2Req.ok) throw new Error('fixture setup failed (RP2 leave): ' + rp2Req.error);
+    await leaveRequestService.decideRequest(rp2Req.record.id, 'Approved', 'owner@test.local');
+    const rp3Req = await leaveRequestService.createRequest({ empCode: 'RP3', type: 'WFH', from: EFF, to: EFF, reason: 'RP3 wfh', workPlan: 'x' });
+    if (!rp3Req.ok) throw new Error('fixture setup failed (RP3 wfh): ' + rp3Req.error);
+    const rp4Req = await outdoorRequestService.createRequest({ empCode: 'RP4', from: EFF, to: EFF, duty: 'Official', place: 'Court', reason: 'RP4 od' });
+    if (!rp4Req.ok) throw new Error('fixture setup failed (RP4 od): ' + rp4Req.error);
+    const rp5Req = await outdoorRequestService.createRequest({ empCode: 'RP5', from: EFF, to: EFF, duty: 'Official', place: 'Bank', reason: 'RP5 od' });
+    if (!rp5Req.ok) throw new Error('fixture setup failed (RP5 od): ' + rp5Req.error);
+    const rpxReq = await leaveRequestService.createRequest({ empCode: 'RPX', type: 'PL', from: EFF, to: EFF, reason: 'RPX leave (outsider)' });
+    if (!rpxReq.ok) throw new Error('fixture setup failed (RPX leave): ' + rpxReq.error);
+    await sectionAccessService.upsertAccess({ email: 'rphod@ap-phase5-test.local', permission: 'Approvals only', active: true, by: 'owner@test.local' });
+    await sectionAccessService.upsertAccess({ email: 'repfull-p5@test.local', permission: 'Full access', active: true, by: 'owner@test.local' });
+
+    await checkAsync('resolveHodTeamEmpCodes(rphod) resolves exactly the 12 RP team members, excluding RPHOD itself and the outsider RPX', async () => {
+      const team = await reportsService.resolveHodTeamEmpCodes('rphod@ap-phase5-test.local');
+      return team.length === 12 && RP_TEAM_IDS.every((id) => team.includes(id)) && !team.includes('RPHOD') && !team.includes('RPX');
+    });
+    await checkAsync('GET /reports/requests - ODApply type filter returns exactly the 2 outdoor-duty records (RP4/RP5), never a leave/WFH row', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests', { email: 'repfull-p5@test.local', query: { type: 'ODApply', status: 'All', empCodes: RP_TEAM_IDS.join(',') } });
+      return res.body.ok && res.body.items.length === 2 && res.body.items.every((r) => r.type === 'ODApply') &&
+        res.body.items.some((r) => r.empCode === 'RP4') && res.body.items.some((r) => r.empCode === 'RP5');
+    });
+    await checkAsync('GET /reports/requests - multi-select with all 12 RP team members selected returns exactly their 5 real records (RP1/RP2/RP3/RP4/RP5), nothing from RPX', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests', { email: 'repfull-p5@test.local', query: { type: 'All', status: 'All', empCodes: RP_TEAM_IDS.join(',') } });
+      return res.body.ok && res.body.items.length === 5 && res.body.items.every((r) => RP_TEAM_IDS.includes(r.empCode));
+    });
+    await checkAsync('GET /reports/requests/export - CSV export respects the exact same active filters as the JSON listing (same row count, one CSV line per row plus a header)', async () => {
+      const jsonRes = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests', { email: 'repfull-p5@test.local', query: { type: 'All', status: 'All', empCodes: RP_TEAM_IDS.join(',') } });
+      const rows = await reportsService.listRequestReport({ type: 'All', status: 'All', empCodes: RP_TEAM_IDS }, { fullAccess: true });
+      const csv = reportsService.requestReportCsv(rows);
+      const lines = csv.split('\n');
+      return jsonRes.body.items.length === 5 && lines.length === 5 + 1 && lines[0] === 'Type,Employee Code,Employee Name,From,To,Days,Status,Reason,Applied On';
+    });
+    await checkAsync('GET /reports/requests - a HOD (Approvals only, resolves via departmentService) sees ONLY their own team\'s records, never the outsider RPX\'s, even when RPX is explicitly included in empCodes', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests', { email: 'rphod@ap-phase5-test.local', query: { type: 'All', status: 'All', empCodes: RP_TEAM_IDS.concat(['RPX']).join(',') } });
+      return res.body.ok && res.body.items.length === 5 && !res.body.items.some((r) => r.empCode === 'RPX');
+    });
+    await checkAsync('GET /reports/requests - a Full access caller sees RPX\'s record too (never team-restricted)', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests', { email: 'repfull-p5@test.local', query: { type: 'All', status: 'All' } });
+      return res.body.ok && res.body.items.some((r) => r.empCode === 'RPX');
+    });
+    await checkAsync('GET /reports/requests/employees - a HOD only sees their own 12 team members in the picker list, never RPX or themselves', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests/employees', { email: 'rphod@ap-phase5-test.local' });
+      const ids = res.body.employees.map((e) => e.employeeId);
+      return res.body.ok && res.body.fullAccess === false && ids.length === 12 && RP_TEAM_IDS.every((id) => ids.includes(id)) && !ids.includes('RPHOD') && !ids.includes('RPX');
+    });
+    await checkAsync('GET /reports/requests/employees - a Full access caller sees every active employee, including RPX and RPHOD', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests/employees', { email: 'repfull-p5@test.local' });
+      const ids = res.body.employees.map((e) => e.employeeId);
+      return res.body.ok && res.body.fullAccess === true && ids.includes('RPX') && ids.includes('RPHOD');
+    });
+
     if (origOwnerEmail === undefined) delete process.env.AP_OWNER_EMAIL; else process.env.AP_OWNER_EMAIL = origOwnerEmail;
   } finally {
     employeeService.getEmployeeData = origGetEmployeeData;

@@ -90,3 +90,44 @@ section[id^="ap"] .plain.is-error::after, section[id^="ap"] .wf-site-alias-chip-
   .ap-row { flex-direction: column; align-items: stretch; }
   .ap-row label.wf-rem-field { flex-basis: auto; }
 }
+
+/* Reports - Leave/WFH/Outdoor-Duty request report (2026-12, direct
+   instruction, ported from the demo console's own .msel/repEmpPick).
+   Scoped under #apReportsView per this file's own rule 4 (never touches
+   an existing selector) - the employee-picker TRIGGER box must never
+   overlap the date-range fields above it in the same filter grid, exact
+   rule given: width:100%/max-width:100%/min-width:0/box-sizing:border-box/
+   overflow:hidden on the box itself, and flex:1/min-width:0/ellipsis on
+   its own label span - plus min-width:0 on the grid cell that holds it
+   (.ap-form-grid > label.wf-rem-field already sets min-width:0 above, so
+   the trigger reuses that same label wrapper rather than a new grid cell
+   shape). */
+#apReportsView .ap-msel {
+  width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; overflow: hidden;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: var(--wi-surface); cursor: pointer; text-align: left;
+}
+#apReportsView .ap-msel span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#apReportsView .ap-msel svg { flex: 0 0 auto; color: var(--wi-muted); }
+#apReportsView .ap-emp-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 4px 0; }
+#apReportsView .ap-emp-chip-more, #apReportsView .ap-emp-chip-clear { font-size: 0.78rem; font-weight: 700; color: var(--wi-muted); cursor: pointer; }
+#apReportsView .ap-req-table-wrap { overflow-x: auto; margin: 6px 4px 0; }
+#apReportsView table.ap-req-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+#apReportsView table.ap-req-table th, #apReportsView table.ap-req-table td {
+  text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--wi-border, #EDEDF3); vertical-align: top;
+}
+#apReportsView table.ap-req-table th { color: var(--wi-muted); font-weight: 700; font-size: 0.72rem; white-space: nowrap; }
+#apReportsView .ap-req-trail { font-size: 0.7rem; color: var(--wi-muted); margin-top: 3px; }
+
+/* Employee picker sheet (repEmpPick port) - reuses the existing
+   .wf-modal-overlay/.wf-mail-compose chrome every other WI picker
+   overlay in this app already uses, never a new overlay component. */
+#apRepEmpOverlay .ap-rep-emp-filters { display: flex; gap: 8px; flex-wrap: nowrap; }
+#apRepEmpOverlay .ap-rep-emp-filters input { flex: 1; min-width: 0; }
+#apRepEmpOverlay .ap-rep-emp-filters select { width: auto; flex: 0 0 auto; }
+#apRepEmpOverlay .ap-rep-emp-toolbar { display: flex; align-items: center; justify-content: space-between; margin: 10px 2px; font-size: 0.8rem; }
+#apRepEmpOverlay .ap-rep-emp-list { max-height: 44vh; overflow-y: auto; display: flex; flex-direction: column; }
+#apRepEmpOverlay .ap-rep-emp-row {
+  display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--wi-border, #EDEDF3); cursor: pointer;
+}
+#apRepEmpOverlay .ap-rep-emp-row:last-child { border-bottom: none; }

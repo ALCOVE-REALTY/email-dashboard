@@ -478,3 +478,31 @@ Tomar ঠিক exact 2-ta udahoron notun test hisebe lock kora holo `check-atte
 ### Commit
 
 `public/attendx-demo/demo-engine.js`, `public/attendx-demo/demo.css`, `scripts/check-attendance-payroll-phase3.js`, `scripts/check-attendance-payroll-phase4.js`, `scripts/check-attendance-payroll-home-ui.js` (notun file), `scripts/run-pre-push-checks.js`, ei PROGRESS_REPORT.md — `feature/attendance-payroll`-e **local commit only, push/deploy kora hoyni**.
+
+## Round 15 — WI Console Reports: Outdoor Duty type, employee multi-select, layout fix, HOD team-scoping (net-new feature)
+
+Tumi diyechile WI console-er demo (`WI_Attendance_Payroll_Console.html`, `V.reports`) source of truth dhore 5-ta point. Real app-e Reports-er ei request-report feature-ta **age kichu chhilo na** (`reportsService.js`-e shudhu single-employee attendance report chhilo) — tai eita ekta net-new build, "update" na.
+
+### 1. Request type — Outdoor Duty jog (ODR allReq()-e dhoke na)
+
+`reportsService.js`-e notun `buildRequestRows()` — Leave/WFH applications + Outdoor-Duty requests ekta merged shape-e, demo-r `repReq()`-er hubohu: ODR label `"Outdoor Duty · <duty>"`, reason-e `(approved <from> – <to>)` jodi approved date alada hoy, HR remark soho. ODR server-e `outdoorRequestService`-er nijer `decideRequest()`-i thake (HR Desk-e alada) — ei report-e kono approve/reject action nei, shudhu read-only listing. Notun 3-ta route: `GET /reports/requests` (filtered listing), `GET /reports/requests/employees` (picker-er jonno scoped employee list), `GET /reports/requests/export` (CSV — `listRequestReport()` theke, SOB active filter mene — age ekdom-i chhilo na, tai "bug fix" na, notun feature).
+
+### 2/3. Employee multi-select + layout fix
+
+Client-e (`workforce.html`/`attendance-payroll.js`) notun "Request Report" section: type/status/employee(multi)/date-range filter, chip row (max 8 + "+N more" + "Clear all"), 3-ta report table (Leave/WFH/Outdoor Duty Application Report). Employee picker ekta notun `.wf-modal-overlay` sheet (`#apRepEmpOverlay`) — search (naam/ID), dept dropdown, "Select all shown", checkbox list, Clear/Cancel/Apply — demo-r `repEmpPick()` hubohu, WI-r existing `.wf-mail-compose` chrome reuse kore (notun component na). Layout fix: tumi exact je CSS diyechile (`.msel{width:100%;max-width:100%;min-width:0;box-sizing:border-box;overflow:hidden}` + span rule), oi exact values `.ap-msel`/`.ap-msel span` hisebe `attendance-payroll.css`-e add kora holo, `#apReportsView`-e scoped (file-er nijer rule 4 — kono existing selector touch na).
+
+### 4. Permission + server — HOD team-scoping (tomar confirm kora design)
+
+Demo-r role-based model (HR=shobai, manager=myTeam()) real app-er email-grant model-e map korar jonno tomake jiggesh korechilam — tumi confirm korle: **HOD = `departmentService`-er `hodEmpCode`**. Design: HR console user-er login email (`req.hrUser.email`) direct match kora hoy Employee_Master-er `email`/`emailPersonal` column-er shathe (same approach `findOwnerEmployeeRecord()`-er nijer comment-e "never generally safe" bole flag kora, kintu ekhane fail-direction SAFE — resolve na hole EMPTY team, kokhono "sobai" na), tarpor `departmentService.managerAccessDepartmentsFor(employeeId)` diye je department(gulo) head kore. `sectionAccessService`-er permission 'Owner' ba 'Full access' hole shobsomoy shobai dekhe (team-restrict kokhono na); onno jekono permission (Approvals only/Payroll only/View only) hole shudhu nijer department-er ACTIVE employee-ra (nijeke excluding, demo-r `myTeam()`-er moto) — kono department resolve na hole EMPTY team (restrictive default). Server-side enforce (`reportsService.listRequestReport`/`reportableEmployees`) — client-sent `empCodes` list-e HOD onno team-er ID pathale seta silently excluded hoy, kokhono trust kora hoyna.
+
+### 5. Test (full gate, 3x consecutive clean)
+
+- `check-attendance-payroll-phase5.js`: **20/20** (notun 8-ta check) — 12-jon fake team member + 1 outsider + ekta HOD fixture diye: ODR type filter count, 12-employee multi-select, CSV export row-count JSON-er shathe match, HOD team-only restriction (outsider explicitly include korleo bad dey), Full access shobai dekhe, employee-picker list-o shei same scoping mene. Regression-proof: team-scoping filter temporarily revert kore dekhano holo exactly 1-ta test fail kore (HOD restriction), tarpor restore.
+- `check-attendance-payroll-reports-ui.js` (**notun file, 22/22**): 360px width + boro font (22px root) — employee box ar date-range field kono obosthatei visually overlap kore na, horizontal page-scroll hoyna, `.ap-msel` nijer overflow:hidden thik moto kaj kore (12-jon long-name employee select kore proven), picker search/select-all/clear/cancel shob thik.
+- Ekta live bug nijei dhora porlo ei round-e: notun wiring code (`document.getElementById(...).addEventListener`, kono null-check chhara) `check-attendance-payroll-face-detection-ui.js`-er minimal harness-e crash korchilo (shei harness-e `#apReportsView` markup thake na) — fix kora holo ekta single `if (apReqRepTypeSel)` guard diye (file-er nijer existing convention), shob suite abar clean.
+- `check-attendance-payroll-section-sweep.js` (full AP sweep, existing file, change hoyni) notun Reports button/overlay-o click kore dekhlo — kono notun JS error nei.
+- Full parallel gate (`node scripts/run-pre-push-checks.js`) **3 bar consecutive clean**.
+
+### Commit
+
+`src/attendancePayroll/reportsService.js`, `src/attendancePayrollRoutes.js`, `src/views/workforce.html`, `public/js/attendance-payroll.js`, `public/css/attendance-payroll.css`, `scripts/check-attendance-payroll-phase5.js`, `scripts/check-attendance-payroll-reports-ui.js` (notun file), `scripts/run-pre-push-checks.js`, ei PROGRESS_REPORT.md — `feature/attendance-payroll`-e **local commit only, push/deploy kora hoyni**.
