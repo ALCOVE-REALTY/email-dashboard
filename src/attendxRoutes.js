@@ -146,6 +146,7 @@ router.post('/punch', employeeAuthService.requireEmployeeAuth, async (req, res) 
     faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp
   });
   if (result.requiresChallenge) return res.json(result); // not an error - client resubmits with the challenge
+  if (result.requiresMoreFrames) return res.json(result); // not an error - client silently captures a few more frames and resubmits (FACE PUNCH UX SIMPLIFY)
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });

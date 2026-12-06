@@ -23,6 +23,7 @@ const officeLocationService = require('./attendancePayroll/officeLocationService
 const apHolidaysService = require('./attendancePayroll/apHolidaysService');
 const leaveService = require('./attendancePayroll/leaveService');
 const faceTemplateService = require('./attendancePayroll/faceTemplateService');
+const policyService = require('./attendancePayroll/policyService');
 const apStore = require('./attendancePayroll/apStore');
 const ruleVersionEngine = require('./attendancePayroll/ruleVersionEngine');
 const payCycleService = require('./attendancePayroll/payCycleService');
@@ -332,6 +333,32 @@ router.delete('/faces/:empCode', async (req, res) => {
   const result = await faceTemplateService.removeFace(req.params.empCode, req.hrUser.email);
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
+});
+
+// ---------------- Matching settings (apFaces page, 2026-12 direct
+// instruction) - a global (not yet per-site) bridge onto policyService's
+// own faceThreshold/livenessMode, so HR can actually reach the opt-in
+// "Strict" liveness mode at all (previously only settable by hand in
+// Redis). Per-site scoping is explicitly deferred - see
+// PROGRESS_REPORT.md. Only faceThreshold/livenessMode are exposed here -
+// every other field on the ap_policy blob (PF/ESIC/PT/cutoff, a later
+// phase's own Policy Engine page) is untouched. ------------------------
+router.get('/policy/matching', async (req, res) => {
+  const access = await gateView(req, res, 'apFaces');
+  if (!access) return;
+  const policy = await policyService.getPolicy();
+  res.json({ ok: true, faceThreshold: policy.faceThreshold, livenessMode: policy.livenessMode });
+});
+router.post('/policy/matching', async (req, res) => {
+  const access = await gateView(req, res, 'apFaces', { write: true });
+  if (!access) return;
+  const { faceThreshold, livenessMode } = req.body || {};
+  if (livenessMode !== 'ai' && livenessMode !== 'ai_strict') return res.status(400).json({ ok: false, error: 'livenessMode must be "ai" or "ai_strict".' });
+  const th = Number(faceThreshold);
+  if (!Number.isFinite(th) || th < 0.3 || th > 0.6) return res.status(400).json({ ok: false, error: 'faceThreshold must be a number between 0.30 and 0.60.' });
+  const result = await policyService.updatePolicy({ faceThreshold: th, livenessMode }, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json({ ok: true, faceThreshold: result.policy.faceThreshold, livenessMode: result.policy.livenessMode });
 });
 
 // ---------------- AttendX account actions (apFaces - same page HR

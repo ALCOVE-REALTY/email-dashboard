@@ -435,9 +435,9 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('recordPunch rejects a missing GPS fix', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: null, lng: null, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
     await checkAsync('recordPunch rejects an employee with no face registered', async () => (await punchService.recordPunch({ empCode: 'E2', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
-    await checkAsync('recordPunch rejects fewer than 3 face frames (no fallback to a single/double frame)', async () => {
+    await checkAsync('recordPunch rejects fewer than 3 face frames (no fallback to a single/double frame), with the unified employee-facing message', async () => {
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES.slice(0, 2), antiSpoofFrames: DUMMY_SPOOF_FRAMES });
-      return r.ok === false && /3/.test(r.error);
+      return r.ok === false && r.error === punchService.UNAUTHORIZED_FACE_MESSAGE;
     });
     await checkAsync('recordPunch rejects a face that does not match (a colleague\'s face is refused)', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
     await checkAsync('recordPunch rejects when only ONE of the 3 frames is a genuine match (no averaging/majority vote - every frame must independently pass)', async () => {
@@ -488,36 +488,53 @@ async function main() {
     advanceClock(70000);
 
     console.log('='.repeat(70));
-    console.log('Punch flow - AI anti-spoof + active challenge (2026-12 security fix, Part B - replaces the old auto/blink/off liveness modes)');
+    console.log('Punch flow - AI anti-spoof (FACE PUNCH UX SIMPLIFY, 2026-12 direct instruction): default \'ai\' mode never issues an active challenge - a borderline score silently asks for a few MORE frames instead; only the opt-in \'ai_strict\' mode still uses the active challenge');
     console.log('='.repeat(70));
+    const EXTENDED_SPOOF_FRAMES = [{}, {}, {}, {}, {}]; // length >= BORDERLINE_RETRY_FRAME_COUNT - signals "this is already the retry"
     // E1 stays on its original HO policy throughout - MULTIPLE PUNCH applies
     // regardless of policy now, GRP.multi is no longer read anywhere (point 5).
     await checkAsync('default policy liveness mode is "ai" (the old auto/blink/off modes no longer exist)', async () => (await policyService.getPolicy()).livenessMode === 'ai');
-    await checkAsync('a confidently-fake score (below livenessChallengeScore) is rejected outright, never offered a challenge', async () => {
+    await checkAsync('a confidently-fake score (below livenessChallengeScore) is rejected outright with the unified message, never offered a challenge or more frames', async () => {
       stubbedAvgScore = 0.1;
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       stubbedAvgScore = 0.95;
-      return r.ok === false && !r.requiresChallenge && /live face/i.test(r.error);
+      return r.ok === false && !r.requiresChallenge && !r.requiresMoreFrames && r.error === punchService.UNAUTHORIZED_FACE_MESSAGE;
     });
-    let borderlineChallenge;
-    await checkAsync('a borderline score (between the two thresholds) returns requiresChallenge instead of accepting or rejecting outright', async () => {
+    await checkAsync('a borderline score (between the two thresholds), default "ai" mode: asks for more frames, never an active challenge', async () => {
       stubbedAvgScore = 0.5;
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === false && r.requiresMoreFrames === true && !r.requiresChallenge && !r.challenge;
+    });
+    await checkAsync('resubmitting with the combined/extended frame set, STILL borderline, rejects with the unified message (never loops asking for more again)', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: EXTENDED_SPOOF_FRAMES });
+      return r.ok === false && !r.requiresMoreFrames && r.error === punchService.UNAUTHORIZED_FACE_MESSAGE;
+    });
+    await checkAsync('resubmitting with the extended frame set once the score clears the pass threshold completes the punch - no challenge, face.challenge is null', async () => {
+      stubbedAvgScore = 0.8;
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: EXTENDED_SPOOF_FRAMES });
       stubbedAvgScore = 0.95;
+      if (!r.ok) return false;
+      advanceClock(70000);
+      await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.record.face.challenge === null && r.record.face.livenessMode === 'ai';
+    });
+    advanceClock(70000);
+    await policyService.updatePolicy({ livenessMode: 'ai_strict' }, 'owner@test.local');
+    let borderlineChallenge;
+    await checkAsync('"ai_strict" mode always requires the challenge, even with a clearly-live score', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       borderlineChallenge = r.challenge;
       return r.ok === false && r.requiresChallenge === true && borderlineChallenge && borderlineChallenge.token && (borderlineChallenge.direction === 'left' || borderlineChallenge.direction === 'right');
     });
-    await checkAsync('resubmitting the challenge with the WRONG direction yaw swing is rejected, and the token is single-use (consumed either way)', async () => {
-      stubbedAvgScore = 0.5;
+    await checkAsync('"ai_strict": resubmitting the challenge with the WRONG direction yaw swing is rejected with the unified message, and the token is single-use (consumed either way)', async () => {
       const freshChallenge = (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).challenge;
       const wrongYaws = freshChallenge.direction === 'right' ? [-0.2, -0.18, -0.19] : [0.2, 0.18, 0.19];
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, challengeToken: freshChallenge.token, challengeYaws: wrongYaws });
-      if (r.ok !== false) return false;
+      if (r.ok !== false || r.error !== punchService.UNAUTHORIZED_FACE_MESSAGE) return false;
       const reuse = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, challengeToken: freshChallenge.token, challengeYaws: wrongYaws });
-      stubbedAvgScore = 0.95;
       return reuse.ok === false; // the already-consumed token can never succeed on a second try either
     });
-    await checkAsync('resubmitting the SAME borderline challenge with the correct-direction yaw swing completes the punch, record carries face.challenge', async () => {
+    await checkAsync('"ai_strict": resubmitting the SAME borderline challenge with the correct-direction yaw swing completes the punch, record carries face.challenge', async () => {
       const yaws = borderlineChallenge.direction === 'right' ? [0.15, 0.16, 0.14] : [-0.15, -0.16, -0.14];
       stubbedAvgScore = 0.5;
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, challengeToken: borderlineChallenge.token, challengeYaws: yaws });
@@ -528,11 +545,6 @@ async function main() {
       return r.record.face.challenge && r.record.face.challenge.passed === true && r.record.face.challenge.direction === borderlineChallenge.direction;
     });
     advanceClock(70000);
-    await checkAsync('"ai_strict" mode always requires the challenge, even with a clearly-live score', async () => {
-      await policyService.updatePolicy({ livenessMode: 'ai_strict' }, 'owner@test.local');
-      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
-      return r.ok === false && r.requiresChallenge === true;
-    });
     await checkAsync('"ai_strict" mode: the real challenge resubmission still completes the punch once passed (IN then OUT, each needing its own challenge)', async () => {
       async function punchWithChallenge(type) {
         const first = await punchService.recordPunch({ empCode: 'E1', type, lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
@@ -676,6 +688,32 @@ async function main() {
     await checkAsync('POST /employee-access/:empCode/revoke-sessions - Full access succeeds', async () => {
       const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/:empCode/revoke-sessions', { email: 'full-p3@test.local', params: { empCode: 'E1' } });
       return res.status !== 403 && res.body.ok === true;
+    });
+
+    console.log('='.repeat(70));
+    console.log('Routes - Matching settings (apFaces page, 2026-12 direct instruction) - global faceThreshold/livenessMode bridge');
+    console.log('='.repeat(70));
+    await checkAsync('GET /policy/matching - Approvals only (apFaces not in its list) gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/policy/matching', { email: 'approvals-p3@test.local' })).status === 403);
+    await checkAsync('GET /policy/matching - Full access returns the real policy (default "ai")', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'get', '/policy/matching', { email: 'full-p3@test.local' });
+      return res.status !== 403 && res.body.ok === true && res.body.livenessMode === 'ai' && res.body.faceThreshold === 0.45;
+    });
+    await checkAsync('POST /policy/matching - Approvals only gets 403, never writes', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy/matching', { email: 'approvals-p3@test.local', body: { faceThreshold: 0.5, livenessMode: 'ai_strict' } })).status === 403);
+    await checkAsync('POST /policy/matching - rejects an invalid livenessMode (never silently falls back)', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy/matching', { email: 'full-p3@test.local', body: { faceThreshold: 0.5, livenessMode: 'off' } });
+      return res.status === 400 && res.body.ok === false;
+    });
+    await checkAsync('POST /policy/matching - rejects an out-of-range faceThreshold', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy/matching', { email: 'full-p3@test.local', body: { faceThreshold: 2, livenessMode: 'ai' } });
+      return res.status === 400 && res.body.ok === false;
+    });
+    await checkAsync('POST /policy/matching - Full access saves "ai_strict", GET reflects it back, then restore "ai" for every test above this point', async () => {
+      const saveRes = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy/matching', { email: 'full-p3@test.local', body: { faceThreshold: 0.5, livenessMode: 'ai_strict' } });
+      if (saveRes.status === 403 || !saveRes.body.ok || saveRes.body.livenessMode !== 'ai_strict') return false;
+      const getRes = await callAttendanceRoute(attendancePayrollRoutes, 'get', '/policy/matching', { email: 'full-p3@test.local' });
+      const matches = getRes.body.ok === true && getRes.body.livenessMode === 'ai_strict' && getRes.body.faceThreshold === 0.5;
+      await policyService.updatePolicy({ faceThreshold: 0.45, livenessMode: 'ai' }, 'owner@test.local');
+      return matches;
     });
   } finally {
     employeeService.getEmployeeData = origGetEmployeeData;

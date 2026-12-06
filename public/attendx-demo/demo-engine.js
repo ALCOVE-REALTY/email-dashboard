@@ -160,10 +160,10 @@ function fLive(lm){const p=lm.positions;const ear=(a,b,c,d,e,f)=>(Math.hypot(p[b
 function fNearestOther(desc,me){let best=null;Object.keys(FACES).forEach(id=>{if(id===me)return;const d=fDist(desc,FACES[id].d);if(!best||d<best.d)best={id,d}});return best}
 
 /* ---- punch flow ---- */
-let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,done:false,frames:[],lastCapture:0,challenge:null};
+let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,done:false,frames:[],lastCapture:0,challenge:null,frameTarget:3};
 function stopCam(){CAM.loop=false;if(CAM.stream){CAM.stream.getTracks().forEach(t=>t.stop());CAM.stream=null}if(CAM.clock){clearInterval(CAM.clock);CAM.clock=null}}
 function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's IN and OUT are already marked");return}if(type==='OUT'&&!todayState().i){toast('Punch IN first');return}
- stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,frames:[],lastCapture:0,challenge:null,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
+ stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,frames:[],lastCapture:0,challenge:null,frameTarget:3,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
  const reg=FACES[ME];
  openM(`<div class="fv"><div class="fvh"><button class="fvb" onclick="closeM()" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><div class="fvt"><b>Face Verification</b><span>Punch ${type}</span></div><button class="fvb" onclick="closeM();go('attendance')" aria-label="Attendance history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg></button></div>
  <div class="fvbody"><div class="camwrap" id="camwrap"><video id="pvid" autoplay playsinline muted></video><div class="fring" id="fring"><i></i><i></i><i></i><i></i></div><div class="fvok" id="fvok"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><div class="camst" id="camst">${reg?'Starting camera…':''}</div></div>
@@ -182,7 +182,7 @@ function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's 
 function fStep(id,st){const e=$('#'+id);if(e)e.className=st||'';if(typeof fvSync==='function')fvSync()}
 function fvSync(){const lv=$('#plocv');if(lv&&!CAM.done){const p=CAM.pos,pl=$('#ploc'),bad=pl&&/bad|block/.test(pl.className);lv.textContent=p?(p.allowed?(p.mode==='OUTDOOR'?'Outdoor duty · '+(p.duty||''):p.site):'Outside registered location'):bad?'Location unavailable':'Getting your location…';lv.className=p&&!p.allowed||bad?'bad':''}
  const st=$('#fvst');if(!st||CAM.done)return;const c=k=>($('#'+k)||{}).className||'';let cls='',t='Verifying your face…';
- if(!FACES[ME]){cls='bad';t='Face not registered'}else if(c('fs1')==='bad'){cls='bad';t='Face not matched'}else if(!CAM.match&&/bad/.test(c('camst'))){cls='bad';t='Unable to verify'}else if(CAM.match){cls='ok';t=!CAM.live.ok?(POLICY.faceLive==='blink'?'Face matched · blink once':'Verifying…'):!CAM.pos?'Face matched · waiting for location':CAM.pos.allowed?'Face Matched Successfully':'Face matched · location not allowed'}
+ if(!FACES[ME]){cls='bad';t='Face not registered'}else if(c('fs1')==='bad'&&!CAM.match){cls='bad';t='Unauthorized face found. Please check & try again.'}else if(!CAM.match&&/bad/.test(c('camst'))){cls='bad';t='Unable to verify'}else if(CAM.match){cls='ok';t=!CAM.live.ok?(POLICY.faceLive==='blink'?'Face matched · blink once':'Verifying…'):!CAM.pos?'Face matched · waiting for location':CAM.pos.allowed?'Face Matched Successfully':'Face matched · location not allowed'}
  st.className='fvst '+cls;st.innerHTML=`<span class="fvdot">${cls==='ok'?'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>':cls==='bad'?'<svg viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="3" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg>':''}</span><b>${t}</b>`}
 async function startCam(){const st=$('#camst');
  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){camFail('Camera is blocked in this viewer. Open the app in Chrome / Safari over HTTPS.');$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
@@ -206,15 +206,18 @@ async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst
  if(bw<.22){st.textContent='Move a little closer';ring.className='fring warn';setTimeout(faceLoop,60);return}
  /* SECURITY-FIRST (direct instruction): identity + anti-spoof are verified server-side only, in
     confirmPunch() - never locally against FACES[ME].d (never bridged to the client, by design - see
-    apBridgeService.buildFaces). This loop only captures >=3 separately-timed live frames (face-api
-    descriptor + two-scale 80x80 anti-spoof crops, see faceAntiSpoofCrop) for confirmPunch to send. */
+    apBridgeService.buildFaces). This loop only captures live frames (face-api descriptor + two-scale
+    80x80 anti-spoof crops, see faceAntiSpoofCrop) for confirmPunch to send - CAM.frameTarget starts at
+    3 and is silently raised to 5 if the server asks for more frames on a borderline passive anti-spoof
+    score (FACE PUNCH UX SIMPLIFY, 2026-12) - the default policy never shows an active head-turn
+    challenge; only the opt-in "Strict" policy still does. */
  const L=fLive(r.landmarks),lv=CAM.live;lv.n++;lv.eMax=Math.max(lv.eMax,L.E);lv.eMin=Math.min(lv.eMin,L.E);lv.yMin=Math.min(lv.yMin,L.yaw);lv.yMax=Math.max(lv.yMax,L.yaw);
  if(!lv.ok&&((lv.eMax>0&&lv.eMin<lv.eMax*.72)||(lv.yMax-lv.yMin)>.12)){lv.ok=true}
  const now2=performance.now(),minGap=CAM.challenge?350:300;
- if(!CAM.match&&CAM.frames.length<3&&now2-CAM.lastCapture>minGap){
+ if(!CAM.match&&CAM.frames.length<CAM.frameTarget&&now2-CAM.lastCapture>minGap){
   CAM.frames.push({descriptor:Array.from(r.descriptor),scale2p7Pixels:Array.from(faceAntiSpoofCrop(v,r.detection.box,2.7,80)),scale4p0Pixels:Array.from(faceAntiSpoofCrop(v,r.detection.box,4.0,80)),yaw:L.yaw});
   CAM.lastCapture=now2;
-  if(CAM.frames.length>=3){CAM.match={ms:Math.round(performance.now()-CAM.t0)};fStep('fs1','ok')}}
+  if(CAM.frames.length>=CAM.frameTarget){CAM.match={ms:Math.round(performance.now()-CAM.t0)};fStep('fs1','ok')}}
  if(CAM.match){ring.className='fring ok';if(lv.ok){fStep('fs2','ok')}else{st.textContent=CAM.challenge?'Turn your head '+CAM.challenge.direction+'…':'✓ '+emp(ME).name.split(' ')[0]+' · hold still';fStep('fs2','wait')}}
  else if(CAM.challenge){st.textContent='Turn your head '+CAM.challenge.direction+'…';ring.className='fring warn'}
  if(tryAutoPunch())return;
@@ -246,11 +249,13 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   log(`Punch ${p.type} ${ME} · ${now.toLocaleTimeString('en-IN')} · face match ${m.score}% in ${m.ms} ms (DEMO simulation) · ${p.lat.toFixed(4)},${p.lng.toFixed(4)} ±${p.acc}m · ${p.mode==='OUTDOOR'?'OUTDOOR DUTY ('+p.duty+')':p.wfh?'WFH':'office: '+p.site} · ${p.device}`,emp(ME).name);
   fvSuccess(p,now);setTimeout(()=>{closeM();toast(`Punch ${p.type} marked at ${tStr(p.ts)} · face ${m.score}%`);render()},2200);
   return}
- /* SECURITY-FIRST (direct instruction): every one of the 3 captured frames (face-api descriptor +
-    both anti-spoof crops) is sent for the server to verify independently - identity/liveness are
-    never judged on-device. A borderline score asks the server for an active left/right head-turn
-    challenge; this keeps the camera running and resubmits 3 FRESH frames + the captured yaw swing,
-    never a stale frame. */
+ /* SECURITY-FIRST (direct instruction): every captured frame (face-api descriptor + both anti-spoof
+    crops) is sent for the server to verify independently - identity/liveness are never judged
+    on-device. A borderline score silently asks for a FEW MORE frames (requiresMoreFrames, FACE PUNCH
+    UX SIMPLIFY 2026-12) - never an active challenge in the default policy; only the opt-in "Strict"
+    policy issues one, which keeps the camera running and resubmits fresh frames + the captured yaw
+    swing, never a stale frame. A hard reject never stops the camera either - the live preview keeps
+    running so "Try again" (or an automatic re-match) never needs to reopen it. */
  const body={type:CAM.type,lat:CAM.pos.lat,lng:CAM.pos.lng,accuracyM:CAM.pos.acc,
   faceDescriptors:CAM.frames.map(f=>f.descriptor),
   antiSpoofFrames:CAM.frames.map(f=>({scale2p7Pixels:f.scale2p7Pixels,scale4p0Pixels:f.scale4p0Pixels})),
@@ -266,11 +271,17 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   const st2=$('#camst');if(st2)st2.textContent='One more check — turn your head '+CAM.challenge.direction+'…';
   const ring2=$('#fring');if(ring2)ring2.className='fring warn';
   faceLoop();return}
- CAM.snap=fvSnap();stopCam();
- if(!result||!result.ok){CAM.match=null;CAM.done=false;CAM.frames=[];CAM.challenge=null;const ring=$('#fring');if(ring)ring.className='fring bad';
+ if(result&&result.requiresMoreFrames){
+  CAM.frameTarget=Math.max(CAM.frameTarget,5);CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
+  faceLoop();return}
+ if(!result||!result.ok){
+  CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;CAM.challenge=null;CAM.frameTarget=3;
+  const ring=$('#fring');if(ring)ring.className='fring bad';
   const st=$('#fvst');if(st){st.className='fvst bad';st.innerHTML=`<span class="fvdot"><svg viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="3" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span><b>${(result&&result.error)||'Verification failed'}</b>`}
+  const st2=$('#camst');if(st2){st2.textContent='Unauthorized face';st2.className='camst bad'}
   const b=$('#pbtns');if(b)b.innerHTML=`<button class="btn p" onclick="punchSheet('${CAM.type}')">↻ Try again</button><button class="btn" onclick="closeM()">Cancel</button>`;
-  return}
+  CAM.loop=true;faceLoop();return}
+ CAM.snap=fvSnap();stopCam();
  const r=result.record;const now=new Date(r.serverTs);
  const p={id:r.id,emp:ME,type:r.type,date:ymd(now),sd:r.shiftDate,ts:now.toISOString(),lat:r.lat,lng:r.lng,acc:r.accuracyM,dist:r.distanceM,inside:r.mode==='OFFICE',wfh:r.mode==='WFH',mode:r.mode,odaId:r.outdoorAccessId,duty:r.duty,site:r.site,
   face:{score:r.face.score,dist:r.face.dist,ms:m.ms,live:r.face.livenessMode,demo:false},device:(navigator.userAgentData&&navigator.userAgentData.mobile)||/Mobi|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop',src:'Face match + GPS'};
@@ -1022,8 +1033,8 @@ function typHol(d,t){if(isLocked(d)){render();return}HOLT[d]=t;log(`Holiday type
 V.faces=()=>{const n=EMPS.filter(e=>FACES[e.id]&&!FACES[e.id].demo).length,dm=EMPS.filter(e=>FACES[e.id]&&FACES[e.id].demo).length;
  const row=e=>{const f=FACES[e.id];return {av:f&&f.thumb?`<img src="${f.thumb}" class="fthumb">`:`<div class="av">${ini(e.name)}</div>`,st:!f?'<span class="c warn">Not registered</span>':f.demo?'<span class="c grey">Demo sample</span>':'<span class="c ok">Registered</span>',meta:f?`${f.by} · ${fd(f.on)}${f.q?' · quality '+Math.round(f.q*100)+'%':''}`:'Cannot punch until registered',act:`<button class="btn sm ${f&&!f.demo?'':'p'}" onclick="faceReg('${e.id}')">${f&&!f.demo?'Re-register':'Register'}</button>${f?`<button class="btn sm no" onclick="faceDel('${e.id}')">Remove</button>`:''}`}};
  return `<div class="note mb">Each employee's face is registered <b>once</b> here. At punch time the app matches the live face with this registration in about a second and marks IN / OUT automatically — no photo is taken or stored daily. Only a 128-number face template and a small profile thumbnail are kept per employee. Get the employee's consent before registering (DPDP Act 2023).</div>
- <div class="grid g4 mb">${[['Registered',n+' / '+EMPS.length,'acc'],['Not registered',EMPS.length-n-dm,'red'],['Match strictness',+POLICY.faceTh<=.45?'Strict':'Standard',''],['Liveness check',POLICY.faceLive==='off'?'Off':POLICY.faceLive==='blink'?'Blink / head turn':'Automatic','blue']].map(k=>`<div class="card kpi ${k[2]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('')}</div>
- <div class="card mb"><h3>Matching settings</h3><div class="rulel mt"><div><span>Match strictness</span><select class="inp" style="width:170px" onchange="setPol('faceTh',this.value,'number')"><option value="0.5" ${+POLICY.faceTh>.45?'selected':''}>Standard (0.50)</option><option value="0.45" ${+POLICY.faceTh<=.45?'selected':''}>Strict (0.45)</option></select></div><div><span>Liveness (anti-photo) check</span><select class="inp" style="width:170px" onchange="setPol('faceLive',this.value,'text')"><option value="auto" ${POLICY.faceLive==='auto'?'selected':''}>Automatic — no action needed (recommended)</option><option value="blink" ${POLICY.faceLive==='blink'?'selected':''}>Blink or head turn (stricter)</option><option value="off" ${POLICY.faceLive==='off'?'selected':''}>Off</option></select></div></div></div>
+ <div class="grid g4 mb">${[['Registered',n+' / '+EMPS.length,'acc'],['Not registered',EMPS.length-n-dm,'red'],['Match strictness',+POLICY.faceTh<=.45?'Strict':'Standard',''],['Liveness check',POLICY.faceLive==='blink'?'AI + challenge (strict)':'AI liveness','blue']].map(k=>`<div class="card kpi ${k[2]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('')}</div>
+ <div class="card mb"><h3>Matching settings</h3><div class="rulel mt"><div><span>Match strictness</span><select class="inp" style="width:170px" onchange="setPol('faceTh',this.value,'number')"><option value="0.5" ${+POLICY.faceTh>.45?'selected':''}>Standard (0.50)</option><option value="0.45" ${+POLICY.faceTh<=.45?'selected':''}>Strict (0.45)</option></select></div><div><span>Liveness (anti-photo) check</span><select class="inp" style="width:170px" onchange="setPol('faceLive',this.value,'text')"><option value="auto" ${POLICY.faceLive!=='blink'?'selected':''}>AI liveness — no action needed (recommended)</option><option value="blink" ${POLICY.faceLive==='blink'?'selected':''}>AI + head-turn challenge (strict)</option></select></div></div></div>
  <div class="card"><h3>Employees</h3><div class="sub">Register from a clear front-facing photo or live camera · one face only · good light</div>
  ${isM()?`<div class="hodl">${EMPS.map(e=>{const r=row(e);return `<div class="hodr"><div class="row" style="flex-wrap:nowrap">${r.av}<div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:11.5px">${e.id} · ${e.dept}</div></div>${r.st}</div><div class="muted" style="font-size:11.5px">${r.meta}</div><div class="row">${r.act}</div></div>`}).join('')}</div>`
  :`<div class="tw"><table><thead><tr><th></th><th>Employee</th><th>Department</th><th>Status</th><th>Registered</th><th></th></tr></thead><tbody>${EMPS.map(e=>{const r=row(e);return `<tr><td>${r.av}</td><td><b>${e.name}</b><div class="muted" style="font-size:11px">${e.id}</div></td><td>${e.dept}</td><td>${r.st}</td><td class="muted">${r.meta}</td><td><div class="row" style="flex-wrap:nowrap">${r.act}</div></td></tr>`}).join('')}</tbody></table></div>`}</div>`};

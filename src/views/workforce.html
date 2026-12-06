@@ -3663,6 +3663,32 @@
       </div>
       <div class="wf-auto-hint" style="padding:4px 4px 0">One photo, once per employee. No camera image is ever stored.</div>
 
+      <!-- Matching settings (2026-12, direct instruction) - a global bridge onto
+           policyService's own faceThreshold/livenessMode. Per-site "Strict" scoping
+           is explicitly deferred to a later round (PROGRESS_REPORT.md). -->
+      <div class="ap-section-title">Matching settings</div>
+      <div class="ap-form-grid" style="padding:0 4px">
+        <label class="wf-rem-field">
+          <span>Match strictness</span>
+          <select id="apMatchStrictnessSelect">
+            <option value="0.45">Strict (recommended)</option>
+            <option value="0.5">Standard</option>
+          </select>
+        </label>
+        <label class="wf-rem-field">
+          <span>Liveness (anti-photo) check</span>
+          <select id="apLivenessModeSelect">
+            <option value="ai">AI liveness — no action needed (recommended)</option>
+            <option value="ai_strict">AI + head-turn challenge (strict)</option>
+          </select>
+        </label>
+      </div>
+      <div class="wf-auto-hint" style="padding:0 4px">Every employee's punch gets a real passive AI anti-spoof check either way. "Strict" additionally asks for a head-turn on every punch - applies to every site for now (per-site control is planned separately).</div>
+      <div class="wf-auto-err hidden" id="apMatchErr" style="margin:6px 4px"></div>
+      <div style="padding:6px 4px 0">
+        <button type="button" class="wf-ai-action-btn download" id="apMatchSaveBtn"><span>Save matching settings</span></button>
+      </div>
+
       <div class="ap-section-title">Register a face</div>
       <div class="ap-form-grid" style="padding:0 4px">
         <label class="wf-rem-field">

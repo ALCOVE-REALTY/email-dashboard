@@ -911,7 +911,35 @@
     const accessSelect = document.getElementById('apAccessEmpSelect');
     if (accessSelect) accessSelect.innerHTML = employeeOptionsHtml(employees, null);
     await refreshFacesList();
+    await loadMatchingSettings();
   }
+  // Matching settings (2026-12, direct instruction) - global bridge onto
+  // policyService's own faceThreshold/livenessMode (see attendancePayrollRoutes.js's
+  // own comment on this route for scope: per-site "Strict" is deferred).
+  async function loadMatchingSettings() {
+    const strictnessSelect = document.getElementById('apMatchStrictnessSelect');
+    const livenessSelect = document.getElementById('apLivenessModeSelect');
+    if (!strictnessSelect || !livenessSelect) return;
+    try {
+      const res = await fetch('/api/attendance/policy/matching');
+      const data = await res.json();
+      if (!data.ok) return;
+      strictnessSelect.value = String(data.faceThreshold);
+      livenessSelect.value = data.livenessMode;
+    } catch (err) { /* keep whatever defaults are already selected */ }
+  }
+  const apMatchSaveBtn = document.getElementById('apMatchSaveBtn');
+  if (apMatchSaveBtn) apMatchSaveBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apMatchErr');
+    errEl.hidden = true;
+    const faceThreshold = Number(document.getElementById('apMatchStrictnessSelect').value);
+    const livenessMode = document.getElementById('apLivenessModeSelect').value;
+    withBusy(apMatchSaveBtn, () => fetch('/api/attendance/policy/matching', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ faceThreshold, livenessMode })
+    }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      null, { toastFn: errElToast(errEl) });
+  });
   const apGenerateOneTimeCodeBtn = document.getElementById('apGenerateOneTimeCodeBtn');
   if (apGenerateOneTimeCodeBtn) apGenerateOneTimeCodeBtn.addEventListener('click', () => {
     const errEl = document.getElementById('apAccessErr');

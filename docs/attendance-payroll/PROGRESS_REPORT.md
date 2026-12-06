@@ -506,3 +506,40 @@ Demo-r role-based model (HR=shobai, manager=myTeam()) real app-er email-grant mo
 ### Commit
 
 `src/attendancePayroll/reportsService.js`, `src/attendancePayrollRoutes.js`, `src/views/workforce.html`, `public/js/attendance-payroll.js`, `public/css/attendance-payroll.css`, `scripts/check-attendance-payroll-phase5.js`, `scripts/check-attendance-payroll-reports-ui.js` (notun file), `scripts/run-pre-push-checks.js`, ei PROGRESS_REPORT.md — `feature/attendance-payroll`-e **local commit only, push/deploy kora hoyni**.
+
+## Round 16 — FACE PUNCH UX SIMPLIFY (demo update onujayi): default-e challenge nei, unified reject message, camera-black fix, global Matching settings UI
+
+Tumi nijer demo source (`Alcove_AttendX_Employee_App.html`) age-i update kore diyechile ("demo update korechi") — ei round-e sei updated demo-r face-punch flow server + bridged client-e porano holo, 7-ta point onujayi.
+
+### 1/2. Default-e kono active challenge na, borderline-e silent retry
+
+Round 12/13-er purono contract-e DEFAULT (`'ai'`) mode-eo ekta borderline anti-spoof score-e active head-turn challenge issue hoto — kintu demo-r raw source-e KONO challenge/yaw-prompt UI kokhonoi chhilo na (targeted grep diye confirm kora), mane ekta borderline-score punch practically ek dead-end chhilo. Fix: `punchService.recordPunch`-e `'ai_strict'` mode-er active-challenge flow **hubohu same** thakche (shudhu reject message unify, niche dekho); DEFAULT `'ai'` mode-e ekhon kono challenge issue hoy na — borderline score hole notun, STATELESS `{ok:false, requiresMoreFrames:true}` signal pathano hoy (kono notun token/store na — shudhu `antiSpoofFrames.length < BORDERLINE_RETRY_FRAME_COUNT` (=5) diye decide hoy eta prothom attempt na retry). Client (`demo-engine.js`, bridged) `requiresMoreFrames` pele chuppchap **aro frame niye** (`CAM.frameTarget` 3→5) abar score kore, max ~3 sec-er moddhei — user kichu dekhte pay na, extra kono UI/prompt nei. Retry-r por-o fail hole normal reject.
+
+### 3/4. Unified reject message + no-face message
+
+`punchService.js`-e notun `UNAUTHORIZED_FACE_MESSAGE = "Unauthorized face found. Please check & try again."` — ekhon EVERY identity/liveness reject reason (onno manusher mukh, onno employee-r template-er kache, spoof/photo-screen-object, borderline-retry-o fail, `'ai_strict'`-er challenge-fail/expired) **ek-i message** dekhay employee-ke; internal audit log (`logRejection` → `settingsAuditLog`) real distinct reason tag-i rakhe (Part C-er "Flagged punches"-er jonno) — shudhu USER-FACING text unify hoyeche, audit granularity na. Operational message (not_registered/no_gps/no_open_in/rate_limited lockout/outside_location) deliberately UNCHANGED thakche — egulo identity-verdict na. Face na pele (kono face-i detect hoyni) shudhu "Position your face inside the frame" — eta error na, plain instruction.
+
+### 5. Camera reject-er por black hoye jawa (bug fix)
+
+Root cause: bridged `confirmPunch()`-e `stopCam()`/`fvSnap()` fetch-er por **unconditionally** chollto, `result.ok` check korar AGEI — mane REJECTED punch-eo live camera stream বন্ধ hoye jeto, success path-er moto kono frozen snapshot na dekhiye. Fix: `stopCam()`/`fvSnap()` ekhon shudhu SUCCESS branch-e chole; failure-e CAM state reset (`frames=[]`, `match=null`, `challenge=null`, `frameTarget=3`, etc.) kore `faceLoop()` abar call hoy — preview cholte thake, "↻ Try again"/"Cancel" button thik age-i moto.
+
+### 6. Matching settings — GLOBAL card, Face Registration page-e bridge (Policy UI scope-e mid-turn clarification)
+
+Tumi prothome bolechile "Policy UI ei round-e skip", porer message-e specific koro bole dile: full per-site Policy page na, shudhu existing Face Registration console page-e (`#apFacesView`) ekta minimal **GLOBAL** (site-wise na) "Matching settings" card bridge koro — duto field-i: "Match strictness" (`faceTh` → `faceThreshold`: Strict 0.45 recommended / Standard 0.5) ar "Liveness (anti-photo) check" (`livenessMode`: "AI liveness — no action needed (recommended)" = `'ai'` / "AI + head-turn challenge (strict)" = `'ai_strict'`) — **"Off" option NEI**, kokhonoi thakbe na. Notun `GET`/`POST /policy/matching` route (`src/attendancePayrollRoutes.js`), Face Registration-er exact same gate (`gateView(req,res,'apFaces')`, write:true for POST) — kono stricter tier na. **Per-site "Strict" scoping explicitly DEFERRED** — ei round-e kora hoyni, porer round-e.
+
+### Test + Gate
+
+- `scripts/check-attendance-payroll-phase3.js`: notun test-gulo soho **89/89** — default-mode `requiresMoreFrames` (fresh borderline, retry-still-borderline, retry-score-recovers), `'ai_strict'` always-challenge/wrong-direction/correct-direction (unchanged flow), notun `/policy/matching` GET/POST (403 gate, default values, invalid-input reject, save+reflect+restore).
+- `demo-engine.js`/`demo.css` **regenerate kora hoyeche source theke** (hand-edit na) — `scripts/check-attendance-payroll-demo-sync.js`-er nijer approved-patch mechanism diye: 9-ta patch-er modhdhe 1-ta (faceLoop matching section) tomar demo-update-er shathe stale hoye giyechilo, exact span anchor-based `indexOf`/`slice` diye re-extract kore patch rebuild kora holo — checker **13/13 clean**.
+- `scripts/check-attendance-payroll-bridge.js` (unrelated suite, regression check hisebe re-run) — **33/33**, is round-er change-e kono effect pore ni.
+- `scripts/check-attendance-payroll-face-detection-ui.js` (**7/7**) ar `scripts/check-attendance-payroll-home-ui.js` (**15/15**) — duto-i check kora holo punch/camera flow touch kore kina, kono change lagloi na (ei duto suite ei round-er demo-engine.js change-er sathe directly touch kore na).
+- Full parallel gate (`node scripts/run-pre-push-checks.js`, 73 deterministic + UI suite) — **3 bar consecutive clean** (438s/440s/402s).
+- `scripts/flaky-tests.md`-e onek purono, unrelated entry ache (WhatsApp engine/gateway/integrations/mail-compose — ei round-e touch kora kono file-er sathe shomporko nei); ei round-e kono notun flake toiri hoyni, `check-duplicate-send-incident.js`-er already-documented restart-simulation flake-er timestamp/port ekbar refresh hoyeche ekta gate run-e (unrelated, commit-e include kora hocche na).
+
+### Ja ei round-e kora hoyni (per-site Policy scoping — DEFERRED, tomar nijer wording)
+
+Per-site "Strict" liveness scoping — ekhon shudhu GLOBAL. Porer round-e dorkar hole alada task hisebe korbo.
+
+### Commit
+
+`src/attendancePayroll/punchService.js`, `src/attendxRoutes.js`, `scripts/check-attendance-payroll-phase3.js`, `public/attendx-demo/demo-engine.js`, `scripts/check-attendance-payroll-demo-sync.js`, `src/views/workforce.html`, `src/attendancePayrollRoutes.js`, `public/js/attendance-payroll.js`, ei PROGRESS_REPORT.md — `feature/attendance-payroll`-e **local commit only, push/deploy kora hoyni**.

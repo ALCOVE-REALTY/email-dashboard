@@ -23,6 +23,25 @@ const PREFIX = 'ap-punch:';
 const IDS_KEY = 'ap-punch-ids';
 const REJECTION_AUDIT_GROUP = 'attendance-payroll-punch-rejections';
 
+// FACE PUNCH UX SIMPLIFY (2026-12, direct instruction): every face/liveness
+// identity reject the EMPLOYEE can see is this one message, regardless of
+// the real reason (wrong person, too close to another employee's template,
+// spoof, or a technical capture problem) - the real reason stays distinct
+// in the audit log (logRejection's own `reason`) for Part C's future
+// "Flagged punches" HR review, never shown to the employee. Reasons that
+// are actionable/operational rather than an identity verdict (not
+// registered, no GPS, outside location, the 10-fail lockout, an expired
+// 'ai_strict' challenge token) keep their own specific message, unchanged.
+const UNAUTHORIZED_FACE_MESSAGE = 'Unauthorized face found. Please check & try again.';
+// A borderline passive anti-spoof score in the default 'ai' policy mode no
+// longer issues an active challenge (see the liveness block below) - the
+// client silently captures a few MORE frames and resubmits the COMBINED
+// set for one fresh re-score, max once. This is stateless by design (no
+// new token/store): the very first attempt always sends exactly the
+// minimum 3 frames, so `antiSpoofFrames.length` alone tells the server
+// whether this is the initial submission or the already-retried one.
+const BORDERLINE_RETRY_FRAME_COUNT = 5;
+
 // MULTIPLE PUNCH rule (2026-12, direct instruction - ported from the
 // demo's own sessionsFrom()/fiLo(), see Alcove_AttendX_Employee_App.html
 // line ~883's comment: "Multiple punches allowed in a day. Attendance
@@ -189,7 +208,15 @@ async function resolveMode(empCode, lat, lng, accuracyM, todayYmd) {
 // crops (antiSpoofFrames[i].scale2p7Pixels/scale4p0Pixels, raw 80x80 RGBA
 // pixel arrays from <canvas>). `challengeToken`/`challengeYaws` are only
 // present on a SECOND call, resubmitted after the server asked for an
-// active left/right head-turn challenge.
+// active left/right head-turn challenge ('ai_strict' policy only).
+//
+// FACE PUNCH UX SIMPLIFY (2026-12, direct instruction): the default 'ai'
+// policy mode never asks for that active challenge - a borderline passive
+// anti-spoof score instead returns `requiresMoreFrames: true`, and the
+// client silently (no user-facing prompt) captures a few more frames and
+// resubmits the SAME call with the combined, longer `antiSpoofFrames`/
+// `faceDescriptors` arrays for one fresh re-score (see
+// BORDERLINE_RETRY_FRAME_COUNT above).
 async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp }) {
   if (type !== 'IN' && type !== 'OUT') return { ok: false, error: 'Invalid punch type.' };
   if (lat == null || lng == null) { await logRejection(empCode, 'no_gps'); return { ok: false, error: 'Location is required to punch.' }; }
@@ -227,29 +254,29 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   // INDEPENDENTLY clear the strict threshold and the nearest-other check
   // (faceTemplateService.verifyMatchStrict - no averaging/majority vote).
   const faceResult = await faceTemplateService.verifyMatchStrict(empCode, faceDescriptors, policy.faceThreshold);
-  if (!faceResult.ok) { await logRejection(empCode, 'face_error', { error: faceResult.error }); return { ok: false, error: faceResult.error || 'Face check failed.' }; }
+  if (!faceResult.ok) { await logRejection(empCode, 'face_error', { error: faceResult.error }); return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE }; }
   if (!faceResult.matched) {
     await logRejection(empCode, 'face_no_match', { frames: faceResult.frames });
     await recordFaceMismatch(empCode);
-    return { ok: false, error: 'Face does not match the registered employee. Please try again.' };
+    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
   }
 
   // AI ANTI-SPOOF (passive liveness) - a real MiniFASNet score per
   // submitted frame, averaged (antiSpoofService.assessLiveness). A
-  // confidently-fake score rejects outright regardless of mode; a
-  // borderline score (or 'ai_strict' policy, which always requires this)
-  // needs one active challenge before the punch is accepted.
+  // confidently-fake score rejects outright regardless of mode.
   const liveness = await antiSpoofService.assessLiveness(antiSpoofFrames);
-  if (!liveness.ok) { await logRejection(empCode, 'liveness_error', { error: liveness.error }); return { ok: false, error: liveness.error || 'Live face not detected — please try again in good light.' }; }
+  if (!liveness.ok) { await logRejection(empCode, 'liveness_error', { error: liveness.error }); return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE }; }
 
   if (liveness.avgScore < policy.livenessChallengeScore) {
     await logRejection(empCode, 'spoof_detected', { avgScore: liveness.avgScore });
-    return { ok: false, error: 'Live face not detected — please try again in good light.' };
+    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
   }
 
-  const needsChallenge = policy.livenessMode === 'ai_strict' || liveness.avgScore < policy.livenessPassScore;
+  // 'ai_strict' (explicit opt-in, HR site-wise) always runs the active
+  // head-turn challenge, regardless of score. The default 'ai' mode never
+  // does - see BORDERLINE_RETRY_FRAME_COUNT's own comment above.
   let challengeResult = null;
-  if (needsChallenge) {
+  if (policy.livenessMode === 'ai_strict') {
     if (!challengeToken) {
       const challenge = await challengeTokenService.issueChallenge(empCode);
       return { ok: false, requiresChallenge: true, challenge };
@@ -257,14 +284,20 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     const consumed = await challengeTokenService.consumeChallenge(challengeToken, empCode);
     if (!consumed) {
       await logRejection(empCode, 'challenge_expired');
-      return { ok: false, error: 'The liveness challenge expired. Please try again.' };
+      return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
     }
     const passed = challengeTokenService.yawSwingMatchesDirection(consumed.direction, challengeYaws);
     if (!passed) {
       await logRejection(empCode, 'challenge_failed', { direction: consumed.direction });
-      return { ok: false, error: `Please turn your head ${consumed.direction} and try again.` };
+      return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
     }
     challengeResult = { direction: consumed.direction, passed: true };
+  } else if (liveness.avgScore < policy.livenessPassScore) {
+    if (antiSpoofFrames.length < BORDERLINE_RETRY_FRAME_COUNT) {
+      return { ok: false, requiresMoreFrames: true };
+    }
+    await logRejection(empCode, 'spoof_borderline_after_retry', { avgScore: liveness.avgScore });
+    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
   }
 
   // resolveMode's WFH/outdoor-access lookups are for TODAY (the real
@@ -316,5 +349,6 @@ async function todayState(empCode) {
 
 module.exports = {
   listRecords, listForEmployee, recordPunch, todayState, resolveMode,
-  getFaceLockRemainingMs, FACE_FAIL_MAX, FACE_LOCK_MS
+  getFaceLockRemainingMs, FACE_FAIL_MAX, FACE_LOCK_MS,
+  UNAUTHORIZED_FACE_MESSAGE, BORDERLINE_RETRY_FRAME_COUNT
 };
