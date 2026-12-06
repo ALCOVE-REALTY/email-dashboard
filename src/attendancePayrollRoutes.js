@@ -422,6 +422,16 @@ router.get('/comp-off/:empCode', async (req, res) => {
   if (!access) return;
   res.json({ ok: true, ledger: await coLedgerService.buildLedger(req.params.empCode) });
 });
+// GAP FIX (direct instruction, 2026-12) - the HOD approve/reject action on
+// one worked-hours/OT Comp-off credit (date is the credit's own earned
+// date, not a request id - a credit has no separate id of its own).
+router.post('/comp-off/:empCode/:date/decide', async (req, res) => {
+  const access = await gateView(req, res, 'apLeaveAssign', { write: true });
+  if (!access) return;
+  const result = await coLedgerService.decideCoCredit(req.params.empCode, req.params.date, (req.body || {}).decision, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
 
 // ---------------- Overview (apOverview) ----------------
 router.get('/overview', async (req, res) => {

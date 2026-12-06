@@ -14,12 +14,21 @@
 // short enough to stay fast. Anything earned before that window has
 // already either been used or lapsed, so it cannot affect a CURRENT
 // balance - this bound never changes what the ledger reports today.
+const apStore = require('./apStore');
+const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
+const employeeService = require('../employeeService');
 const attendanceEngine = require('./attendanceEngine');
 const ruleVersionEngine = require('./ruleVersionEngine');
 const payCycleService = require('./payCycleService');
 const leaveRequestService = require('./leaveRequestService');
 
 const CO_LEDGER_LOOKBACK_DAYS = 90;
+const APPROVAL_PREFIX = 'ap-co-approval:';
+const AUDIT_GROUP = 'attendance-payroll-co-approval';
+// Ported from the demo's own coLedger() - a worked-hours/OT credit with no
+// explicit HOD decision auto-approves after this many days (handover's own
+// auto-approval timeout, same as the demo's `(TODAY-pd(d.date))/864e5>=4`).
+const CO_AUTO_APPROVE_DAYS = 4;
 
 function addDays(ymd, n) {
   const d = new Date(ymd + 'T00:00:00');
@@ -35,6 +44,77 @@ async function coExpiryFor(empCode, earnedDs) {
   return addDays(earnedDs, Number(validity) || 30);
 }
 
+function approvalKey(empCode, date) { return empCode + '|' + date; }
+
+async function getCoApproval(empCode, date) {
+  const redis = apStore.getClient();
+  if (!redis) return null;
+  try {
+    const raw = await redis.get(APPROVAL_PREFIX + approvalKey(empCode, date));
+    if (!raw) return null;
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch (err) { return null; }
+}
+
+async function saveCoApproval(empCode, date, record) {
+  const redis = apStore.getClient();
+  if (!redis) return null;
+  await redis.set(APPROVAL_PREFIX + approvalKey(empCode, date), JSON.stringify(record));
+  return record;
+}
+
+// This employee's own HR-column "Reporting Manager" name - the same data
+// every other HOD-name display in this app already reads (handover has no
+// separate "Comp-off approver" concept of its own) - used as the `by` name
+// on a 4-day auto-approval (GAP FIX, direct instruction, 2026-12), mirroring
+// the demo's own `l1Name(empId)`.
+async function reportingManagerNameFor(empCode) {
+  const { employees, reportingManagerNames } = await employeeService.getEmployeeData().catch(() => ({ employees: [], reportingManagerNames: new Map() }));
+  const emp = (employees || []).find((e) => e.employeeId === empCode);
+  if (!emp) return null;
+  return (reportingManagerNames && reportingManagerNames.get(emp.reportingManagerKey)) || emp.reportingManager || null;
+}
+
+// GAP FIX (direct instruction, 2026-12): a worked-hours/OT-based Comp-off
+// credit (holiday/weekly-off punch-work, Site OT) goes through HOD approval
+// exactly like the demo's own COAPP - 'Pending' until an explicit decision,
+// or auto-'Approved' after CO_AUTO_APPROVE_DAYS with no decision. Only an
+// Approved credit is ever usable (buildLedger's own `rem` gate below).
+// Precedence (matches the demo's own `coLedger()` exactly): an EXPLICIT
+// decision always wins, even over a WFH-sourced credit's own auto-approval
+// - then a WFH-sourced credit auto-approves from its own WFH's Approved
+// trail - then the 4-day timeout - otherwise Pending.
+async function resolveCoApproval(empCode, d, now) {
+  const explicit = await getCoApproval(empCode, d.date);
+  if (explicit) return explicit;
+  if (d.coWfh) {
+    const wf = await leaveRequestService.getRecord(d.coWfh);
+    const approvedEntry = wf && (wf.trail || []).slice().reverse().find((t) => t.s === 'Approved');
+    return { st: 'Approved', by: approvedEntry ? approvedEntry.by : null, on: approvedEntry ? approvedEntry.at : null, auto: true, coWfh: d.coWfh };
+  }
+  const daysSince = Math.round((now - new Date(d.date + 'T00:00:00')) / 86400000);
+  if (daysSince >= CO_AUTO_APPROVE_DAYS) {
+    return { st: 'Approved', by: await reportingManagerNameFor(empCode), on: addDays(d.date, 1), auto: true };
+  }
+  return { st: 'Pending', by: null, on: null };
+}
+
+// The one explicit HOD action on a worked-hours/OT credit (GAP FIX, direct
+// instruction, 2026-12) - mirrors the demo's own `coAct(key,st)`: always
+// overwrites (an HOD may change their mind), no "already decided" lock,
+// since a Comp-off credit decision isn't a one-shot workflow step the way
+// leaveRequestService.decideRequest's leave/WFH approval is.
+async function decideCoCredit(empCode, date, decision, by) {
+  if (decision !== 'Approved' && decision !== 'Rejected') return { ok: false, error: 'Invalid decision.' };
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  if (!(employees || []).some((e) => e.employeeId === empCode)) return { ok: false, error: 'Unknown employee code.' };
+  const before = await getCoApproval(empCode, date);
+  const record = { st: decision, by: by || null, on: payCycleService.ymd(new Date()) };
+  await saveCoApproval(empCode, date, record);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'decided', before, after: Object.assign({ empCode, date }, record), source: by || null });
+  return { ok: true, record };
+}
+
 async function buildLedger(empCode, now) {
   now = now || new Date();
   const todayYmd = payCycleService.ymd(now);
@@ -45,20 +125,13 @@ async function buildLedger(empCode, now) {
   for (const d of days) {
     if (d.co > 0) {
       const exp = await coExpiryFor(empCode, d.date);
-      const credit = { date: d.date, days: d.co, why: d.coWhy, exp, rem: d.co, used: 0 };
-      // WFH rule FINAL (direct instruction, 2026-12), part B: a Comp-off
-      // credit earned via an approved off-day/holiday WFH is auto-
-      // 'Approved', approver = that WFH request's own Approved trail
-      // entry - display-only fields (every credit here is already
-      // immediately available, see pendApproval's own comment below;
-      // this never gates availability, only names who approved it).
-      if (d.coWfh) {
-        const wf = await leaveRequestService.getRecord(d.coWfh);
-        const approvedEntry = wf && (wf.trail || []).slice().reverse().find((t) => t.s === 'Approved');
-        credit.coWfh = d.coWfh;
-        credit.approvedBy = approvedEntry ? approvedEntry.by : null;
-        credit.approvedOn = approvedEntry ? approvedEntry.at : null;
-      }
+      const approval = await resolveCoApproval(empCode, d, now);
+      const credit = {
+        date: d.date, days: d.co, why: d.coWhy, exp, used: 0,
+        st: approval.st, by: approval.by, on: approval.on,
+        rem: approval.st === 'Approved' ? d.co : 0
+      };
+      if (d.coWfh) credit.coWfh = d.coWfh;
       credits.push(credit);
     }
   }
@@ -103,13 +176,15 @@ async function buildLedger(empCode, now) {
   let avail = 0, lapsed = 0, pendApproval = 0, earned = 0;
   for (const c of credits) {
     earned += c.days;
-    if (c.exp < todayYmd) lapsed += c.rem;
-    else avail += c.rem;
+    if (c.st === 'Pending') pendApproval += c.days;
+    if (c.st === 'Approved') {
+      if (c.exp < todayYmd) lapsed += c.rem;
+      else avail += c.rem;
+    }
   }
-  pendApproval = 0; // credits here are always already-earned (from evalDay); HOD-approval state for a credit is a display concern the UI layer can add later
 
   return {
-    credits, uses, avail, lapsed, earned,
+    credits, uses, avail, lapsed, pendApproval, earned,
     usedLeave: uses.filter((u) => u.kind === 'leave').reduce((a, u) => a + u.got, 0),
     usedAdj: uses.filter((u) => u.kind === 'adj').reduce((a, u) => a + u.got, 0),
     reserved: uses.filter((u) => u.kind === 'pending').reduce((a, u) => a + u.got, 0)
@@ -121,4 +196,4 @@ async function availableBalance(empCode, now) {
   return ledger.avail;
 }
 
-module.exports = { CO_LEDGER_LOOKBACK_DAYS, coExpiryFor, buildLedger, availableBalance };
+module.exports = { CO_LEDGER_LOOKBACK_DAYS, CO_AUTO_APPROVE_DAYS, coExpiryFor, buildLedger, availableBalance, decideCoCredit, getCoApproval };

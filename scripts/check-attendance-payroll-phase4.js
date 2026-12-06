@@ -42,7 +42,8 @@ const FAKE_EMPLOYEES = [
   { employeeId: 'SALE1E', name: 'Sales Tester', department: 'Sales', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'SITE1E', name: 'Site Tester', department: 'Operations', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'LEAVE1E', name: 'Leave Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
-  { employeeId: 'WFH1E', name: 'WFH Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '' }
+  { employeeId: 'WFH1E', name: 'WFH Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '', reportingManager: 'Reema HOD' },
+  { employeeId: 'WFHCAP1E', name: 'WFH Cap Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '' }
 ];
 function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
 
@@ -82,6 +83,7 @@ async function main() {
     await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'SITE1E', policyCode: 'SITE', by: 'owner@test.local' });
     await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'LEAVE1E', policyCode: 'HO', by: 'owner@test.local' }); // leaveRequestService's workingDaysCount needs a real shift roster
     await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'WFH1E', policyCode: 'HO', by: 'owner@test.local' });
+    await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'WFHCAP1E', policyCode: 'HO', by: 'owner@test.local' });
 
     console.log('='.repeat(70));
     console.log('§6a calculation table - HO (Mon-Fri), via evalDay against known session fixtures');
@@ -230,7 +232,7 @@ async function main() {
       if (d.co !== 1 || d.coWfh !== wOffFullId) return false;
       const ledger = await coLedgerService.buildLedger('WFH1E', new Date(W_OFF_FULL + 'T12:00:00'));
       const credit = ledger.credits.find((c) => c.date === W_OFF_FULL);
-      return Boolean(credit) && credit.approvedBy === 'hod-wfh1@test.local' && credit.coWfh === wOffFullId;
+      return Boolean(credit) && credit.st === 'Approved' && credit.by === 'hod-wfh1@test.local' && credit.coWfh === wOffFullId;
     });
 
     // E2: off-day half WFH -> 0.5 Comp-off
@@ -320,6 +322,116 @@ async function main() {
       const r = await leaveRequestService.previewRequest({ empCode: 'WFH1E', type: 'WFH', session: 'full', from: W_OFF_HALF, to: W_OFF_HALF });
       return r.ok === true && r.wdays === 0 && r.odays === 1;
     });
+
+    console.log('='.repeat(70));
+    console.log('GAP FIX - Comp-off approval: worked-hours credits need HOD approval (WFH credits stay auto-Approved)');
+    console.log('='.repeat(70));
+    // attendanceEngine.evalRange is stubbed for this block only - a real
+    // punch is server-timestamped to the ACTUAL current moment (by
+    // design, handover §6d - no historical/future punch can ever be
+    // injected), so testing buildLedger's own approval-gating logic in
+    // isolation (not evalDay's co-calculation, already covered above)
+    // needs a controlled fake day list instead of real punches.
+    const CO_WORK_PENDING = '2026-06-01';
+    const CO_WORK_REJECTED = '2026-06-08';
+    const CO_WORK_AUTO = '2026-06-15';
+    const origEvalRange = attendanceEngine.evalRange;
+    function fakeDaysFor(ds) {
+      return async () => [{ date: ds, co: 1, coWhy: 'Worked hours on a holiday', status: 'H' }];
+    }
+    try {
+      attendanceEngine.evalRange = fakeDaysFor(CO_WORK_PENDING);
+      await checkAsync('off-day worked hours (NOT WFH) earns a credit that is Pending right away - not usable yet', async () => {
+        const ledger = await coLedgerService.buildLedger('WFH1E', new Date(CO_WORK_PENDING + 'T12:00:00'));
+        const credit = ledger.credits.find((c) => c.date === CO_WORK_PENDING);
+        return Boolean(credit) && credit.st === 'Pending' && credit.rem === 0 && !credit.coWfh;
+      });
+      await checkAsync('...explicit HOD Approve makes it usable (rem = full days, st/by/on recorded)', async () => {
+        const dec = await coLedgerService.decideCoCredit('WFH1E', CO_WORK_PENDING, 'Approved', 'hod-co@test.local');
+        if (!dec.ok) return false;
+        const ledger = await coLedgerService.buildLedger('WFH1E', new Date(CO_WORK_PENDING + 'T12:00:00'));
+        const credit = ledger.credits.find((c) => c.date === CO_WORK_PENDING);
+        return Boolean(credit) && credit.st === 'Approved' && credit.by === 'hod-co@test.local' && credit.rem === 1;
+      });
+
+      attendanceEngine.evalRange = fakeDaysFor(CO_WORK_REJECTED);
+      await checkAsync('a DIFFERENT worked-hours credit, explicitly Rejected, stays unusable even long after the 4-day auto-approve window', async () => {
+        const dec = await coLedgerService.decideCoCredit('WFH1E', CO_WORK_REJECTED, 'Rejected', 'hod-co@test.local');
+        if (!dec.ok) return false;
+        const farLater = new Date(CO_WORK_REJECTED + 'T00:00:00'); farLater.setDate(farLater.getDate() + 30);
+        const ledger = await coLedgerService.buildLedger('WFH1E', farLater);
+        const credit = ledger.credits.find((c) => c.date === CO_WORK_REJECTED);
+        return Boolean(credit) && credit.st === 'Rejected' && credit.rem === 0;
+      });
+
+      attendanceEngine.evalRange = fakeDaysFor(CO_WORK_AUTO);
+      await checkAsync('a worked-hours credit with NO explicit decision auto-approves after 4 days (approver = reporting manager)', async () => {
+        const soon = new Date(CO_WORK_AUTO + 'T00:00:00'); soon.setDate(soon.getDate() + 2);
+        const ledgerSoon = await coLedgerService.buildLedger('WFH1E', soon);
+        const creditSoon = ledgerSoon.credits.find((c) => c.date === CO_WORK_AUTO);
+        if (!creditSoon || creditSoon.st !== 'Pending' || creditSoon.rem !== 0) return false;
+        const later = new Date(CO_WORK_AUTO + 'T00:00:00'); later.setDate(later.getDate() + 5);
+        const ledgerLater = await coLedgerService.buildLedger('WFH1E', later);
+        const creditLater = ledgerLater.credits.find((c) => c.date === CO_WORK_AUTO);
+        return Boolean(creditLater) && creditLater.st === 'Approved' && creditLater.rem === 1 && creditLater.by === 'Reema HOD';
+      });
+      await checkAsync('ledger.pendApproval sums only still-Pending worked-hours credits', async () => {
+        const soon = new Date(CO_WORK_AUTO + 'T00:00:00'); soon.setDate(soon.getDate() + 2);
+        const ledger = await coLedgerService.buildLedger('WFH1E', soon);
+        return ledger.pendApproval >= 1;
+      });
+    } finally {
+      attendanceEngine.evalRange = origEvalRange;
+    }
+    await checkAsync('decideCoCredit rejects an unknown employee code and an invalid decision value', async () => {
+      const bad1 = await coLedgerService.decideCoCredit('NOPE1E', CO_WORK_PENDING, 'Approved', 'x@test.local');
+      const bad2 = await coLedgerService.decideCoCredit('WFH1E', CO_WORK_PENDING, 'Maybe', 'x@test.local');
+      return bad1.ok === false && bad2.ok === false;
+    });
+
+    console.log('='.repeat(70));
+    console.log('GAP FIX - WFH monthly cap: flagged for the HOD, never rejected, enforced server-side (not just the client preview)');
+    console.log('='.repeat(70));
+    {
+      const policyService = require('../src/attendancePayroll/policyService');
+      const capPolicy = await policyService.getPolicy();
+      const CAP = Number(capPolicy.wfhMonthlyCap) || 4;
+      // A dedicated employee (WFHCAP1E, no other WFH history anywhere else
+      // in this suite) - CAP+1 consecutive weekdays from MON (HO policy's
+      // own off day is Sunday, confirmed by this file's own W_OFF_FULL=SUN
+      // above), all within the same calendar month.
+      const wfhCapDates = [];
+      for (let i = 0; i <= CAP; i++) wfhCapDates.push(addDaysLocal(MON, i));
+
+      for (let i = 0; i < CAP; i++) {
+        await checkAsync('WFH request #' + (i + 1) + ' of ' + CAP + ' (within the monthly cap) is never flagged', async () => {
+          const r = await leaveRequestService.createRequest({ empCode: 'WFHCAP1E', type: 'WFH', session: 'full', from: wfhCapDates[i], to: wfhCapDates[i], workPlan: 'Within cap', by: 'WFHCAP1E' });
+          return r.ok === true && !r.record.capFlag;
+        });
+      }
+      let overCapRequestId = null;
+      await checkAsync('request #' + (CAP + 1) + ' past the monthly cap is still CREATED (never rejected) and flagged for the HOD', async () => {
+        const r = await leaveRequestService.createRequest({ empCode: 'WFHCAP1E', type: 'WFH', session: 'full', from: wfhCapDates[CAP], to: wfhCapDates[CAP], workPlan: 'Over cap', by: 'WFHCAP1E' });
+        if (!r.ok || !r.record.capFlag) return false;
+        overCapRequestId = r.record.id;
+        return r.record.capFlag.cap === CAP && r.record.capFlag.used === CAP && r.record.capFlag.exceededBy === 1;
+      });
+      await checkAsync('previewRequest (the apply-time dry run) shows the SAME cap flag before the request is even submitted - API cannot be used to bypass it', async () => {
+        const preview = await leaveRequestService.previewRequest({ empCode: 'WFHCAP1E', type: 'WFH', session: 'full', from: wfhCapDates[CAP], to: wfhCapDates[CAP] });
+        return preview.ok === true && Boolean(preview.capFlag) && preview.capFlag.exceededBy >= 1;
+      });
+      await checkAsync('the flagged request can still be Approved normally - the cap is a policy flag, never a hard block', async () => (await leaveRequestService.decideRequest(overCapRequestId, 'Approved', 'hod-wfh1@test.local')).ok === true);
+      await checkAsync('wfhMonthlyUsed sums working days only, across Approved/Pending requests, for this calendar month', async () => {
+        const ym = MON.slice(0, 7);
+        const used = await leaveRequestService.wfhMonthlyUsed('WFHCAP1E', ym, null);
+        return used === CAP + 1;
+      });
+      await checkAsync('a half-day WFH request on an off-day (odays, not wdays) never counts toward the working-day cap', async () => {
+        const offDay = addDaysLocal(W_OFF_FULL, 21);
+        const r = await leaveRequestService.createRequest({ empCode: 'WFHCAP1E', type: 'WFH', session: 'full', from: offDay, to: offDay, workPlan: 'Off-day remote', by: 'WFHCAP1E' });
+        return r.ok === true && !r.record.capFlag;
+      });
+    }
 
     console.log('='.repeat(70));
     console.log('Outdoor requests - create, approve (grants access), reject');

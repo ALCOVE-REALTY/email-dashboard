@@ -3739,6 +3739,7 @@
 
       <div class="ap-section-title">Comp-off register</div>
       <div id="apCompOffLine" class="wf-auto-hint" style="padding:0 4px">Pick an employee above to see their Comp-off register.</div>
+      <div class="wf-rem-list" id="apCompOffList"></div>
     </section>
     <section id="apLocationsView" class="wf-view" hidden>
       <div class="wf-page-head" data-wi-enter="block">
@@ -3768,9 +3769,18 @@
           <div class="ap-form-grid">
             <label class="wf-rem-field"><span>Latitude</span><input type="text" id="apLocationLatInput" autocomplete="off" /></label>
             <label class="wf-rem-field"><span>Longitude</span><input type="text" id="apLocationLngInput" autocomplete="off" /></label>
-            <label class="wf-rem-field"><span>Radius (metres, 20-5000)</span><input type="number" id="apLocationRadiusInput" min="20" max="5000" autocomplete="off" /></label>
+            <label class="wf-rem-field">
+              <span>Geo-fence radius (20 m - 5 km)</span>
+              <div style="display:flex;gap:6px">
+                <input type="number" id="apLocationRadiusInput" min="0.001" step="any" autocomplete="off" style="flex:1" />
+                <select id="apLocationRadiusUnitSelect" style="width:66px">
+                  <option value="m" selected>m</option>
+                  <option value="km">km</option>
+                </select>
+              </div>
+            </label>
           </div>
-          <button type="button" class="wf-ai-action-btn outline" id="apLocationUseMyLocationBtn" style="margin-top:6px">Use my current location</button>
+          <button type="button" class="wf-ai-action-btn outline" id="apLocationUseMyLocationBtn" style="margin-top:6px">📍 Use my current location</button>
           <div class="wf-auto-err hidden" id="apLocationSheetErr"></div>
         </div>
         <div class="wf-rem-sheet-foot">

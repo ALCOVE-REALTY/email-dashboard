@@ -485,3 +485,289 @@ Failed checks:
  - LIVE MESSAGE (previously failing, Radha #2): "Saurabh Baid Doer list" - he is ALSO a company value in the data (person-vs-company collision) - asks the exact numbered question instead of guessing either way, and generates nothing
 ======================================================================
 ```
+
+## check-whatsapp-engine.js
+Flaked on 2026-12-05T19:35:50.139Z - failed once, passed on a lone solo retry.
+```
+[ok] recordOutgoingSend: with NO opts, never records anything into the local dedupe/frequency store at all (confirmed via the automaticSend:true guard seeing zero prior sends right after)
+— opt-in guards, with automaticSend:true (the ONLY way a caller can reach them) —
+[whatsapp] blocked a duplicate automatic send to 910000007002 - the exact same content was already sent within the last 6 hours
+[ok] checkOutgoingSendGuards: automaticSend:true - the SAME content to the SAME recipient IS blocked within the 6h window (genuine automatic repeats, e.g. a retry/restart, still caught)
+[ok] checkOutgoingSendGuards: automaticSend:true - DIFFERENT content to the SAME recipient is never blocked by the content guard
+[ok] checkOutgoingSendGuards: automaticSend:true - the SAME content to a DIFFERENT recipient is never blocked by the content guard
+[whatsapp] send-frequency circuit breaker tripped for 910000007005 - pausing auto-sends, alerting owner
+[ok] checkOutgoingSendGuards: automaticSend:true - the 4th send to the same recipient within 10 minutes trips the frequency circuit breaker and alerts the owner (a genuine send-loop, e.g. the Nov 28 pattern)
+[whatsapp] send-frequency circuit breaker tripped for 910000007005b - pausing auto-sends, alerting owner
+[ok] checkOutgoingSendGuards: automaticSend:true + skipContentDedup:true skips ONLY the content check, the frequency breaker still applies (confirmOrRecoverSend's own legitimate tracked resend opts into exactly this combination)
+— point 2: a normal multi-message conversation (several DISTINCT fresh incoming messages in a row) never trips the breaker, since none of them opt into automaticSend —
+[ok] sendWhatsAppChunked: 6 distinct fresh replies in a row to the same recipient (greeting/question/column answer/"Excel-e dao"/thanks, incl. a repeated exact phrase) - every single one sends, the breaker never trips because none of these are automaticSend
+[ok] sendWhatsAppChunked: the SAME question asked twice, 5 minutes apart (simulated via an explicit call each time, no automaticSend) - both get a real reply, never blocked as a duplicate (point 1)
+— point 3: multi-file replies (2 PDFs in one turn, or an Excel resend) are never treated as duplicates or as a burst, since sendHrDataQueryListDocument opts into neither guard at all —
+[ok] sendHrDataQueryListDocument: the SAME list requested twice in a row (e.g. "Sangam & Triveni" -> 2 PDFs, or a resend) - both documents actually send, never blocked
+— point 4: the Idempotency-Key must differ for genuinely different sends, and match ONLY for a true retry of the same send —
+[ok] deterministicIdempotencyKey: the SAME (phone, text, kind, triggerKey) always produces the SAME key
+[ok] deterministicIdempotencyKey: a DIFFERENT text (same triggerKey) produces a DIFFERENT key
+[ok] deterministicIdempotencyKey: a DIFFERENT recipient (same text/triggerKey) produces a DIFFERENT key
+[ok] deterministicIdempotencyKey: a DIFFERENT kind (text vs doc) produces a DIFFERENT key even for the same phone/text/triggerKey
+[ok] deterministicIdempotencyKey: a DIFFERENT triggerKey (e.g. a genuinely new incoming message) produces a DIFFERENT key even for IDENTICAL phone/text/kind - the actual Nov 28 root-cause fix (a content-only key would make the gateway silently refuse a second genuinely-new identical-text send)
+[ok] deterministicIdempotencyKey: with NO triggerKey at all (the safe default), two separate calls for the identical (phone, text, kind) produce DIFFERENT keys - never silently falls back to a content-only key
+[ok] sendWhatsAppChunked: passes a deterministic Idempotency-Key through to the real gateway send, built from the given triggerKey
+[ok] sendWhatsAppChunked: an owner-triggered Resend (no triggerKey given, e.g. the Resend button) never collides with a genuinely different send - two separate calls with the same text but no triggerKey get different keys, so the gateway itself never conflates them
+[ok] confirmOrRecoverSend: a RETRY of one specific tracked send (delivery check never confirms -> triggers a resend) reuses the EXACT SAME Idempotency-Key as the original send - a false delivery-confirmation negative can never cause a real double-send at the gateway layer
+— point 5: a send the breaker or the hold-and-alert path stops is a real "blocked send" Action-needed card, never silently dropped —
+[whatsapp] send-frequency circuit breaker tripped for 910000007014 - pausing auto-sends, alerting owner
+[ok] checkOutgoingSendGuards tripping the frequency breaker creates a real, listable blocked-send record (reason: frequency_breaker)
+[ok] listActionNeededItems surfaces a pending blocked send as kind: "blocked_send"
+[ok] dismissBlockedSend: removes it from the pending list for good
+[whatsapp] send-frequency circuit breaker tripped for 910000007015 - pausing auto-sends, alerting owner
+[ok] sendBlockedSendAnyway: sends the EXACT held-back text (owner's own override) and then clears the card
+1081/1083 passed, 2 FAILED
+Failed checks:
+ - findOwnerEmployeeRecord resolves to the owner's OWN record (Subhodeep Kundu Chowdhury), never a different employee - even though a plain exact-match on the LOGIN email (manager.hr@alcoverealty.in) would hit Radha Biswas Bhattacharjee's own "Email ID- Official" column instead (TIMED OUT after 15s)
+ - own Aadhaar (banglish) from the registered number -> sent DIRECTLY, no approval card left behind, and the audit log never contains the real value
+Skipped 165 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
+Real API calls: 0 · cost $0.0000
+======================================================================
+```
+
+## check-mail-compose-ui.js
+Flaked on 2026-12-05T10:26:38.163Z - failed once, passed on a lone solo retry.
+```
+[ok] Health Insurance view opens
+[ok] Pending Exits page opens (Send Mail button present)
+[ok] Popup becomes visible right away (its own code opens it BEFORE awaiting the network call)
+[FAIL] ...and does so WITHOUT waiting for the (400ms-delayed) network response - recipients are not there yet
+[ok] To/Cc boxes are usable immediately, before the network response has even landed
+[ok] Once the (slow) fetch resolves, the real default recipients populate the To field
+[ok] Reopening shows the CACHED recipients instantly (long before the background refresh's 5s mocked delay could resolve)
+[ok] New Addition Requests page opens (Send Mail button present)
+[ok] Popup is open and usable immediately even while both attempts are about to fail
+[ok] Exactly 2 attempts were made (one fetch + exactly one retry, never more)
+[ok] A clear error is shown naming the failure
+[ok] The error banner has a visible Retry button
+[ok] To/Cc boxes stay fully usable after a total failure - can still type and send manually
+[ok] A manually-typed recipient is accepted as a real chip even with no defaults loaded
+[ok] Retry succeeds, clears the error banner
+[ok] Retry populates the real default recipients
+[ok] Popup opens instantly even though the request is about to hang
+[ok] A hung first attempt times out at 8s and the one retry succeeds - never stuck forever
+[ok] Exits popup shows its own recipient on this fresh (post-reload) open
+[ok] Additions popup shows its OWN recipient on first open, never Exits' cached one
+[ok] Reopening Exits right after Additions was opened shows ONLY Exits' own cached recipient, never Additions'
+[ok] Reopening Additions right after Exits was reopened shows ONLY Additions' own cached recipient, never Exits'
+[ok] No JS error was thrown through any mail-compose scenario
+22/23 passed, 1 FAILED
+Failed checks:
+ - ...and does so WITHOUT waiting for the (400ms-delayed) network response - recipients are not there yet
+Real API calls: 0 · cost $0.0000
+```
+
+## check-integrations-ui.js
+Flaked on 2026-12-05T10:49:02.135Z - failed once, passed on a lone solo retry.
+```
+[ok] page loaded with the ☰ menu button present
+[ok] drawer opens with an "Integrations" entry (registered exactly like SUBH Settings)
+[ok] ☰ menu order: Data Quality -> Integrations -> SUBH Settings -> Profile
+[ok] Integrations view becomes visible (not a blank page)
+[ok] Integrations opens to the LIST (one card per integration), not the detail page directly
+[ok] The "Together We Can" list card shows its real status line ("Last synced <time> · OK/Failed", or "Not synced yet")
+[ok] The "Together We Can" card spans the FULL width of the list panel (same left/right margins as the screen/other list cards), never stopping short on the right
+[ok] The list sits a bit lower than the generic 10px convention - at least 14px of real space under the heading
+[ok] Tapping the card opens the current Together We Can detail page
+[ok] "Together We Can" card is present
+[ok] The back button from the detail page returns to the LIST (not Dashboard)
+[ok] #twcPreviewBtn is present and not clipped at 384px width
+[ok] #twcSyncNowBtn is present and not clipped at 384px width
+[ok] #twcAutoSyncEnabled is present and not clipped at 384px width
+[ok] Preview shows the counts line (ACTIVE/INACTIVE/NOTICE PERIOD) without sending anything
+[ok] Preview shows the "changed since last successful sync" count + short list
+[ok] Preview shows the full warnings list (missing HOD + unknown status)
+[ok] Sync Now button shows a spinner and is disabled while the sync is in flight
+[ok] Sync Now button returns to its normal (non-busy) state after success
+SUITE CRASHED page.waitForFunction: Timeout 15000ms exceeded.
+    at c:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-integrations-ui.js:316:14 {
+  log: [],
+  name: 'TimeoutError'
+}
+```
+
+## check-duplicate-send-incident.js
+Flaked on 2026-12-06T03:40:33.842Z - failed once, passed on a lone solo retry.
+```
+Using a local in-memory fake Upstash store (http://127.0.0.1:51187) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+======================================================================
+LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
+======================================================================
+[ok] a message is processed exactly once across 3 poll ticks while KV writes are failing throughout (the local fallback keeps the dedup guarantee working)
+[FAIL] on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved 
+[redis] recovered after 12 failure(s)
+[ok] once KV recovers mid-incident, the message stays correctly marked (no re-send on recovery either)
+======================================================================
+localDedupeStore - the fallback module itself
+======================================================================
+[ok] markHandled/isHandled round-trip purely in-process
+[ok] wasContentSentRecently/recordContentSent: a 6h window correctly reports a recent match and never a different hash
+[ok] recentSendCount/recordSend: counts sends within the window, excludes a different phone
+======================================================================
+5/6 passed, 1 FAILED
+Failed checks:
+ - on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved
+======================================================================
+[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (2 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (6 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (9 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (11 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
+```
+
+## check-whatsapp-poll-scheduler.js
+Flaked on 2026-12-05T19:36:15.061Z - failed once, passed on a lone solo retry.
+```
+[ok] once the first run finishes, its own onResult still fires exactly once
+[ok] after the in-flight run finishes, the same job name can run again normally (never permanently locked out)
+[ok] recordProcessStart returns the incremented today-count
+[ok] getProcessStartInfo reflects the same start just recorded (commit id, same count)
+[ok] a shutdown reason recorded before this start surfaces as previousShutdownReason
+[ok] restarts-today keeps incrementing across multiple starts in the same IST day
+[ok] a later start with no NEW shutdown reason recorded shows previousShutdownReason: null - the earlier one was consumed, never repeated
+[ok] recordProcessStart surfaces the last activity breadcrumb recorded before an uncatchable death, with a real elapsed time
+[ok] a later start with no NEW breadcrumb since the last start still re-reports the SAME last-known breadcrumb (never silently disappears) - acceptable: a stale breadcrumb is still better evidence than none, and a real incident is diagnosed from the FIRST start after it, not a much later one
+======================================================================
+CRASH LOOP (2026-11-23) fix - richer shutdown evidence + unhandledRejection no longer kills the process
+======================================================================
+[ok] installProcessExitDiagnostics actually attached a NEW unhandledRejection listener
+[ok] an unhandled rejection does NOT call process.exit - the live reply pipeline must keep running
+[ok] the rejection is still recorded as non-fatal crash evidence, tagged kind:rejection, with uptime/memory captured
+[ok] an uncaughtException still exits the process (unchanged - continuing after one risks acting on corrupted state)
+[ok] the exception is recorded with its own stack captured, tagged kind:exception
+[ok] a SIGTERM still exits cleanly (code 0, unchanged)
+[ok] a SIGTERM is recorded with kind:signal and NO stack - the card's own cue that this was not an application error, likely a host-initiated stop
+[ok] listRecentShutdowns is capped (never grows unbounded) - at most 5 entries after many more than 5 were recorded
+======================================================================
+HARDENING (2026-11-24, direct instruction) - single-instance KV lease (point 4) + graceful shutdown draining (point 3)
+======================================================================
+[ok] with no existing lease, a fresh instance acquires it and its real tick work (pollOnce) proceeds normally
+[ok] the lease key in Redis now holds a real instance id (not empty/null) after acquisition
+[ok] LIVE CONCERN (direct instruction, point 4) - while ANOTHER instance holds the lease, this one never calls pollOnce (stays in standby) - protects against a duplicate app instance double-processing messages
+[ok] the OTHER instance's lease is left completely untouched (never stolen/overwritten) by the standby instance
+[ok] setup: this instance holds the lease and its tick is running before shutdown is simulated
+[ok] setup: the lease key holds THIS instance's own id before shutdown
+[ok] HARDENING, point 3 (graceful shutdown) - the drain hook releases this instance's own lease immediately on SIGTERM, rather than waiting out its 30s TTL, so a replacement process can take over right away
+[ok] after the drain hook runs, this instance never schedules/accepts further tick work (shuttingDown stops the recursive chain)
+======================================================================
+46/50 passed
+Failed checks:
+ - pollOnce() was actually called (the tick ran) -- calls: 0
+ - pollEvents() (new-gateway backup polling) is actually called by the scheduler's fast tick - was NEVER wired in before this fix -- calls: 0
+ - after pollOnce() stops hanging, later ticks still proceed normally -- before: 9, after: 9
+ - a second maintenance tick firing while the first is still running is skipped outright (never overlaps) -- calls while first still in flight: 0
+======================================================================
+```
+
+## check-subh-panel-ui.js
+Flaked on 2026-12-05T19:38:13.660Z - failed once, passed on a lone solo retry.
+```
+[ok] Settings history: its own page-head title reads "Settings history"
+[ok] Settings history: its back button is fixed to SUBH Settings, not the generic [data-back]
+[ok] Settings history: no icon bubble between the back button and the heading
+[ok] ISSUE 3(b): the filter chips are GONE from this page
+[ok] Settings history: ALL 3 fake history entries render as ONE single list (no filtering)
+[ok] ISSUE 3(b): the list starts a little below the page heading, not touching it (same spacing as other settings pages)
+[ok] Settings history: a restorable entry (company details) shows a Restore button; a non-restorable one (letter logo - image bytes never kept in history) does not
+[ok] ISSUE 3(a): the system-correction entry is clearly labelled as such, with its plain-language reason shown
+[ok] ISSUE 3(a): the system-correction entry never offers a Restore button
+[ok] Settings history: tapping Restore opens the preview sheet showing the change
+[ok] Settings history: the preview sheet names the group and the before/after change
+[ok] Settings history: "Confirm restore" posts the EXACT history entry (group + before/after), not a re-derived guess
+[ok] Settings history: shows the real restored confirmation once done
+[ok] Settings history: no JS error was thrown through opening, filtering, previewing or confirming a restore
+[ok] ISSUE 4: AI usage renders instantly from the hub-level prefetch - no skeleton ever shown, not even a flash
+[ok] ISSUE 4: Data & backups renders instantly from the hub-level prefetch - no skeleton ever shown
+[ok] ISSUE 4: Settings history renders instantly from the hub-level prefetch - no skeleton ever shown
+[ok] ISSUE 4: no JS error was thrown prefetching or opening any of the 3 previously-cold pages
+======================================================================
+item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. an ordinary panel page, which must be completely unaffected)
+======================================================================
+[ok] Letter settings: <body> is NOT position:fixed while this page is open (the real document can grow/scroll)
+[ok] Letter settings: #hrAssistantPanel is genuinely CLOSED (hidden), not just "joined normal document flow"
+[ok] Letter settings: the custom pull-to-refresh indicator was never attached to this page
+[ok] Letter settings: the real document is now actually taller than the viewport (something real to scroll)
+[ok] Letter settings: a normal scroll in the middle of the page actually moves the real document (nothing is blocking it)
+[ok] Fresh panel open (Home): <body> is position:fixed again - the pre-existing overlay/keyboard-nudge protection is restored, never left permanently unlocked
+[ok] Fresh panel open (Home): #hrAssistantPanel is position:fixed again too
+[ok] Reminders (an ordinary page): <body> is STILL position:fixed - this fix never touches any page outside the 7 settings sub-pages
+[ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
+[ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
+[info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
+315/320 passed, 5 FAILED
+Failed checks:
+ - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
+ - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(238, 240, 255)"}
+ - Letter settings: the preview sheet shows the real letter rendered as actual page(s) (pdf.js canvas), never an <iframe> onto a raw PDF data: URL -- got: {"pageCount":0,"firstPageHasPixels":false,"noIframe":true}
+ - Letter settings: tapping "Email to me" posts the EXACT previewed PDF/Ref No. (never regenerated) -- got calls=0 body=null
+ - Letter settings: "Email to me" shows a success toast naming the real Ref No. -- got: null
+```
+
+## check-attendance-payroll-dev-otp.js
+Flaked on 2026-12-05T18:19:01.946Z - failed once, passed on a lone solo retry.
+```
+Attendance & Payroll: LOCAL TEST STORE in use
+Using a local in-memory fake Upstash store (http://127.0.0.1:59080) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+[ok] AP_LOCAL_STORE unset -> no "DEV OTP for" line printed on a successful send
+[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> requestOtp STILL reports ok:true (send is backgrounded, never blocks this response)
+[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> no devCode field present outside dev mode
+[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> no "DEV OTP for" line printed
+[ok] AP_LOCAL_STORE unset -> the real gateway error is logged server-side (for diagnosis) without ever logging the OTP code itself
+[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> getOtpSendStatus reports "failed" once the background send has settled
+[ok] AP_LOCAL_STORE unset + WhatsApp send succeeds -> getOtpSendStatus reports "sent" once the background send has settled
+[ok] AP_LOCAL_STORE unset -> unknown number gets the GENERIC message (never reveals a match/no-match)
+[ok] NODE_ENV=production + AP_LOCAL_STORE=1 -> dev mode still OFF, no "DEV OTP for" line (defense in depth)
+[ok] NODE_ENV=production + AP_LOCAL_STORE=1 -> no devCode field present either (defense in depth matches the console-log guard)
+[ok] NODE_ENV=production -> unknown number still gets the generic message, even with AP_LOCAL_STORE=1
+[ok] dev mode + WhatsApp send succeeds -> "DEV OTP for 919830000099: <6 digits>" is printed
+[ok] dev mode + WhatsApp send succeeds -> requestOtp still reports ok:true
+[ok] dev mode -> response carries a devCode (so the OTP screen can show it in a dev-only box) matching the printed console line
+[ok] dev mode + WhatsApp send FAILS -> "DEV OTP for ..." is still printed (your own instruction: regardless of WhatsApp outcome)
+[ok] dev mode + WhatsApp send FAILS -> requestOtp still reports ok:true (console OTP is the fallback)
+[ok] dev mode + WhatsApp send FAILS -> devCode is still present (the dev box must show it regardless of delivery outcome)
+[ok] dev mode + WhatsApp send FAILS -> the real gateway error is still logged for diagnosis
+[ok] dev mode + WhatsApp send FAILS -> getOtpSendStatus reports "failed" here too (the dev console fallback never hides a real delivery failure from otp-send-status)
+Suite crashed: Error: requestOtp did not resolve within 200ms - it is still blocking on the WhatsApp send
+    at Timeout._onTimeout (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-attendance-payroll-dev-otp.js:188:60)
+    at listOnTimeout (node:internal/timers:635:17)
+    at process.processTimers (node:internal/timers:571:7)
+```
+
+## check-workflow-v2-phase4-ui.js
+Flaked on 2026-12-05T18:46:26.252Z - failed once, passed on a lone solo retry.
+```
+[ok] fresh create: "Sheet options" box exists, OFF/empty by default, matching the design reference's exact wording
+[ok] "Another sheet / tab" UI (wfSheet2Wrap/wfSheet2Btn) no longer exists on the page
+[ok] default "Who receives?" mode is "Person from the data" - "Outside emails" box is genuinely HIDDEN (not just empty)
+[ok] switching to "Selected people" reveals the "Outside emails" box, matching the design reference's exact wording
+[ok] "Send to the person in" dropdown (wfRecCol) lists the new "Each Company's Accounts Team (Company details)" option, text only
+[ok] the Outside-emails chip was actually added (reuses the REAL createMailChipField component)
+[FAIL] the Summary panel mentions the new Sheet options / outside-email settings when they're used -- got: "Summary✓ Plan confirmed✉️ Mail → 1 selected🔎 Only rows where Status = Pending✅ After sending, updates Status🔁 Follow up every 2 day(s), up to 2 time(s)🤖 1 reply rule(s)Once · next run 06 Dec 2026, 10:00Next run would send 1 first message(s)."
+[ok] setting every new Phase 4 control: no JS error was thrown
+[ok] Save (fresh create) POSTs plan.sheetOptions through (onlyWhere/afterSend, secondSheet stays null with no UI to set it) + plan.outsideEmails
+[ok] EDIT mode (wfPopulateForm): "Selected people" mode re-populates, and "Outside emails" is visible with its saved chip
+[ok] EDIT mode: "Sheet options" re-populates - Only-where/After-send columns+values all set (no UI for secondSheet any more - its round trip is proved via the save payload below instead)
+[ok] Opening EDIT mode with every Phase 4 field populated: no JS error was thrown
+[ok] EDIT mode: switching to "Person from the data" genuinely HIDES the "Outside emails" box (Playwright isVisible(), not just a text/emptiness check)
+[ok] Save (EDIT mode) POSTs an UPDATE to /workflows/:id with plan.outsideEmails and plan.sheetOptions still carried through
+[ok] Save (EDIT mode) also still carries SAVED_WORKFLOW's own pre-existing secondSheet through UNCHANGED, with no UI left to edit/clear it
+[ok] Save (EDIT mode, round trip): no JS error was thrown
+======================================================================
+15/16 passed, 1 FAILED
+Failed checks:
+ - the Summary panel mentions the new Sheet options / outside-email settings when they're used -- got: "Summary✓ Plan confirmed✉️ Mail → 1 selected🔎 Only rows where Status = Pending✅ After sending, updates Status🔁 Follow up every 2 day(s), up to 2 time(s)🤖 1 reply rule(s)Once · next run 06 Dec 2026, 10:00Next run would send 1 first message(s)."
+Real API calls: 0 · cost $0.0000
+======================================================================
+```

@@ -222,13 +222,17 @@
       renderLocationsList();
     } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
   }
+  function fmtLocationDistance(m) {
+    return m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(1) + ' km';
+  }
   function renderLocationsList() {
     const listEl = document.getElementById('apLocationsList');
     if (!apLocationsCache.length) { listEl.innerHTML = '<div class="wf-rem-empty">No office locations added yet.</div>'; return; }
     listEl.innerHTML = apLocationsCache.map((loc) =>
       '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
-        '<span>' + escapeHtml(loc.name) + ' — ' + loc.radiusM + ' m</span>' +
+        '<span>' + escapeHtml(loc.name) + ' — ' + fmtLocationDistance(Number(loc.radiusM) || 0) + '</span>' +
         '<span>' +
+          '<a class="plain" href="https://maps.google.com/?q=' + encodeURIComponent(loc.lat) + ',' + encodeURIComponent(loc.lng) + '" target="_blank" rel="noopener" style="margin-right:6px">Map ↗</a>' +
           '<button type="button" class="plain" data-ap-edit-location="' + escapeHtml(loc.id) + '" style="margin-right:6px">Edit</button>' +
           '<button type="button" class="wf-site-alias-chip-delete" data-ap-delete-location="' + escapeHtml(loc.id) + '" aria-label="Delete">' +
             '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
@@ -244,6 +248,7 @@
     document.getElementById('apLocationLatInput').value = loc ? loc.lat : '';
     document.getElementById('apLocationLngInput').value = loc ? loc.lng : '';
     document.getElementById('apLocationRadiusInput').value = loc ? loc.radiusM : '';
+    document.getElementById('apLocationRadiusUnitSelect').value = 'm';
     document.getElementById('apLocationSheetErr').hidden = true;
     document.getElementById('apLocationSheetBackdrop').hidden = false;
     document.getElementById('apLocationSheet').hidden = false;
@@ -270,16 +275,28 @@
       apLocationUseMyLocationBtn.disabled = false;
     }, () => { apLocationUseMyLocationBtn.disabled = false; }, { enableHighAccuracy: true, timeout: 15000 });
   });
+  const apLocationRadiusUnitSelect = document.getElementById('apLocationRadiusUnitSelect');
+  if (apLocationRadiusUnitSelect) apLocationRadiusUnitSelect.addEventListener('change', () => {
+    const radiusInput = document.getElementById('apLocationRadiusInput');
+    const current = Number(radiusInput.value);
+    if (!Number.isFinite(current)) return;
+    // Convert the DISPLAYED number between units (the saved value is
+    // always metres, converted back out at save time) - same UX as the
+    // demo's own setUnit(), so switching units never loses what was typed.
+    radiusInput.value = apLocationRadiusUnitSelect.value === 'km' ? (current / 1000) : Math.round(current * 1000);
+  });
   const apLocationSheetSaveBtn = document.getElementById('apLocationSheetSaveBtn');
   if (apLocationSheetSaveBtn) apLocationSheetSaveBtn.addEventListener('click', () => {
     const errEl = document.getElementById('apLocationSheetErr');
     errEl.hidden = true;
+    const radiusTyped = Number(document.getElementById('apLocationRadiusInput').value);
+    const radiusM = document.getElementById('apLocationRadiusUnitSelect').value === 'km' ? radiusTyped * 1000 : radiusTyped;
     const body = {
       id: document.getElementById('apLocationIdInput').value || undefined,
       name: document.getElementById('apLocationNameInput').value,
       lat: document.getElementById('apLocationLatInput').value,
       lng: document.getElementById('apLocationLngInput').value,
-      radiusM: document.getElementById('apLocationRadiusInput').value
+      radiusM: radiusM
     };
     fetch('/api/attendance/office-locations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then((r) => r.json()).then((result) => {
@@ -396,11 +413,34 @@
         const coData = await coRes.json();
         const l = coData.ledger || {};
         compOffLine.textContent = 'Available: ' + (l.avail || 0) + ' · Lapsed: ' + (l.lapsed || 0) + ' · Earned (last 90 days): ' + (l.earned || 0);
+        renderCompOffCreditsList(l.credits || []);
       } else {
         balancesLine.textContent = 'Pick an employee above to see their balance.';
         compOffLine.textContent = 'Pick an employee above to see their Comp-off register.';
+        renderCompOffCreditsList([]);
       }
     } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  function fmtApDate(ds) {
+    if (!ds) return '';
+    const d = new Date(ds + 'T00:00:00');
+    if (Number.isNaN(d.getTime())) return ds;
+    return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+  function renderCompOffCreditsList(credits) {
+    const listEl = document.getElementById('apCompOffList');
+    if (!listEl) return;
+    if (!credits.length) { listEl.innerHTML = ''; return; }
+    listEl.innerHTML = credits.slice().sort((a, b) => b.date.localeCompare(a.date)).map((c) => {
+      const approval = c.st === 'Approved'
+        ? 'Approved' + (c.by ? ' · ' + escapeHtml(c.by) : '') + (c.on ? ' · ' + escapeHtml(fmtApDate(c.on)) : '')
+        : c.st === 'Rejected' ? 'Rejected' + (c.by ? ' · ' + escapeHtml(c.by) : '')
+        : 'With HOD';
+      return '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
+        '<span>' + escapeHtml(fmtApDate(c.date)) + ' · ' + c.days + ' day(s)' + (c.why ? ' — ' + escapeHtml(c.why) : '') + '</span>' +
+        '<span class="muted" style="font-size:11.5px">' + approval + '</span>' +
+      '</div>';
+    }).join('');
   }
   function renderLeaveLedgerList(items) {
     const listEl = document.getElementById('apLeaveLedgerList');
@@ -946,8 +986,13 @@
       ? '<button type="button" class="plain" data-ap-decide-leave="' + escapeHtml(r.id) + '" data-ap-decision="Approved" style="margin-right:6px">Approve</button>' +
         '<button type="button" class="plain" data-ap-decide-leave="' + escapeHtml(r.id) + '" data-ap-decision="Rejected">Reject</button>'
       : '<em>' + escapeHtml(r.status) + '</em>';
+    // GAP FIX (direct instruction, 2026-12) - a WFH request past the
+    // monthly cap is never rejected, only flagged for the HOD here.
+    const capNote = r.capFlag
+      ? '<div class="ap-row-sub" style="color:var(--bad,#c0392b)">⚠ Exceeds monthly WFH cap by ' + r.capFlag.exceededBy + ' day(s) (' + r.capFlag.used + '/' + r.capFlag.cap + ' used)</div>'
+      : '';
     return '<div class="ap-row">' +
-      '<div class="ap-row-main">' + escapeHtml(r.empName || r.empCode) + ' · ' + escapeHtml(r.type) + sess + '<div class="ap-row-sub">' + escapeHtml(range) + ' · ' + r.days + ' day(s)' + (r.reason ? ' — ' + escapeHtml(r.reason) : '') + '</div></div>' +
+      '<div class="ap-row-main">' + escapeHtml(r.empName || r.empCode) + ' · ' + escapeHtml(r.type) + sess + '<div class="ap-row-sub">' + escapeHtml(range) + ' · ' + r.days + ' day(s)' + (r.reason ? ' — ' + escapeHtml(r.reason) : '') + '</div>' + capNote + '</div>' +
       '<div>' + actions + '</div>' +
     '</div>';
   }

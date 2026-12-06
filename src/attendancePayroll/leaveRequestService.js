@@ -122,6 +122,36 @@ async function committedDaysExcluding(empCode, type, excludeId) {
     .reduce((a, r) => a + r.days, 0);
 }
 
+// GAP FIX (direct instruction, 2026-12) - WFH monthly cap: ported from the
+// demo's own wfhUsed(), counting WORKING days only (wdays, never odays -
+// see offDaysCount's own comment on why the two are tracked separately).
+// `ym` is a 'YYYY-MM' month key (handover/demo convention - the request's
+// own `from` date decides which month it counts against).
+async function wfhMonthlyUsed(empCode, ym, excludeId) {
+  const all = await listForEmployee(empCode);
+  return all.filter((r) => r.type === 'WFH' && r.id !== excludeId && ['Approved', 'Pending'].includes(r.status) && r.from.slice(0, 7) === ym)
+    .reduce((a, r) => a + (r.wdays != null ? r.wdays : r.days), 0);
+}
+
+// GAP FIX (direct instruction, 2026-12) - never rejects: a WFH request past
+// the monthly cap is still created/previewed normally (same "With HOD"
+// Pending flow as any other WFH request) - this only computes a POLICY
+// FLAG the HOD sees at decision time, exactly like the demo's own
+// "exceeds the monthly cap... HOD sees a policy flag" note. Computed here,
+// inside both previewRequest AND createRequest (never only in a client-side
+// preview), so it can never be bypassed by calling the create API directly.
+async function wfhCapFlagFor(empCode, from, wdays, excludeId) {
+  if (!wdays) return null;
+  const policyService = require('./policyService');
+  const policy = await policyService.getPolicy();
+  const cap = Number(policy.wfhMonthlyCap) || 0;
+  const ym = from.slice(0, 7);
+  const used = await wfhMonthlyUsed(empCode, ym, excludeId);
+  const left = cap - used;
+  if (wdays <= left) return null;
+  return { cap, used, requestedWorkingDays: wdays, exceededBy: Math.round((wdays - left) * 100) / 100 };
+}
+
 async function availableBalanceFor(empCode, type, excludeId) {
   const committed = await committedDaysExcluding(empCode, type, excludeId);
   if (type === 'CO') {
@@ -184,7 +214,8 @@ async function previewRequest({ empCode, type, session, from, to }) {
       return { ok: false, error: type === 'CO' ? 'No valid approved Comp-off credit covers this request.' : 'Insufficient ' + type + ' balance for this request.', days, workingDays, available };
     }
   }
-  return { ok: true, days, workingDays, available, wdays, odays };
+  const capFlag = type === 'WFH' ? await wfhCapFlagFor(empCode, from, wdays, null) : null;
+  return { ok: true, days, workingDays, available, wdays, odays, capFlag };
 }
 
 async function createRequest({ empCode, type, session, from, to, reason, workPlan, by }) {
@@ -231,9 +262,11 @@ async function createRequest({ empCode, type, session, from, to, reason, workPla
     }
   }
 
+  const capFlag = type === 'WFH' ? await wfhCapFlagFor(empCode, from, wdays, null) : null;
   const record = {
     id: newId(), empCode, empName: emp.name, type, session: sess, from, to, days,
     ...(type === 'WFH' ? { wdays, odays } : {}),
+    ...(capFlag ? { capFlag } : {}),
     reason: reason || '', workPlan: workPlan || '',
     status: 'Pending', trail: [{ s: 'Applied', at: Date.now(), by: by || empCode }],
     appliedAt: Date.now()
@@ -268,5 +301,6 @@ module.exports = {
   PREFIX, IDS_KEY, REQUEST_TYPES,
   listRecords, listForEmployee, getRecord, isWfhApprovedToday,
   wfhApprovedRecordFor, approvedHalfLeaveFor,
-  workingDaysCount, offDaysCount, availableBalanceFor, createRequest, decideRequest, previewRequest
+  workingDaysCount, offDaysCount, availableBalanceFor, createRequest, decideRequest, previewRequest,
+  wfhMonthlyUsed, wfhCapFlagFor
 };
