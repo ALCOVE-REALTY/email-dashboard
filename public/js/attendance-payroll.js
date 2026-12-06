@@ -11,6 +11,36 @@
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  // ---------------- Shared tap -> spinner -> success/error (Task B,
+  // 2026-12) ----------------
+  // Reuses hrAssistant.js's own runButtonAction (window.__hrAssistantRunButtonAction,
+  // loaded earlier in workforce.html's own script order - confirmed) instead
+  // of a second, duplicate implementation - one shared helper for every
+  // server-request button in this file, same tap -> spinner -> green check/
+  // red error visual as the rest of the WI panel, via the SAME generic
+  // .is-loading/.is-success/.is-error CSS already scoped (wi-theme.css) to
+  // .wf-ai-action-btn/.wf-rem-add-btn - the exact classes this file's own
+  // buttons already use, so no new CSS is needed. `opts.toastFn` lets each
+  // call site keep reporting an error into its own existing inline `errEl`
+  // (this file's established convention) instead of hrAssistant.js's own
+  // toast popup. Falls back to a bare disable/enable (no spinner) only if
+  // the shared helper somehow isn't loaded yet - never silently a no-op.
+  function withBusy(btn, requestFn, onSuccess, opts) {
+    opts = opts || {};
+    if (window.__hrAssistantRunButtonAction) {
+      return window.__hrAssistantRunButtonAction(btn, requestFn, onSuccess, opts);
+    }
+    if (!btn) return Promise.resolve();
+    btn.disabled = true;
+    return Promise.resolve(requestFn()).then(
+      (result) => { btn.disabled = false; return onSuccess ? onSuccess(result) : undefined; },
+      (err) => { btn.disabled = false; if (opts.toastFn) opts.toastFn((err && err.message) || 'Something went wrong.'); }
+    );
+  }
+  function errElToast(errEl) {
+    return (msg) => { if (errEl) { errEl.textContent = msg || 'Could not save.'; errEl.hidden = false; } };
+  }
+
   async function fetchAccess() {
     try {
       const res = await fetch('/api/attendance/my-access');
@@ -121,19 +151,19 @@
     if (removeBtn) {
       const email = removeBtn.dataset.apRemoveAccess;
       if (!confirm('Remove Attendance & Payroll access for ' + email + '?')) return;
-      fetch('/api/attendance/section-access/' + encodeURIComponent(email), { method: 'DELETE' })
-        .then((res) => res.json())
-        .then((result) => { if (result.ok) loadSectionAccess(); else alert(result.error || 'Could not remove.'); })
-        .catch(() => alert('Could not remove.'));
+      withBusy(removeBtn, () => fetch('/api/attendance/section-access/' + encodeURIComponent(email), { method: 'DELETE' })
+        .then((res) => res.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not remove.'); return result; }),
+        () => loadSectionAccess(), { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
       return;
     }
-    if (!e.target.closest('#apSectionAccessAddBtn')) return;
+    const addBtn = e.target.closest('#apSectionAccessAddBtn');
+    if (!addBtn) return;
     const emailInput = document.getElementById('apSectionAccessEmailInput');
     const nameInput = document.getElementById('apSectionAccessNameInput');
     const permissionSelect = document.getElementById('apSectionAccessPermissionSelect');
     const errEl = document.getElementById('apSectionAccessErr');
     if (errEl) errEl.hidden = true;
-    fetch('/api/attendance/section-access', {
+    withBusy(addBtn, () => fetch('/api/attendance/section-access', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -142,16 +172,14 @@
         permission: permissionSelect ? permissionSelect.value : '',
         active: true
       })
-    }).then((res) => res.json()).then((result) => {
-      if (!result.ok) {
-        if (errEl) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; }
-        return;
-      }
-      if (emailInput) emailInput.value = '';
-      if (nameInput) nameInput.value = '';
-      if (permissionSelect) permissionSelect.value = '';
-      loadSectionAccess();
-    }).catch(() => { if (errEl) { errEl.textContent = 'Could not save.'; errEl.hidden = false; } });
+    }).then((res) => res.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      () => {
+        if (emailInput) emailInput.value = '';
+        if (nameInput) nameInput.value = '';
+        if (permissionSelect) permissionSelect.value = '';
+        loadSectionAccess();
+      },
+      { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
 
   // ---------------- Shared: employee picker (Phase 2) ----------------
@@ -204,9 +232,9 @@
     const name = row.dataset.dept;
     const hodEmpCode = row.querySelector('.ap-hod-select').value || null;
     const managerAccess = row.querySelector('.ap-hod-mgr-checkbox').checked;
-    fetch('/api/attendance/departments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, hodEmpCode, managerAccess }) })
-      .then((r) => r.json()).then((result) => { if (!result.ok) alert(result.error || 'Could not save.'); })
-      .catch(() => alert('Could not save.'));
+    withBusy(btn, () => fetch('/api/attendance/departments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, hodEmpCode, managerAccess }) })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      null, { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
   });
 
   // ---------------- Office Locations (Phase 2) ----------------
@@ -250,12 +278,20 @@
     document.getElementById('apLocationRadiusInput').value = loc ? loc.radiusM : '';
     document.getElementById('apLocationRadiusUnitSelect').value = 'm';
     document.getElementById('apLocationSheetErr').hidden = true;
-    document.getElementById('apLocationSheetBackdrop').hidden = false;
-    document.getElementById('apLocationSheet').hidden = false;
+    const locSheetBackdrop = document.getElementById('apLocationSheetBackdrop');
+    const locSheet = document.getElementById('apLocationSheet');
+    locSheetBackdrop.hidden = false;
+    locSheet.hidden = false;
+    void locSheet.offsetHeight; // force reflow so the slide-up transition runs
+    locSheetBackdrop.classList.add('open');
+    locSheet.classList.add('open');
   }
   function closeLocationSheet() {
-    document.getElementById('apLocationSheetBackdrop').hidden = true;
-    document.getElementById('apLocationSheet').hidden = true;
+    const locSheetBackdrop = document.getElementById('apLocationSheetBackdrop');
+    const locSheet = document.getElementById('apLocationSheet');
+    locSheetBackdrop.classList.remove('open');
+    locSheet.classList.remove('open');
+    setTimeout(() => { locSheetBackdrop.hidden = true; locSheet.hidden = true; }, 320);
   }
   const apLocationAddBtn = document.getElementById('apLocationAddBtn');
   if (apLocationAddBtn) apLocationAddBtn.addEventListener('click', () => openLocationSheet(null));
@@ -298,12 +334,10 @@
       lng: document.getElementById('apLocationLngInput').value,
       radiusM: radiusM
     };
-    fetch('/api/attendance/office-locations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      .then((r) => r.json()).then((result) => {
-        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
-        closeLocationSheet();
-        loadLocations();
-      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+    withBusy(apLocationSheetSaveBtn, () => fetch('/api/attendance/office-locations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      () => { closeLocationSheet(); loadLocations(); },
+      { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
   document.addEventListener('click', (e) => {
     const editBtn = e.target.closest('[data-ap-edit-location]');
@@ -311,9 +345,10 @@
     const delBtn = e.target.closest('[data-ap-delete-location]');
     if (delBtn) {
       if (!confirm('Delete this office location?')) return;
-      fetch('/api/attendance/office-locations/' + encodeURIComponent(delBtn.dataset.apDeleteLocation), { method: 'DELETE' })
-        .then((r) => r.json()).then((result) => { if (result.ok) loadLocations(); else alert(result.error || 'Could not delete.'); })
-        .catch(() => alert('Could not delete.'));
+      withBusy(delBtn, () => fetch('/api/attendance/office-locations/' + encodeURIComponent(delBtn.dataset.apDeleteLocation), { method: 'DELETE' })
+        .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not delete.'); return result; }),
+        () => loadLocations(),
+        { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
     }
   });
 
@@ -345,12 +380,20 @@
     document.getElementById('apHolidayNameInput').value = '';
     document.getElementById('apHolidayTypeInput').value = 'National';
     document.getElementById('apHolidaySheetErr').hidden = true;
-    document.getElementById('apHolidaySheetBackdrop').hidden = false;
-    document.getElementById('apHolidaySheet').hidden = false;
+    const holSheetBackdrop = document.getElementById('apHolidaySheetBackdrop');
+    const holSheet = document.getElementById('apHolidaySheet');
+    holSheetBackdrop.hidden = false;
+    holSheet.hidden = false;
+    void holSheet.offsetHeight; // force reflow so the slide-up transition runs
+    holSheetBackdrop.classList.add('open');
+    holSheet.classList.add('open');
   }
   function closeHolidaySheet() {
-    document.getElementById('apHolidaySheetBackdrop').hidden = true;
-    document.getElementById('apHolidaySheet').hidden = true;
+    const holSheetBackdrop = document.getElementById('apHolidaySheetBackdrop');
+    const holSheet = document.getElementById('apHolidaySheet');
+    holSheetBackdrop.classList.remove('open');
+    holSheet.classList.remove('open');
+    setTimeout(() => { holSheetBackdrop.hidden = true; holSheet.hidden = true; }, 320);
   }
   const apHolidayAddBtn = document.getElementById('apHolidayAddBtn');
   if (apHolidayAddBtn) apHolidayAddBtn.addEventListener('click', openHolidaySheet);
@@ -369,20 +412,19 @@
       name: document.getElementById('apHolidayNameInput').value,
       type: document.getElementById('apHolidayTypeInput').value
     };
-    fetch('/api/attendance/holidays', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      .then((r) => r.json()).then((result) => {
-        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
-        closeHolidaySheet();
-        loadHolidays();
-      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+    withBusy(apHolidaySheetSaveBtn, () => fetch('/api/attendance/holidays', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      () => { closeHolidaySheet(); loadHolidays(); },
+      { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
   document.addEventListener('click', (e) => {
     const delBtn = e.target.closest('[data-ap-delete-holiday]');
     if (!delBtn) return;
     if (!confirm('Delete this holiday?')) return;
-    fetch('/api/attendance/holidays/' + encodeURIComponent(delBtn.dataset.apDeleteHoliday), { method: 'DELETE' })
-      .then((r) => r.json()).then((result) => { if (result.ok) loadHolidays(); else alert(result.error || 'Could not delete.'); })
-      .catch(() => alert('Could not delete.'));
+    withBusy(delBtn, () => fetch('/api/attendance/holidays/' + encodeURIComponent(delBtn.dataset.apDeleteHoliday), { method: 'DELETE' })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not delete.'); return result; }),
+      () => loadHolidays(),
+      { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
   });
 
   // ---------------- Leave Assignment (Phase 2) ----------------
@@ -466,21 +508,23 @@
       days: document.getElementById('apLeaveLedgerDaysInput').value,
       remark: document.getElementById('apLeaveLedgerRemarkInput').value
     };
-    fetch('/api/attendance/leave-ledger', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      .then((r) => r.json()).then((result) => {
-        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
+    withBusy(apLeaveLedgerSaveBtn, () => fetch('/api/attendance/leave-ledger', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      () => {
         document.getElementById('apLeaveLedgerDaysInput').value = '';
         document.getElementById('apLeaveLedgerRemarkInput').value = '';
         refreshLeaveLedgerList();
-      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+      },
+      { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
   document.addEventListener('click', (e) => {
     const delBtn = e.target.closest('[data-ap-delete-ledger]');
     if (!delBtn) return;
     if (!confirm('Delete this ledger entry?')) return;
-    fetch('/api/attendance/leave-ledger/' + encodeURIComponent(delBtn.dataset.apDeleteLedger), { method: 'DELETE' })
-      .then((r) => r.json()).then((result) => { if (result.ok) refreshLeaveLedgerList(); else alert(result.error || 'Could not delete.'); })
-      .catch(() => alert('Could not delete.'));
+    withBusy(delBtn, () => fetch('/api/attendance/leave-ledger/' + encodeURIComponent(delBtn.dataset.apDeleteLedger), { method: 'DELETE' })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not delete.'); return result; }),
+      () => refreshLeaveLedgerList(),
+      { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
   });
 
   // ---------------- Shift Rules (Phase 2) ----------------
@@ -592,12 +636,20 @@
     toggleShiftWorkFields();
     populateEffFromSelect('apShiftEffFromSelect');
     document.getElementById('apShiftSheetErr').hidden = true;
-    document.getElementById('apShiftSheetBackdrop').hidden = false;
-    document.getElementById('apShiftSheet').hidden = false;
+    const shSheetBackdrop = document.getElementById('apShiftSheetBackdrop');
+    const shSheet = document.getElementById('apShiftSheet');
+    shSheetBackdrop.hidden = false;
+    shSheet.hidden = false;
+    void shSheet.offsetHeight; // force reflow so the slide-up transition runs
+    shSheetBackdrop.classList.add('open');
+    shSheet.classList.add('open');
   }
   function closeShiftSheet() {
-    document.getElementById('apShiftSheetBackdrop').hidden = true;
-    document.getElementById('apShiftSheet').hidden = true;
+    const shSheetBackdrop = document.getElementById('apShiftSheetBackdrop');
+    const shSheet = document.getElementById('apShiftSheet');
+    shSheetBackdrop.classList.remove('open');
+    shSheet.classList.remove('open');
+    setTimeout(() => { shSheetBackdrop.hidden = true; shSheet.hidden = true; }, 320);
   }
   const apShiftAddBtn = document.getElementById('apShiftAddBtn');
   if (apShiftAddBtn) apShiftAddBtn.addEventListener('click', () => openShiftSheet(null));
@@ -626,11 +678,10 @@
       graceDays: document.getElementById('apShiftGraceDaysInput').value,
       lateAct: document.getElementById('apShiftLateActSelect').value
     };
-    fetch('/api/attendance/shift-rules/shifts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      .then((r) => r.json()).then((result) => {
-        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
-        closeShiftSheet(); loadShifts();
-      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+    withBusy(apShiftSheetSaveBtn, () => fetch('/api/attendance/shift-rules/shifts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      () => { closeShiftSheet(); loadShifts(); },
+      { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
 
   function openPolicySheet(code) {
@@ -669,12 +720,20 @@
     document.getElementById('apPolicyCoAutoAdjInput').checked = g ? Boolean(g.coAutoAdj) : false;
     populateEffFromSelect('apPolicyEffFromSelect');
     document.getElementById('apPolicySheetErr').hidden = true;
-    document.getElementById('apPolicySheetBackdrop').hidden = false;
-    document.getElementById('apPolicySheet').hidden = false;
+    const polSheetBackdrop = document.getElementById('apPolicySheetBackdrop');
+    const polSheet = document.getElementById('apPolicySheet');
+    polSheetBackdrop.hidden = false;
+    polSheet.hidden = false;
+    void polSheet.offsetHeight; // force reflow so the slide-up transition runs
+    polSheetBackdrop.classList.add('open');
+    polSheet.classList.add('open');
   }
   function closePolicySheet() {
-    document.getElementById('apPolicySheetBackdrop').hidden = true;
-    document.getElementById('apPolicySheet').hidden = true;
+    const polSheetBackdrop = document.getElementById('apPolicySheetBackdrop');
+    const polSheet = document.getElementById('apPolicySheet');
+    polSheetBackdrop.classList.remove('open');
+    polSheet.classList.remove('open');
+    setTimeout(() => { polSheetBackdrop.hidden = true; polSheet.hidden = true; }, 320);
   }
   const apPolicyAddBtn = document.getElementById('apPolicyAddBtn');
   if (apPolicyAddBtn) apPolicyAddBtn.addEventListener('click', () => openPolicySheet(null));
@@ -712,11 +771,10 @@
       coValid,
       coAutoAdj: document.getElementById('apPolicyCoAutoAdjInput').checked
     };
-    fetch('/api/attendance/shift-rules/policies', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      .then((r) => r.json()).then((result) => {
-        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
-        closePolicySheet(); loadShifts();
-      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+    withBusy(apPolicySheetSaveBtn, () => fetch('/api/attendance/shift-rules/policies', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      () => { closePolicySheet(); loadShifts(); },
+      { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
 
   const apAssignSaveBtn = document.getElementById('apAssignSaveBtn');
@@ -729,11 +787,10 @@
       policyCode: document.getElementById('apAssignPolicySelect').value || null,
       shiftOverride: document.getElementById('apAssignShiftOverrideSelect').value || null
     };
-    fetch('/api/attendance/shift-rules/assignment', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      .then((r) => r.json()).then((result) => {
-        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
-        loadShifts();
-      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+    withBusy(apAssignSaveBtn, () => fetch('/api/attendance/shift-rules/assignment', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      () => loadShifts(),
+      { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
   const apBulkAssignBtn = document.getElementById('apBulkAssignBtn');
   if (apBulkAssignBtn) apBulkAssignBtn.addEventListener('click', async () => {
@@ -742,13 +799,15 @@
     const deptName = document.getElementById('apBulkDeptSelect').value;
     const policyCode = document.getElementById('apBulkPolicySelect').value;
     if (!deptName || !policyCode) { errEl.textContent = 'Pick a department and a policy.'; errEl.hidden = false; return; }
-    const employees = await fetchEmployeesLite();
-    const empCodes = employees.filter((e) => e.department === deptName).map((e) => e.employeeId);
-    fetch('/api/attendance/shift-rules/bulk-assign', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ effectiveFrom: apShiftsData.effectiveFrom, empCodes, policyCode })
-    }).then((r) => r.json()).then(() => loadShifts())
-      .catch(() => { errEl.textContent = 'Could not assign.'; errEl.hidden = false; });
+    withBusy(apBulkAssignBtn, async () => {
+      const employees = await fetchEmployeesLite();
+      const empCodes = employees.filter((e) => e.department === deptName).map((e) => e.employeeId);
+      const r = await fetch('/api/attendance/shift-rules/bulk-assign', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ effectiveFrom: apShiftsData.effectiveFrom, empCodes, policyCode })
+      });
+      return r.json();
+    }, () => loadShifts(), { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
 
   document.querySelectorAll('#apShiftsCycleChips [data-ap-cycle]').forEach((btn) => {
@@ -765,8 +824,9 @@
     const delShiftBtn = e.target.closest('[data-ap-delete-shift]');
     if (delShiftBtn) {
       if (!confirm('Delete shift ' + delShiftBtn.dataset.apDeleteShift + '?')) return;
-      fetch('/api/attendance/shift-rules/shifts/' + encodeURIComponent(delShiftBtn.dataset.apDeleteShift) + '?effectiveFrom=' + encodeURIComponent(apShiftsData.effectiveFrom), { method: 'DELETE' })
-        .then((r) => r.json()).then((result) => { if (result.ok) loadShifts(); else alert(result.error || 'Could not delete.'); });
+      withBusy(delShiftBtn, () => fetch('/api/attendance/shift-rules/shifts/' + encodeURIComponent(delShiftBtn.dataset.apDeleteShift) + '?effectiveFrom=' + encodeURIComponent(apShiftsData.effectiveFrom), { method: 'DELETE' })
+        .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not delete.'); return result; }),
+        () => loadShifts(), { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
       return;
     }
     const editPolicyBtn = e.target.closest('[data-ap-edit-policy]');
@@ -774,8 +834,9 @@
     const delPolicyBtn = e.target.closest('[data-ap-delete-policy]');
     if (delPolicyBtn) {
       if (!confirm('Delete policy ' + delPolicyBtn.dataset.apDeletePolicy + '?')) return;
-      fetch('/api/attendance/shift-rules/policies/' + encodeURIComponent(delPolicyBtn.dataset.apDeletePolicy) + '?effectiveFrom=' + encodeURIComponent(apShiftsData.effectiveFrom), { method: 'DELETE' })
-        .then((r) => r.json()).then((result) => { if (result.ok) loadShifts(); else alert(result.error || 'Could not delete.'); });
+      withBusy(delPolicyBtn, () => fetch('/api/attendance/shift-rules/policies/' + encodeURIComponent(delPolicyBtn.dataset.apDeletePolicy) + '?effectiveFrom=' + encodeURIComponent(apShiftsData.effectiveFrom), { method: 'DELETE' })
+        .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not delete.'); return result; }),
+        () => loadShifts(), { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
     }
   });
 
@@ -859,11 +920,10 @@
     errEl.hidden = true;
     const empCode = document.getElementById('apAccessEmpSelect').value;
     if (!empCode) { errEl.textContent = 'Pick an employee.'; errEl.hidden = false; return; }
-    fetch('/api/attendance/employee-access/one-time-code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ empCode }) })
-      .then((r) => r.json()).then((result) => {
-        if (!result.ok) { errEl.textContent = result.error || 'Could not generate.'; errEl.hidden = false; return; }
-        resultEl.textContent = 'Code: ' + result.code + ' — valid ' + result.expiresInMin + ' minute(s). Share this with the employee to enter in AttendX.';
-      }).catch(() => { errEl.textContent = 'Could not generate.'; errEl.hidden = false; });
+    withBusy(apGenerateOneTimeCodeBtn, () => fetch('/api/attendance/employee-access/one-time-code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ empCode }) })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not generate.'); return result; }),
+      (result) => { resultEl.textContent = 'Code: ' + result.code + ' — valid ' + result.expiresInMin + ' minute(s). Share this with the employee to enter in AttendX.'; },
+      { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
   const apRevokeSessionsBtn = document.getElementById('apRevokeSessionsBtn');
   if (apRevokeSessionsBtn) apRevokeSessionsBtn.addEventListener('click', () => {
@@ -873,11 +933,10 @@
     const empCode = document.getElementById('apAccessEmpSelect').value;
     if (!empCode) { errEl.textContent = 'Pick an employee.'; errEl.hidden = false; return; }
     if (!confirm('This logs ' + empCode + ' out of AttendX on every device. They will need a fresh OTP next time. Continue?')) return;
-    fetch('/api/attendance/employee-access/' + encodeURIComponent(empCode) + '/revoke-sessions', { method: 'POST' })
-      .then((r) => r.json()).then((result) => {
-        if (!result.ok) { errEl.textContent = result.error || 'Could not revoke.'; errEl.hidden = false; return; }
-        resultEl.textContent = 'AttendX login revoked for ' + empCode + '.';
-      }).catch(() => { errEl.textContent = 'Could not revoke.'; errEl.hidden = false; });
+    withBusy(apRevokeSessionsBtn, () => fetch('/api/attendance/employee-access/' + encodeURIComponent(empCode) + '/revoke-sessions', { method: 'POST' })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not revoke.'); return result; }),
+      () => { resultEl.textContent = 'AttendX login revoked for ' + empCode + '.'; },
+      { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
   async function refreshFacesList() {
     const listEl = document.getElementById('apFacesList');
@@ -905,9 +964,9 @@
     const delBtn = e.target.closest('[data-ap-remove-face]');
     if (!delBtn) return;
     if (!confirm('Remove face registration for ' + delBtn.dataset.apRemoveFace + '?')) return;
-    fetch('/api/attendance/faces/' + encodeURIComponent(delBtn.dataset.apRemoveFace), { method: 'DELETE' })
-      .then((r) => r.json()).then((result) => { if (result.ok) refreshFacesList(); else alert(result.error || 'Could not remove.'); })
-      .catch(() => alert('Could not remove.'));
+    withBusy(delBtn, () => fetch('/api/attendance/faces/' + encodeURIComponent(delBtn.dataset.apRemoveFace), { method: 'DELETE' })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not remove.'); return result; }),
+      () => refreshFacesList(), { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
   });
 
   const apFacePhotoInput = document.getElementById('apFacePhotoInput');
@@ -917,6 +976,7 @@
     const statusEl = document.getElementById('apFaceDetectStatus');
     const registerBtn = document.getElementById('apFaceRegisterBtn');
     registerBtn.disabled = true;
+    registerBtn.classList.remove('is-success', 'is-error');
     apFacePendingDescriptor = null;
     statusEl.textContent = 'Loading face engine…';
     const ok = await loadFaceApi();
@@ -946,6 +1006,7 @@
       preview.src = apFacePendingThumb; preview.hidden = false;
       statusEl.textContent = '✓ One clear face found · quality ' + Math.round(r.detection.score * 100) + '% · ready to save.';
       registerBtn.disabled = false;
+      registerBtn.classList.remove('is-success', 'is-error');
     };
     img.onerror = () => { statusEl.textContent = 'Could not read that image.'; };
     img.src = URL.createObjectURL(file);
@@ -960,22 +1021,23 @@
     if (!empCode) { errEl.textContent = 'Pick an employee.'; errEl.hidden = false; return; }
     if (!apFacePendingDescriptor) { errEl.textContent = 'Detect a face from a photo first.'; errEl.hidden = false; return; }
     if (!consent) { errEl.textContent = "Tick the employee's consent box first."; errEl.hidden = false; return; }
-    fetch('/api/attendance/faces', {
+    withBusy(apFaceRegisterBtn, () => fetch('/api/attendance/faces', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       // No photo is ever sent to the server (direct instruction) - the
       // thumbnail captured above is only a local, in-browser preview before
       // saving (apFaceThumbPreview), never persisted anywhere.
       body: JSON.stringify({ empCode, descriptor: apFacePendingDescriptor, quality: 90, consent })
-    }).then((r) => r.json()).then((result) => {
-      if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
-      apFacePendingDescriptor = null; apFacePendingThumb = null;
-      document.getElementById('apFaceThumbPreview').hidden = true;
-      document.getElementById('apFaceDetectStatus').textContent = 'Registered.';
-      document.getElementById('apFaceConsentInput').checked = false;
-      apFacePhotoInput.value = '';
-      apFaceRegisterBtn.disabled = true;
-      refreshFacesList();
-    }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+    }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      () => {
+        apFacePendingDescriptor = null; apFacePendingThumb = null;
+        document.getElementById('apFaceThumbPreview').hidden = true;
+        document.getElementById('apFaceDetectStatus').textContent = 'Registered.';
+        document.getElementById('apFaceConsentInput').checked = false;
+        apFacePhotoInput.value = '';
+        apFaceRegisterBtn.disabled = true;
+        refreshFacesList();
+      },
+      { toastFn: errElToast(errEl) });
   });
 
   // ---------------- Leave / WFH applications (Phase 4) ----------------
@@ -1027,12 +1089,11 @@
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-ap-decide-leave]');
     if (!btn) return;
-    fetch('/api/attendance/leave-requests/' + encodeURIComponent(btn.dataset.apDecideLeave) + '/decide', {
+    withBusy(btn, () => fetch('/api/attendance/leave-requests/' + encodeURIComponent(btn.dataset.apDecideLeave) + '/decide', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: btn.dataset.apDecision })
-    }).then((r) => r.json()).then((result) => {
-      if (!result.ok) { alert(result.error || 'Could not save.'); return; }
-      loadLeaveRequestsPage(); loadWfhRequestsPage();
-    }).catch(() => alert('Could not save.'));
+    }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      () => { loadLeaveRequestsPage(); loadWfhRequestsPage(); },
+      { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
   });
 
   // ---------------- Outdoor Duty (Phase 4) ----------------
@@ -1080,20 +1141,18 @@
   document.addEventListener('click', (e) => {
     const decideBtn = e.target.closest('[data-ap-decide-outdoor]');
     if (decideBtn) {
-      fetch('/api/attendance/outdoor-requests/' + encodeURIComponent(decideBtn.dataset.apDecideOutdoor) + '/decide', {
+      withBusy(decideBtn, () => fetch('/api/attendance/outdoor-requests/' + encodeURIComponent(decideBtn.dataset.apDecideOutdoor) + '/decide', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: decideBtn.dataset.apDecision })
-      }).then((r) => r.json()).then((result) => {
-        if (!result.ok) { alert(result.error || 'Could not save.'); return; }
-        loadOutdoor();
-      }).catch(() => alert('Could not save.'));
+      }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+        () => loadOutdoor(), { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
       return;
     }
     const revokeBtn = e.target.closest('[data-ap-revoke-access]');
     if (revokeBtn) {
       if (!confirm('Revoke this outdoor access grant?')) return;
-      fetch('/api/attendance/outdoor-access/' + encodeURIComponent(revokeBtn.dataset.apRevokeAccess) + '/revoke', { method: 'POST' })
-        .then((r) => r.json()).then((result) => { if (result.ok) refreshOutdoorAccess(); else alert(result.error || 'Could not revoke.'); })
-        .catch(() => alert('Could not revoke.'));
+      withBusy(revokeBtn, () => fetch('/api/attendance/outdoor-access/' + encodeURIComponent(revokeBtn.dataset.apRevokeAccess) + '/revoke', { method: 'POST' })
+        .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not revoke.'); return result; }),
+        () => refreshOutdoorAccess(), { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
     }
   });
   const apOutdoorGrantBtn = document.getElementById('apOutdoorGrantBtn');
@@ -1107,11 +1166,10 @@
       duty: document.getElementById('apOutdoorGrantDutyInput').value,
       place: document.getElementById('apOutdoorGrantPlaceInput').value
     };
-    fetch('/api/attendance/outdoor-access', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      .then((r) => r.json()).then((result) => {
-        if (!result.ok) { errEl.textContent = result.error || 'Could not grant.'; errEl.hidden = false; return; }
-        refreshOutdoorAccess();
-      }).catch(() => { errEl.textContent = 'Could not grant.'; errEl.hidden = false; });
+    withBusy(apOutdoorGrantBtn, () => fetch('/api/attendance/outdoor-access', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not grant.'); return result; }),
+      () => refreshOutdoorAccess(),
+      { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
 
   // ---------------- Overview (Phase 5) ----------------
@@ -1161,16 +1219,18 @@
     const from = document.getElementById('apReportFromInput').value;
     const to = document.getElementById('apReportToInput').value;
     if (!empCode || !from || !to) { errEl.textContent = 'Pick an employee and a date range.'; errEl.hidden = false; return; }
-    try {
+    await withBusy(apReportRunBtn, async () => {
       const res = await fetch('/api/attendance/reports/attendance?empCode=' + encodeURIComponent(empCode) + '&from=' + from + '&to=' + to);
       const data = await res.json();
-      if (!data.ok) { errEl.textContent = data.error || 'Could not run report.'; errEl.hidden = false; return; }
+      if (!data.ok) throw new Error(data.error || 'Could not run report.');
+      return data;
+    }, (data) => {
       const s = data.report.summary;
       document.getElementById('apReportSummaryLine').textContent =
         'Payable: ' + s.payable + ' / ' + s.total + ' · LOP: ' + s.lop + ' · Present: ' + s.P + ' · Half Day: ' + s.HD + ' · Absent: ' + s.A + ' · Comp-off earned: ' + s.co + ' · Punctuality: ' + s.punct + '%';
       const listEl = document.getElementById('apReportDaysList');
       listEl.innerHTML = data.report.days.map(reportDayRowHtml).join('');
-    } catch (err) { errEl.textContent = 'Could not run report.'; errEl.hidden = false; }
+    }, { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
   function punchAuditRowHtml(p) {
     const time = new Date(p.serverTs).toLocaleString();
@@ -1182,11 +1242,12 @@
     const empCode = document.getElementById('apPunchAuditEmpSelect').value;
     const listEl = document.getElementById('apPunchAuditList');
     listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
-    try {
+    await withBusy(apPunchAuditLoadBtn, async () => {
       const res = await fetch('/api/attendance/punches' + (empCode ? '?empCode=' + encodeURIComponent(empCode) : ''));
-      const data = await res.json();
+      return res.json();
+    }, (data) => {
       listEl.innerHTML = (data.items || []).slice(0, 100).map(punchAuditRowHtml).join('') || '<div class="wf-rem-empty">No punches yet.</div>';
-    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+    }, { toastFn: () => { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }, resetAfterSuccess: true });
   });
 
   // ---------------- Audit Trail (Phase 5) ----------------
@@ -1271,13 +1332,14 @@
       reason: document.getElementById('apSalaryReasonInput').value
     };
     if (!empCode) { errEl.textContent = 'Pick an employee.'; errEl.hidden = false; return; }
-    fetch('/api/attendance/salary/' + encodeURIComponent(empCode), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      .then((r) => r.json()).then((result) => {
-        if (!result.ok) { errEl.textContent = result.error || 'Could not save.'; errEl.hidden = false; return; }
+    withBusy(apSalarySaveBtn, () => fetch('/api/attendance/salary/' + encodeURIComponent(empCode), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      () => {
         document.getElementById('apSalaryGrossInput').value = '';
         document.getElementById('apSalaryReasonInput').value = '';
         refreshSalaryHistory();
-      }).catch(() => { errEl.textContent = 'Could not save.'; errEl.hidden = false; });
+      },
+      { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
   const apSalaryTemplateBtn = document.getElementById('apSalaryTemplateBtn');
   if (apSalaryTemplateBtn) apSalaryTemplateBtn.addEventListener('click', () => { window.location.href = '/api/attendance/salary/template'; });
@@ -1310,16 +1372,17 @@
   const apSalaryConfirmImportBtn = document.getElementById('apSalaryConfirmImportBtn');
   if (apSalaryConfirmImportBtn) apSalaryConfirmImportBtn.addEventListener('click', () => {
     if (!apSalaryPreviewRows) return;
-    fetch('/api/attendance/salary/import/confirm', {
+    withBusy(apSalaryConfirmImportBtn, () => fetch('/api/attendance/salary/import/confirm', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ rows: apSalaryPreviewRows, fileName: apSalaryPreviewFileName })
-    }).then((r) => r.json()).then((result) => {
-      if (!result.ok) { alert('Import failed.'); return; }
-      alert(result.summary.savedCount + ' row(s) saved, ' + result.summary.errorCount + ' error(s).');
-      document.getElementById('apSalaryPreviewWrap').hidden = true;
-      apSalaryPreviewRows = null;
-      apSalaryFileInput.value = '';
-    }).catch(() => alert('Import failed.'));
+    }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error('Import failed.'); return result; }),
+      (result) => {
+        alert(result.summary.savedCount + ' row(s) saved, ' + result.summary.errorCount + ' error(s).');
+        document.getElementById('apSalaryPreviewWrap').hidden = true;
+        apSalaryPreviewRows = null;
+        apSalaryFileInput.value = '';
+      },
+      { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
   });
 
   // ---------------- Payroll Run (Phase 6) ----------------
@@ -1382,17 +1445,17 @@
   document.addEventListener('click', (e) => {
     const stepBtn = e.target.closest('[data-ap-payroll-step]');
     if (stepBtn) {
-      fetch('/api/attendance/payroll/runs/' + encodeURIComponent(apPayrollCycle) + '/steps/' + stepBtn.dataset.apPayrollStep, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-        .then((r) => r.json()).then((result) => { if (!result.ok) alert(result.error || 'Could not run step.'); else renderPayrollRun(result.run); })
-        .catch(() => alert('Could not run step.'));
+      withBusy(stepBtn, () => fetch('/api/attendance/payroll/runs/' + encodeURIComponent(apPayrollCycle) + '/steps/' + stepBtn.dataset.apPayrollStep, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+        .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not run step.'); return result; }),
+        (result) => renderPayrollRun(result.run), { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
       return;
     }
     const tierBtn = e.target.closest('[data-ap-payroll-approve-tier]');
     if (tierBtn) {
-      fetch('/api/attendance/payroll/runs/' + encodeURIComponent(apPayrollCycle) + '/steps/approve', {
+      withBusy(tierBtn, () => fetch('/api/attendance/payroll/runs/' + encodeURIComponent(apPayrollCycle) + '/steps/approve', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier: tierBtn.dataset.apPayrollApproveTier })
-      }).then((r) => r.json()).then((result) => { if (!result.ok) alert(result.error || 'Could not record sign-off.'); else renderPayrollRun(result.run); })
-        .catch(() => alert('Could not record sign-off.'));
+      }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not record sign-off.'); return result; }),
+        (result) => renderPayrollRun(result.run), { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
     }
   });
 

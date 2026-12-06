@@ -130,6 +130,7 @@ async function main() {
   //    its own section, watching for new errors and for "nothing happened".
   const deadCandidates = [];
   const errorCausingClicks = [];
+  const offScreenSheets = [];
   for (const view of VIEWS) {
     await page.evaluate((v) => { if (window.setView) window.setView(v, { resetHistory: true }); }, view);
     await page.waitForTimeout(200);
@@ -168,6 +169,22 @@ async function main() {
       if (errAfter > errBefore) {
         errorCausingClicks.push({ view, label, newErrors: allErrors.slice(errBefore, errAfter) });
       }
+
+      // Off-screen-sheet regression guard (the real Office Locations/
+      // Holidays/Shift Rules/Policy bug: a click un-hides a .wf-rem-sheet
+      // via [hidden]=false, which the DOM-diff checks above already count
+      // as "something happened" (the hidden attribute's own serialization
+      // changes htmlAfter), but the sheet never actually gets the CSS
+      // `.open` class that slides it on-screen - a real user sees nothing
+      // change at all. Checking "did anything happen" is not enough; this
+      // also checks "is it actually visible", for every sheet this click
+      // left un-hidden.
+      const openSheets = await page.$$eval('.wf-rem-sheet:not([hidden])', (els, vh) =>
+        els.map((el) => ({ id: el.id, top: el.getBoundingClientRect().top, hasOpenClass: el.classList.contains('open'), offScreen: el.getBoundingClientRect().top >= vh }))
+      , 900).catch(() => []);
+      openSheets.filter((s) => s.offScreen).forEach((s) => {
+        offScreenSheets.push({ view, label, sheetId: s.id, top: s.top, hasOpenClass: s.hasOpenClass });
+      });
       const somethingHappened = (reqAfter > reqBefore) || (htmlAfter !== htmlBefore) || (hiddenAfter !== hiddenBefore);
       if (!somethingHappened && errAfter === errBefore) {
         deadCandidates.push({ view, label });
@@ -198,13 +215,15 @@ async function main() {
   }
   console.log('Dead-button candidates (no DOM change, no network request, no error):', deadCandidates.length);
   deadCandidates.forEach((c) => console.log('  [' + c.view + ']', c.label));
+  console.log('Off-screen sheets (un-hidden but rendered below the viewport - looks like a dead click):', offScreenSheets.length);
+  offScreenSheets.forEach((s) => console.log('  [' + s.view + ']', s.label, '->', s.sheetId, 'top=' + s.top, 'has .open class:', s.hasOpenClass));
 
   await browser.close();
   server.close();
 
-  const failed = errorCausingClicks.length > 0 || brokenTiles.length > 0 || !hubVisible;
+  const failed = errorCausingClicks.length > 0 || brokenTiles.length > 0 || !hubVisible || offScreenSheets.length > 0;
   if (failed) {
-    console.log('FAIL: sweep found a JS error, a broken tile, or an unreachable hub.');
+    console.log('FAIL: sweep found a JS error, a broken tile, an unreachable hub, or an off-screen sheet.');
     process.exitCode = 1;
   } else {
     console.log('PASS: no click in any Attendance & Payroll view threw a JS error, every tile opened its view.');

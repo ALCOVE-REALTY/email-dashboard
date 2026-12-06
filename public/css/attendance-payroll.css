@@ -6,6 +6,38 @@
    component (buttons, inputs, chips, sheets) still comes from WI's
    existing classes, nothing here re-styles them. */
 
+/* Task B (2026-12, direct instruction) - tap -> spinner -> success/error
+   for every server-request button in this feature. Reuses the exact
+   wi-theme.css .is-loading/.is-success/.is-error visual (spinner, green
+   check, red error) via the shared window.__hrAssistantRunButtonAction
+   helper (see withBusy() in attendance-payroll.js) - but `.plain` and
+   `.wf-site-alias-chip-delete` are generic classes used all over the WI
+   console outside this feature, so the CSS below is scoped to only this
+   feature's own section ids (every HUB_TILES view is `ap*View` - "ap" is
+   never a section-id prefix used elsewhere in this app) instead of
+   editing those two shared selectors globally in wi-theme.css, exactly
+   like this file's own header comment above says: never touches any
+   existing selector. */
+section[id^="ap"] .plain.is-loading, section[id^="ap"] .plain.is-success, section[id^="ap"] .plain.is-error,
+section[id^="ap"] .wf-site-alias-chip-delete.is-loading,
+section[id^="ap"] .wf-site-alias-chip-delete.is-success,
+section[id^="ap"] .wf-site-alias-chip-delete.is-error {
+  position: relative; color: transparent !important;
+}
+section[id^="ap"] .plain.is-loading::after, section[id^="ap"] .wf-site-alias-chip-delete.is-loading::after {
+  content: ''; position: absolute; top: 50%; left: 50%; width: 13px; height: 13px; margin: -7px 0 0 -7px;
+  border: 2px solid var(--wi-border-2); border-top-color: var(--wi-primary); border-radius: 50%;
+  animation: wiBtnSpin .6s linear infinite;
+}
+section[id^="ap"] .plain.is-success::after, section[id^="ap"] .wf-site-alias-chip-delete.is-success::after {
+  content: '✓'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-weight: 900; font-size: .85rem; color: var(--wi-green);
+}
+section[id^="ap"] .plain.is-error::after, section[id^="ap"] .wf-site-alias-chip-delete.is-error::after {
+  content: '!'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-weight: 900; font-size: .85rem; color: var(--wi-red-700);
+}
+
 .ap-row {
   display: flex;
   align-items: center;

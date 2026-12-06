@@ -61,6 +61,7 @@ async function main() {
   const salaryService = require('../src/attendancePayroll/salaryService');
   const salaryFileService = require('../src/attendancePayroll/salaryFileService');
   const payrollService = require('../src/attendancePayroll/payrollService');
+  const settingsAuditLog = require('../src/aiAssistant/settingsAuditLog');
   const sectionAccessService = require('../src/attendancePayroll/sectionAccessService');
   const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');
   const attendxRoutes = require('../src/attendxRoutes');
@@ -220,6 +221,21 @@ async function main() {
       const esic = await payrollService.buildExport(CURRENT, 'esic');
       return esic.ok === true && esic.csv.startsWith('Employee Code,ESI Number') && !esic.csv.includes('SAL1');
     });
+    await checkAsync('buildExport logs an audit entry (group/action/kind/cycle/source) on a successful export, and nothing on an unknown kind', async () => {
+      const origLogSettingsAudit = settingsAuditLog.logSettingsAudit;
+      const calls = [];
+      settingsAuditLog.logSettingsAudit = async (group, entry) => { calls.push({ group, entry }); };
+      try {
+        const r = await payrollService.buildExport(CURRENT, 'bank-advice', 'exporter-p6@test.local');
+        const bad = await payrollService.buildExport(CURRENT, 'not-a-real-kind', 'exporter-p6@test.local');
+        if (!r.ok || bad.ok) return false;
+        if (calls.length !== 1) return false;
+        const { group, entry } = calls[0];
+        return group === 'attendance-payroll-payroll-runs' && entry.action === 'export' && entry.kind === 'bank-advice' && entry.cycle === CURRENT && entry.source === 'exporter-p6@test.local';
+      } finally {
+        settingsAuditLog.logSettingsAudit = origLogSettingsAudit;
+      }
+    });
 
     console.log('='.repeat(70));
     console.log('Routes - Salary Master is NEVER reachable by Approvals only / View only, server-side (handover\'s own explicit rule)');
@@ -233,6 +249,15 @@ async function main() {
     await checkAsync('GET /salary/:empCode/history - View only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/salary/:empCode/history', { email: 'viewonly-p6@test.local', params: { empCode: 'SAL1' } })).status === 403);
     await checkAsync('GET /salary/:empCode/history - Payroll only gets through', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/salary/:empCode/history', { email: 'payrollonly-p6@test.local', params: { empCode: 'SAL1' } })).status !== 403);
     await checkAsync('GET /payroll/runs/:cycle - Approvals only gets 403 (no apPayroll in its list)', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/payroll/runs/:cycle', { email: 'approvals-p6@test.local', params: { cycle: CURRENT } })).status === 403);
+    await checkAsync('GET /payroll/runs/:cycle/export/:kind - Approvals only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/payroll/runs/:cycle/export/:kind', { email: 'approvals-p6@test.local', params: { cycle: CURRENT, kind: 'bank-advice' } })).status === 403);
+    await checkAsync('GET /payroll/runs/:cycle/export/:kind - View only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/payroll/runs/:cycle/export/:kind', { email: 'viewonly-p6@test.local', params: { cycle: CURRENT, kind: 'bank-advice' } })).status === 403);
+    await checkAsync('GET /payroll/runs/:cycle/export/:kind - Payroll only gets through (a real CSV body, not 403)', async () => {
+      const handler = findRouteHandler(attendancePayrollRoutes, 'get', '/payroll/runs/:cycle/export/:kind');
+      const req = { body: {}, query: {}, params: { cycle: CURRENT, kind: 'bank-advice' }, hrUser: { email: 'payrollonly-p6@test.local' } };
+      const res = fakeRes();
+      await handler(req, res);
+      return res.statusCode !== 403 && typeof res._body === 'string' && res._body.includes('SAL1');
+    });
 
     console.log('='.repeat(70));
     console.log('AttendX payslip - an employee only ever sees their OWN payslip, never another\'s');

@@ -530,7 +530,7 @@ router.post('/payroll/runs/:cycle/steps/:step', async (req, res) => {
 router.get('/payroll/runs/:cycle/export/:kind', async (req, res) => {
   const access = await gateView(req, res, 'apPayroll');
   if (!access) return;
-  const result = await payrollService.buildExport(req.params.cycle, req.params.kind);
+  const result = await payrollService.buildExport(req.params.cycle, req.params.kind, req.hrUser.email);
   if (!result.ok) return res.status(400).json(result);
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', 'attachment; filename="' + result.filename + '"');

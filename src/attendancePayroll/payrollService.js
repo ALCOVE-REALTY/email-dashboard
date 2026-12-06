@@ -213,37 +213,45 @@ function toCsv(headers, rows) {
   return [headers.join(','), ...rows.map((r) => r.map(csvEscape).join(','))].join('\n');
 }
 
-async function buildExport(cycle, kind) {
+const EXPORT_KINDS = new Set(['bank-advice', 'salary-register', 'pf-ecr', 'esic']);
+
+// `by` (the downloading HR user's email) is logged here - per direct
+// instruction, every payroll export download (salary/bank/statutory data)
+// gets its own audit trail entry, same AUDIT_GROUP/shared settingsAuditLog
+// convention runStep() above already uses for the 8-step run itself. A
+// failed/unknown export (bad kind, run not ready) is never logged - there
+// is no real data disclosure to record in that case.
+async function buildExport(cycle, kind, by) {
   const run = await getRun(cycle);
   if (!run || !run.employeePayroll || !run.employeePayroll.length) return { ok: false, error: 'Run the "LOP/Earnings/Statutory" steps first.' };
+  if (!EXPORT_KINDS.has(kind)) return { ok: false, error: 'Unknown export.' };
   const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
   const byCode = new Map((employees || []).map((e) => [e.employeeId, e]));
   const rows = run.employeePayroll;
+  let result;
   if (kind === 'bank-advice') {
-    return { ok: true, filename: 'bank-advice-' + cycle + '.csv', csv: toCsv(['Employee Code', 'Employee Name', 'Net Pay'], rows.map((r) => [r.empCode, r.empName, r.netPay])) };
-  }
-  if (kind === 'salary-register') {
-    return {
+    result = { ok: true, filename: 'bank-advice-' + cycle + '.csv', csv: toCsv(['Employee Code', 'Employee Name', 'Net Pay'], rows.map((r) => [r.empCode, r.empName, r.netPay])) };
+  } else if (kind === 'salary-register') {
+    result = {
       ok: true, filename: 'salary-register-' + cycle + '.csv',
       csv: toCsv(['Employee Code', 'Employee Name', 'Gross', 'Basic (Earned)', 'Flexi (Earned)', 'LOP Days', 'PF', 'ESIC (EE)', 'ESIC (ER)', 'PT', 'TDS', 'Net Pay'],
         rows.map((r) => [r.empCode, r.empName, r.gross, r.earnedBasic, r.earnedFlexi, r.summary.lop, r.pf, r.esicEe, r.esicEr, r.pt, r.tds, r.netPay]))
     };
-  }
-  if (kind === 'pf-ecr') {
-    return {
+  } else if (kind === 'pf-ecr') {
+    result = {
       ok: true, filename: 'pf-ecr-' + cycle + '.csv',
       csv: toCsv(['Employee Code', 'UAN', 'EPF Wages', 'Employee Share', 'Employer Share'],
         rows.map((r) => [r.empCode, (byCode.get(r.empCode) || {}).uan || '', r.earnedBasic, r.pf, r.pf]))
     };
-  }
-  if (kind === 'esic') {
-    return {
+  } else {
+    result = {
       ok: true, filename: 'esic-' + cycle + '.csv',
       csv: toCsv(['Employee Code', 'ESI Number', 'Wages', 'Employee Share', 'Employer Share'],
         rows.filter((r) => r.esicEe > 0 || r.esicEr > 0).map((r) => [r.empCode, (byCode.get(r.empCode) || {}).esiNumber || '', r.earnedGross, r.esicEe, r.esicEr]))
     };
   }
-  return { ok: false, error: 'Unknown export.' };
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'export', kind, cycle, employeeCount: rows.length, source: by || null });
+  return result;
 }
 
 module.exports = {

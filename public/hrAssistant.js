@@ -7291,6 +7291,14 @@
       toast((err && err.message) || 'Something went wrong - tap Retry.', err);
     }
   }
+  // Exposed (2026-12, Task B) so OTHER client scripts loaded on the same
+  // page (attendance-payroll.js, workforce.js) can reuse this exact
+  // tap -> spinner -> success/error behavior on their own server-request
+  // buttons instead of each hand-rolling their own - one shared helper,
+  // same convention as every other window.__hrAssistant* export below.
+  // Byte-identical behavior for every existing internal call above, which
+  // keep calling the local `runButtonAction` name unchanged.
+  window.__hrAssistantRunButtonAction = runButtonAction;
   // Fades + collapses a card out of the DOM in place - never touches any
   // OTHER card and never re-fetches/re-renders the whole list.
   function dismissCard(card) {
