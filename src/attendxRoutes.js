@@ -7,6 +7,7 @@
 const express = require('express');
 const router = express.Router();
 const employeeAuthService = require('./attendancePayroll/employeeAuthService');
+const deviceBindingService = require('./attendancePayroll/deviceBindingService');
 const punchService = require('./attendancePayroll/punchService');
 const leaveService = require('./attendancePayroll/leaveService');
 const leaveRequestService = require('./attendancePayroll/leaveRequestService');
@@ -80,6 +81,12 @@ router.post('/auth/verify-otp', async (req, res) => {
   const { phone, code, deviceId } = req.body || {};
   const result = await employeeAuthService.verifyOtp({ phone, code, deviceId });
   if (!result.ok) return res.status(400).json(result);
+  // Part C device binding - a successful OTP is NOT enough on its own to
+  // issue a session from a device this employee hasn't used before; see
+  // deviceBindingService.js's own header for the full first-bind / change-
+  // request flow.
+  const deviceCheck = await deviceBindingService.checkDeviceAndMaybeBind(result.empCode, deviceId);
+  if (!deviceCheck.ok) return res.status(403).json({ ok: false, error: 'This account is already linked to another device. A device change request has been sent to HR for approval.', changeRequested: true });
   await employeeAuthService.issueSession(req, res, { empCode: result.empCode, deviceId });
   res.json({ ok: true });
 });
@@ -88,6 +95,8 @@ router.post('/auth/verify-one-time-code', async (req, res) => {
   const { code, deviceId } = req.body || {};
   const result = await employeeAuthService.verifyOneTimeCode({ code, deviceId });
   if (!result.ok) return res.status(400).json(result);
+  const deviceCheck = await deviceBindingService.checkDeviceAndMaybeBind(result.empCode, deviceId);
+  if (!deviceCheck.ok) return res.status(403).json({ ok: false, error: 'This account is already linked to another device. A device change request has been sent to HR for approval.', changeRequested: true });
   await employeeAuthService.issueSession(req, res, { empCode: result.empCode, deviceId });
   res.json({ ok: true });
 });

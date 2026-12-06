@@ -3720,8 +3720,25 @@
       <div style="padding:6px 4px 0;display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="wf-ai-action-btn outline" id="apGenerateOneTimeCodeBtn">Generate one-time login code</button>
         <button type="button" class="wf-ai-action-btn outline" id="apRevokeSessionsBtn">Revoke AttendX login (force new OTP)</button>
+        <button type="button" class="wf-ai-action-btn outline" id="apViewDeviceBtn">View device</button>
+        <button type="button" class="wf-ai-action-btn outline" id="apResetDeviceBtn">Reset device (allow a new one)</button>
       </div>
       <div class="wf-auto-hint" id="apOneTimeCodeResult" style="padding:6px 4px"></div>
+      <div class="wf-auto-hint" id="apDeviceInfo" style="padding:0 4px 6px"></div>
+
+      <!-- Part C - "AttendX Device" binding (ONNO SAFEGUARD): one employee =
+           one device. A later login from a different device is held here for
+           Owner/Full access review, never silently rebound. -->
+      <div class="ap-section-title">Device change requests</div>
+      <div class="wf-auto-hint" style="padding:0 4px">A login from a device different to the one on file is held here instead of rebinding automatically.</div>
+      <div class="wf-rem-list" id="apDeviceRequestsList"></div>
+
+      <!-- Part C - "Flagged punches": a confidently-fake or still-borderline-
+           after-retry anti-spoof result on a real punch attempt. 3 on the
+           same real day auto-blocks that employee's punching until reviewed. -->
+      <div class="ap-section-title">Flagged punches (anti-spoof)</div>
+      <div class="wf-auto-hint" style="padding:0 4px">3 flagged attempts in one day auto-blocks that employee's punching until reviewed here.</div>
+      <div class="wf-rem-list" id="apFlaggedPunchesList"></div>
     </section>
 
     <section id="apLeaveAssignView" class="wf-view" hidden>

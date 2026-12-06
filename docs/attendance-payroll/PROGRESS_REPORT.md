@@ -543,3 +543,79 @@ Per-site "Strict" liveness scoping — ekhon shudhu GLOBAL. Porer round-e dorkar
 ### Commit
 
 `src/attendancePayroll/punchService.js`, `src/attendxRoutes.js`, `scripts/check-attendance-payroll-phase3.js`, `public/attendx-demo/demo-engine.js`, `scripts/check-attendance-payroll-demo-sync.js`, `src/views/workforce.html`, `src/attendancePayrollRoutes.js`, `public/js/attendance-payroll.js`, ei PROGRESS_REPORT.md — `feature/attendance-payroll`-e **local commit only, push/deploy kora hoyni**.
+
+## Round 17 — WI CONSOLE "COPY, REBUILD NA" Phase 1 (read-only embedded preview, live menu swap deferred)
+
+Tomar correction: ager instruction "console logic demo-r, UI WI-r component diye" bhul chhilo — asol WI console (`WI_Attendance_Payroll_Console.html`) byte-for-byte serve korte hobe, Round 1-16-e rebuild kora native view-gulo na.
+
+### Boro discovery: ekta-i shared demo engine
+
+Direct `diff` diye confirm kora holo — `Alcove_AttendX_Employee_App.html` ar `WI_Attendance_Payroll_Console.html` **byte-identical, shudhu 2 lines** (`<title>` ar `const APP='ess'` vs `'console'`). Mane `public/attendx-demo/demo-engine.js`-e already `APP==='console'` branching ache (`NAV_C` vs `NAV_E`, `renderWI()`) — notun kore ekta tritio ~1800-line JS file extract/maintain korte hoyni, same engine file-i `APP` template kore reuse kora holo.
+
+### Console bridge (`apConsoleBridgeService.js`, notun file)
+
+Employee app-er `apBridgeService.js` ekta-i employee-scoped (nijer department window, max 20) — console-er jonno alada, full-roster/HOD-scoped/permission-aware bridge lagto. Shared helper-gulo (`buildRv, buildSites, buildOutdoor, buildFaces, jsLiteral, ENGINE_TEMPLATE_PATH, buildPunchesFor, buildLadj, buildDepts`) `apBridgeService.js` theke export kore reuse kora holo, employee-scoping logic duplicate na kore. `sectionAccessService`-er already-existing 5-tier permission model (Owner/Full/Approvals-only/Payroll-only/View-only) direct reuse hoyeche — `resolveConsoleEmployeeScope` Owner/Full-ke company-wide, baki-der `departmentService.managerAccessDepartmentsFor` diye nijer dept-e scope kore (HOD-er nijer record soho — `reportsService`-er exclude-self convention theke deliberate deviation). Salary shudhu Owner/Full access/Payroll only-r jonno (`SALARY_PERMISSIONS`) — baki-der gross 0 pathano hoy.
+
+### Embedded-mode hook (`demo-engine.js`, hand-edit, demo-sync patch diye verify)
+
+`demo.css`-er `.wih{display:none}` default-e `?embedded=1` URL flag-e shudhu `#wih`-e `wf-topbar` class SKIP kora hoy (`if(!EMBEDDED){...}` wrap `renderWI()`-e) — demo-r nijer fake header/hamburger/bot/avatar lukanor jonno **kono CSS change lagloi na**, shudhu ekta chhoto JS flag wrap. `scripts/check-attendance-payroll-demo-sync.js`-e 3-ta notun patch (total 12) — checker **16/16 clean**, raw source + patches theke re-derive kora `demo-engine.js` exact hand-edited version-er shathe byte-identical.
+
+### Routes + shell (read-only preview, live menu-te mounted na)
+
+`src/views/attendance-payroll-console.html` (notun shell, `attendx-demo.html`-er structure mirror) + 2-ta notun route (`GET /api/attendance/console-preview`, `GET /api/attendance/console-engine.js`), `gateOrReject`-e gated (any active section access — per-view data scoping ekhono Phase-2 gap, salary-i shudhu properly server-gated).
+
+**Safety decision (tomake bola hoyeche, nijer judgement):** WI menu-r "Attendance & Payroll" entry EKHONO notun console-e swap kora hoyni — demo-r `localStorage.setItem`/`save*` call-gulo real server POST-e hook kora (employee app-er `apBridgeWrite.js`-er moto) ekhono hoyni, ekhon swap korle HR Save/Approve click korbe, "kaj korche" dekhabe, kintu kichu persist hobe na — silent data-loss risk, tumi baire thakte eta accept kora jay na. Tai Phase 1 shudhu **READ-ONLY preview route**, navigation-e link kora hoyni.
+
+### Ager rebuilt native console view-gulo — DELETE kora hoyni, "unused (once swap hoy)" list
+
+`apOverview, apLeave, apWfh, apOutdoor, apHods, apShifts, apLeaveAssign, apLocations, apHolidays, apFaces, apPolicy, apSalary, apPayroll, apReports, apOrg, apAudit, apSectionAccess` — Round 1-16-e rebuild kora, EKHONO live menu-tei active (kichu delete hoyni), kintu notun embedded-console swap hole eventually superseded hobe. Ekhon porjonto kono view delete kora hoyni, per tomar instruction.
+
+### Test + Gate
+
+- Notun `scripts/check-attendance-payroll-console-bridge.js` — **19/19** (access-gate, Owner/Full company-wide scope, Approvals-only HOD-restricted scope + own record included, non-HOD empty roster, salary true/false gating, HRUSERS mapping, full script-generation both tiers, route-level tests for both new routes) — `scripts/run-pre-push-checks.js`-e wired.
+- `scripts/check-attendance-payroll-bridge.js` (unrelated, regression) — **33/33**, kono effect pore ni.
+- Full parallel gate (74 deterministic + UI suite) — WI Console-er nijer isolated code-e **2 bar consecutive clean** (319s/331s); 3rd attempt-e (ei somoy-e Part C-er kaj-o workspace-e chhilo) `check-attendance-payroll-phase3.js`-e ekta fixture-collision bug dhora porlo (Round 18-er nijer notun PC-fixture-gulo accidentally `'Finance'` department diye add kora hoyechilo, ekta ager test break korlo) — fix kora holo, tarpor Round 17+18 combined code-e **notun 3 bar consecutive clean** (327s/314s/308s, Round 18-er nijer section dekho).
+
+### Ja ei round-e kora hoyni (explicitly deferred, porer phase)
+
+Full feature parity (demo-r baki shob view — dashboard, team, hrleave, hrwfh, faces, payroll, payslip, analytics, org, sites, card ityadi), write-hooks (localStorage→server POST, ~15 click-flow action-er jonno), Playwright pixel-diff acceptance infra (390px+1440px, <0.5% diff, screenshots), per-view data-scoping (bridge ekhon shob view-er data pathay, HR user-er nijer `allowedViews` onujayi filter kore na — salary bade), ar live-menu swap nijei.
+
+## Round 18 — Part C: "ONNO SAFEGUARD" — AttendX Device binding + Flagged punches + 3-spoof-per-day auto-block
+
+Tumi 2 ghonta baire giye explicit bolechile: "tumi dekhe nijer theke WI console er kaj chalu kore commit kore diyo..r Part C o complete kore diyo." Ei round Part C-r baki kaj (device binding core-ta ager session-e lekha hoye gechilo, test hoyni) complete + fully tested kora holo.
+
+### 1. "AttendX Device" binding (`deviceBindingService.js`)
+
+`employeeAuthService.js` ager-i `deviceId` carry korto (session-e) kintu kokhono COMPARE korto na — ei file-ta asol binding layer. Prothom-bar login-e auto-bind (HR step lagena, day-one onboarding). Pore-r login alada device theke hole **kokhono silently rebind na** — ekta pending "device change request" toiri hoy, session issue hoy na, Owner/Full access approve na kora porjonto. Approve korle notun device bind hoy AR purono device-r session revoke hoy (`employeeAuthService.revokeEmployeeSessions`, existing epoch-bump mechanism reuse) — reject korle kichu bodlay na. Shei-i new-device-theke repeat login ekta-i pending request reuse kore (dedup, spam na).
+
+Login-time hook: `attendxRoutes.js`-er `/auth/verify-otp` ar `/auth/verify-one-time-code` — OTP verify success-er por, `issueSession`-er AGE, `checkDeviceAndMaybeBind` check hoy. Mismatch hole 403 + `changeRequested:true`, kono session issue hoy na.
+
+**Known edge case (flag kora, fix kora hoyni):** `localStorage` na thakle (`public/js/attendx.js`-er `getDeviceId()`) proti login-i notun device mone hobe — normal phone browser-e issue na, ekta accepted gap.
+
+### 2. "Flagged punches" + 3-spoof-per-day auto-block (`punchFlagService.js`, notun file)
+
+`punchService.js`-er existing `FACE_FAIL_MAX`/`FACE_LOCK_MS` (10 mismatch → 5 min cooldown) **alada, untouched** — oita face MISMATCH-er jonno. Ei notun safeguard shudhu ANTI-SPOOF reject (`spoof_detected` + `spoof_borderline_after_retry`, duto call-site-i) count kore — eki real calendar DAY-e 3-ta hole employee-r punching outright BLOCK hoye jay, **block check shob kichu-r age** (`recordPunch`-er shuru-tei, face-registered check-er AGE-o) — blocked employee-r attempt immediately reject hoy, kono face/liveness work na kore-i. Block kokhono nijer theke clear hoy na (midnight reset NEI — security incident, HR-ke review korte hobe) — Owner/Full access explicitly Unblock korle-i abar punch korte parbe, ar Unblock shei diner running counter-o reset kore (immediately re-trigger na hoy). "Flagged punches" list — existing `attendance-payroll-punch-rejections` audit log-er SAME read, shudhu spoof-reason-e filter kora (notun parallel log na).
+
+### 3. HR console routes (Owner/Full access ONLY — apFaces-er cheyeo narrower gate)
+
+`attendancePayrollRoutes.js`-e `gateOwnerOrFullAccess` (device-binding-er jonno age-i banano) reuse kore 7-ta notun route: `GET/POST employee-access/:empCode/device`, `reset-device`, `punch-block`, `block-punch`, `unblock-punch`, `clear-punch-flag`, ar `GET/POST device-change-requests[/:id/decide]`.
+
+### 4. HR console UI (`workforce.html` + `attendance-payroll.js` — Face Registration page)
+
+"AttendX login" section-e notun "View device"/"Reset device" button (existing employee-picker reuse), ar duto notun list: "Device change requests" (Approve/Reject per request) ar "Flagged punches" (empCode diye grouped, Clear/Block/Unblock per employee) — existing `wf-rem-list`/`wf-site-alias-chip`/`withBusy` convention-i reuse, notun CSS lagena.
+
+### Test + Gate
+
+- `scripts/check-attendance-payroll-phase3.js`-e boro notun section-gulo add kora holo (file-i existing, employeeAuthService/punchService/attendxRoutes already share kore) — deviceBindingService (first-bind, same-device passthrough, mismatch-pending-dedup, reject-unchanged, approve-binds+revokes-old-session, resetBinding, unknown-id/already-decided/unknown-decision edge cases), punchFlagService (manual block/unblock, block-before-face-check order, 3-strike auto-block BOTH spoof call-sites, unblock-resets-counter, Flagged-punches-list-filter), AttendX `/auth/verify-otp` route-level device hook (first-login/same-device/mismatched-device, Set-Cookie header checked directly), ar shob notun HR route-er gating (Approvals-only 403, Full access through).
+- **Live bug caught+fixed during this round**: notun test fixture-gulo (PC1-PC6) prothome `department:'Finance'` diye add kora hoyechilo — eta ekta PURONO test ("team-benchmark averages E1's OWN department colleagues... teamSize===3") break korlo, pure fixture-count collision. Fixed by giving PC1-PC6 nijeder own `'PartCDept'` — kono shared department-count assertion-e r kokhono touch korbe na.
+- `check-attendance-payroll-phase3.js` — **142/142 clean** (ager 89 + Round 18-er notun ~53).
+- Attendance & Payroll UI section-sweep (`check-attendance-payroll-section-sweep.js`) — notun 2-ta button (View device/Reset device) soho re-run, **PASS**, kono notun JS error nei (existing `apRevokeSessionsBtn`-er moto-i "dead-button candidate" — automated sweep-e employee select kora thake na bole, real bug na).
+- Full parallel gate (74 deterministic + UI suite) — **3 bar consecutive clean** (327s/314s/308s).
+
+### Ja ei round-e kora hoyni
+
+Playwright/pixel-diff ei feature-r jonno relevant na. "Flagged punches" list ekhon existing audit log-er 200-cap read kore (`settingsAuditLog`-er own per-group cap) — ekta dedicated unbounded store na, boro-scale-e history truncate hote pare (deferred, minor).
+
+### Commit
+
+`src/attendancePayroll/deviceBindingService.js`, `src/attendancePayroll/punchFlagService.js`, `src/attendancePayroll/punchService.js`, `src/attendxRoutes.js`, `src/attendancePayrollRoutes.js`, `scripts/check-attendance-payroll-phase3.js`, `src/views/workforce.html`, `public/js/attendance-payroll.js`, ei PROGRESS_REPORT.md — `feature/attendance-payroll`-e **local commit only, push/deploy kora hoyni**.

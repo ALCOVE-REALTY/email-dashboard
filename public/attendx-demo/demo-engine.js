@@ -1345,14 +1345,18 @@ function wiDrawer(open){const bd=$('#wiBd'),dr=$('#wiDr');if(!bd)return;bd.hidde
 function wiMenu(v){wiDrawer(false);if(v==='attendancePayroll'){go('hub');return}toast(WI_MENU.find(x=>x[0]===v)[1]+' — existing WI section')}
 function renderWI(){document.body.classList.add('wi');$('.main').classList.add('wf-shell');const u=hrUser();const ok=u&&u.active;
  if(ok&&S.view!=='hub'&&!(NAV_C.some(n=>n.id===S.view)&&canSee(S.view)))S.view='hub';
+ if(!EMBEDDED){
  const w=$('#wih');w.className='wih wf-topbar';w.id='wih';
  w.innerHTML=`<div class="wf-brand"><button class="wf-icon-btn" id="menuBtnAP" title="Menu" aria-label="Open menu" aria-expanded="false" onclick="wiDrawer(true)">${WI_SVG.menu}</button><h1 class="wf-wordmark">Workforce<span>Intelligence</span></h1></div><div class="wf-topbar-actions"><button class="wf-icon-btn" title="Refresh" aria-label="Refresh" onclick="restore();render();toast('Refreshed')">${WI_SVG.refresh}</button><button class="wf-ai-btn" title="HR Assistant (AI agent)" aria-label="HR Assistant (AI agent)" onclick="toast('SUBH · HR Assistant')">${WI_SVG.bot}</button><button class="wf-avatar" title="${u?u.name+' · '+u.role:''}" onclick="signInSheet()">${ini(u?u.name:'?').slice(0,2)}</button></div>`;
  let layer=$('#wiLayer');if(!layer){layer=document.createElement('div');layer.id='wiLayer';document.body.appendChild(layer)}
  layer.innerHTML=`<div class="wf-drawer-backdrop" id="wiBd" hidden onclick="wiDrawer(false)"></div><nav class="wf-drawer" id="wiDr" hidden><div class="wf-drawer-head"><button class="wf-avatar lg">${ini(u?u.name:'?').slice(0,2)}</button><div class="wf-drawer-name">${u?u.name:'—'}</div><div class="wf-drawer-email">${u?u.email:S.hrEmail}</div></div>${WI_MENU.map(m=>`<button class="wf-drawer-item" data-view="${m[0]}" aria-pressed="${m[0]==='attendancePayroll'}" onclick="wiMenu('${m[0]}')">${ico(m[2],18)}${m[1]}${m[0]==='attendancePayroll'&&badgeN('hrleave')+badgeN('hrwfh')+badgeN('access')?`<span class="wi-count-badge danger" style="margin-left:auto">${badgeN('hrleave')+badgeN('hrwfh')+badgeN('access')}</span>`:''}</button>`).join('')}<div class="wf-drawer-spacer"></div><div class="wf-drawer-divider"></div><button class="wf-drawer-item danger" onclick="wiDrawer(false);toast('Logout — existing WI action')">${WI_SVG.logout}Logout</button></nav>`;
+ }
  const cur=S.view==='hub'?{l:'Attendance & Payroll'}:NAV_C.find(n=>n.id===S.view);
+ if(EMBEDDED)document.body.classList.add('embedded');
  const cyc_=['payroll','reports'].includes(S.view)?`<div style="margin:-6px 0 14px"><select class="inp" style="width:100%;max-width:340px" onchange="S.cycle=this.value;render()">${CYCLES.map(c=>`<option value="${c.key}" ${c.key===S.cycle?'selected':''}>${c.label.replace(' cycle','')}</option>`).join('')}</select></div>`:'';
  $('#view').innerHTML=`<section class="wf-view" id="attendancePayrollView"><div class="wf-page-head"><button class="wf-icon-btn" data-back aria-label="Back" onclick="wiBack()">${WI_SVG.back}</button><h2>${ok?cur.l:'Attendance & Payroll'}</h2></div>${ok?cyc_:''}`+(!ok?V.noaccess():S.view==='hub'?hubHTML():V[S.view]())+'</section>';
  if(S.view==='access'&&$('#oprev'))odaPrev()}
+const EMBEDDED=(()=>{try{return new URLSearchParams(location.search).get('embedded')==='1'}catch(_){return false}})();
 function render(){
  if(APP==='console'){renderWI();return}
  if(APP==='ess'&&S.role==='mgr'&&!hasMgr(ME))S.role='emp';

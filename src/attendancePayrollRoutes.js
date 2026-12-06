@@ -28,7 +28,9 @@ const apStore = require('./attendancePayroll/apStore');
 const ruleVersionEngine = require('./attendancePayroll/ruleVersionEngine');
 const payCycleService = require('./attendancePayroll/payCycleService');
 const employeeAuthService = require('./attendancePayroll/employeeAuthService');
+const deviceBindingService = require('./attendancePayroll/deviceBindingService');
 const punchService = require('./attendancePayroll/punchService');
+const punchFlagService = require('./attendancePayroll/punchFlagService');
 const leaveRequestService = require('./attendancePayroll/leaveRequestService');
 const outdoorRequestService = require('./attendancePayroll/outdoorRequestService');
 const outdoorAccessService = require('./attendancePayroll/outdoorAccessService');
@@ -78,6 +80,20 @@ async function gateAnyView(req, res, viewIds, { write } = {}) {
   if (!access) return null;
   if (!viewIds.some((v) => access.allowedViews.includes(v))) { res.status(403).json({ error: 'No access to this page' }); return null; }
   if (write && access.readOnly) { res.status(403).json({ error: 'View only - no changes allowed' }); return null; }
+  return access;
+}
+
+// Part C device-binding reset/approve - your own explicit rule: Owner/
+// Full access ONLY (excluding HOD and every other tier, even where they
+// otherwise have write access to apFaces). A narrower gate than gateView
+// on purpose - this cuts across every screen, not one sub-view's list.
+async function gateOwnerOrFullAccess(req, res) {
+  const access = await gateOrReject(req, res);
+  if (!access) return null;
+  if (!(access.isOwner || access.permission === 'Full access')) {
+    res.status(403).json({ error: 'Only Owner or Full access can do this.' });
+    return null;
+  }
   return access;
 }
 
@@ -382,6 +398,72 @@ router.post('/employee-access/:empCode/revoke-sessions', async (req, res) => {
   res.json(result);
 });
 
+// Part C - "AttendX Device" binding (handover's ONNO SAFEGUARD). Owner/
+// Full access only, per your own explicit rule.
+router.get('/employee-access/:empCode/device', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const binding = await deviceBindingService.getBinding(req.params.empCode);
+  res.json({ ok: true, binding });
+});
+router.post('/employee-access/:empCode/reset-device', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const result = await deviceBindingService.resetBinding(req.params.empCode, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.get('/device-change-requests', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const items = await deviceBindingService.listChangeRequests(req.query.status ? { status: req.query.status } : {});
+  res.json({ ok: true, items });
+});
+router.post('/device-change-requests/:id/decide', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const decision = (req.body || {}).decision;
+  const result = await deviceBindingService.decideChangeRequest(req.params.id, decision, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// Part C - "Flagged punches" + 3-spoof-per-day auto-block. Owner/Full
+// access only, same gate as device binding above (both are security
+// actions, not everyday attendance edits).
+router.get('/flagged-punches', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const items = await punchFlagService.listFlaggedPunches(req.query.limit ? Number(req.query.limit) : undefined);
+  res.json({ ok: true, items });
+});
+router.get('/employee-access/:empCode/punch-block', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const block = await punchFlagService.getBlock(req.params.empCode);
+  res.json({ ok: true, block });
+});
+router.post('/employee-access/:empCode/block-punch', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const reason = (req.body || {}).reason || 'Blocked by HR';
+  const result = await punchFlagService.blockEmployee(req.params.empCode, reason, req.hrUser.email);
+  res.json(result);
+});
+router.post('/employee-access/:empCode/unblock-punch', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const result = await punchFlagService.unblockEmployee(req.params.empCode, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.post('/employee-access/:empCode/clear-punch-flag', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const result = await punchFlagService.clearFlag(req.params.empCode, req.hrUser.email);
+  res.json(result);
+});
+
 // ---------------- Punch audit (read-only; no edit/delete route exists
 // for a punch anywhere, for any role - handover §6d/§9) ----------------
 router.get('/punches', async (req, res) => {
@@ -606,6 +688,40 @@ router.get('/payroll/cycles', async (req, res) => {
   const access = await gateView(req, res, 'apPayroll');
   if (!access) return;
   res.json({ ok: true, current: payCycleService.currentCycleStartYmd(), next: payCycleService.nextCycleStartYmd() });
+});
+
+// WI Console "copy, don't rebuild" (Round 17) - PREVIEW ONLY, not yet
+// linked from the live WI menu (see apConsoleBridgeService.js's own
+// header for why: the console's own Save/Approve actions have no
+// write-bridge yet, so mounting this as the live Attendance & Payroll
+// destination before they exist would let an HR user click Save and see
+// it "work" with nothing actually persisted). Gated on ANY active
+// section-access grant (not one specific view) - the console itself
+// spans every view the user's own permission allows; per-view data
+// scoping within the bridged payload itself (so an Approvals-only user's
+// page source never even contains shift-rule/leave-ledger data they
+// can't navigate to) is a known, documented Phase 2 gap, not done here.
+const apConsoleBridgeService = require('./attendancePayroll/apConsoleBridgeService');
+router.get('/console-preview', async (req, res) => {
+  const access = await gateOrReject(req, res);
+  if (!access) return;
+  res.sendFile(require('path').join(__dirname, 'views', 'attendance-payroll-console.html'));
+});
+router.get('/console-engine.js', async (req, res) => {
+  const access = await gateOrReject(req, res);
+  if (!access) return;
+  try {
+    const result = await apConsoleBridgeService.buildTemplatedConsoleScript(req.hrUser.email);
+    if (!result.ok) {
+      res.status(403).set('Content-Type', 'application/javascript').send('document.body.innerHTML=' + JSON.stringify('<div style="padding:24px;font-family:sans-serif">' + result.error + '</div>') + ';');
+      return;
+    }
+    res.set('Content-Type', 'application/javascript; charset=utf-8');
+    res.set('Cache-Control', 'no-store'); // real, permission-scoped company data - never cached/shared
+    res.send(result.script);
+  } catch (err) {
+    res.status(500).set('Content-Type', 'application/javascript').send('console.error(' + JSON.stringify('Console bridge failed to load: ' + err.message) + ');');
+  }
 });
 
 module.exports = router;

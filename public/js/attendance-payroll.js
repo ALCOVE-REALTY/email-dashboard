@@ -912,6 +912,8 @@
     if (accessSelect) accessSelect.innerHTML = employeeOptionsHtml(employees, null);
     await refreshFacesList();
     await loadMatchingSettings();
+    await refreshDeviceRequests();
+    await refreshFlaggedPunches();
   }
   // Matching settings (2026-12, direct instruction) - global bridge onto
   // policyService's own faceThreshold/livenessMode (see attendancePayrollRoutes.js's
@@ -964,6 +966,123 @@
       .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not revoke.'); return result; }),
       () => { resultEl.textContent = 'AttendX login revoked for ' + empCode + '.'; },
       { toastFn: errElToast(errEl), resetAfterSuccess: true });
+  });
+  // Part C - "AttendX Device" binding (ONNO SAFEGUARD): view/reset one
+  // employee's own device, review pending device-change requests, and
+  // review/clear/block/unblock "flagged punches" (anti-spoof rejections).
+  const apViewDeviceBtn = document.getElementById('apViewDeviceBtn');
+  if (apViewDeviceBtn) apViewDeviceBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apAccessErr');
+    const infoEl = document.getElementById('apDeviceInfo');
+    errEl.hidden = true;
+    const empCode = document.getElementById('apAccessEmpSelect').value;
+    if (!empCode) { errEl.textContent = 'Pick an employee.'; errEl.hidden = false; return; }
+    withBusy(apViewDeviceBtn, async () => {
+      const [deviceRes, blockRes] = await Promise.all([
+        fetch('/api/attendance/employee-access/' + encodeURIComponent(empCode) + '/device').then((r) => r.json()),
+        fetch('/api/attendance/employee-access/' + encodeURIComponent(empCode) + '/punch-block').then((r) => r.json())
+      ]);
+      if (!deviceRes.ok) throw new Error(deviceRes.error || 'Could not load.');
+      return { device: deviceRes, block: blockRes };
+    }, (result) => {
+      const b = result.device.binding;
+      const lines = [];
+      lines.push(b ? ('Bound device since ' + new Date(b.boundAt).toLocaleString()) : 'No device bound yet - the next login auto-binds.');
+      if (result.block && result.block.ok && result.block.block) lines.push('⚠ Punching BLOCKED: ' + escapeHtml(result.block.block.reason));
+      infoEl.textContent = lines.join(' · ');
+    }, { toastFn: errElToast(errEl) });
+  });
+  const apResetDeviceBtn = document.getElementById('apResetDeviceBtn');
+  if (apResetDeviceBtn) apResetDeviceBtn.addEventListener('click', () => {
+    const errEl = document.getElementById('apAccessErr');
+    const infoEl = document.getElementById('apDeviceInfo');
+    errEl.hidden = true;
+    const empCode = document.getElementById('apAccessEmpSelect').value;
+    if (!empCode) { errEl.textContent = 'Pick an employee.'; errEl.hidden = false; return; }
+    if (!confirm('This clears ' + empCode + '\'s bound device and logs them out everywhere. The next login (any device) binds fresh. Continue?')) return;
+    withBusy(apResetDeviceBtn, () => fetch('/api/attendance/employee-access/' + encodeURIComponent(empCode) + '/reset-device', { method: 'POST' })
+      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not reset.'); return result; }),
+      () => { infoEl.textContent = 'Device binding cleared for ' + empCode + '.'; },
+      { toastFn: errElToast(errEl) });
+  });
+  async function refreshDeviceRequests() {
+    const listEl = document.getElementById('apDeviceRequestsList');
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendance/device-change-requests?status=pending');
+      const data = await res.json();
+      renderDeviceRequests(data.items || []);
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  function renderDeviceRequests(items) {
+    const listEl = document.getElementById('apDeviceRequestsList');
+    if (!items.length) { listEl.innerHTML = '<div class="wf-rem-empty">No pending device-change requests.</div>'; return; }
+    listEl.innerHTML = items.map((r) =>
+      '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between;flex-wrap:wrap">' +
+        '<span>' + escapeHtml(r.empCode) + ' - requested ' + new Date(r.requestedAt).toLocaleString() + '</span>' +
+        '<span style="display:flex;gap:6px">' +
+          '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-device-decide="' + escapeHtml(r.id) + '|approved">Approve</button>' +
+          '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-device-decide="' + escapeHtml(r.id) + '|rejected">Reject</button>' +
+        '</span>' +
+      '</div>'
+    ).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ap-device-decide]');
+    if (!btn) return;
+    const [id, decision] = btn.dataset.apDeviceDecide.split('|');
+    if (decision === 'approved' && !confirm('Approve this new device? It will revoke the old device\'s session.')) return;
+    withBusy(btn, () => fetch('/api/attendance/device-change-requests/' + encodeURIComponent(id) + '/decide', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision })
+    }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not decide.'); return result; }),
+      () => refreshDeviceRequests(), { toastFn: (msg) => alert(msg) });
+  });
+  async function refreshFlaggedPunches() {
+    const listEl = document.getElementById('apFlaggedPunchesList');
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
+    try {
+      const res = await fetch('/api/attendance/flagged-punches?limit=50');
+      const data = await res.json();
+      renderFlaggedPunches(data.items || []);
+    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
+  }
+  function renderFlaggedPunches(items) {
+    const listEl = document.getElementById('apFlaggedPunchesList');
+    if (!items.length) { listEl.innerHTML = '<div class="wf-rem-empty">No flagged punches.</div>'; return; }
+    // Group by employee - HR reviews a person, not each individual rejection row.
+    const byEmp = {};
+    items.forEach((i) => {
+      const empCode = i.after && i.after.empCode;
+      if (!empCode) return;
+      (byEmp[empCode] = byEmp[empCode] || []).push(i);
+    });
+    listEl.innerHTML = Object.keys(byEmp).map((empCode) => {
+      const entries = byEmp[empCode];
+      const latest = entries[0];
+      return '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between;flex-wrap:wrap">' +
+        '<span>' + escapeHtml(empCode) + ' - ' + entries.length + ' flagged, latest ' + new Date(latest.at).toLocaleString() + '</span>' +
+        '<span style="display:flex;gap:6px">' +
+          '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-flag-action="' + escapeHtml(empCode) + '|clear">Clear</button>' +
+          '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-flag-action="' + escapeHtml(empCode) + '|block">Block</button>' +
+          '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-flag-action="' + escapeHtml(empCode) + '|unblock">Unblock</button>' +
+        '</span>' +
+      '</div>';
+    }).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ap-flag-action]');
+    if (!btn) return;
+    const [empCode, action] = btn.dataset.apFlagAction.split('|');
+    const routeByAction = { clear: 'clear-punch-flag', block: 'block-punch', unblock: 'unblock-punch' };
+    const route = routeByAction[action];
+    if (!route) return;
+    if (action === 'block' && !confirm('Block ' + empCode + '\'s punching until manually unblocked?')) return;
+    withBusy(btn, () => fetch('/api/attendance/employee-access/' + encodeURIComponent(empCode) + '/' + route, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({})
+    }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not update.'); return result; }),
+      () => refreshFlaggedPunches(), { toastFn: (msg) => alert(msg) });
   });
   async function refreshFacesList() {
     const listEl = document.getElementById('apFacesList');

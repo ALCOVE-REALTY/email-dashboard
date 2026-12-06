@@ -18,6 +18,7 @@ const ruleVersionEngine = require('./ruleVersionEngine');
 const leaveRequestService = require('./leaveRequestService');
 const outdoorAccessService = require('./outdoorAccessService');
 const payCycleService = require('./payCycleService');
+const punchFlagService = require('./punchFlagService');
 
 const PREFIX = 'ap-punch:';
 const IDS_KEY = 'ap-punch-ids';
@@ -221,6 +222,14 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   if (type !== 'IN' && type !== 'OUT') return { ok: false, error: 'Invalid punch type.' };
   if (lat == null || lng == null) { await logRejection(empCode, 'no_gps'); return { ok: false, error: 'Location is required to punch.' }; }
 
+  // 3-spoof-per-day auto-block (Part C) - checked before any other work,
+  // same as the face-lock check below: a blocked employee's punch is
+  // rejected outright until an Owner/Full-access HR user unblocks them.
+  if (await punchFlagService.isBlocked(empCode)) {
+    await logRejection(empCode, 'blocked');
+    return { ok: false, error: 'Your attendance punching has been blocked. Please contact HR.' };
+  }
+
   const now = Date.now();
   const todayYmd = payCycleService.ymd(new Date(now));
   const shiftDate = await resolveShiftDateForNewPunch(empCode, now);
@@ -269,6 +278,7 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
 
   if (liveness.avgScore < policy.livenessChallengeScore) {
     await logRejection(empCode, 'spoof_detected', { avgScore: liveness.avgScore });
+    await punchFlagService.recordSpoofRejection(empCode, 'spoof_detected');
     return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
   }
 
@@ -297,6 +307,7 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
       return { ok: false, requiresMoreFrames: true };
     }
     await logRejection(empCode, 'spoof_borderline_after_retry', { avgScore: liveness.avgScore });
+    await punchFlagService.recordSpoofRejection(empCode, 'spoof_borderline_after_retry');
     return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
   }
 

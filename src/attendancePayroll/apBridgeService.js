@@ -364,4 +364,7 @@ async function buildTemplatedEngineScript(empCode) {
   };
 }
 
-module.exports = { buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor, buildDepts, buildLadj };
+module.exports = {
+  buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor, buildDepts, buildLadj,
+  buildRv, buildSites, buildOutdoor, buildFaces, jsLiteral, ENGINE_TEMPLATE_PATH
+};
