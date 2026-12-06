@@ -502,13 +502,15 @@ function getDaysRaw(empId,ck){
    if(o.status==='HD'||o.status==='MP'){o.status='P';o.note='½ day worked + '+hl;o.why.push(`Approved ${hl} covers the other half → Present (paid)`)}
    else if(o.status==='A'){o.status='HD';o.note='Absent half covered by '+hl;o.why.push(`Approved ${hl} → 0.5 paid, 0.5 LOP`)}
    else o.note=hl}
-  /* WFH (approved): office geo-fence is waived, but the employee still punches IN/OUT with face match and the shift rules apply */
-  if(wf&&!sh.off){o.src=(real?'Face match + GPS':'Mobile (Geo)')+' · WFH';const hw=wf.ses==='full'?'':(wf.ses==='h1'?'1st':'2nd')+' half ';
-   if(wf.ses==='full'){if(o.status==='P'){o.status='WFH';o.note='WFH day';o.why.push('Approved WFH · punched from home · shift hours met → Present (WFH)')}else{o.note='WFH day';o.why.push('Approved WFH — punch IN/OUT and shift rules still apply'+(o.status==='A'?' · no punch → Absent':''))}}
-   else if(lv&&lv.ses!=='full'&&o.status==='P'&&o.lses&&ev.status!=='A'){o.status='WFH';o.split={WFH:.5,L:.5};o.note='½ WFH + ½ '+lv.type;o.why.push(`Worked the ${hw}from home (approved WFH) + approved ½ ${LT[lv.type].name} → 0.5 Present + 0.5 Leave (paid)`)}
+  if(wf&&!sh.off){o.src=real?'Face match + GPS · WFH':'Approved WFH';const hw=wf.ses==='full'?'':(wf.ses==='h1'?'1st':'2nd')+' half ';
+   if(wf.ses==='full'){o.status='WFH';o.late=false;o.lateMark=false;o.grace=false;o.note='WFH day';o.why.push('Approved full-day WFH → counted as 1 Present day (paid)')}
+   else if(lv&&lv.ses!=='full'){o.status='WFH';o.split={WFH:.5,L:.5};o.late=false;o.lateMark=false;o.grace=false;o.note='½ WFH + ½ '+lv.type;o.why.push(`Approved ${hw}WFH + approved ½ ${LT[lv.type].name} → 0.5 Present + 0.5 Leave (paid)`)}
+   else if(o.status==='HD'){o.status='P';o.note='½ day + '+hw+'WFH';o.why.push(`Approved ${hw}WFH covers the other half → Present (paid)`)}
+   else if(o.status==='A'||o.status==='MP'){o.status='HD';o.late=false;o.lateMark=false;o.note=hw+'WFH · other half absent';o.why.push(`Approved ${hw}WFH → 0.5 Present (paid), other half 0.5 LOP`)}
    else o.note=(o.note?o.note+' · ':'')+hw+'WFH'}
-  if(wf&&sh.off){const kind=sh.hol?'holiday':'weekly off';o.note=(sh.hol?HOL[ds]:'Weekly off')+' · WFH';if(o.co>0){o.coWfh=wf.id;o.coWhy+=' · approved WFH'}
-   o.why.push(`Approved WFH on ${kind} — Comp-off as per hours punched from home`)}
+  if(wf&&sh.off){const wc=wf.ses==='full'?1:0.5,kind=sh.hol?'holiday':'weekly off';o.note=(sh.hol?HOL[ds]:'Weekly off')+' · WFH';
+   if(wc>=o.co){o.co=wc;o.coWfh=wf.id;o.coWhy=`Approved ${wf.ses==='full'?'full-day':'½-day'} WFH on ${kind}`}
+   o.why.push(`Approved ${wf.ses==='full'?'full-day':'½-day'} WFH on ${kind} → ${wc} Comp-off auto-credited`)}
   out.push(o)}
  return out}
 
@@ -625,7 +627,7 @@ function actBtns(d){return actionsFor(d).map(x=>`<button class="btn sm" onclick=
 function wfhUsed(empId,ym){return LEAVES.filter(l=>l.emp===empId&&l.type==='WFH'&&['Approved','Pending','Forwarded','Review'].includes(l.status)&&l.from.slice(0,7)===ym).reduce((a,l)=>a+(l.wdays??l.days),0)}
 function reqGo(t,ds){S.lf=ds||null;S.lto=ds||null;S.lvCat=t==='wfh'?'W':'N';S.lvType=t==='wfh'?'WFH':'PL';S.lvSes=t==='half'?'h2':'full';go('leave')}
 function dayModal(empId,ds){const d=getDays(empId,cycleOf(ds)).find(x=>x.date===ds);if(!d)return;const e=emp(empId);const sh=shiftOf(ds,empId);const V=rv(ds),G=V.GRP[sh.grp];
- const rule=sh.off?`${sh.hol?'Holiday':'Weekly off'} · Comp-off if worked ≥ ${G.offHalf}h (0.5) / ≥ ${G.offFull}h (1)`:`${sh.maxIn?'Flexi IN '+sh.s+'–'+sh.maxIn:'Starts '+sh.s} · Full ≥ ${sh.req}h · Half ≥ ${sh.half}h · ${lateRuleTxt(rv(ds).SH[sh.code])}${G.otCO?' · OT after '+sh.e+' → Comp-off':''}`;
+ const rule=sh.off?`${sh.hol?'Holiday':'Weekly off'} · Comp-off if worked ≥ ${G.offHalf}h (0.5) / ≥ ${G.offFull}h (1) · Approved WFH: ½-day = 0.5 / full = 1`:`${sh.maxIn?'Flexi IN '+sh.s+'–'+sh.maxIn:'Starts '+sh.s} · Full ≥ ${sh.req}h · Half ≥ ${sh.half}h · ${lateRuleTxt(rv(ds).SH[sh.code])}${G.otCO?' · OT after '+sh.e+' → Comp-off':''}`;
  openM(`<div class="hd"><div><h3 style="margin:0;color:var(--navy)">${DOWF[d.dow]}, ${fdy(ds)}</h3><div class="muted">${e.name} · ${G.name}</div></div>${stChip(d.status)}</div>
  <div class="kv"><span>Shift</span><b>${sh.hol?'Holiday · '+HOL[ds]:V.SH[sh.code]?sh.code+(sh.s?' ('+sh.s+'–'+sh.e+(sh.overnight?' +1':'')+')':'')+' · '+V.SH[sh.code].name:'WO · Weekly off'}</b>
  <span>Rule</span><b style="font-weight:500">${rule}</b>
@@ -835,11 +837,10 @@ function lvPrev(){const c=lvCalc(),el=$('#lprev');if(!el)return;if(c.err){el.inn
  msgs.push(`<div class="note"><b>${c.days} day(s)</b> · ${c.work} working day(s)${c.offs.length?' · '+c.offs.length+' off-day(s) '+(c.t==='WFH'?'→ Comp-off':'not counted')+' ('+c.offs.join(', ')+')':''}${!nb&&!k.errs.length?` · balance after: <b>${r1(b[c.t].avail-c.days)}</b>`:''}</div>`);
  k.errs.forEach(e=>msgs.push(`<div class="note b mt">${e}</div>`));
  if(c.t==='WFH'){const used=wfhUsed(ME,c.f.slice(0,7));const left=POLICY.wfhCap-used,wd=c.wdays;if(wd)msgs.push(`<div class="note ${wd>left?'b':'o'} mt">WFH in ${MON[pd(c.f).getMonth()]}: ${used} used / ${POLICY.wfhCap} allowed${wd>left?` — exceeds the monthly cap by ${r1(wd-left)} day(s); HOD sees a policy flag`:` · ${r1(left-wd)} left after this`}</div>`);
-  msgs.push(`<div class="note mt">🏠 On WFH days you must still <b>Punch IN / OUT with face match</b> (office location check is waived). Your shift rules (IN time, hours) still apply. No punch = Absent.</div>`);
-  if(c.odays){const G=rv(c.f).GRP[asgOf(ME,c.f).grp];msgs.push(`<div class="note o mt">🎁 ${c.offs.join(', ')} ${c.offs.length>1?'are weekly offs / holidays':'is a weekly off / holiday'} — Comp-off is credited for the hours you punch from home: ≥ ${G.offHalf}h = 0.5 · ≥ ${G.offFull}h = 1 (already approved with this WFH).</div>`)}}
+  if(c.odays)msgs.push(`<div class="note o mt">🎁 ${c.offs.length?c.offs.join(', '):''} ${c.offs.length>1?'are weekly offs / holidays':'is a weekly off / holiday'} — on HOD approval you get <b>${c.odays} Comp-off</b> automatically (½-day WFH = 0.5).</div>`)}
  if(c.t==='BL')msgs.push(`<div class="note mt">Bereavement leave — 4 days per qualifying event (parent, parent-in-law, spouse, child). HR credits it per event.</div>`);
  if(c.t==='ML')msgs.push(`<div class="note mt">Marriage leave — 4 days for own marriage, once in tenure. HR credits it on request.</div>`);
- msgs.push(`<div class="note o mt">Approval: <b>${approverOf(ME)}</b> · ${c.t==='WFH'?'approved → punch from home allowed (location check waived) · rejected → office punch required':'approved → balance deducted & day marked On Leave ('+c.t+') · rejected → balance unchanged, day stays as per punches'}</div>`);
+ msgs.push(`<div class="note o mt">Approval: <b>${approverOf(ME)}</b>${c.t==='WFH'?'':' · approved → balance deducted & day marked On Leave ('+c.t+') · rejected → balance unchanged, day stays as per punches'}</div>`);
  const ov=LEAVES.filter(l=>l.emp!==ME&&emp(l.emp).dept===emp(ME).dept&&!['Rejected','Cancelled'].includes(l.status)&&l.from<=c.to&&l.to>=c.f);
  msgs.push(ov.length?`<div class="note w mt">Team overlap: ${ov.map(l=>emp(l.emp).name+' ('+fd(l.from)+')').join(', ')}</div>`:`<div class="note o mt">No one else from ${emp(ME).dept} is on leave on these dates.</div>`);
  el.innerHTML=msgs.join('')}

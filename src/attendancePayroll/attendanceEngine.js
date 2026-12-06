@@ -18,6 +18,7 @@ const ruleVersionEngine = require('./ruleVersionEngine');
 const punchService = require('./punchService');
 const apHolidaysService = require('./apHolidaysService');
 const payCycleService = require('./payCycleService');
+const leaveRequestService = require('./leaveRequestService');
 
 function t2m(hhmm) {
   const [h, m] = String(hhmm).split(':').map(Number);
@@ -62,6 +63,64 @@ async function resolveShiftForEngine(empCode, ds) {
   return shift;
 }
 
+// WFH rule FINAL (direct instruction, 2026-12) - approval-based, no punch
+// needed. Ported from the demo's own getDaysRaw WFH overlay (see
+// Alcove_AttendX_Employee_App.html's getDaysRaw), applied on top of
+// evalDay's own pure punch-based result. Mutates and returns `day`.
+// A. Working day: approved full-day WFH -> status 'WFH', paid Present,
+//    no late/lateMark/grace, punch optional. Approved half-day WFH:
+//    same date also has an approved half-day (non-WFH) leave -> split
+//    0.5 Present + 0.5 Leave; otherwise HD-punch -> Present, A/MP-punch
+//    -> HD (0.5 paid + 0.5 LOP), P-punch unaffected (just noted).
+// B. Holiday/weekly-off: approved WFH = auto Comp-off (full=1/half=0.5),
+//    o.co = max(WFH credit, worked-hours credit) - no double credit.
+async function applyWfhOverlay(empCode, ds, day, shift) {
+  const wf = await leaveRequestService.wfhApprovedRecordFor(empCode, ds);
+  if (!wf) return day;
+  const d = day;
+  const isFull = wf.session === 'full';
+
+  if (shift.off) {
+    const wc = isFull ? 1 : 0.5;
+    const kind = shift.holiday ? 'holiday' : 'weekly off';
+    if (wc >= d.co) {
+      d.co = wc;
+      d.coWfh = wf.id;
+      d.coWhy = 'Approved ' + (isFull ? 'full-day' : '½-day') + ' WFH on ' + kind;
+    }
+    d.why.push('Approved ' + (isFull ? 'full-day' : '½-day') + ' WFH on ' + kind + ' -> ' + wc + ' Comp-off auto-credited');
+    return d;
+  }
+
+  if (isFull) {
+    d.status = 'WFH';
+    d.late = false; d.lateMin = 0; d.lateMark = false; d.grace = false;
+    d.why.push('Approved full-day WFH -> counted as 1 Present day (paid)');
+    return d;
+  }
+
+  const halfLeave = await leaveRequestService.approvedHalfLeaveFor(empCode, ds);
+  if (halfLeave) {
+    d.status = 'WFH';
+    d.split = { WFH: 0.5, L: 0.5 };
+    d.lt = halfLeave.type;
+    d.late = false; d.lateMin = 0; d.lateMark = false; d.grace = false;
+    d.why.push('Approved ½-day WFH + approved ½-day ' + halfLeave.type + ' -> 0.5 Present + 0.5 Leave (paid)');
+    return d;
+  }
+  if (d.status === 'HD') {
+    d.status = 'P';
+    d.why.push('Approved ½-day WFH covers the other half -> Present (paid)');
+  } else if (d.status === 'A' || d.status === 'MP') {
+    d.status = 'HD';
+    d.late = false; d.lateMin = 0; d.lateMark = false;
+    d.why.push('Approved ½-day WFH -> 0.5 Present (paid), other half 0.5 LOP');
+  } else {
+    d.why.push('½-day WFH');
+  }
+  return d;
+}
+
 // Ported from the demo's own evalDay (see this file's header). `ctx`
 // ({graceUsed}) is threaded across a whole cycle's worth of calls by the
 // caller (summ/coLedger) so grace occasions are capped per CYCLE, not
@@ -104,19 +163,19 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
     } else if (open.length) {
       r.why.push('Single punch on an off day - no hours, no Comp-off');
     }
-    return r;
+    return await applyWfhOverlay(empCode, ds, r, shift);
   }
 
   const sMin = t2m(shift.s);
   let eMin = t2m(shift.e);
   if (eMin <= sMin) eMin += 24 * 60; // overnight shift (e.g. S2) - end time wraps past midnight on the same minute scale
 
-  if (!ses.length) { r.status = 'A'; r.why.push('No punch and no approved leave -> Absent'); return r; }
+  if (!ses.length) { r.status = 'A'; r.why.push('No punch and no approved leave -> Absent'); return await applyWfhOverlay(empCode, ds, r, shift); }
   const firstIn = ses[0].i;
   if (!done.length) {
     r.status = 'MP';
     r.why.push('Only IN punch - OUT missing -> counted as ' + ((policy.pxLop == null ? 1 : policy.pxLop) === 0.5 ? 'Half Day (0.5 LOP)' : 'Absent (1 LOP)') + ' as per policy (no regularization)');
-    return r;
+    return await applyWfhOverlay(empCode, ds, r, shift);
   }
   r.work = done.reduce((a, x) => a + Math.max(0, x.o - Math.max(x.i, sMin)), 0) / 60;
   r.reqOut = Math.max(firstIn, sMin) + shift.req * 60;
@@ -162,7 +221,7 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
         ' (rule: >=' + policy.otHalf + 'h = 0.5, >=' + policy.otFull + 'h = 1)');
     }
   }
-  return r;
+  return await applyWfhOverlay(empCode, ds, r, shift);
 }
 
 // Every calendar date in [fromYmd, toYmd] inclusive, ascending.
@@ -191,11 +250,19 @@ async function evalRange(empCode, fromYmd, toYmd) {
 // comp-off-adjustment layer this feeds into).
 function summ(empCode, days, policy) {
   const s = {
-    total: days.length, P: 0, HD: 0, A: 0, MP: 0, WO: 0, H: 0, NA: 0,
-    late: 0, lateMin: 0, lateMarks: 0, graceUsed: 0, ot: 0, co: 0, coAdj: 0
+    total: days.length, P: 0, HD: 0, A: 0, MP: 0, WO: 0, H: 0, NA: 0, WFH: 0, L: 0,
+    late: 0, lateMin: 0, lateMarks: 0, graceUsed: 0, ot: 0, co: 0, coAdj: 0, byType: {}
   };
   days.forEach((d) => {
-    s[d.status] = (s[d.status] || 0) + 1;
+    // WFH rule FINAL (direct instruction, 2026-12) - a ½ WFH + ½ leave
+    // same-day split is counted fractionally into BOTH buckets, never as
+    // a single whole-day status (matches the demo's own summ()).
+    if (d.split) {
+      Object.entries(d.split).forEach(([k, v]) => { s[k] = (s[k] || 0) + v; });
+      if (d.split.L) s.byType[d.lt] = (s.byType[d.lt] || 0) + d.split.L;
+    } else {
+      s[d.status] = (s[d.status] || 0) + 1;
+    }
     if (d.late) { s.late++; s.lateMin += d.lateMin; }
     if (d.lateMark) s.lateMarks++;
     if (d.grace) s.graceUsed++;
@@ -209,7 +276,7 @@ function summ(empCode, days, policy) {
   s.payable = s.total - s.lop;
   s.worked = s.P + s.HD + s.MP;
   const base = s.total - s.WO - s.H;
-  s.attPct = base ? Math.round(((s.P + s.HD * 0.5) / base) * 100) : 100;
+  s.attPct = base ? Math.round(((s.P + s.HD * 0.5 + s.L + s.WFH) / base) * 100) : 100;
   s.punct = s.worked ? Math.round(((s.worked - s.late) / s.worked) * 100) : 100;
   return s;
 }

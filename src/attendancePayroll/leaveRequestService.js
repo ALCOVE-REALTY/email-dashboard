@@ -60,6 +60,25 @@ async function isWfhApprovedToday(empCode, dateStr) {
   return all.some((r) => r.empCode === empCode && r.type === 'WFH' && r.status === 'Approved' && r.from <= dateStr && dateStr <= r.to);
 }
 
+// The FULL Approved WFH record covering dateStr (or null) - WFH rule FINAL
+// (direct instruction, 2026-12): attendanceEngine's own WFH overlay needs
+// the record itself (its session, id, approval trail), not just the
+// boolean isWfhApprovedToday already gives punchService for the punch flow.
+async function wfhApprovedRecordFor(empCode, dateStr) {
+  const all = await listRecords();
+  return all.find((r) => r.empCode === empCode && r.type === 'WFH' && r.status === 'Approved' && r.from <= dateStr && dateStr <= r.to) || null;
+}
+
+// An Approved, NON-WFH, half-day leave record for this EXACT date (or
+// null) - only ever needed for the "½-day WFH + approved ½-day leave on
+// the SAME date" split case (WFH rule FINAL, part A) - a half-day request
+// is always for a single date (from === to, enforced at createRequest),
+// so an exact-date match is correct and sufficient.
+async function approvedHalfLeaveFor(empCode, dateStr) {
+  const all = await listRecords();
+  return all.find((r) => r.empCode === empCode && r.type !== 'WFH' && r.status === 'Approved' && r.session !== 'full' && r.from === dateStr && r.to === dateStr) || null;
+}
+
 // Working days (per the employee's own roster, non-off days) in
 // [from, to] inclusive - "days = working days of the employee's own
 // shift roster (no sandwich rule)" per the handover's Leave section.
@@ -71,6 +90,24 @@ async function workingDaysCount(empCode, from, to) {
     const ds = payCycleService.ymd(d);
     const shift = await ruleVersionEngine.shiftOf(empCode, ds);
     if (shift && !shift.off) count++;
+    d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  }
+  return count;
+}
+
+// Off days (weekly off/holiday, per the employee's own roster) in
+// [from, to] inclusive - WFH rule FINAL (direct instruction, 2026-12):
+// WFH is the one request type allowed to span off-days at all (for the
+// off-day auto-Comp-off credit), tracked separately from working days
+// (wdays) as odays, so the monthly WFH cap can count wdays only.
+async function offDaysCount(empCode, from, to) {
+  let count = 0;
+  let d = new Date(from + 'T00:00:00');
+  const end = new Date(to + 'T00:00:00');
+  while (d <= end) {
+    const ds = payCycleService.ymd(d);
+    const shift = await ruleVersionEngine.shiftOf(empCode, ds);
+    if (shift && shift.off) count++;
     d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
   }
   return count;
@@ -118,8 +155,28 @@ async function previewRequest({ empCode, type, session, from, to }) {
   if (sess !== 'full' && from !== to) return { ok: false, error: 'A half-day session is only valid for a single date.' };
   if (anyDateInClosedCycle(from, to)) return { ok: false, error: 'One or more of these dates are in a closed pay cycle and can no longer be applied for.' };
   const workingDays = await workingDaysCount(empCode, from, to);
-  const days = sess === 'full' ? workingDays : 0.5;
-  if (days <= 0) return { ok: false, error: 'No working day falls in this date range.' };
+  // WFH rule FINAL (direct instruction, 2026-12), part C: WFH may span
+  // weekly-off/holiday dates (for the off-day auto-Comp-off credit) - the
+  // "no working day in range" rejection only ever applies to non-WFH
+  // leave types, which have no use for an off-day date at all.
+  let wdays = null; let odays = null; let days;
+  if (type === 'WFH') {
+    if (sess === 'full') {
+      wdays = workingDays;
+      odays = await offDaysCount(empCode, from, to);
+    } else {
+      // half session is always a single date (enforced above) - that one
+      // date is either working (wdays=0.5) or off (odays=0.5), never both.
+      const isOff = workingDays === 0;
+      wdays = isOff ? 0 : 0.5;
+      odays = isOff ? 0.5 : 0;
+    }
+    days = wdays + odays;
+    if (days <= 0) return { ok: false, error: 'No day falls in this date range.' };
+  } else {
+    days = sess === 'full' ? workingDays : 0.5;
+    if (days <= 0) return { ok: false, error: 'No working day falls in this date range.' };
+  }
   let available = null;
   if (BALANCE_CHECKED_TYPES.includes(type)) {
     available = await availableBalanceFor(empCode, type, null);
@@ -127,7 +184,7 @@ async function previewRequest({ empCode, type, session, from, to }) {
       return { ok: false, error: type === 'CO' ? 'No valid approved Comp-off credit covers this request.' : 'Insufficient ' + type + ' balance for this request.', days, workingDays, available };
     }
   }
-  return { ok: true, days, workingDays, available };
+  return { ok: true, days, workingDays, available, wdays, odays };
 }
 
 async function createRequest({ empCode, type, session, from, to, reason, workPlan, by }) {
@@ -144,8 +201,28 @@ async function createRequest({ empCode, type, session, from, to, reason, workPla
   if (type === 'WFH' && !workPlan) return { ok: false, error: 'A work plan is required for WFH.' };
 
   const workingDays = await workingDaysCount(empCode, from, to);
-  const days = sess === 'full' ? workingDays : 0.5;
-  if (days <= 0) return { ok: false, error: 'No working day falls in this date range.' };
+  // WFH rule FINAL (direct instruction, 2026-12), part C: WFH may span
+  // weekly-off/holiday dates - wdays/odays tracked separately so the
+  // monthly WFH cap can count wdays only (see leaveService.js's own cap
+  // check, which reads this field).
+  let wdays = null; let odays = null; let days;
+  if (type === 'WFH') {
+    if (sess === 'full') {
+      wdays = workingDays;
+      odays = await offDaysCount(empCode, from, to);
+    } else {
+      // half session is always a single date (enforced above) - that one
+      // date is either working (wdays=0.5) or off (odays=0.5), never both.
+      const isOff = workingDays === 0;
+      wdays = isOff ? 0 : 0.5;
+      odays = isOff ? 0.5 : 0;
+    }
+    days = wdays + odays;
+    if (days <= 0) return { ok: false, error: 'No day falls in this date range.' };
+  } else {
+    days = sess === 'full' ? workingDays : 0.5;
+    if (days <= 0) return { ok: false, error: 'No working day falls in this date range.' };
+  }
 
   if (BALANCE_CHECKED_TYPES.includes(type)) {
     const available = await availableBalanceFor(empCode, type, null);
@@ -156,6 +233,7 @@ async function createRequest({ empCode, type, session, from, to, reason, workPla
 
   const record = {
     id: newId(), empCode, empName: emp.name, type, session: sess, from, to, days,
+    ...(type === 'WFH' ? { wdays, odays } : {}),
     reason: reason || '', workPlan: workPlan || '',
     status: 'Pending', trail: [{ s: 'Applied', at: Date.now(), by: by || empCode }],
     appliedAt: Date.now()
@@ -189,5 +267,6 @@ async function decideRequest(id, decision, by) {
 module.exports = {
   PREFIX, IDS_KEY, REQUEST_TYPES,
   listRecords, listForEmployee, getRecord, isWfhApprovedToday,
-  workingDaysCount, availableBalanceFor, createRequest, decideRequest, previewRequest
+  wfhApprovedRecordFor, approvedHalfLeaveFor,
+  workingDaysCount, offDaysCount, availableBalanceFor, createRequest, decideRequest, previewRequest
 };

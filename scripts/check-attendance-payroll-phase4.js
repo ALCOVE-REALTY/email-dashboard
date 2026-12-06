@@ -41,7 +41,8 @@ const FAKE_EMPLOYEES = [
   { employeeId: 'HO1E', name: 'HO Weekday Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'SALE1E', name: 'Sales Tester', department: 'Sales', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'SITE1E', name: 'Site Tester', department: 'Operations', status: 'ACTIVE', contactNumber: '' },
-  { employeeId: 'LEAVE1E', name: 'Leave Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '' }
+  { employeeId: 'LEAVE1E', name: 'Leave Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
+  { employeeId: 'WFH1E', name: 'WFH Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '' }
 ];
 function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
 
@@ -80,6 +81,7 @@ async function main() {
     await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'SALE1E', policyCode: 'SALES', by: 'owner@test.local' });
     await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'SITE1E', policyCode: 'SITE', by: 'owner@test.local' });
     await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'LEAVE1E', policyCode: 'HO', by: 'owner@test.local' }); // leaveRequestService's workingDaysCount needs a real shift roster
+    await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'WFH1E', policyCode: 'HO', by: 'owner@test.local' });
 
     console.log('='.repeat(70));
     console.log('§6a calculation table - HO (Mon-Fri), via evalDay against known session fixtures');
@@ -187,6 +189,137 @@ async function main() {
     });
     await checkAsync('decideRequest(Approved) succeeds within balance', async () => (await leaveRequestService.decideRequest(plRequestId, 'Approved', 'hr@test.local')).ok === true);
     await checkAsync('decideRequest again on an already-decided request fails cleanly', async () => (await leaveRequestService.decideRequest(plRequestId, 'Rejected', 'hr@test.local')).ok === false);
+
+    console.log('='.repeat(70));
+    console.log('WFH rule FINAL (approval-based, no punch) - overlay, Comp-off auto-credit, split leave');
+    console.log('='.repeat(70));
+    function addDaysLocal(ymd, n) {
+      const d = new Date(ymd + 'T00:00:00');
+      return payCycleService.ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
+    }
+    const W_OFF_FULL = SUN;
+    const W_OFF_HALF = addDaysLocal(SUN, 7);
+    const W_WORK_FULL = MON;
+    const W_WORK_HALF_ABSENT = addDaysLocal(MON, 1);
+    const W_WORK_HALF_HD = addDaysLocal(MON, 2);
+    const W_WORK_HALF_SPLIT = addDaysLocal(MON, 3);
+
+    check('summ(): a split {WFH:.5,L:.5} day counts fractionally into both buckets, no LOP', (() => {
+      const days = [{ status: 'WFH', split: { WFH: 0.5, L: 0.5 }, lt: 'ML', late: false, lateMin: 0, lateMark: false, grace: false, ot: 0, co: 0, coAdj: 0 }];
+      const s = attendanceEngine.summ('X', days, { pxLop: 1 });
+      return s.WFH === 0.5 && s.L === 0.5 && s.byType.ML === 0.5 && s.lop === 0 && s.payable === 1;
+    })());
+    check('summ(): a full WFH day counts as present (attPct), contributes no LOP', (() => {
+      const days = [{ status: 'WFH', late: false, lateMin: 0, lateMark: false, grace: false, ot: 0, co: 0, coAdj: 0 }];
+      const s = attendanceEngine.summ('X', days, { pxLop: 1 });
+      return s.WFH === 1 && s.lop === 0 && s.payable === 1 && s.attPct === 100;
+    })());
+
+    // E1: off-day full WFH -> 1 Comp-off, auto-Approved with approver name
+    let wOffFullId;
+    await checkAsync('off-day full WFH request: wdays=0, odays=1', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'WFH', session: 'full', from: W_OFF_FULL, to: W_OFF_FULL, workPlan: 'Remote catch-up', by: 'WFH1E' });
+      wOffFullId = r.record && r.record.id;
+      return r.ok === true && r.record.wdays === 0 && r.record.odays === 1;
+    });
+    await checkAsync('...Pending (not yet Approved) -> no Comp-off credit yet', async () => (await attendanceEngine.evalDay('WFH1E', W_OFF_FULL, null, [])).co === 0);
+    await checkAsync('...Approved -> 1 Comp-off auto-credited, approver = the WFH\'s own Approved-trail name', async () => {
+      const dec = await leaveRequestService.decideRequest(wOffFullId, 'Approved', 'hod-wfh1@test.local');
+      if (!dec.ok) return false;
+      const d = await attendanceEngine.evalDay('WFH1E', W_OFF_FULL, null, []);
+      if (d.co !== 1 || d.coWfh !== wOffFullId) return false;
+      const ledger = await coLedgerService.buildLedger('WFH1E', new Date(W_OFF_FULL + 'T12:00:00'));
+      const credit = ledger.credits.find((c) => c.date === W_OFF_FULL);
+      return Boolean(credit) && credit.approvedBy === 'hod-wfh1@test.local' && credit.coWfh === wOffFullId;
+    });
+
+    // E2: off-day half WFH -> 0.5 Comp-off
+    await checkAsync('off-day half WFH: wdays=0, odays=0.5, approved -> 0.5 Comp-off', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'WFH', session: 'h1', from: W_OFF_HALF, to: W_OFF_HALF, workPlan: 'Half day remote', by: 'WFH1E' });
+      if (!r.ok || r.record.wdays !== 0 || r.record.odays !== 0.5) return false;
+      const dec = await leaveRequestService.decideRequest(r.record.id, 'Approved', 'hod-wfh1@test.local');
+      if (!dec.ok) return false;
+      const d = await attendanceEngine.evalDay('WFH1E', W_OFF_HALF, null, []);
+      return d.co === 0.5;
+    });
+
+    // E3: working-day full WFH, no punch -> 'WFH' Present, not late, no LOP
+    await checkAsync('working-day full WFH, no punch: status WFH, not late, not lateMark', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'WFH', session: 'full', from: W_WORK_FULL, to: W_WORK_FULL, workPlan: 'WFH today', by: 'WFH1E' });
+      const dec = await leaveRequestService.decideRequest(r.record.id, 'Approved', 'hod-wfh1@test.local');
+      if (!dec.ok) return false;
+      const d = await attendanceEngine.evalDay('WFH1E', W_WORK_FULL, null, []); // no punch at all
+      return d.status === 'WFH' && d.late === false && d.lateMark === false;
+    });
+    await checkAsync('...summ() counts it Present for attPct and LOP (not Absent)', async () => {
+      const d = await attendanceEngine.evalDay('WFH1E', W_WORK_FULL, null, []);
+      const s = attendanceEngine.summ('WFH1E', [d], { pxLop: 1 });
+      return s.WFH === 1 && s.A === 0 && s.lop === 0 && s.payable === 1;
+    });
+
+    // E4: ½ WFH + absent (other half) -> HD, 0.5 LOP
+    await checkAsync('½-day WFH + no punch at all (other half absent) -> HD (0.5 Present paid, 0.5 LOP)', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'WFH', session: 'h1', from: W_WORK_HALF_ABSENT, to: W_WORK_HALF_ABSENT, workPlan: 'Half WFH', by: 'WFH1E' });
+      const dec = await leaveRequestService.decideRequest(r.record.id, 'Approved', 'hod-wfh1@test.local');
+      if (!dec.ok) return false;
+      const d = await attendanceEngine.evalDay('WFH1E', W_WORK_HALF_ABSENT, null, []);
+      if (d.status !== 'HD') return false;
+      const s = attendanceEngine.summ('WFH1E', [d], { pxLop: 1 });
+      return s.HD === 1 && s.lop === 0.5 && s.payable === 0.5;
+    });
+
+    // E5: ½ WFH + a real HD-punch for the other half -> full Present
+    await checkAsync('½-day WFH + an HD-worth real punch for the other half -> Present (paid, no LOP)', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'WFH', session: 'h1', from: W_WORK_HALF_HD, to: W_WORK_HALF_HD, workPlan: 'Half WFH', by: 'WFH1E' });
+      const dec = await leaveRequestService.decideRequest(r.record.id, 'Approved', 'hod-wfh1@test.local');
+      if (!dec.ok) return false;
+      const d = await attendanceEngine.evalDay('WFH1E', W_WORK_HALF_HD, null, [{ i: 540, o: 840 }]); // 09:00-14:00, 5h -> HD baseline
+      if (d.status !== 'P') return false;
+      const s = attendanceEngine.summ('WFH1E', [d], { pxLop: 1 });
+      return s.P === 1 && s.lop === 0 && s.payable === 1;
+    });
+
+    // E6: ½ WFH + ½ approved leave, SAME day -> split 0.5 Present + 0.5 Leave, balance -0.5
+    await checkAsync('½-day WFH + ½-day approved ML (same date) -> split 0.5/0.5, ML balance -0.5, no LOP', async () => {
+      await leaveService.creditLedger({ empCode: 'WFH1E', type: 'ML', days: 1, remark: 'seed for split test', by: 'owner@test.local' });
+      const availBefore = await leaveRequestService.availableBalanceFor('WFH1E', 'ML', null);
+      const mlReq = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'ML', session: 'h2', from: W_WORK_HALF_SPLIT, to: W_WORK_HALF_SPLIT, reason: 'half-day ML', by: 'WFH1E' });
+      if (!mlReq.ok) return false;
+      const mlDec = await leaveRequestService.decideRequest(mlReq.record.id, 'Approved', 'hod-wfh1@test.local');
+      if (!mlDec.ok) return false;
+      const wfhReq = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'WFH', session: 'h1', from: W_WORK_HALF_SPLIT, to: W_WORK_HALF_SPLIT, workPlan: 'Half WFH + half ML', by: 'WFH1E' });
+      if (!wfhReq.ok) return false;
+      const wfhDec = await leaveRequestService.decideRequest(wfhReq.record.id, 'Approved', 'hod-wfh1@test.local');
+      if (!wfhDec.ok) return false;
+      const d = await attendanceEngine.evalDay('WFH1E', W_WORK_HALF_SPLIT, null, []);
+      if (d.status !== 'WFH' || !d.split || d.split.WFH !== 0.5 || d.split.L !== 0.5 || d.lt !== 'ML') return false;
+      const s = attendanceEngine.summ('WFH1E', [d], { pxLop: 1 });
+      const availAfter = await leaveRequestService.availableBalanceFor('WFH1E', 'ML', null);
+      return s.WFH === 0.5 && s.L === 0.5 && s.byType.ML === 0.5 && s.lop === 0 && s.payable === 1 &&
+        Math.abs((availBefore - availAfter) - 0.5) < 0.001;
+    });
+
+    // E7: WFH reject/never-approved -> never contributes a Comp-off credit
+    // (the structural "always recompute from live approval state" design
+    // means a credit can never outlive its own WFH's Approved status -
+    // there is no separate "un-approve" action to test against, since
+    // decideRequest only ever decides a Pending request once).
+    await checkAsync('a WFH request that is Rejected (not Approved) grants no Comp-off credit at all', async () => {
+      const offDate = addDaysLocal(W_OFF_HALF, 7);
+      const r = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'WFH', session: 'full', from: offDate, to: offDate, workPlan: 'Would-be remote', by: 'WFH1E' });
+      if (!r.ok) return false;
+      const dec = await leaveRequestService.decideRequest(r.record.id, 'Rejected', 'hod-wfh1@test.local');
+      if (!dec.ok) return false;
+      const d = await attendanceEngine.evalDay('WFH1E', offDate, null, []);
+      return d.co === 0 && !d.coWfh;
+    });
+
+    // E8: the monthly WFH cap (leaveService's own cap check) counts wdays
+    // only - an off-day-heavy WFH request's odays never consume cap room.
+    await checkAsync('WFH wdays/odays: a request spanning only off-days has wdays=0 (never counts toward a working-day cap)', async () => {
+      const r = await leaveRequestService.previewRequest({ empCode: 'WFH1E', type: 'WFH', session: 'full', from: W_OFF_HALF, to: W_OFF_HALF });
+      return r.ok === true && r.wdays === 0 && r.odays === 1;
+    });
 
     console.log('='.repeat(70));
     console.log('Outdoor requests - create, approve (grants access), reject');

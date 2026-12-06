@@ -45,7 +45,21 @@ async function buildLedger(empCode, now) {
   for (const d of days) {
     if (d.co > 0) {
       const exp = await coExpiryFor(empCode, d.date);
-      credits.push({ date: d.date, days: d.co, why: d.coWhy, exp, rem: d.co, used: 0 });
+      const credit = { date: d.date, days: d.co, why: d.coWhy, exp, rem: d.co, used: 0 };
+      // WFH rule FINAL (direct instruction, 2026-12), part B: a Comp-off
+      // credit earned via an approved off-day/holiday WFH is auto-
+      // 'Approved', approver = that WFH request's own Approved trail
+      // entry - display-only fields (every credit here is already
+      // immediately available, see pendApproval's own comment below;
+      // this never gates availability, only names who approved it).
+      if (d.coWfh) {
+        const wf = await leaveRequestService.getRecord(d.coWfh);
+        const approvedEntry = wf && (wf.trail || []).slice().reverse().find((t) => t.s === 'Approved');
+        credit.coWfh = d.coWfh;
+        credit.approvedBy = approvedEntry ? approvedEntry.by : null;
+        credit.approvedOn = approvedEntry ? approvedEntry.at : null;
+      }
+      credits.push(credit);
     }
   }
   credits.sort((a, b) => a.exp.localeCompare(b.exp) || a.date.localeCompare(b.date));
