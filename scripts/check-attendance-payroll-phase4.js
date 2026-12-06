@@ -105,6 +105,10 @@ async function main() {
       const r = await attendanceEngine.evalDay('HO1E', MON, null, [{ i: 510, o: 1050 }]);
       return r.status === 'P' && Math.abs(r.work - 8.5) < 0.01;
     });
+    await checkAsync('HO IN 08:30 OUT 19:30: engine work is 10h30m (clipped to shift start 09:00), P - dashboard shows the RAW 11h00m instead (point 3, verified client-side in check-attendance-payroll-home-ui.js)', async () => {
+      const r = await attendanceEngine.evalDay('HO1E', MON, null, [{ i: 510, o: 1170 }]);
+      return r.status === 'P' && Math.abs(r.work - 10.5) < 0.01;
+    });
     await checkAsync('HO IN 10:05 OUT 18:40, grace count 0 -> P, 1 grace used', async () => {
       const ctx = { graceUsed: 0 };
       const r = await attendanceEngine.evalDay('HO1E', MON, ctx, [{ i: 605, o: 1120 }]);

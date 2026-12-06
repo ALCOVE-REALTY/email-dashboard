@@ -91,7 +91,7 @@ let LEAVES=[
  {id:16,emp:'ALC1057',type:'WFH',ses:'h1',from:'2026-12-09',to:'2026-12-09',days:0.5,reason:'Child\'s school PTM in the morning',plan:'Customer follow-up calls (12 leads)',status:'Pending',applied:'2026-12-03',trail:[tr('Applied','Priyanka Das','03 Dec')]},
  {id:12,emp:'ALC1113',type:'BL',ses:'full',from:'2026-11-04',to:'2026-11-05',days:2,reason:'Father passed away',status:'Approved',applied:'2026-11-06',trail:[tr('Applied','Rakesh Shaw','06 Nov'),tr('Approved','Rajarshi Basu','06 Nov')]}];
 let REGS=[];
-let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'subhodeep@alcoverealty.in'}catch(_){return 'subhodeep@alcoverealty.in'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emp:'All',from:'2026-10-25',to:'2026-12-24'}};
+let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'subhodeep@alcoverealty.in'}catch(_){return 'subhodeep@alcoverealty.in'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24'}};
 const nowT=()=>{const d=new Date();return '02 Dec 2026 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
 const UNAME={emp:'Arindam Saha',mgr:'Rajarshi Basu',hr:'HR Admin'};
 /* ---------- LIVE PUNCH ENGINE (tamper-proof) ---------- */
@@ -312,7 +312,10 @@ function odaBanner(){const rq=ODR.find(r=>r.emp===ME&&r.status==='Pending');cons
  if(rq&&!nx)return `<div class="note w mb">🧭 Outdoor access request for ${fd(rq.from)}${rq.to!==rq.from?' – '+fd(rq.to):''} sent to HR · awaiting approval. Until approved, punch only from a registered office location.</div>`;
  if(nx)return `<div class="note mb">🧭 Outdoor duty access approved · ${fd(nx.from)}${nx.to!==nx.from?' – '+fd(nx.to):''} · ${nx.duty}. Until then, punch only from a registered office location.</div>`;return ''}
 function tInfo(t){t=t||todayState();const sh=shiftOf(t.sd);const d=getDaysRaw(ME,cycleOf(t.sd)).find(x=>x.date===t.sd);let outLbl='OUT TIME';
- if(t.open&&d&&d.reqOut!=null)outLbl='OUT · full day '+m2t(d.reqOut);return {sh,d,outLbl}}
+ if(t.open&&d&&d.reqOut!=null)outLbl='OUT · full day '+m2t(d.reqOut);
+ /* an OUT before the shift ends may be accidental: say clearly that the last OUT is what counts */
+ let early=null;if(!t.open&&t.outM!=null&&sh.e&&!sh.off){const endM=t2m(sh.e)+(sh.overnight?1440:0),now=Math.round((new Date()-pd(t.sd))/60000);if(t.outM<endM&&now<endM+240){outLbl='LAST OUT';early=`Left early by mistake? Punch OUT again when you actually leave — the last OUT is counted (shift ends ${sh.e}).`}}
+ return {sh,d,outLbl,early}}
 const coValidTxt=(id,ds)=>{const v=rv(ds).GRP[asgOf(id,ds).grp].coValid;return v==='month'?'till month-end':v==='cycle'?'till pay-cycle end':v+' days'};
 function lateKpi(s,id){const w=wkShift(id||ME);const base=w.maxIn||w.s;
  if(w.lateAct==='HD'&&w.graceDays)return ['Grace used',s.graceUsed+'/'+w.graceDays,s.graceUsed>=w.graceDays?'IN after '+base+' = Half day':(w.graceDays-s.graceUsed)+' left · IN till '+m2t(t2m(base)+w.graceMin)];
@@ -575,6 +578,11 @@ function lvShort(l){if(l.type==='WFH')return 0;if(l.type==='CO'){const L=coLedge
 function coAct(key,st){const [eid,ds]=key.split('|');COAPP[key]={st,by:uname(),on:ymd(TODAY)};log(`Comp-off credit of ${emp(eid).name} for ${fd(ds)} ${st.toLowerCase()}`);toast(st==='Approved'?'Comp-off credit approved — added to balance':'Comp-off credit rejected');render()}
 function pendingCO(team){const out=[];team.forEach(e=>coLedger(e.id).cr.filter(c=>c.st==='Pending').forEach(c=>out.push(c)));return out}
 function allReq(){return [...LEAVES.map(l=>({k:'L',id:l.id,type:l.type==='WFH'?'WFHApply':'LeaveApply',label:LT[l.type].name+(l.ses&&l.ses!=='full'?' (½)':''),emp:l.emp,date:l.from,to:l.to,days:l.days,status:l.status,reason:l.reason,applied:l.applied,trail:l.trail,obj:l})),
+
+ ]}
+/* reports also cover Outdoor Duty requests (approved/rejected by HR on the HR desk, not via act()) */
+function repReq(){return [...allReq(),
+ ...ODR.map(r=>({k:'O',id:r.id,type:'ODApply',label:'Outdoor Duty · '+r.duty,emp:r.emp,date:r.from,to:r.to,days:Math.round((pd(r.to)-pd(r.from))/864e5)+1,status:r.status,reason:r.place+' — '+r.reason+(r.status==='Approved'&&(r.apFrom!==r.from||r.apTo!==r.to)?` (approved ${fd(r.apFrom)} – ${fd(r.apTo)})`:'')+(r.remark?' · HR: '+r.remark:''),applied:(r.reqOn||'').slice(0,10),trail:[tr('Requested',emp(r.emp).name,fd((r.reqOn||'').slice(0,10)))].concat(r.by?[tr(r.status,r.by,fd(r.on))]:[]),obj:r}))
  ]}
 const reqChip=s=>`<span class="c ${s==='Approved'?'ok':s==='Rejected'?'bad':s==='Cancelled'?'grey':s==='Forwarded'?'info':s==='Review'?'pur':'warn'}">${s}</span>`;
 const trailH=t=>t&&t.length?`<div class="trail">${t.map(x=>`<span>${x.s} · ${x.by} · ${x.t}</span>`).join(' → ')}</div>`:'';
@@ -749,6 +757,7 @@ function mDash(){const e=emp(ME),days=getDays(ME),s=summ(days),b=balances(ME);
  return `<div class="mhero"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><div style="font-size:11.5px;color:#b9c8de">${DOWF[TODAY.getDay()]}, ${fdy(TODAY)}</div><b style="font-size:18px">Hi ${emp(ME).name.split(' ')[0]} <span class="wave">👋</span></b></div><span class="c" style="background:rgba(255,255,255,.14);color:#fff">${sh.code}${sh.s?' · '+sh.s+'–'+sh.e:''}</span></div>
  <button class="punch ${t.next?'':'done'} ${t.next==='IN'?'pin':''}" onclick="${t.next?`punchSheet('${t.next}')`:"toast('IN & OUT already marked — record locked')"}"><span class="pl">${t.next?`<svg class="pico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V6.5A2.5 2.5 0 0 1 6.5 4H10M22 4h3.5A2.5 2.5 0 0 1 28 6.5V10M28 22v3.5a2.5 2.5 0 0 1-2.5 2.5H22M10 28H6.5A2.5 2.5 0 0 1 4 25.5V22"/><circle cx="16" cy="12.5" r="3.6"/><path d="M9.5 23.5c.9-3.6 3.4-5.4 6.5-5.4s5.6 1.8 6.5 5.4"/></svg><b>Punch ${t.next}</b>`:'<b>✓</b><small>Day done</small>'}</span></button>
  <div class="mstat"><div><b>${t.i?m2t(t.inM):'--:--'}</b><span>IN TIME</span></div><div><b>${t.outM!=null?m2t(t.outM):'--:--'}</b><span>${ti.outLbl}</span></div><div><b>${t.i?hm(worked):'—'}</b><span>WORKED</span></div></div>
+ ${ti.early?`<div class="hint-early">${ti.early}</div>`:''}
  ${t.ps.length?`<div class="row" style="justify-content:center;gap:10px;margin-top:12px;flex-wrap:wrap">${[t.i,t.o&&t.o.ts>t.i.ts?t.o:null].filter(Boolean).map(p=>`<span class="pchip" onclick="photoM(${p.id})">${p.face?"✓":"•"} ${p.type===t.i.type&&p===t.i?'First IN':'Last OUT'} ${tStr(p.ts)}</span>`).join('')}${t.ps.length>2?`<span class="pchip" onclick="punchLog()">${t.ps.length} punches ›</span>`:''}</div>`:''}
  </div>
  ${odaBanner()}<div class="card"><div class="qa">${qa.map(q=>`<a onclick="${q[2]}"><i>${q[0]}</i>${q[1]}</a>`).join('')}</div></div>
@@ -918,18 +927,31 @@ V.org=()=>{const oc=(e,cls,tag)=>`<div class="oc ${cls||''}"><div class="av">${i
  ${down.length?`<div class="vline"></div><div class="lvt">Level −1 · ${down.length} team member(s)</div><div class="lvl">${down.map(e=>oc(e)).join('')}</div>`:''}</div></div>`};
 
 V.reports=()=>{const F=S.rf;const team=S.role==='hr'?EMPS:myTeam();
- const rows=allReq().filter(r=>team.some(t=>t.id===r.emp)&&(F.type==='All'||r.type===F.type)&&(F.status==='All'||r.status===F.status)&&(F.emp==='All'||r.emp===F.emp)&&r.date<=F.to&&r.to>=F.from);
- const groups=[['LeaveApply','Leave Application Report'],['WFHApply','WFH Application Report']];
+ const rows=repReq().filter(r=>team.some(t=>t.id===r.emp)&&(F.type==='All'||r.type===F.type)&&(F.status==='All'||r.status===F.status)&&(!F.emps.length||F.emps.includes(r.emp))&&r.date<=F.to&&r.to>=F.from);
+ const groups=[['LeaveApply','Leave Application Report'],['WFHApply','WFH Application Report'],['ODApply','Outdoor Duty Report']],GL={LeaveApply:'Leave Apply',WFHApply:'WFH Apply',ODApply:'Outdoor Duty'};
  const sel=(id,opts,key)=>`<select class="inp" onchange="S.rf.${key}=this.value;render()">${opts.map(o=>`<option value="${o[0]}" ${F[key]===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select>`;
  return `<div class="card mb"><h3>Reports</h3><div class="sub">Filter by request type, status, employee and date range</div><div class="grid g4" style="gap:10px">
- <div><label class="muted" style="font-size:12px">Request type</label>${sel('t',[['All','All'],...groups.map(g=>[g[0],g[0]==='WFHApply'?'WFH Apply':'Leave Apply'])],'type')}</div>
+ <div><label class="muted" style="font-size:12px">Request type</label>${sel('t',[['All','All'],...groups.map(g=>[g[0],GL[g[0]]])],'type')}</div>
  <div><label class="muted" style="font-size:12px">Status</label>${sel('s',['All','Pending','Review','Approved','Rejected','Cancelled'].map(x=>[x,x]),'status')}</div>
- <div><label class="muted" style="font-size:12px">Employee</label>${sel('e',[['All','All'],...team.map(e=>[e.id,e.name])],'emp')}</div>
+ <div style="min-width:0"><label class="muted" style="font-size:12px">Employee</label><button type="button" class="inp msel" onclick="repEmpPick()"><span>${!F.emps.length?'All':F.emps.length===1?emp(F.emps[0]).name:F.emps.length+' selected'}</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button></div>
  <div><label class="muted" style="font-size:12px">Date range</label><div class="row" style="flex-wrap:nowrap"><input type="date" class="inp" value="${F.from}" onchange="S.rf.from=this.value;render()"><input type="date" class="inp" value="${F.to}" onchange="S.rf.to=this.value;render()"></div></div></div>
+ ${F.emps.length?`<div class="row mt" style="gap:6px">${F.emps.slice(0,8).map(id=>`<span class="c info">${emp(id).name} <a style="cursor:pointer;margin-left:4px" onclick="S.rf.emps=S.rf.emps.filter(x=>x!=='${id}');render()">✕</a></span>`).join('')}${F.emps.length>8?`<a class="c grey" style="cursor:pointer" onclick="repEmpPick()">+${F.emps.length-8} more</a>`:''}<a class="muted" style="cursor:pointer;font-size:12px" onclick="S.rf.emps=[];render()">Clear all</a></div>`:''}
  <div class="row mt"><span class="c teal">${rows.length} records</span><button class="btn sm" onclick="exportReq()">Export CSV</button></div></div>
  <div class="card mb"><h3>Live punch audit report</h3><div class="sub">Every punch with its face-match result, GPS point, accuracy and geo-fence result · read-only, no edit option</div>${punchTable(PUNCHES.slice().reverse())}</div>
  ${groups.filter(g=>F.type==='All'||F.type===g[0]).map(g=>{const rr=rows.filter(r=>r.type===g[0]);return `<div class="card mb"><h3>${g[1]}</h3>${rr.length?`<div class="tw mt"><table><thead><tr><th>Employee</th><th>Request</th><th>From</th><th>To</th><th class="n">Days</th><th>Reason</th><th>Applied</th><th>Status</th></tr></thead><tbody>${rr.map(r=>`<tr><td><b>${emp(r.emp).name}</b><div class="muted" style="font-size:11px">${r.emp}</div></td><td>${r.label}</td><td>${fd(r.date)}</td><td>${fd(r.to)}</td><td class="n">${r.days}</td><td style="white-space:normal;max-width:260px">${r.reason}${trailH(r.trail)}</td><td>${fd(r.applied)}</td><td>${reqChip(r.status)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="muted" style="font-size:12.5px">No ${g[1]} found</div>`}</div>`}).join('')}`};
-function exportReq(){dl('Request_Report.csv',[['Employee ID','Name','Type','Request','From','To','Days','Reason','Applied','Status'],...allReq().map(r=>[r.emp,emp(r.emp).name,r.type,r.label,r.date,r.to,r.days,r.reason,r.applied,r.status])])}
+function repRows(){const F=S.rf;const team=S.role==='hr'?EMPS:myTeam();return repReq().filter(r=>team.some(t=>t.id===r.emp)&&(F.type==='All'||r.type===F.type)&&(F.status==='All'||r.status===F.status)&&(!F.emps.length||F.emps.includes(r.emp))&&r.date<=F.to&&r.to>=F.from)}
+function exportReq(){const GL={LeaveApply:'Leave',WFHApply:'WFH',ODApply:'Outdoor Duty'};dl('Request_Report.csv',[['Employee ID','Name','Type','Request','From','To','Days','Reason','Applied','Status'],...repRows().map(r=>[r.emp,emp(r.emp).name,GL[r.type]||r.type,r.label,r.date,r.to,r.days,r.reason,r.applied,r.status])])}
+/* multi-select employee picker: search, department filter, select all (visible), clear */
+function repEmpPick(){S.rpTmp=S.rf.emps.slice();S.rpQ='';S.rpD='All';openM(`<div class="hd" style="margin-bottom:6px"><h3 style="margin:0;color:var(--navy)">Select employees</h3><span class="c teal" id="rpCnt"></span></div>
+ <div class="row" style="gap:8px;flex-wrap:nowrap"><input class="inp" id="rpQ" placeholder="Search name or ID…" oninput="S.rpQ=this.value;repEmpList()"><select class="inp" style="width:auto" onchange="S.rpD=this.value;repEmpList()"><option value="All">All depts</option>${[...new Set((S.role==='hr'?EMPS:myTeam()).map(e=>e.dept))].sort().map(d=>`<option>${d}</option>`).join('')}</select></div>
+ <div class="row" style="justify-content:space-between;margin:8px 2px"><label style="font-size:13px;cursor:pointer"><input type="checkbox" id="rpAll" onchange="repEmpAll(this.checked)"> Select all shown</label><a class="muted" style="cursor:pointer;font-size:12.5px" onclick="S.rpTmp=[];repEmpList()">Clear</a></div>
+ <div id="rpList" class="rplist"></div>
+ <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" onclick="closeM()">Cancel</button><button class="btn p" onclick="S.rf.emps=S.rpTmp.slice();closeM();render()">Apply</button></div>`);repEmpList()}
+function repEmpShown(){const q=(S.rpQ||'').toLowerCase();return (S.role==='hr'?EMPS:myTeam()).filter(e=>(S.rpD==='All'||e.dept===S.rpD)&&(!q||e.name.toLowerCase().includes(q)||e.id.toLowerCase().includes(q)))}
+function repEmpList(){const sh=repEmpShown();$('#rpList').innerHTML=sh.map(e=>`<label class="rprow"><input type="checkbox" ${S.rpTmp.includes(e.id)?'checked':''} onchange="repEmpTog('${e.id}',this.checked)"><div><b>${e.name}</b><div class="muted" style="font-size:11.5px">${e.id} · ${e.dept}</div></div></label>`).join('')||'<div class="muted" style="padding:12px">No employee found</div>';
+ $('#rpCnt').textContent=S.rpTmp.length?S.rpTmp.length+' selected':'All';$('#rpAll').checked=sh.length>0&&sh.every(e=>S.rpTmp.includes(e.id))}
+function repEmpTog(id,on){S.rpTmp=on?[...new Set([...S.rpTmp,id])]:S.rpTmp.filter(x=>x!==id);repEmpList()}
+function repEmpAll(on){const ids=repEmpShown().map(e=>e.id);S.rpTmp=on?[...new Set([...S.rpTmp,...ids])]:S.rpTmp.filter(x=>!ids.includes(x));repEmpList()}
 
 const STEPS=[['Freeze','Lock attendance'],['Exceptions','Clean-up'],['LOP','Payable days'],['Earnings','Pro-rata'],['Statutory','PF · ESIC · PT'],['Variance','vs last month'],['Approve','HR → MD'],['Disburse','Bank & slips']];
 V.payroll=()=>{const c=cyc();const all=EMPS.filter(e=>S.siteF==='All'||e.site===S.siteF).map(e=>pay(e,S.cycle));const T=k=>all.reduce((a,p)=>a+(typeof k==='function'?k(p):p[k]),0);

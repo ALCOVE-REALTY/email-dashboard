@@ -439,3 +439,42 @@ Source demo file (`Alcove_AttendX_Employee_App.html`) check kore dekha gelo — 
 ### Commit
 
 `src/views/workforce.html`, `public/js/attendance-payroll.js`, `src/attendancePayroll/attendanceEngine.js`, `src/attendancePayroll/punchService.js`, `public/attendx-demo/demo-engine.js`, `scripts/check-attendance-payroll-demo-sync.js`, `scripts/check-attendance-payroll-phase3.js`, `scripts/check-attendance-payroll-phase4.js`, ei PROGRESS_REPORT.md — `feature/attendance-payroll`-e **local commit only, push/deploy kora hoyni**.
+
+## Round 14 — Punch button sequence (confirm) + EARLY OUT hint (new feature) + WORKED hours dashboard-vs-engine (verify)
+
+Tumi 3-te kaj ek shathe diyechile, shob-i demo source (`Alcove_AttendX_Employee_App.html`) theke, hubohu AttendX + shared engine-e:
+
+### 1. PUNCH BUTTON SEQUENCE — confirm + test
+
+Already thik-i chhilo, kono code change lagini. Server-side: `punchService.todayState().next` = `state.firstIn ? 'OUT' : 'IN'` — IN-er por ar kokhono "Punch IN"-e ferena. Age ei rule-ta loose-e test hoto (`next === 'OUT' || next === 'IN'`); ekhon strict, exact test add kora holo (`check-attendance-payroll-phase3.js`): kono IN na thakle `next==='IN'`, ar IN+OUT+OUT-er por-o `next` still `'OUT'`.
+
+### 2. EARLY OUT HINT — notun feature, source theke port kora
+
+Source file (`Alcove_AttendX_Employee_App.html`) check korte giye dekha gelo — tumi eita already source-e likhe rekhechile (`tInfo()`-er `early` field + Home-screen-er `.hint-early` box). Kintu `public/attendx-demo/demo-engine.js`/`demo.css` (bridged copy) ekhono PURONO chhilo — source update hoyechilo, bridge resync hoyni. Fix: regenerate script (9+ approved patch, demo-sync checker-er nijer mechanism diye) চালিয়ে dutoi file notun kore re-derive kora holo source theke — kono notun code likhte hoyni, shudhu resync.
+
+Behavior (confirmed, source-er `tInfo()` theke): aajker din-e, OUT shift end (`sh.e`)-er age hole AR ekhon shift-end+4 ghontar modhye hole — OUT TIME label → "LAST OUT", mstat-er niche holud `.hint-early` box dekhay. Porer (shift-end-er por-er) real OUT-e hint chole jay, label abar "OUT TIME"-e fire ashe. Off day-e hint kokhono na. Overnight shift-e end = porer diner time (already source-e handled).
+
+Mid-kaj-e, ekbar ar notun kore ekbar — tumi source file-ta (dutoi, Employee App ar WI Console) externally aro update korechile — demo-sync checker nijei eta dhore ফেললো (sync fail hoye gelo background-e running test-e). Dubaar-i regenerate kore re-sync kora holo, shob suite abar clean confirm kora holo.
+
+Notun test: `scripts/check-attendance-payroll-home-ui.js` (notun file, 15 checks) — ekta real headless Chromium (Playwright) diye, `demo-engine.js`-ke SOJASUJI serve kore, fake `Date` diye (`addInitScript`) deterministic "aaj"/"ekhon" set kore, `page.evaluate`-e `todayState()`/`tInfo()` real call kore (plain top-level function declaration bole eগুলো already `window`-e expose'd) — kono DOM scraping na. Cover kora hoyeche: punch button sequence (IN→OUT→OUT→OUT), early-OUT hint show/hide/expire (shift-end+4h window pass hole hint nijei chole jay), off-day-e hint na, ar raw WORKED (point 3). Revert-test-restore cycle diye proven je eita real regression dhorte pare (early-hint code revert kore 2-ta test fail kora dekhano holo, tarpor restore kora holo).
+
+### 3. WORKED HOURS — DASHBOARD vs ENGINE — verify, kono fix lagini
+
+Dutoi already thik, ar intentionally ALADA:
+- **Home dashboard** (`todayState().worked`, client): raw first IN → last OUT span, shift start-e kokhono clip hoyna (`demo-engine.js`-er own code: `x.i` raw use kore, `max(x.i, sMin)` kichu nei).
+- **Engine** (`attendanceEngine.evalDay`, server): `max(IN, shift start)` theke last OUT porjonto — `Math.max(0, x.o - Math.max(x.i, sMin))`. Late/P/HD shift req/half/grace diye, shift-end-er porer somoy shudhu OT rule (otCO) thakle comp-off-e jay.
+
+Tomar ঠিক exact 2-ta udahoron notun test hisebe lock kora holo `check-attendance-payroll-phase4.js`-e: shift 09:00–18:30, IN 08:30, OUT 19:30 → engine work 10h30m (clipped), status P — ar dashboard-er raw 11h00m ta `check-attendance-payroll-home-ui.js`-e আলাদা confirm kora হয়েছে (dutoi number intentionally different, dutoi shothik).
+
+### Test (full gate, 3x consecutive clean)
+
+- `check-attendance-payroll-phase3.js`: **81/81** (notun 2-ta punch-button-sequence test).
+- `check-attendance-payroll-phase4.js`: **72/72** (notun 1-ta worked-hours-clip test).
+- `check-attendance-payroll-home-ui.js`: **notun file, 15/15** — `scripts/run-pre-push-checks.js`-er `UI_CHECKS`-e add kora holo.
+- `check-attendance-payroll-demo-sync.js`: **13/13** (kono notun patch lagini — notun source content already-patched path diye flow kore gechhe).
+- `check-attendance-payroll-bridge.js`: **33/33**, kono change lage ni.
+- Full parallel gate (`node scripts/run-pre-push-checks.js`) **3 bar consecutive clean** — 1st run-e `check-duplicate-send-incident.js` ekbar flake korechilo (lone solo retry-e pass, already `scripts/flaky-tests.md`-e 2026-12-04 theke logged, ei session-er kono change-er shathe shomporkito na — unrelated pre-existing backlog item, not touched).
+
+### Commit
+
+`public/attendx-demo/demo-engine.js`, `public/attendx-demo/demo.css`, `scripts/check-attendance-payroll-phase3.js`, `scripts/check-attendance-payroll-phase4.js`, `scripts/check-attendance-payroll-home-ui.js` (notun file), `scripts/run-pre-push-checks.js`, ei PROGRESS_REPORT.md — `feature/attendance-payroll`-e **local commit only, push/deploy kora hoyni**.

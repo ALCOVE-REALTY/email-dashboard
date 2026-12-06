@@ -460,6 +460,8 @@ async function main() {
     Date.now = () => fakeNow;
     function advanceClock(ms) { fakeNow += ms; }
 
+    await checkAsync('punchService.todayState: no IN yet today -> next is IN (point 1 - button state machine)', async () => (await punchService.todayState('E1')).next === 'IN');
+
     let inRecord;
     await checkAsync('a valid IN at the office succeeds, mode OFFICE, SERVER time used (not the tampered clientTimestamp)', async () => {
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, clientTimestamp: 1 });
@@ -482,6 +484,7 @@ async function main() {
     });
     advanceClock(70000);
     await checkAsync('a second OUT the same day is also accepted (MULTIPLE PUNCH point 1 - no more "multi:false blocks a second pair", HO policy included)', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === true);
+    await checkAsync('punchService.todayState: after IN+OUT+OUT -> next is STILL OUT, never reverts to IN (point 1 - button state machine, confirmed server-side)', async () => (await punchService.todayState('E1')).next === 'OUT');
     advanceClock(70000);
 
     console.log('='.repeat(70));
