@@ -831,3 +831,41 @@ Baki shob existing attendance-payroll suite (phase1/2/4/6, bridge, local-store, 
 ### Commit
 
 `src/attendancePayroll/hodService.js` (new), `src/attendancePayroll/apConsoleBridgeService.js`, `src/attendancePayroll/apBridgeService.js`, `src/attendancePayroll/departmentService.js`, `src/attendancePayroll/reportsService.js`, `src/attendancePayroll/leaveRequestService.js`, `src/attendancePayroll/policyService.js`, `src/employeeService.js`, `src/attendxRoutes.js`, `src/attendancePayrollRoutes.js`, `public/js/attendance-payroll.js`, `public/attendx-demo/apBridgeWrite.js`, `src/views/workforce.html`, `src/views/attendance-payroll-console.html`, `scripts/check-attendance-payroll-hods.js` (new), `scripts/check-attendance-payroll-console-bridge.js`, `scripts/check-attendance-payroll-phase5.js`, `scripts/check-attendance-payroll-phase3.js`, `scripts/check-attendance-payroll-phase2.js`, `scripts/check-attendance-payroll-phase4.js`, `scripts/check-attendance-payroll-bridge.js`, `scripts/run-pre-push-checks.js`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean (376s/358s/372s, no notun flaky-tests.md entry), local commit-er jonno ready. Push/deploy na.
+
+## Round 24 — URGENT: employee-app bridge (`apBridgeService.js`)-er `buildDepts()`/approver, server routing-er shathe hubohu same employee-wise HOD-1 ID-e fix (tomar notun ordered instruction-er item 1)
+
+Tomar notun instruction order ("1. URGENT ... 2. Console Phase 2 write-hook status table ... 3. parity acceptance + WI menu diff") onujayi item 1 ager shob-kichur age, exclusively, ei round-e kora holo. Round 23-e Department/HOD employee-wise redesign server-side (`hodService.js`) ar console bridge (`apConsoleBridgeService.js`)-e already wire hoyechilo, kintu employee app-er NIJER bridge (`apBridgeService.js`)-er `buildDepts()` tখনও PURONO department-overlay logic use korto — deferred/flagged hisebe Round 23-er nijer entry-tei explicitly likhe rakha hoyechilo ("boro redesign lagbe demo-r nijer per-department data shape-er"). Ei round-e sheita-i kora holo.
+
+### Problem
+
+Demo engine (`demo-engine.js`, touch kora jay na, "copy don't rebuild" rule) nijer internal `l1Of`/`approverOf`/`hasMgr`/`myDepts`/`myTeam` shob department-NAME-keyed — `l1Of(id)` = `DEPTS.find(x=>x.name===emp(id).dept && x.mgr && x.hod && x.hod!==id)`. Exhaustive grep diye confirm kora holo `approverOf` SHUDHU `ME`-r jonno-i call hoy protyek display site-e (employee app-er "Approval: <naam>" line soho). Tai fix PURO DATA-templating diye-i shombhob, kono function body na chhuye.
+
+### Fix
+
+- `buildEmpsAndMgrMap(empCode)` — notun: `hodService.hodOf(me.employeeId)` (ME-r nijer real HOD) ar `hodService.teamOf(me.employeeId)` (ME manage korle tar real report-ra) call kore, EMPS window-e dorkar hole add kore (already thakle duplicate na). Per-employee `mgr` field (demo-r nijer kache completely dead/unused code, grep diye confirm) ekhon real `hodEmpCode` carry kore.
+- `buildDepts(me, myHod, myReports)` — notun signature (age no-arg, `departmentService.listDepartmentsWithOverlay()` call korto): ME-r real report-der department name-gulo-r jonno "my team" DEPTS entry (`hod: me.employeeId, mgr: true`), tarpor ME-r NIJER department-er jonno "my approver" entry (`hod: myHod.employeeId or '', mgr: Boolean(myHod)`).
+- **Self-guard-ordering trick**: "my team" entry-gulo list-e ME-r nijer approver entry-r AGE boshano holo — demo-r NIJER existing self-guard (`x.hod!==id`) tahole `l1Of(ME)` thik-i ME-r nijer separate approver entry-e fall-through kore (self-referential collision avoid hoy), jokhon `l1Of(aReport)` thik-i "my team" entry match kore — kono function body na chhuye-i eta shombhob hoyeche.
+- HOD missing hole hod `''` thake → demo-r nijer `approverOf` already "HR (no HOD set)" dekhay (code unchanged, data-i thik kora holo).
+- `apConsoleBridgeService.js`-er call site-o update holo (`buildDepts(me, myHod, myReports)` — HR console user-er nijer `me`/HOD/reports diye).
+
+### Known, flagged limitation (out of scope ei round-e, documented code comment-e)
+
+EMPS window-e same-department colleague (purono, onno purpose-e) kokhono-kokhono onno karo real report hole-o department-name coincidence-er karone `myTeam(ME)`-e bhul vabe dekhate pare — demo-r nijer single-level department-name-keyed data shape-er inherent structural gap, data-templating diye puro close kora jay na. Future dedicated team-view fix-er jonno flagged, ei round-er scope na.
+
+### Test
+
+`scripts/check-attendance-payroll-bridge.js` — fixture `reportingDoer` theke `hodEmpCode`-e rewrite (E1→E2 reports, E4→E1 cross-department real report, E2/E3 no-HOD), notun DEPTS/approver section: E1-er approver entry `hodService.hodOf('E1')`-er exact code-er shathe direct cross-check, E1-er "my team" Sales entry (cross-department real report, department-bound na eta prove kore), "Approval: HR" fallback (blank hod, kono guessed value na), ar E2-r nijer self-referential "Finance" case (own missing approver + own "my team" entry, same department name, correctly separate) — **41/41 pass**. `check-attendance-payroll-console-bridge.js` — `buildDepts` signature change-er por re-confirm, **22/22 pass**, kono regression na. `check-attendance-payroll-phase3.js`-er pre-existing `/profile` approver test (Round 23, `hodService.hodOf()` theke) re-confirm, **152/152 pass** — employee-app bridge-er DEPTS-encoded approver ar server-er `/profile` route-er `approver` field DUJONI EKI `hodService.hodOf()`/`teamOf()` call-e derive hoy, tai "employee app-e dekhano approver == server-er asol approver" — ekta single source of truth, kokhono diverge korte pare na (dui surface-er wording cosmetic-i alada: demo-r nijer "(HOD)"/"no HOD set" suffix vs server-er plain name/"HR" — byte-for-byte text match kora hoyni, karon eta genuinely different, intentional display wording, SHUDHU underlying person/HR-fallback-i identical thaka dorkar, ja test kora hoyeche).
+
+### Regression
+
+Baki shob attendance-payroll suite (phase1-6, hods, demo-sync, local-store, dev-login, dev-otp, bridge, console-bridge, section-sweep, home-ui, reports-ui, face-detection-ui) re-run kore clean confirm kora holo.
+
+### Full gate — 3 CONSECUTIVE clean run (372s/368s/353s), kono flaky na, kono notun `flaky-tests.md` entry na.
+
+### Ja ei round-e kora hoyni (item 2/3, pore order onujayi shuru hobe)
+
+Console Phase 2 write-hook status table, baki write-hook-gulo complete kora, ar parity acceptance + WI menu mount diff — tomar instruction-er order onujayi item 1-er por-i shuru hobe.
+
+### Commit
+
+`src/attendancePayroll/apBridgeService.js`, `src/attendancePayroll/apConsoleBridgeService.js`, `scripts/check-attendance-payroll-bridge.js`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean, local commit-er jonno ready. Push/deploy na.

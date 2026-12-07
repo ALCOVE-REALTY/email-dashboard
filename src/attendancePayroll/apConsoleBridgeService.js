@@ -124,7 +124,15 @@ async function buildTemplatedConsoleScript(hrEmail) {
   const ladj = await apBridge.buildLadj(empCodes).catch(() => []);
   const { oda, odr } = await apBridge.buildOutdoor(empCodes).catch(() => ({ oda: [], odr: [] }));
   const faces = await apBridge.buildFaces(empCodes).catch(() => ({}));
-  const depts = await apBridge.buildDepts().catch(() => []);
+  // DEPTS (2026-12 employee-wise HOD redesign - see apBridgeService.js's
+  // own buildDepts header) - `me` here is this HR user's OWN resolved
+  // employee record (resolveConsoleEmployeeScope above), same "per-ME"
+  // scoping the employee app bridge uses; an HR user with no own
+  // Employee Data record (`me` null) simply gets no DEPTS entries -
+  // buildDepts already handles that gracefully.
+  const myHod = me ? await hodService.hodOf(me.employeeId).catch(() => null) : null;
+  const myReports = me ? await hodService.teamOf(me.employeeId).catch(() => []) : [];
+  const depts = await apBridge.buildDepts(me, myHod, myReports).catch(() => []);
   const rv = await apBridge.buildRv().catch(() => []);
   const sites = await apBridge.buildSites().catch(() => []);
   const hrUsers = await buildHrUsers(employees).catch(() => []);

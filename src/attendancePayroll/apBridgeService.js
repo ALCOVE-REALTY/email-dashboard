@@ -48,17 +48,33 @@ async function buildEmpsAndMgrMap(empCode) {
     .slice(0, TEAM_WINDOW_MAX);
   if (me && !colleagues.some((e) => e.employeeId === me.employeeId)) colleagues.unshift(me);
 
+  // Employee-wise HOD (2026-12 redesign, direct instruction - see
+  // hodService.js's own header). ME's own real approver, and - if ME
+  // manages anyone - ME's own real reports, must both be PRESENT in EMPS
+  // (emp(id) is a plain EMPS.find lookup) for the demo's own l1Of()/
+  // approverOf()/myTeam() to be able to resolve/list them at all - added
+  // here regardless of department, since a real HOD-1 ID relation is
+  // never bounded by a shared department (unlike the same-department
+  // colleague window above, which is kept exactly as-is for its OWN,
+  // unrelated existing purposes - team-overlap leave check, benchmark
+  // averaging, Reports' department filter - never repurposed as a
+  // stand-in for "my team" any more; see buildDepts's own header for how
+  // these two are combined for l1Of/hasMgr/myDepts/myTeam).
+  const hodService = require('./hodService');
+  const myHod = me ? await hodService.hodOf(me.employeeId).catch(() => null) : null;
+  const myReports = me ? await hodService.teamOf(me.employeeId).catch(() => []) : [];
+  const seen = new Set(colleagues.map((e) => e.employeeId));
+  if (myHod && !seen.has(myHod.employeeId)) { colleagues.push(myHod); seen.add(myHod.employeeId); }
+  myReports.forEach((r) => { if (!seen.has(r.employeeId)) { colleagues.push(r); seen.add(r.employeeId); } });
+
   const salaryService = require('./salaryService');
   const todayYmd = payCycleService.ymd(new Date());
   const cycleStart = payCycleService.ymd(payCycleService.cycleStartForDate(new Date()));
   const ruleVersionEngine = require('./ruleVersionEngine');
 
-  const nameToId = new Map(colleagues.map((e) => [String(e.name || '').trim().toLowerCase(), e.employeeId]));
-
   const emps = await Promise.all(colleagues.map(async (e) => {
     const gross = await salaryService.grossInForce(e.employeeId, cycleStart).catch(() => null);
     const policy = await ruleVersionEngine.policyOf(e.employeeId, todayYmd).catch(() => null);
-    const mgrId = (e.reportingDoer && nameToId.get(String(e.reportingDoer).trim().toLowerCase())) || e.employeeId;
     return {
       id: e.employeeId,
       name: e.name || e.employeeId,
@@ -68,7 +84,14 @@ async function buildEmpsAndMgrMap(empCode) {
       ou: e.companyLocation || '',
       co: e.company || '',
       gross: gross != null ? gross : 0,
-      mgr: mgrId,
+      // mgr (2026-12 - employee-wise HOD redesign) - this employee's own
+      // real HOD-1 ID (hodService's own source field), never the old
+      // fuzzy reportingDoer-NAME match any more. NOT read by any
+      // demo-engine.js function today (confirmed - DEPTS/l1Of below is
+      // what's actually read for approver/manager logic) - kept here
+      // only because EMPS already carried a `mgr` field and real,
+      // exact-code data costs nothing to keep accurate.
+      mgr: e.hodEmpCode || e.employeeId,
       // seed/late ONLY ever matter for the demo's own genSes() fallback -
       // used exclusively for a date with no real punch at all (see
       // getDaysRaw's own `const real=PUNCHES.some(...)` check, which the
@@ -83,7 +106,7 @@ async function buildEmpsAndMgrMap(empCode) {
       dob: '1990-01-01'
     };
   }));
-  return { emps, me };
+  return { emps, me, myHod, myReports };
 }
 
 async function buildPunchesFor(empCodes) {
@@ -165,17 +188,55 @@ async function buildOutdoor(empCodes) {
 // existing, already-secure, server-side punchService/faceTemplateService
 // path - wiring THAT redirect is the write-path bridge (not built in this
 // increment - see PROGRESS_REPORT.md's own parity table, item C.6).
-// DEPTS - real department names (live from Employee Data, never
-// duplicated/hand-typed - departmentService.js's own rule) + their HOD/
-// manager-access overlay. Always real, never conditional on "anything
-// configured yet" (unlike RV/SITES) - an empty overlay (no HOD set) is a
-// perfectly safe, correct state for l1Of()/hasMgr()/myDepts() (no match
-// found, handled gracefully by those functions' own .find()/.filter()),
-// not a crash risk the way an empty RV/SITES array would be.
-async function buildDepts() {
-  const departmentService = require('./departmentService');
-  const depts = await departmentService.listDepartmentsWithOverlay();
-  return depts.map((d) => ({ name: d.name, hod: d.hodEmpCode || '', mgr: Boolean(d.managerAccess) }));
+// DEPTS - per-ME, employee-wise view (2026-12 redesign, direct
+// instruction after the AGE CHECK found Employee Data's own HOD-1 ID is
+// a PER-EMPLOYEE fact, not a single per-department one - see
+// hodService.js's own header; the old manual departmentService overlay
+// this used to read is no longer used in production at all). The demo's
+// own l1Of()/hasMgr()/myDepts()/myTeam()/approverOf() are ALL
+// department-NAME-keyed (DEPTS.find/some/filter by `name`, never touched
+// here - "copy, don't rebuild") - this can only ever make ONE "winner"
+// HOD resolve per literal department name within one templated script.
+// Built correctly for the ONE person this whole page is for (`me`),
+// per direct instruction + its own test ("employee app's shown approver
+// == server's real approver"):
+//   - ME's own team (if ME manages anyone, hodService.teamOf via
+//     `myReports`): one entry PER DISTINCT real department name among
+//     ME's real reports, hod=ME, mgr=true - this is what makes
+//     hasMgr(ME)/myDepts(ME)/myTeam(ME) correctly reflect ME's real,
+//     employee-wise reports, never a whole department.
+//   - ME's own approver (hodService.hodOf via `myHod`): one entry named
+//     ME's own real department, hod=ME's own real HOD-1 ID, or no HOD
+//     at all (empty string) when none resolves - the demo's OWN existing
+//     approverOf()/l1Of() text ("HR (no HOD set)") already matches the
+//     "Approval: HR" fallback asked for here, with zero function-body
+//     changes needed.
+//   - Listed AFTER ME's own team entries, deliberately: the demo's own
+//     l1Of() already guards against self-approval (`x.hod!==id`), so
+//     when ME's own department happens to share a name with one of
+//     THEIR reports' departments, a report's own l1Of() correctly
+//     matches ME's "my team" entry first (name match, hod=ME, hod!==
+//     reportId - passes), while l1Of(ME) itself safely skips that same
+//     entry (hod===ME===id, blocked by the demo's own guard) and falls
+//     through to ME's own, separate approver entry.
+//   - KNOWN, FLAGGED LIMITATION: a colleague in the bridged EMPS window
+//     (the unrelated same-department colleague list in
+//     buildEmpsAndMgrMap, kept for ITS OWN purposes) who is genuinely
+//     someone ELSE's report (not ME's) can still appear in myTeam(ME) if
+//     their own department name happens to coincide with one of ME's
+//     "my team" entries above - a real, narrow gap inherent to the
+//     demo's single-level, department-name-keyed data shape (one winner
+//     HOD per literal name) that templating alone can't fully close;
+//     out of scope for this round (buildDepts/approverOf only, per
+//     direct instruction) - flagged for a future, dedicated team-view
+//     fix rather than silently left unmentioned.
+async function buildDepts(me, myHod, myReports) {
+  if (!me) return [];
+  const entries = [];
+  const reportDeptNames = new Set((myReports || []).map((r) => String(r.department || '').trim()).filter(Boolean));
+  reportDeptNames.forEach((name) => entries.push({ name, hod: me.employeeId, mgr: true }));
+  entries.push({ name: String(me.department || '').trim(), hod: (myHod && myHod.employeeId) || '', mgr: Boolean(myHod) });
+  return entries;
 }
 
 // LADJ - real HR-credited leave ledger adjustments (leaveService.js),
@@ -211,7 +272,7 @@ async function buildFaces(empCodes) {
 async function buildTemplatedEngineScript(empCode) {
   let src = fs.readFileSync(ENGINE_TEMPLATE_PATH, 'utf8');
 
-  const { emps, me } = await buildEmpsAndMgrMap(empCode);
+  const { emps, me, myHod, myReports } = await buildEmpsAndMgrMap(empCode);
   const empCodes = emps.map((e) => e.id);
   const punches = await buildPunchesFor(empCodes);
   const leaveRows = await Promise.all(empCodes.map((c) => leaveRequestService.listForEmployee(c).catch(() => [])));
@@ -232,7 +293,7 @@ async function buildTemplatedEngineScript(empCode) {
   const sites = await buildSites().catch(() => []);
   const { oda, odr } = await buildOutdoor(empCodes).catch(() => ({ oda: [], odr: [] }));
   const faces = await buildFaces(empCodes).catch(() => ({}));
-  const depts = await buildDepts().catch(() => []);
+  const depts = await buildDepts(me, myHod, myReports).catch(() => []);
   const ladj = await buildLadj(empCodes).catch(() => []);
 
   // ME - the one real employee this whole page is for. Never read from

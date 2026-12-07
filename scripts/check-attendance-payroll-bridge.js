@@ -27,10 +27,17 @@ async function checkAsync(label, fn) {
   catch (err) { fail++; failures.push(label + ' (threw: ' + err.message + ')'); console.log('[FAIL]', label, '- threw:', err.message); }
 }
 
+// hodEmpCode (2026-12 employee-wise HOD redesign) - E1 reports to E2
+// (real, employee-wise HOD-1 ID, never a department fact); E4 reports to
+// E1 despite being in a DIFFERENT department (Sales, not Finance) -
+// deliberately, to prove the real relation is never department-bound.
+// E2/E3 have no HOD of their own (blank hodEmpCode) - the "Approval: HR"
+// fallback case.
 const FAKE_EMPLOYEES = [
-  { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance', status: 'ACTIVE', designation: 'Executive', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2022-04-11', reportingDoer: 'Priyanka Das' },
-  { employeeId: 'E2', name: 'Priyanka Das', department: 'Finance', status: 'ACTIVE', designation: 'Manager', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2020-01-01', reportingDoer: '' },
-  { employeeId: 'E3', name: 'No Dept Employee', department: 'Sales', status: 'ACTIVE', designation: 'Executive', companyLocation: 'Site A', company: 'Alcove Construction', doj: '2021-01-01', reportingDoer: 'Someone Not In Company' }
+  { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance', status: 'ACTIVE', designation: 'Executive', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2022-04-11', hodEmpCode: 'E2' },
+  { employeeId: 'E2', name: 'Priyanka Das', department: 'Finance', status: 'ACTIVE', designation: 'Manager', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2020-01-01', hodEmpCode: '' },
+  { employeeId: 'E3', name: 'No Dept Employee', department: 'Sales', status: 'ACTIVE', designation: 'Executive', companyLocation: 'Site A', company: 'Alcove Construction', doj: '2021-01-01', hodEmpCode: '' },
+  { employeeId: 'E4', name: 'Rahul Dutta', department: 'Sales', status: 'ACTIVE', designation: 'Executive', companyLocation: 'Site A', company: 'Alcove Construction', doj: '2021-06-01', hodEmpCode: 'E1' }
 ];
 
 async function main() {
@@ -50,15 +57,16 @@ async function main() {
     console.log('='.repeat(70));
     console.log('buildEmpsAndMgrMap - real employees mapped into the demo\'s own EMPS shape');
     console.log('='.repeat(70));
-    await checkAsync('includes the employee themselves plus same-department colleagues only (E3 - Sales - excluded)', async () => {
-      const { emps } = await apBridgeService.buildEmpsAndMgrMap('E1');
-      return emps.some((e) => e.id === 'E1') && emps.some((e) => e.id === 'E2') && !emps.some((e) => e.id === 'E3');
+    await checkAsync('includes the employee themselves + same-department colleagues (E2) + their real employee-wise HOD-1 report E4 (a DIFFERENT department, Sales) - E3 (no relation at all) stays excluded', async () => {
+      const { emps, myHod, myReports } = await apBridgeService.buildEmpsAndMgrMap('E1');
+      return emps.some((e) => e.id === 'E1') && emps.some((e) => e.id === 'E2') && emps.some((e) => e.id === 'E4') &&
+        !emps.some((e) => e.id === 'E3') && myHod.employeeId === 'E2' && myReports.length === 1 && myReports[0].employeeId === 'E4';
     });
-    await checkAsync('mgr resolves to a real colleague\'s id by name match (E1\'s reportingDoer "Priyanka Das" -> E2)', async () => {
+    await checkAsync('mgr resolves to the employee\'s own real HOD-1 ID (hodEmpCode) - E1\'s is E2, never a fuzzy reportingDoer name-match any more', async () => {
       const { emps } = await apBridgeService.buildEmpsAndMgrMap('E1');
       return emps.find((e) => e.id === 'E1').mgr === 'E2';
     });
-    await checkAsync('mgr falls back to the employee\'s own id (never crashes/undefined) when reportingDoer matches no one in the bridged set', async () => {
+    await checkAsync('mgr falls back to the employee\'s own id (never crashes/undefined) when hodEmpCode is blank', async () => {
       const { emps } = await apBridgeService.buildEmpsAndMgrMap('E3');
       const e3 = emps.find((e) => e.id === 'E3');
       return e3.mgr === 'E3';
@@ -201,11 +209,37 @@ async function main() {
       const r = await apBridgeService.buildTemplatedEngineScript('E1');
       return r.script.includes('"2099-03-03"') && r.script.includes('"WFH"');
     });
-    await checkAsync('DEPTS is real (departmentService) - the bridged employee\'s own real department (E1 is Finance, per this suite\'s own fixture), with its HOD overlay, replaces the demo\'s own Finance/Projects/Design fixture object shape', async () => {
-      const departmentService = require('../src/attendancePayroll/departmentService');
-      await departmentService.setOverlay({ name: 'Finance', hodEmpCode: 'E1', managerAccess: true, by: 'owner@test.local' });
+    console.log('='.repeat(70));
+    console.log('DEPTS/approver - URGENT fix (2026-12, direct instruction): employee app\'s shown approver == server\'s real approver (hodService), never the old departmentService manual overlay');
+    console.log('='.repeat(70));
+    await checkAsync('DEPTS - E1\'s own approver entry carries hodService.hodOf(\'E1\')\'s EXACT employee code (E2), cross-checked directly against hodService itself, not a guessed/hardcoded value', async () => {
+      const hodService = require('../src/attendancePayroll/hodService');
+      const realHod = await hodService.hodOf('E1');
       const r = await apBridgeService.buildTemplatedEngineScript('E1');
-      return r.deptsCount > 0 && r.script.includes('"name":"Finance","hod":"E1","mgr":true') && !r.script.includes("name:'Finance',hod:'ALC1001'");
+      return realHod.employeeId === 'E2' && r.deptsCount > 0 &&
+        r.script.includes('"name":"Finance","hod":"E2","mgr":true') &&
+        !r.script.includes("name:'Finance',hod:'ALC1001'") /* the demo's own fixture is gone */;
+    });
+    await checkAsync('DEPTS - E1 ALSO carries a "my team" entry for Sales (hod:"E1",mgr:true) - his real report E4 is in a DIFFERENT department than E1\'s own (Finance), proving this is never department-bound, matching hodService.teamOf(\'E1\') exactly', async () => {
+      const hodService = require('../src/attendancePayroll/hodService');
+      const realTeam = await hodService.teamOf('E1');
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return realTeam.length === 1 && realTeam[0].employeeId === 'E4' && r.script.includes('"name":"Sales","hod":"E1","mgr":true');
+    });
+    await checkAsync('DEPTS/approver - "Approval: HR" fallback: an employee with no real HOD-1 ID (E2, blank hodEmpCode) gets an empty hod (never a guessed/stale value) for their own department entry', async () => {
+      const hodService = require('../src/attendancePayroll/hodService');
+      const realHod = await hodService.hodOf('E2');
+      const r = await apBridgeService.buildTemplatedEngineScript('E2');
+      return realHod === null && r.script.includes('"name":"Finance","hod":"","mgr":false');
+    });
+    await checkAsync('DEPTS/approver - E2 is ALSO E1\'s own real HOD (hodService.teamOf(\'E2\')=[E1]) - gets her own "my team" entry (hod:"E2",mgr:true) for Finance, ordered so her own (missing) approver entry for the SAME department name still resolves separately, never self-referential', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E2');
+      const deptsMatch = r.script.match(/let DEPTS=(\[.*?\]);\n/);
+      if (!deptsMatch) throw new Error('DEPTS substitution not found in templated script');
+      const depts = JSON.parse(deptsMatch[1]);
+      return depts.length === 2 &&
+        depts[0].name === 'Finance' && depts[0].hod === 'E2' && depts[0].mgr === true &&
+        depts[1].name === 'Finance' && depts[1].hod === '' && depts[1].mgr === false;
     });
     await checkAsync('LADJ is real (leaveService ledger) - a real HR leave credit for this employee shows up, replacing the demo\'s own ALC1113/ALC1108 fixture', async () => {
       const leaveService = require('../src/attendancePayroll/leaveService');
