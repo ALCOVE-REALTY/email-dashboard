@@ -43,7 +43,8 @@ const FAKE_EMPLOYEES = [
   { employeeId: 'SITE1E', name: 'Site Tester', department: 'Operations', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'LEAVE1E', name: 'Leave Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'WFH1E', name: 'WFH Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '', reportingManager: 'Reema HOD' },
-  { employeeId: 'WFHCAP1E', name: 'WFH Cap Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '' }
+  { employeeId: 'WFHCAP1E', name: 'WFH Cap Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
+  { employeeId: 'ODRNOTIFY1E', name: 'Odr Notify Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '9830011223' }
 ];
 function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
 
@@ -525,6 +526,18 @@ async function main() {
     await checkAsync('GET /leave-requests - Approvals only (has apLeave+apWfh) gets through', async () => (await callRoute(attendancePayrollRoutes, 'get', '/leave-requests', { email: 'approvals-p4@test.local' })).status !== 403);
     await checkAsync('GET /leave-requests - Payroll only (neither apLeave nor apWfh) gets 403', async () => (await callRoute(attendancePayrollRoutes, 'get', '/leave-requests', { email: 'payroll-p4@test.local' })).status === 403);
     await checkAsync('GET /outdoor-requests - Payroll only (no apOutdoor) gets 403', async () => (await callRoute(attendancePayrollRoutes, 'get', '/outdoor-requests', { email: 'payroll-p4@test.local' })).status === 403);
+    await checkAsync('GET /outdoor-requests - "odrNotify" write-hook: a decided request carries a REAL, freshly-normalized empPhone from Employee Data (10-digit "9830011223" -> "919830011223", never the raw sheet value)', async () => {
+      const r = await outdoorRequestService.createRequest({ empCode: 'ODRNOTIFY1E', from: MON, to: MON, duty: 'Official Work', place: 'Salt Lake Office', reason: 'client visit' });
+      await outdoorRequestService.decideRequest(r.record.id, 'Approved', { by: 'hr@test.local' });
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/outdoor-requests', { email: 'owner-p4@ap-phase4-test.local' });
+      const item = (res.body.items || []).find((x) => x.id === r.record.id);
+      return Boolean(item) && item.empPhone === '919830011223';
+    });
+    await checkAsync('GET /outdoor-requests - an employee with no contact number on file gets empPhone: null (never a guessed/blank value)', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/outdoor-requests', { email: 'owner-p4@ap-phase4-test.local' });
+      const item = (res.body.items || []).find((x) => x.empCode === 'LEAVE1E');
+      return Boolean(item) && item.empPhone === null;
+    });
     await checkAsync('AttendX GET /leave-requests returns only this employee\'s own rows', async () => {
       const res = await callRoute(attendxRoutes, 'get', '/leave-requests', { empCode: 'LEAVE1E' });
       return res.body.ok === true && res.body.items.every((r) => r.empCode === 'LEAVE1E');

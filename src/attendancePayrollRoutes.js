@@ -43,6 +43,7 @@ const salaryFileService = require('./attendancePayroll/salaryFileService');
 const payrollService = require('./attendancePayroll/payrollService');
 const multer = require('multer');
 const employeeService = require('./employeeService');
+const { normalizePhone } = require('./whatsappGatewayFacade');
 const hodService = require('./attendancePayroll/hodService');
 
 const salaryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -590,7 +591,16 @@ router.post('/leave-requests/:id/decide', async (req, res) => {
 router.get('/outdoor-requests', async (req, res) => {
   const access = await gateView(req, res, 'apOutdoor');
   if (!access) return;
-  res.json({ ok: true, items: await outdoorRequestService.listRecords() });
+  const items = await outdoorRequestService.listRecords();
+  // "odrNotify" write-hook (Console Phase 2, direct instruction) - a
+  // real, current contact number (never the one captured at request
+  // time, which can go stale) for the HR console's own "Notify" wa.me
+  // deep-link, same mechanism as the demo's own odrNotify (a pre-filled
+  // WhatsApp compose window, no message actually sent by this app).
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  const phoneByEmpCode = new Map((employees || []).map((e) => [e.employeeId, e.contactNumber]));
+  const withPhone = items.map((r) => Object.assign({}, r, { empPhone: normalizePhone(phoneByEmpCode.get(r.empCode) || '') || null }));
+  res.json({ ok: true, items: withPhone });
 });
 router.post('/outdoor-requests/:id/decide', async (req, res) => {
   const access = await gateView(req, res, 'apOutdoor', { write: true });

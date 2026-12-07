@@ -893,3 +893,24 @@ Notun headless UI check `scripts/check-attendance-payroll-comp-off-ui.js` — re
 ### Commit
 
 `public/js/attendance-payroll.js`, `scripts/check-attendance-payroll-comp-off-ui.js` (new), `scripts/run-pre-push-checks.js`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean, local commit-er jonno ready. Push/deploy na.
+
+## Round 26 — `odrNotify` write-hook (2nd genuine gap, real console UI)
+
+### Fix
+
+Demo-r nijer `odrNotify(id)` — eta kono server-side send na, shudhu ekta pre-filled `wa.me` deep-link open kore (HR nijei tarpor "Send" tap korte hobe). Real console-e port:
+
+- `src/attendancePayrollRoutes.js`-er `GET /outdoor-requests` — notun `empPhone` field protyek item-e, Employee Data-r real contact number theke LIVE join kore (request-time-e capture na, karon contact number change hote pare) — `whatsappGatewayFacade.normalizePhone` diye normalize (10/11-digit → `91XXXXXXXXXX`), nei hole `null`.
+- `public/js/attendance-payroll.js` — decided (Approved/Rejected) outdoor request-er pashe "Notify" button (`empPhone` thakle), click korle real empName/from/to/apFrom/apTo/place/remark/status diye demo-r EXACT wording-er message generate kore `window.open('https://wa.me/...')` kore — kono server call na, kono automatic send na.
+
+### Test
+
+`check-attendance-payroll-phase4.js`-e notun 2-ta assertion: real contact number-wala employee-r `empPhone` correctly normalize hoy, contact-number-less employee-r `empPhone: null`. Notun headless UI check `scripts/check-attendance-payroll-odr-notify-ui.js` — shudhu decided+phone-wala request-e Notify button, phone-less request-e "No contact number on file", click korle correct wa.me URL + exact message wording (approved/rejected, requested-vs-approved range difference, remark). Dutoi revert-kore-re-run kore confirm kora holo genuinely regression catch kore.
+
+### Full gate — 3 CONSECUTIVE clean run (447s/386s/455s)
+
+Ei round-e `check-integrations-ui.js`-e 2-bar alada-alada specific assertion-e flake hoyeche (dui-bari-i ei session-er kono change-er shathe shomporkohin — Together We Can feature touch-i kora hoyni) — dui-bari-i standalone re-run-e 63/63 clean confirm kore `flaky-tests.md` theke remove kora holo (dismissal note soho). `flaky-tests.md` ekhon ei round-er jonno clean.
+
+### Commit
+
+`src/attendancePayrollRoutes.js`, `public/js/attendance-payroll.js`, `scripts/check-attendance-payroll-phase4.js`, `scripts/check-attendance-payroll-odr-notify-ui.js` (new), `scripts/run-pre-push-checks.js`, `scripts/flaky-tests.md`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean, local commit-er jonno ready. Push/deploy na.

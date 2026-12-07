@@ -1259,11 +1259,33 @@
   });
 
   // ---------------- Outdoor Duty (Phase 4) ----------------
+  // "odrNotify" write-hook (Console Phase 2, direct instruction) - mirrors
+  // the demo's own odrNotify exactly: a pre-filled wa.me deep-link the HR
+  // user must still tap Send on themselves, never an automatic send from
+  // this app. Kept as a client-side-only cache (not re-fetched per click)
+  // since the message only ever needs the SAME record just rendered.
+  let lastOutdoorRequests = [];
+  function outdoorNotifyMessage(r) {
+    const first = (r.empName || r.empCode).split(' ')[0];
+    if (r.status === 'Approved') {
+      const sameRange = r.apFrom === r.from && r.apTo === r.to;
+      return 'Dear ' + first + ',\nYour Outdoor Duty Access request (ODR-' + r.id + ') is *approved* for ' + fmtApDate(r.apFrom) +
+        (r.apTo !== r.apFrom ? ' – ' + fmtApDate(r.apTo) : '') + '.' +
+        (sameRange ? '' : '\n(Requested: ' + fmtApDate(r.from) + ' – ' + fmtApDate(r.to) + ')') +
+        '\nYou can punch IN/OUT with live photo from ' + r.place + ' on these dates. Access closes automatically after ' + fmtApDate(r.apTo) + '.' +
+        (r.remark ? '\nRemark: ' + r.remark : '') + '\n\n– HR, Alcove';
+    }
+    return 'Dear ' + first + ',\nYour Outdoor Duty Access request (ODR-' + r.id + ') for ' + fmtApDate(r.from) + ' – ' + fmtApDate(r.to) + ' is *not approved*.' +
+      (r.remark ? '\nRemark: ' + r.remark : '') + '\nPlease punch from your registered office location.\n\n– HR, Alcove';
+  }
   function outdoorRequestRowHtml(r) {
     const actions = r.status === 'Pending'
       ? '<button type="button" class="plain" data-ap-decide-outdoor="' + escapeHtml(r.id) + '" data-ap-decision="Approved" style="margin-right:6px">Approve</button>' +
         '<button type="button" class="plain" data-ap-decide-outdoor="' + escapeHtml(r.id) + '" data-ap-decision="Rejected">Reject</button>'
-      : '<em>' + escapeHtml(r.status) + '</em>';
+      : '<em>' + escapeHtml(r.status) + '</em>' +
+        (r.empPhone
+          ? ' <button type="button" class="plain" data-ap-notify-outdoor="' + escapeHtml(r.id) + '" style="margin-left:6px">Notify</button>'
+          : ' <span class="muted" style="font-size:11.5px">No contact number on file</span>');
     return '<div class="ap-row"><div class="ap-row-main">' + escapeHtml(r.empName || r.empCode) +
       '<div class="ap-row-sub">' + escapeHtml(r.from) + ' → ' + escapeHtml(r.to) + ' · ' + escapeHtml(r.duty) + ' · ' + escapeHtml(r.place) + '</div></div>' +
       '<div>' + actions + '</div></div>';
@@ -1288,7 +1310,8 @@
     try {
       const res = await fetch('/api/attendance/outdoor-requests');
       const data = await res.json();
-      listEl.innerHTML = (data.items || []).length ? data.items.map(outdoorRequestRowHtml).join('') : '<div class="wf-rem-empty">No requests.</div>';
+      lastOutdoorRequests = data.items || [];
+      listEl.innerHTML = lastOutdoorRequests.length ? lastOutdoorRequests.map(outdoorRequestRowHtml).join('') : '<div class="wf-rem-empty">No requests.</div>';
     } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
   }
   async function refreshOutdoorAccess() {
@@ -1307,6 +1330,13 @@
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: decideBtn.dataset.apDecision })
       }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
         () => loadOutdoor(), { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
+      return;
+    }
+    const notifyBtn = e.target.closest('[data-ap-notify-outdoor]');
+    if (notifyBtn) {
+      const r = lastOutdoorRequests.find((x) => String(x.id) === notifyBtn.dataset.apNotifyOutdoor);
+      if (!r || !r.empPhone) return;
+      window.open('https://wa.me/' + r.empPhone + '?text=' + encodeURIComponent(outdoorNotifyMessage(r)), '_blank');
       return;
     }
     const revokeBtn = e.target.closest('[data-ap-revoke-access]');

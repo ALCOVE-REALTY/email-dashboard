@@ -713,14 +713,33 @@ Real API calls: 0 · cost $0.0000
 ======================================================================
 ```
 
+(check-integrations-ui.js flaked once on 2026-12-07T12:04:56.320Z - the SAME single
+check as every prior occurrence of this suite's flake (2026-11-30, 2026-12-05):
+"Sync Now button returns to its normal state after a failure" - passed on its own
+lone solo retry, then a fully standalone re-run (separately, not under the full
+gate) came back 63/63 clean. This suite was not touched during this session
+(Attendance & Payroll odrNotify/coAct work only). Removed per this file's own rule
+above - the same recurring CPU-contention-sensitive timing artifact already
+documented twice before for this exact check, not a new or reproducible bug.)
+
+(check-subh-panel-ui.js flaked once on 2026-12-07T12:04:29.168Z on "Letter
+settings: 'Email to me' shows a success toast naming the real Ref No." - passed on
+its own lone solo retry, then a fully standalone re-run came back 320/320 clean.
+This suite (and the unrelated Letter settings/SUBH Settings feature the failing
+check covers) was not touched during this session. Removed per this file's own
+rule above - the same CPU-contention-sensitive timing-assertion pattern already
+documented repeatedly for this suite (2026-11-21, 2026-12-04, 2026-12-05, each on
+a different specific sub-assertion), not a new or reproducible bug.)
+
 ## check-integrations-ui.js
-Flaked on 2026-12-07T07:43:38.608Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-07T12:29:43.349Z - failed once, passed on a lone solo retry.
 ```
+[ok] Detail sheet has a collapsed "Technical details" section (HTTP status, sample payload, mapping) - present but not on the main view
 [ok] Detail sheet fits the screen width at 384px (no text cut off on the right)
 [ok] Detail sheet closes
 [ok] A real HTTP 500 shows an error toast with the EXACT reason (HTTP status + response text), never a generic one
-[FAIL] Sync Now button returns to its normal state after a failure (never stuck busy)
-[FAIL] A persistent Action-needed banner appears naming the exact failure reason
+[ok] Sync Now button returns to its normal state after a failure (never stuck busy)
+[ok] A persistent Action-needed banner appears naming the exact failure reason
 [ok] The Action-needed banner has a Retry button
 [ok] The Action-needed banner survives a full page reload (durable, Redis-backed, not just an in-memory toast)
 [ok] Retry re-runs the sync and, on success, clears the Action-needed banner
@@ -747,56 +766,22 @@ Flaked on 2026-12-07T07:43:38.608Z - failed once, passed on a lone solo retry.
 [ok] Typing in the search box filters the list to matching LIVE headers (search, never hand-typed free text)
 [ok] Picking a list item fills the field and closes the dropdown
 [ok] Item 7(b): Save field mapping shows a spinner inside the button while in flight
-[ok] Saving the field mapping shows a success toast
+[FAIL] Saving the field mapping shows a success toast
 [ok] After saving, the field reflects the NEW value (re-rendered from the server's own confirmed response, not just left as-is)
 [ok] No JS error was thrown through opening Integrations, Preview, Sync Now, the employee picker, Test-one or Field mapping
-61/63 passed, 2 FAILED
+62/63 passed, 1 FAILED
 Failed checks:
- - Sync Now button returns to its normal state after a failure (never stuck busy)
- - A persistent Action-needed banner appears naming the exact failure reason
+ - Saving the field mapping shows a success toast
 Real API calls: 0 · cost $0.0000
 ```
 
-## check-subh-panel-ui.js
-Flaked on 2026-12-07T08:33:10.836Z - failed once, passed on a lone solo retry.
-```
-[ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
-[ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
-[ok] Settings history: its own top-level view (#settingsHistoryView) is visible
-[ok] Settings history: its own page-head title reads "Settings history"
-[ok] Settings history: its back button is fixed to SUBH Settings, not the generic [data-back]
-[ok] Settings history: no icon bubble between the back button and the heading
-[ok] ISSUE 3(b): the filter chips are GONE from this page
-[ok] Settings history: ALL 3 fake history entries render as ONE single list (no filtering)
-[ok] ISSUE 3(b): the list starts a little below the page heading, not touching it (same spacing as other settings pages)
-[ok] Settings history: a restorable entry (company details) shows a Restore button; a non-restorable one (letter logo - image bytes never kept in history) does not
-[ok] ISSUE 3(a): the system-correction entry is clearly labelled as such, with its plain-language reason shown
-[ok] ISSUE 3(a): the system-correction entry never offers a Restore button
-[ok] Settings history: tapping Restore opens the preview sheet showing the change
-[ok] Settings history: the preview sheet names the group and the before/after change
-[ok] Settings history: "Confirm restore" posts the EXACT history entry (group + before/after), not a re-derived guess
-[ok] Settings history: shows the real restored confirmation once done
-[ok] Settings history: no JS error was thrown through opening, filtering, previewing or confirming a restore
-[ok] ISSUE 4: AI usage renders instantly from the hub-level prefetch - no skeleton ever shown, not even a flash
-[ok] ISSUE 4: Data & backups renders instantly from the hub-level prefetch - no skeleton ever shown
-[ok] ISSUE 4: Settings history renders instantly from the hub-level prefetch - no skeleton ever shown
-[ok] ISSUE 4: no JS error was thrown prefetching or opening any of the 3 previously-cold pages
-======================================================================
-item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. an ordinary panel page, which must be completely unaffected)
-======================================================================
-[ok] Letter settings: <body> is NOT position:fixed while this page is open (the real document can grow/scroll)
-[ok] Letter settings: #hrAssistantPanel is genuinely CLOSED (hidden), not just "joined normal document flow"
-[ok] Letter settings: the custom pull-to-refresh indicator was never attached to this page
-[ok] Letter settings: the real document is now actually taller than the viewport (something real to scroll)
-[ok] Letter settings: a normal scroll in the middle of the page actually moves the real document (nothing is blocking it)
-[ok] Fresh panel open (Home): <body> is position:fixed again - the pre-existing overlay/keyboard-nudge protection is restored, never left permanently unlocked
-[ok] Fresh panel open (Home): #hrAssistantPanel is position:fixed again too
-[ok] Reminders (an ordinary page): <body> is STILL position:fixed - this fix never touches any page outside the 7 settings sub-pages
-[ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
-[ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
-[info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-318/320 passed, 2 FAILED
-Failed checks:
- - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
- - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(238, 240, 255)"}
-```
+(check-integrations-ui.js flaked AGAIN, same gate run's own solo retry pass, on a
+DIFFERENT specific assertion than the entry just above ("Saving the field mapping
+shows a success toast" this time, vs "Sync Now button returns to its normal state"
+earlier in the same round) - passed on its own lone solo retry, then a fully
+standalone re-run came back 63/63 clean. Same conclusion as every prior occurrence
+of this suite's flake (2026-11-30, 2026-12-05, and the entry just above from this
+same session) - a different specific timing-sensitive assertion is marginal each
+time depending on CPU load, not a reproducible bug in any one of them. This suite
+was not touched during this session (Attendance & Payroll odrNotify/coAct work
+only). Removed per this file's own rule above.)
