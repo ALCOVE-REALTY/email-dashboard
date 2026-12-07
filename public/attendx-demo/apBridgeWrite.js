@@ -104,6 +104,44 @@
     };
   }
 
+  // cancelReq/resubmit (Console Phase 2 write-hooks, 2026-12) - unlike
+  // persist/saveOdr above, these don't need an id-diff at all: the demo's
+  // own cancelReq(k,id)/resubmit(k,id) already take the exact id being
+  // changed as an argument, and only ever mutate an EXISTING record's
+  // status in place (never pushes a new row) - so the real call is just
+  // "whichever id this call was made with". Confirmed by grepping every
+  // call site in demo-engine.js: k is always 'L' (leave/WFH) - the demo's
+  // own REGS/'else' branch is dead code (REGS is never populated or
+  // called anywhere), so this never needs to guess at an outdoor-duty
+  // endpoint. A k other than 'L' is passed straight through locally
+  // (origFn still runs) but never reaches the server - there is nothing
+  // real to call for it yet.
+  function wrapCancelResubmit() {
+    if (typeof cancelReq === 'function') {
+      const origCancelReq = cancelReq;
+      cancelReq = function (k, id) {
+        const result = origCancelReq.apply(this, arguments);
+        if (k === 'L') {
+          fetch('/api/attendx/leave-requests/' + encodeURIComponent(id) + '/cancel', { method: 'POST' })
+            .catch((err) => console.error('[AttendX bridge] real leave-request cancel failed', err));
+        }
+        return result;
+      };
+    }
+    if (typeof resubmit === 'function') {
+      const origResubmit = resubmit;
+      resubmit = function (k, id) {
+        const result = origResubmit.apply(this, arguments);
+        if (k === 'L') {
+          fetch('/api/attendx/leave-requests/' + encodeURIComponent(id) + '/resubmit', { method: 'POST' })
+            .catch((err) => console.error('[AttendX bridge] real leave-request resubmit failed', err));
+        }
+        return result;
+      };
+    }
+  }
+
   wrapPersist();
   wrapSaveOdr();
+  wrapCancelResubmit();
 })();

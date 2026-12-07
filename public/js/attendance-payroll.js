@@ -200,41 +200,61 @@
     ).join('');
   }
 
-  // ---------------- Department HODs (Phase 2) ----------------
+  // ---------------- Department HODs (employee-wise, 100% auto - 2026-12 redesign) ----------------
+  // Read-only: HOD is derived live from Employee Data's own "HOD-1 ID"
+  // column (a per-employee field, not a per-department one - a real
+  // department can have more than one HOD here, by design) - see
+  // hodService.js's own header for the full reasoning. No Edit/Assign/
+  // Clear control exists any more; "Refresh now" force-reloads Employee
+  // Data instead of waiting out its normal cache.
+  function fmtSyncedAt(ms) {
+    if (!ms) return 'never';
+    return new Date(ms).toLocaleString('en-IN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' });
+  }
   async function loadHods(forceRefresh) {
     const listEl = document.getElementById('apHodsList');
     if (!listEl) return;
     listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
     try {
-      const [deptRes, employees] = await Promise.all([
-        fetch('/api/attendance/departments').then((r) => r.json()),
-        fetchEmployeesLite()
+      const [hodsRes, issuesRes, legacyRes] = await Promise.all([
+        fetch('/api/attendance/hods' + (forceRefresh ? '?refresh=1' : '')).then((r) => r.json()),
+        fetch('/api/attendance/hods/issues').then((r) => r.json()),
+        fetch('/api/attendance/hods/legacy-overlays').then((r) => r.json())
       ]);
-      renderHodsList(deptRes.items || [], employees);
+      renderHodsList(hodsRes.departments || [], hodsRes.lastSyncedAt, issuesRes.items || [], legacyRes.items || []);
     } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
   }
-  function renderHodsList(depts, employees) {
+  function renderHodsList(depts, lastSyncedAt, issues, legacyOverlays) {
     const listEl = document.getElementById('apHodsList');
-    if (!depts.length) { listEl.innerHTML = '<div class="wf-rem-empty">No departments found in Employee Data.</div>'; return; }
-    listEl.innerHTML = depts.map((d) =>
-      '<div class="ap-row" data-dept="' + escapeHtml(d.name) + '">' +
-        '<div class="ap-row-main">' + escapeHtml(d.name) + '</div>' +
-        '<label class="wf-rem-field"><span>HOD</span><select class="ap-hod-select">' + employeeOptionsHtml(employees, d.hodEmpCode, '(none)') + '</select></label>' +
-        '<label class="ap-inline-check"><input type="checkbox" class="ap-hod-mgr-checkbox"' + (d.managerAccess ? ' checked' : '') + ' /> Manager access</label>' +
-        '<button type="button" class="wf-ai-action-btn download ap-hod-save-btn"><span>Save</span></button>' +
+    const syncedLine = '<div class="wf-rem-empty" style="text-align:left;display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+      '<span>Source: Employee Data · Last synced ' + escapeHtml(fmtSyncedAt(lastSyncedAt)) + '</span>' +
+      '<button type="button" class="plain ap-hods-refresh-btn">Refresh now</button></div>';
+    if (!depts.length) { listEl.innerHTML = syncedLine + '<div class="wf-rem-empty">No departments found in Employee Data.</div>'; return; }
+    const deptsHtml = depts.map((d) =>
+      '<div class="ap-row">' +
+        '<div class="ap-row-main">' + escapeHtml(d.name) + '<span class="muted" style="font-size:11.5px"> · ' + d.headcount + ' employee(s)' +
+          (d.missingCount ? ' · <span class="c bad">' + d.missingCount + ' with no HOD</span>' : '') + '</span></div>' +
+        (d.hods.length
+          ? '<div class="wf-rem-empty" style="text-align:left">' + d.hods.map((h) => escapeHtml(h.name) + ' (' + escapeHtml(h.empCode) + ') · HOD for ' + h.teamSize).join('<br>') + '</div>'
+          : '<div class="wf-rem-empty" style="text-align:left"><span class="c bad">HOD missing in Employee Data</span> - approvals fall back to HR</div>') +
       '</div>'
     ).join('');
+    const issuesHtml = issues.length
+      ? '<div class="ap-section-title" style="margin-top:14px">Data issues (Employee Data)</div><div class="wf-rem-empty" style="text-align:left">' +
+        issues.map((i) => {
+          if (i.type === 'self_hod') return escapeHtml(i.name) + ' (' + escapeHtml(i.empCode) + ') is listed as their own HOD.';
+          if (i.type === 'hod_not_found') return escapeHtml(i.name) + ' (' + escapeHtml(i.empCode) + ')’s HOD-1 ID "' + escapeHtml(i.hodEmpCode) + '" does not match any active employee.';
+          return escapeHtml(i.name) + ' (' + escapeHtml(i.empCode) + ', ' + escapeHtml(i.empCompany || '') + ') reports to ' + escapeHtml(i.hodName) + ' (' + escapeHtml(i.hodEmpCode) + '), who is in a different company (' + escapeHtml(i.hodCompany || '') + ').';
+        }).map((t) => '<div>' + t + '</div>').join('') + '</div>'
+      : '';
+    const legacyHtml = legacyOverlays.length
+      ? '<div class="ap-section-title" style="margin-top:14px">Legacy manual overlay data (no longer used)</div><div class="wf-rem-empty" style="text-align:left">' +
+        legacyOverlays.map((o) => escapeHtml(o.name) + ': HOD ' + escapeHtml(o.hodEmpCode || '(none)') + ', manager access ' + (o.managerAccess ? 'on' : 'off')).join('<br>') + '</div>'
+      : '';
+    listEl.innerHTML = syncedLine + deptsHtml + issuesHtml + legacyHtml;
   }
   document.addEventListener('click', (e) => {
-    const btn = e.target.closest('.ap-hod-save-btn');
-    if (!btn) return;
-    const row = btn.closest('.ap-row');
-    const name = row.dataset.dept;
-    const hodEmpCode = row.querySelector('.ap-hod-select').value || null;
-    const managerAccess = row.querySelector('.ap-hod-mgr-checkbox').checked;
-    withBusy(btn, () => fetch('/api/attendance/departments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, hodEmpCode, managerAccess }) })
-      .then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
-      null, { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
+    if (e.target.closest('.ap-hods-refresh-btn')) loadHods(true);
   });
 
   // ---------------- Office Locations (Phase 2) ----------------

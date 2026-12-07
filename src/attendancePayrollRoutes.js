@@ -43,6 +43,7 @@ const salaryFileService = require('./attendancePayroll/salaryFileService');
 const payrollService = require('./attendancePayroll/payrollService');
 const multer = require('multer');
 const employeeService = require('./employeeService');
+const hodService = require('./attendancePayroll/hodService');
 
 const salaryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
@@ -154,6 +155,53 @@ router.post('/departments', async (req, res) => {
   const result = await departmentService.setOverlay({ name, hodEmpCode: hodEmpCode || null, managerAccess, by: req.hrUser.email });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
+});
+// Console Phase 2 write-hooks (2026-12) - "delDept" clears the HOD/
+// manager-access overlay only (department names come from Employee
+// Data, see departmentService.js's own comment) - never a true delete.
+// NOTE (2026-12, employee-wise HOD redesign): this overlay is no longer
+// read by anything real (see departmentService.js's own header) - these
+// two write routes are left exactly as they were (same gate, same
+// behavior) only because nothing calls them any more, not because they
+// are still meaningful; the real HOD data now comes from /hods below.
+router.delete('/departments/:name', async (req, res) => {
+  const access = await gateView(req, res, 'apHods', { write: true });
+  if (!access) return;
+  const result = await departmentService.clearOverlay(req.params.name, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// ---------------- Department HODs - employee-wise, 100% auto (2026-12 redesign) ----------------
+// Replaces the old manual overlay as the real, displayed source of truth
+// (see hodService.js's own header for the full reasoning - Employee
+// Data's own "HOD-1 ID" is a per-EMPLOYEE field, not a single fact per
+// department, so this is a summary of real relationships, never an
+// editable assignment). `?refresh=1` forces a live re-read of Employee
+// Data (the console's own "Refresh now" button) instead of waiting out
+// the normal cache TTL.
+router.get('/hods', async (req, res) => {
+  const access = await gateView(req, res, 'apHods');
+  if (!access) return;
+  const data = await employeeService.getEmployeeData({ forceRefresh: req.query.refresh === '1' });
+  const departments = await hodService.listDepartmentHodSummary();
+  res.json({ ok: true, departments, lastSyncedAt: data.fetchedAt || null });
+});
+// "Confusing data" report (direct instruction) - self-HOD, an HOD-1 ID
+// that resolves to no current ACTIVE employee, or a cross-company HOD -
+// flagged for Subhodeep, never auto-corrected.
+router.get('/hods/issues', async (req, res) => {
+  const access = await gateView(req, res, 'apHods');
+  if (!access) return;
+  res.json({ ok: true, items: await hodService.listHodDataIssues() });
+});
+// Legacy manual-overlay report (direct instruction - "don't delete,
+// report it") - whatever was saved via the OLD POST/DELETE /departments
+// routes above, before this redesign. Read-only, never written to again.
+router.get('/hods/legacy-overlays', async (req, res) => {
+  const access = await gateView(req, res, 'apHods');
+  if (!access) return;
+  res.json({ ok: true, items: await departmentService.listAllOverlaysRaw() });
 });
 
 // ---------------- Office Locations (apLocations) ----------------
@@ -375,6 +423,58 @@ router.post('/policy/matching', async (req, res) => {
   const result = await policyService.updatePolicy({ faceThreshold: th, livenessMode }, req.hrUser.email);
   if (!result.ok) return res.status(400).json(result);
   res.json({ ok: true, faceThreshold: result.policy.faceThreshold, livenessMode: result.policy.livenessMode });
+});
+
+// ---------------- Misc policy (demo's own V.policy page, every other
+// setPol() key) - Console Phase 2 write-hooks (2026-12, direct
+// instruction). Owner/Full access only (stricter than apFaces' normal
+// write gate above - this is company-wide payroll/leave policy, not a
+// single HOD/department-scoped setting). A STRICT whitelist, never "any
+// field" - each entry validated by type/range here before ever reaching
+// policyService.updatePolicy (which itself audit-logs generically). A
+// payroll-affecting key (pfRate/pfCeiling/esicLimit/esicEE/esicER/
+// wfhCap/plAnnual/otMult) changing here is never retroactive for an
+// already-computed payroll run - payrollService.computeOneEmployeePayroll
+// is only ever invoked once per run (cached onto run.employeePayroll)
+// and a locked run's figures are never recomputed, so no separate
+// effective-from/versioning mechanism is needed on top of that existing
+// structure (verified by reading payrollService.runStep's own guard,
+// not assumed).
+const MISC_POLICY_FIELDS = {
+  wfhCap: { real: 'wfhMonthlyCap', min: 0, max: 31 },
+  plAnnual: { real: 'plAnnual', min: 0, max: 60 },
+  pfCeiling: { real: 'pfCeiling', min: 1, max: 1000000 },
+  pfRate: { real: 'pfRate', min: 0, max: 100, scale: 0.01 }, // demo shows a %, store a fraction
+  esicLimit: { real: 'esicLimit', min: 1, max: 1000000 },
+  esicEE: { real: 'esicEeRate', min: 0, max: 100, scale: 0.01 },
+  esicER: { real: 'esicErRate', min: 0, max: 100, scale: 0.01 },
+  otMult: { real: 'otMultiplier', min: 0, max: 10 }
+};
+router.post('/policy', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const body = req.body || {};
+  const keys = Object.keys(body);
+  if (!keys.length) return res.status(400).json({ ok: false, error: 'No policy field given.' });
+  const patch = {};
+  for (const key of keys) {
+    if (key === 'hrWa') {
+      const digits = String(body.hrWa || '').trim();
+      if (!/^\d{10,15}$/.test(digits)) return res.status(400).json({ ok: false, error: 'hrWa must be 10-15 digits (country code + number, no +/spaces).' });
+      patch.hrWhatsappNumber = digits;
+      continue;
+    }
+    const field = MISC_POLICY_FIELDS[key];
+    if (!field) return res.status(400).json({ ok: false, error: 'Unknown policy key: ' + key });
+    const num = Number(body[key]);
+    if (!Number.isFinite(num) || num < field.min || num > field.max) {
+      return res.status(400).json({ ok: false, error: key + ' must be a number between ' + field.min + ' and ' + field.max + '.' });
+    }
+    patch[field.real] = field.scale ? num * field.scale : num;
+  }
+  const result = await policyService.updatePolicy(patch, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json({ ok: true, policy: result.policy });
 });
 
 // ---------------- AttendX account actions (apFaces - same page HR
@@ -691,7 +791,12 @@ router.get('/payroll/cycles', async (req, res) => {
 // header for why: the console's own Save/Approve actions have no
 // write-bridge yet, so mounting this as the live Attendance & Payroll
 // destination before they exist would let an HR user click Save and see
-// it "work" with nothing actually persisted). Gated on ANY active
+// it "work" with nothing actually persisted). A console write-hook for
+// setHod(clear)/setMgrAcc was built and reverted the same round (2026-12,
+// direct instruction) - Department HOD is being redesigned as 100%
+// auto-derived from Employee Data instead of a manually-edited overlay,
+// so a manual clear/toggle write-hook no longer fits the design; see
+// PROGRESS_REPORT.md for the full reasoning. Gated on ANY active
 // section-access grant (not one specific view) - the console itself
 // spans every view the user's own permission allows; per-view data
 // scoping within the bridged payload itself (so an Approvals-only user's

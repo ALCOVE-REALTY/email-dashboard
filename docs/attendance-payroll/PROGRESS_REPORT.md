@@ -756,3 +756,78 @@ Resync-er modhye verify korte giye dhora porlo: `demo-engine.js`-er 7-ta existin
 ### Commit
 
 `src/attendancePayroll/punchFlagService.js`, `src/attendancePayroll/punchService.js`, `src/attendxRoutes.js` (shudhu `apStore` require + `/punch/calibrate` route hunk — leave-requests cancel/resubmit hunk INTENTIONALLY unstaged, Console Phase 2-er jonno), `public/attendx-demo/demo-engine.js`, `public/attendx-demo/demo.css`, `scripts/check-attendance-payroll-demo-sync.js`, `scripts/flaky-tests.md`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean, local commit-er jonno ready. Push/deploy na.
+
+## Round 22 — Flagged list-e currently-blocked/cooldown-locked employee sorasori dekhano (Round 21-er flagged bug fix, commit `ca86683`)
+
+Round 21-e point kora dui bug-er modhye dwitiyo-ta (Flagged-punches list empty dekhanor shomoy-o tumi actually blocked chhile) ei round-e fix hoyeche, already commit `ca86683` hisebe. Ei entry eikhane ager round theke undocumented chhilo bole ekhon likhchi — kono notun kaj na, already-committed-er record.
+
+Root cause: `punchFlagService.listFlaggedPunches()` shudhu 2-ta capped, shared, append-only `settingsAuditLog` group theke porhto — tai ekta genuinely blocked/cooldown-locked employee-r explaining log entry rotate kore beriye gele, SHE list theke silently disappear korto, যদিও real block/lock state-ta tokhono active.
+
+Fix: `apStore`-er direct-enumeration companion Redis SET pattern reuse kore (SCAN/KEYS primitive nei bole) — `ap-punch-block-ids`/`ap-punch-facelock-ids` notun SET, `getBlock()`/`getFaceLockInfo()` diye self-healing (ei change-er AGE-er existing record-o first read-e SET-e add hoye jay, kono migration script lage na). `listFlaggedPunches()` ekhon EVERY currently-blocked/cooldown-locked employee-ke directly, live record theke dekhay — shared audit log rotation ar kokhono miss korbe na.
+
+Shathe: HR-er jonno notun "Clear cooldown" action (face-fail lock age-i tule deoya), ar employee-ke pathano block/cooldown message-er wording demo-r nijer status-line text-er shathe match kore (vague "a few minutes" na, real remaining minutes dekhay).
+
+### Test + Gate
+
+`check-attendance-payroll-phase3.js` — notun test add hoyeche SET-based enumeration + self-healing + Clear-cooldown action-er jonno. Full gate 3 consecutive clean run (386-525s each); ekta pre-existing, unrelated flake (`check-subh-panel-ui.js`-er Letter settings "Send test to me" button-er CPU-contention-sensitive loading-state timing assertion) `flaky-tests.md`-e already tracked, ei change-er shathe shomporko nei.
+
+### Commit
+
+`public/js/attendance-payroll.js`, `scripts/check-attendance-payroll-phase3.js`, `scripts/flaky-tests.md`, `src/attendancePayroll/punchFlagService.js`, `src/attendancePayroll/punchService.js`, `src/attendancePayrollRoutes.js` — commit `ca86683`, already pushed to `feature/attendance-payroll` locally (not origin/main, not deployed).
+
+## Round 23 — Console Phase 2 (cancel/resubmit, setPol whitelist, delDept/Add-department hide, write-hook build-then-revert) + DEPARTMENT/HOD 100% employee-wise AUTO redesign (direct instruction, major pivot mid-round)
+
+Tomar "write-hook list + cancel/resubmit Build now + delDept hide + setPol whitelist endpoint + wish defer & hide" instruction-er baki 4-ta item ei ekta commit-e jacche (gate 3x-i shobgulo ekshathe already pass kora hoyeche):
+
+### Part A0 — cancel/resubmit + setPol whitelist (session-er age-r part, ekhon ei commit-er shathe gate+commit hocche)
+
+- `leaveRequestService.js`-e notun `cancelRequest`/`resubmitRequest` (Pending→Cancelled, Rejected→Pending shudhu closed-pay-cycle na hole), `attendxRoutes.js`-e employee's-own-record-only ownership-check soho route, `apBridgeWrite.js`-e demo-r `cancelReq`/`resubmit` wrap (shudhu `k==='L'`, REGS/outdoor-duty branch kokhono real na — demo-r own dead-code branch).
+- `policyService.js`-er `DEFAULT_POLICY`-e notun real field `plAnnual`/`otMultiplier`/`hrWhatsappNumber` (age `apBridgeService.js`/`apConsoleBridgeService.js`-e fixed literal chhilo, defaults EXACT shei literal-gulor shathe match kore, kono existing behavior bodlায় na) — `apBridgeService.js`/`apConsoleBridgeService.js` ekhon ei 3-ta field-o real store theke bridge kore. `cutoff`/`geoRadius`/`mpLop` deliberately out-of-scope (demo-r nijer UI-tei edit kora jay na).
+
+### Part A — Console Phase 2 (delDept hide, Add department hide)
+
+Tomar instruction-er "delDept hide + wish defer & hide" part: `apConsoleBridgeService.js`-e bridged `demo-engine.js`-er `delDept(i)`/addDept()` button-dutor onclick string-replace kore hide kora holo (exact `.split()/.join()` literal match, standalone script diye verify kora holo real file-er against) — console-only, employee-app bridge (`apBridgeService.js`) alada, touch kora hoyni (dedicated test diye confirm). "Add department" card-er jaygay ekta note: "Departments come from Employee Data." Wish/setWish — PROGRESS_REPORT-e "deferred" hisebe document kora holo (SUBH/WI-te already birthday message ache kina age check kora dorkar, ei round-e kora hoyni).
+
+Tumi tarpor bolle: HOD clear + Manager access edit asol server-e wired thakuk (soft-clear, audit soho). Ei onujayi ekta REAL `setHod`(clear)/`setMgrAcc` write-hook (`apConsoleBridgeWrite.js`, notun route, HTML wiring, full test) banano holo, `departmentService.clearOverlay`/`setOverlay`-ke real-e wire kore.
+
+### Part B — MAJOR PIVOT: DEPARTMENT + HOD 100% auto, employee-wise (department-wise na)
+
+Ei write-hook complete howar por-i tumi ekta aro boro, notun instruction dile: "DEPARTMENT + HOD = 100% AUTO from HR database. Ami console-e manual kichu korbo na" — ebong AGE CHECK (read-only) korte bolle: Employee Data sheet-e HOD/manager kothay ache, column naam + udahoron dekhiye confirm na niye kono rule na banate.
+
+**AGE CHECK (live, read-only Sheets API call, kono rule guess kora hoyni):** Employee_Master tab-e col 44 "HOD-1" (`COLS.reportingManager`), col 46 "DEPT HOD" (HOD-1-er shathe identical value protyek row-e), col 47 "HOD-1 ID" (matching employee code), col 48/49-e Reporting Doer ID/dwitiyo Reporting Manager. **Critical finding tomake AskUserQuestion diye dekhano holo**: HOD-1/DEPT HOD ekta PER-EMPLOYEE field, department-er single fact na — 53-ta real department-er modhye 20-ta (38%)-er own active employee-der modhye 2+ ta distinct HOD-1 ID value ache (extreme case: MDO DEPT.-er 14 employee-r modhye 6-ta distinct value), ar eta Company Location-er shathe-o correlate kore na.
+
+Tumi final answer dile: **EMPLOYEE-WISE HOD** (department-wise single HOD na) — source = Employee Data "HOD-1 ID" (col AV/47), 100% auto:
+1. Protyek employee-r L1 approver (leave/WFH/comp-off/outdoor) = tar nijer row-er HOD-1 ID-er employee.
+2. Manager access auto: je keu ≥1 active employee-r HOD-1 ID, she AttendX manager access pay — tar scope = SHUDHU jader HOD-1 ID she (puro department na).
+3. HOD-1 ID faka/inactive/sheet-e nei → employee-r approval HR-er kache (fallback), console-e "HOD missing" warning.
+4. Console "Department HODs" READ-ONLY, auto — prottek dept-er niche oi dept-er real HOD-ra (naam+code+teamSize), headcount, missing count, "Source: Employee Data · Last synced". Kono edit/assign/clear button na.
+5. Sheet read-only; `departmentService` manual overlay production-e ar use hoy na (purono data delete na, report-e list).
+6. Bhul/confusing data (self-HOD, HOD-1 ID kono active employee-r na, cross-company HOD) report-e list.
+
+**Ei round-er setHod/setMgrAcc write-hook REVERT kora holo** (tomar explicit instruction) — `apConsoleBridgeWrite.js` file delete, notun route remove, HTML/comment/test shob revert, dono affected test suite abar clean confirm kora holo revert-er por.
+
+### Build
+
+- Notun `src/attendancePayroll/hodService.js` — `hodOf`/`teamOf`/`isManager`/`listDepartmentHodSummary`/`listHodDataIssues`, shudhu real Employee Data theke, kono manual store na.
+- `employeeService.js` — notun `COLS.hodEmpCode` (col 47, "HOD-1 ID"), `parseRow`-e `hodEmpCode` field, sheet range `A:AS` → `A:AV` (notun column cover korte).
+- `apConsoleBridgeService.js`-er `resolveConsoleEmployeeScope` ar `reportsService.js`-er `resolveHodTeamEmpCodes` — department-name matching theke `hodService.teamOf()` (employee-wise)-e rewrite.
+- `attendxRoutes.js`-er `/profile` route-er `approver` field — `hodService.hodOf()` theke real HOD-er naam, na peleo `'HR'` fallback (age chhilo `emp.reportingDoer`).
+- `attendancePayrollRoutes.js`-e 3-ta notun READ-ONLY route: `GET /hods` (dept summary + lastSyncedAt), `GET /hods/issues` (confusing-data report), `GET /hods/legacy-overlays` (purono manual overlay — delete na, list).
+- `departmentService.js` — "NO LONGER USED IN PRODUCTION" header note, notun `listAllOverlaysRaw()` (legacy report-er jonno), baki shob function (setOverlay/clearOverlay) UNCHANGED, kono consumer-i nei ar notun kore likhte hobe na bole.
+- Console UI (`public/js/attendance-payroll.js`, `attendance-payroll-console.html` section) — "Department HODs" shompurno READ-ONLY rewrite: dept + HOD-ra (naam/code/teamSize) + headcount + "HOD missing" count + "Source: Employee Data · Last synced hh:mm" + "Refresh now" button. Kono Edit/Assign/Clear button nei.
+- `src/views/workforce.html` — hint text update, notun design explain kore.
+
+### Test
+
+Existing department-name-based scoping test fixture-gulo `hodEmpCode` field diye rewrite kora holo (department matching theke employee-wise matching-e shift howar jonno): `check-attendance-payroll-console-bridge.js` (22/22), `check-attendance-payroll-phase5.js` (Reports-er HOD team-scoping, 20/20), `check-attendance-payroll-phase3.js` (notun `/profile` approver assertion add, 152/152). Notun dedicated suite `check-attendance-payroll-hods.js` (24/24) — `hodService.js`-er 5-ta function direct (multi-HOD department jemon MDO-style, clean single-HOD department, shob-missing department, self_hod/hod_not_found/cross_company_hod shob confusing-data case), ar 3-ta notun `/hods*` route (apHods gate + real computed data + legacy-overlay never-delete). `run-pre-push-checks.js`-er `DETERMINISTIC_SUITES`-e wire kora holo.
+
+Baki shob existing attendance-payroll suite (phase1/2/4/6, bridge, local-store, dev-login, dev-otp, demo-sync, section-sweep, reports-ui — section-sweep-e notun read-only apHods page-o click-sweep kora holo, kono JS error nei) re-run kore clean confirm kora holo — department-overlay-based employee-app bridge (`apBridgeService.js`-er `buildDepts()`) deliberately UNCHANGED, ei round-e touch kora hoyni.
+
+### Ja ei round-e kora hoyni (explicitly deferred/flagged)
+
+- `apBridgeService.js`-er `buildDepts()` (employee-app demo bridge-er nijer internal `l1Of/hasMgr/myDepts` simulation) — ekhono purono department-overlay data use kore, employee-wise HOD redesign-e update kora hoyni (explicitly na-chawa scope, boro redesign lagbe demo-r nijer per-department data shape-er).
+- Wish/setWish — PROGRESS_REPORT-e "deferred" hisebe document kora holo, age check (SUBH/WI-te birthday message ache kina) ekhono baki.
+
+### Commit
+
+`src/attendancePayroll/hodService.js` (new), `src/attendancePayroll/apConsoleBridgeService.js`, `src/attendancePayroll/apBridgeService.js`, `src/attendancePayroll/departmentService.js`, `src/attendancePayroll/reportsService.js`, `src/attendancePayroll/leaveRequestService.js`, `src/attendancePayroll/policyService.js`, `src/employeeService.js`, `src/attendxRoutes.js`, `src/attendancePayrollRoutes.js`, `public/js/attendance-payroll.js`, `public/attendx-demo/apBridgeWrite.js`, `src/views/workforce.html`, `src/views/attendance-payroll-console.html`, `scripts/check-attendance-payroll-hods.js` (new), `scripts/check-attendance-payroll-console-bridge.js`, `scripts/check-attendance-payroll-phase5.js`, `scripts/check-attendance-payroll-phase3.js`, `scripts/check-attendance-payroll-phase2.js`, `scripts/check-attendance-payroll-phase4.js`, `scripts/check-attendance-payroll-bridge.js`, `scripts/run-pre-push-checks.js`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean (376s/358s/372s, no notun flaky-tests.md entry), local commit-er jonno ready. Push/deploy na.

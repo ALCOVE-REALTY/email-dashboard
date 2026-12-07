@@ -297,10 +297,46 @@ async function decideRequest(id, decision, by) {
   return { ok: true, record: updated };
 }
 
+// Employee's own request, self-service (handover's demo cancelReq/
+// resubmit - confirmed, by grepping every call site in demo-engine.js,
+// to be used ONLY for leave/WFH requests ('L' key) - the demo's own
+// REGS array/'else' branch is dead code, never populated or called).
+// Only the requester may cancel/resubmit their own request - enforced
+// by the caller (attendxRoutes.js) checking req.apEmployee.empCode
+// against the fetched record BEFORE calling either of these, same
+// ownership-check convention every other employee-scoped route here
+// already uses.
+async function cancelRequest(id, by) {
+  const record = await getRecord(id);
+  if (!record) return { ok: false, error: 'That request no longer exists.' };
+  if (record.status !== 'Pending') return { ok: false, error: 'Only a Pending request can be cancelled.' };
+  const updated = Object.assign({}, record, {
+    status: 'Cancelled',
+    trail: record.trail.concat([{ s: 'Cancelled', at: Date.now(), by: by || null }])
+  });
+  await saveRecord(updated);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'cancelled', before: record, after: updated, source: by || null });
+  return { ok: true, record: updated };
+}
+
+async function resubmitRequest(id, by) {
+  const record = await getRecord(id);
+  if (!record) return { ok: false, error: 'That request no longer exists.' };
+  if (record.status !== 'Rejected') return { ok: false, error: 'Only a Rejected request can be resubmitted.' };
+  if (anyDateInClosedCycle(record.from, record.to)) return { ok: false, error: 'This request\'s dates are now in a closed pay cycle and can no longer be resubmitted.' };
+  const updated = Object.assign({}, record, {
+    status: 'Pending',
+    trail: record.trail.concat([{ s: 'Resubmitted', at: Date.now(), by: by || null }])
+  });
+  await saveRecord(updated);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'resubmitted', before: record, after: updated, source: by || null });
+  return { ok: true, record: updated };
+}
+
 module.exports = {
   PREFIX, IDS_KEY, REQUEST_TYPES,
   listRecords, listForEmployee, getRecord, isWfhApprovedToday,
   wfhApprovedRecordFor, approvedHalfLeaveFor,
   workingDaysCount, offDaysCount, availableBalanceFor, createRequest, decideRequest, previewRequest,
-  wfhMonthlyUsed, wfhCapFlagFor
+  wfhMonthlyUsed, wfhCapFlagFor, cancelRequest, resubmitRequest
 };

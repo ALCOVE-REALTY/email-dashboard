@@ -19,10 +19,16 @@
 // approve/reject, etc. - don't exist yet; mounting this as the live
 // Attendance & Payroll destination before they do would let an HR user
 // click Save/Approve and see it "work" in the UI with nothing actually
-// persisted - a silent-data-loss risk, not shipped this round).
+// persisted - a silent-data-loss risk, not shipped this round). Console
+// Phase 2 (2026-12) hid the two department actions that will never be
+// real (delDept/addDept - see the DEPTS-view patch below for why). A
+// setHod(clear)/setMgrAcc write-hook was also built this round and then
+// REVERTED - Department HOD is being redesigned as 100% auto-derived
+// from Employee Data instead of a manually-edited overlay, so a manual
+// clear/toggle action no longer fits the design (see PROGRESS_REPORT.md).
 const fs = require('fs');
 const employeeService = require('../employeeService');
-const departmentService = require('./departmentService');
+const hodService = require('./hodService');
 const sectionAccessService = require('./sectionAccessService');
 const reportsService = require('./reportsService');
 const payCycleService = require('./payCycleService');
@@ -47,13 +53,14 @@ async function resolveOwnEmployee(hrEmail, employees) {
 
 // Full employee scope for the console: Owner/Full access see every
 // ACTIVE employee company-wide; every other permission tier is
-// restricted to the HR user's OWN department(s) as HOD (same
-// departmentService.managerAccessDepartmentsFor rule reportsService.js's
-// own HOD team-scoping already established in Round 15) - no department
-// headed -> an empty roster (restrictive default, never "show everyone").
-// Unlike reportsService.reportableEmployees (built for a "my reportees"
-// list), the HOD's OWN record is included here - a console employee
-// roster/shift-assignment screen should show the HOD themselves too.
+// restricted to the HR user's OWN real team (every active employee whose
+// own Employee Data "HOD-1 ID" is them - hodService.teamOf, 2026-12
+// employee-wise HOD redesign, replacing the old department-overlay rule)
+// - no one reporting to them -> an empty roster (restrictive default,
+// never "show everyone"). Unlike reportsService.reportableEmployees
+// (built for a "my reportees" list), the HOD's OWN record is included
+// here - a console employee roster/shift-assignment screen should show
+// the HOD themselves too.
 async function resolveConsoleEmployeeScope(access, hrEmail) {
   const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
   const active = (employees || []).filter((e) => e.status === 'ACTIVE');
@@ -61,9 +68,10 @@ async function resolveConsoleEmployeeScope(access, hrEmail) {
   if (fullAccess) return { list: active, me: await resolveOwnEmployee(hrEmail, employees) };
   const me = await resolveOwnEmployee(hrEmail, employees);
   if (!me) return { list: [], me: null };
-  const deptNames = await departmentService.managerAccessDepartmentsFor(me.employeeId);
-  if (!deptNames.length) return { list: [], me };
-  const list = active.filter((e) => e.employeeId === me.employeeId || deptNames.includes(e.department));
+  const team = await hodService.teamOf(me.employeeId);
+  if (!team.length) return { list: [], me };
+  const teamIds = new Set(team.map((e) => e.employeeId));
+  const list = active.filter((e) => e.employeeId === me.employeeId || teamIds.has(e.employeeId));
   return { list, me };
 }
 
@@ -181,17 +189,48 @@ async function buildTemplatedConsoleScript(hrEmail) {
     /let LADJ=\[\{id:1,emp:'ALC1113',type:'BL',days:4,remark:'Bereavement – father \(event 04 Nov 2026\)',by:'HR Admin',on:'2026-11-06'\},\{id:2,emp:'ALC1108',type:'ML',days:4,remark:'Own marriage on 13 Dec 2026 – one-time credit',by:'HR Admin',on:'2026-11-25'\}\];/,
     'let LADJ=' + jsLiteral(ladj) + ';'
   );
+  // Console Phase 2 (2026-12, direct instruction) - "delDept hide" + "Add
+  // department hide". A department NAME is never actually deletable here
+  // (see departmentService.js's own top-of-file comment - names come live
+  // from Employee Data) and there is no real "create a department" action
+  // either (same reason) - the demo's own delDept(i)/addDept() buttons are
+  // both client-side-only (array splice/push, nothing persisted), so
+  // showing them in the real console would let an HR user click Remove/
+  // +Add and see it "work" with nothing actually saved - the exact
+  // silent-data-loss risk this file's own header already warns about for
+  // every not-yet-wired console action. Both buttons are stripped from
+  // the console's own copy of the script (string, not regex - each is an
+  // exact, unique literal confirmed via a direct grep of demo-engine.js);
+  // setHod(none)/setMgrAcc ARE real and wired below (clearOverlay/
+  // setOverlay) - only remove/create are hidden, not every department
+  // action.
+  src = src.split('<button class="btn sm no" onclick="delDept(${i})">Remove</button>').join('');
+  src = src.split('<button class="btn sm no" onclick="delDept(${i})">✕</button>').join('');
+  src = src.split(
+    '<div class="card"><h3>Add department</h3><div class="sub">From HR data (Employee Data) or type a new one</div><div class="form"><div><label>Department *</label><input class="inp" id="dn" list="dlist" placeholder="Department name"><datalist id="dlist">${fromData.map(n=>`<option value="${n}">`).join(\'\')}</datalist></div><div><label>HOD</label><select class="inp" id="dh"><option value="">— Select later —</option>${EMPS.map(e=>`<option value="${e.id}">${e.name} · ${e.dept}</option>`).join(\'\')}</select></div><div class="full"><button class="btn p" onclick="addDept()">+ Add department</button></div></div></div>'
+  ).join('<div class="card"><div class="note">Departments come from Employee Data.</div></div>');
   src = src.replace(
     /let HRUSERS=\[[\s\S]*?\];/,
     'let HRUSERS=' + jsLiteral(hrUsers) + ';'
   );
   src = src.replace(
-    /let POLICY=\{faceTh:0\.5,faceLive:'auto',demoMode:true,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0\};/,
+    // LIVE BUG, found and fixed while adding Console Phase 2's plAnnual/
+    // otMult/hrWa real fields (2026-12): this regex was missing
+    // `debugPunch:false,`, added to the SAME shared demo-engine.js POLICY
+    // literal by the earlier FACE PUNCH BUG FIX - since then this replace
+    // has never matched at all, so the WI Console's own templated script
+    // silently kept serving the demo's stale fixture POLICY values
+    // (faceTh:0.5, wfhCap:4, etc.) regardless of real configuration. No
+    // test ever exercised this substitution directly until now, which is
+    // how it went uncaught. `debugPunch` itself is simply dropped from
+    // the console's own replacement below - the WI Console has no debug
+    // panel to gate, same as before this fix.
+    /let POLICY=\{faceTh:0\.5,faceLive:'auto',demoMode:true,debugPunch:false,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
-      ',demoMode:false,plAnnual:15,mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
+      ',demoMode:false,plAnnual:' + jsLiteral(realPolicy.plAnnual) + ',mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
       ',esicEE:' + jsLiteral(realPolicy.esicEeRate * 100) + ',esicER:' + jsLiteral(realPolicy.esicErRate * 100) +
-      ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:\'919830000001\',otMult:0};'
+      ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:' + jsLiteral(realPolicy.hrWhatsappNumber) + ',otMult:' + jsLiteral(realPolicy.otMultiplier) + '};'
   );
 
   return {

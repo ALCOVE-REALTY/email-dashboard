@@ -7,6 +7,19 @@
 // handover asks for per department: who the HOD is (an existing
 // employee's own employeeId) and whether that HOD also gets AttendX
 // "manager access" (DEPTS[].mgr in the demo).
+//
+// NO LONGER USED IN PRODUCTION (2026-12, direct instruction, after a
+// live AGE CHECK found Employee Data's own "HOD-1 ID" is a per-employee
+// field, not a single per-department fact - over a third of real
+// departments have 2+ distinct values among their own active employees).
+// Department HOD is now 100% auto-derived from Employee Data - see
+// hodService.js. This file, its setOverlay/clearOverlay functions, and
+// their REST routes are kept exactly as-is (not deleted) purely so any
+// overlay someone already saved stays readable - see
+// listAllOverlaysRaw() below, surfaced read-only in the console's
+// Department HODs page as a "legacy data, no longer used" report. Never
+// write a NEW consumer against managerAccessDepartmentsFor/setOverlay -
+// use hodService.js instead.
 const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const employeeService = require('../employeeService');
@@ -88,7 +101,46 @@ async function setOverlay({ name, hodEmpCode, managerAccess, by }) {
   return { ok: true, record };
 }
 
+// Console Phase 2 write-hooks (2026-12, direct instruction) - "delDept"
+// in the demo's own UI. A department NAME is never actually deletable
+// here (it's derived live from Employee Data, see this file's own
+// top-of-file comment) - what this clears is just the HOD/manager-access
+// OVERLAY for that name, back to "no HOD set", same as it would be for a
+// department that never had one saved at all. The console's own Add/
+// Delete department buttons are hidden outside demo-only mode for this
+// exact reason (see demo-engine.js's own DEPTS view patch) - this
+// function exists for the one real action still meaningful: clearing a
+// previously-set HOD.
+async function clearOverlay(name, by) {
+  const validNames = await listDepartmentNamesFromEmployees();
+  if (!validNames.includes(name)) return { ok: false, error: 'Unknown department (not found in Employee Data).' };
+  const before = await getOverlay(name);
+  if (!before) return { ok: true, record: null }; // nothing to clear - not an error
+  const redis = getClient();
+  if (!redis) return { ok: false, error: 'Store unavailable.' };
+  await redis.del(PREFIX + name);
+  await redis.srem(NAMES_KEY, name);
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'cleared', before, after: null, source: by || null });
+  return { ok: true, record: null };
+}
+
+// Legacy-data report ONLY (2026-12, direct instruction) - this manual
+// overlay is no longer used by anything in production (see
+// hodService.js, which replaces it with Employee Data's own real,
+// employee-wise HOD-1 ID field) - but any overlay someone saved earlier
+// is NOT deleted, just surfaced here read-only so it stays visible
+// instead of silently vanishing. Lists every record ever saved
+// (NAMES_KEY), even for a department name that no longer exists in
+// Employee Data at all - that mismatch is itself worth seeing.
+async function listAllOverlaysRaw() {
+  const redis = getClient();
+  if (!redis) return [];
+  const names = await redis.smembers(NAMES_KEY).catch(() => []);
+  const overlays = await Promise.all((names || []).map(getOverlay));
+  return (names || []).map((name, i) => overlays[i]).filter(Boolean);
+}
+
 module.exports = {
   listDepartmentNamesFromEmployees, listDepartmentsWithOverlay,
-  managerAccessDepartmentsFor, setOverlay
+  managerAccessDepartmentsFor, setOverlay, clearOverlay, listAllOverlaysRaw
 };

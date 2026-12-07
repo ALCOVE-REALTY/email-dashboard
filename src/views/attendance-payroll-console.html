@@ -52,7 +52,10 @@
        "work" against the demo's own in-memory/localStorage state only,
        exactly like the raw, unbridged demo always did) - see
        apConsoleBridgeService.js's own header for why this is
-       deliberately not yet wired into the live WI menu. -->
+       deliberately not yet wired into the live WI menu. (A setHod-clear/
+       setMgrAcc write-hook was built and reverted the same round,
+       2026-12 - Department HOD is being redesigned as auto-derived from
+       Employee Data instead, see PROGRESS_REPORT.md.) -->
   <script>
     (function () {
       var s = document.createElement('script');

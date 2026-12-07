@@ -19,6 +19,7 @@ const payCycleService = require('./attendancePayroll/payCycleService');
 const reportsService = require('./attendancePayroll/reportsService');
 const apHolidaysService = require('./attendancePayroll/apHolidaysService');
 const apBridgeService = require('./attendancePayroll/apBridgeService');
+const hodService = require('./attendancePayroll/hodService');
 const fs = require('fs');
 const path = require('path');
 
@@ -121,16 +122,22 @@ router.get('/profile', employeeAuthService.requireEmployeeAuth, async (req, res)
   const ruleVersionEngine = require('./attendancePayroll/ruleVersionEngine');
   const faceTemplateService = require('./attendancePayroll/faceTemplateService');
   const todayYmd = payCycleService.ymd(new Date());
-  const [shift, faceMeta] = await Promise.all([
+  const [shift, faceMeta, hod] = await Promise.all([
     ruleVersionEngine.shiftOf(req.apEmployee.empCode, todayYmd).catch(() => null),
-    faceTemplateService.getMeta(req.apEmployee.empCode).catch(() => null)
+    faceTemplateService.getMeta(req.apEmployee.empCode).catch(() => null),
+    hodService.hodOf(req.apEmployee.empCode).catch(() => null)
   ]);
   res.json({
     ok: true,
     empCode: emp.employeeId, name: emp.name, department: emp.department, designation: emp.designation,
     company: emp.company || null, companyLocation: emp.companyLocation || null,
     doj: emp.doj || null,
-    approver: emp.reportingDoer || null,
+    // Employee-wise HOD redesign (2026-12, direct instruction) - this
+    // employee's own real approver, 100% auto from Employee Data's own
+    // "HOD-1 ID" (hodService.hodOf), never the old reportingDoer field.
+    // No resolvable HOD (blank/inactive/unknown code) -> falls back to
+    // "HR" (per direct instruction), never a blank/guessed name.
+    approver: hod ? hod.name : 'HR',
     shift: shift ? { code: shift.code, start: shift.s, end: shift.e, off: Boolean(shift.off) } : null,
     // Never the encrypted template/thumbnail itself - status + date only.
     faceRegistered: Boolean(faceMeta), faceRegisteredAt: faceMeta ? faceMeta.registeredAt : null
@@ -334,6 +341,23 @@ router.post('/leave-requests', employeeAuthService.requireEmployeeAuth, async (r
 router.post('/leave-requests/preview', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   const { type, session, from, to } = req.body || {};
   const result = await leaveRequestService.previewRequest({ empCode: req.apEmployee.empCode, type, session, from, to });
+  res.json(result);
+});
+// Console Phase 2 write-hooks (demo's own cancelReq/resubmit, 'L' key
+// only - verified dead for outdoor duty, see leaveRequestService.js's
+// own comment) - employee self-service, own request only.
+router.post('/leave-requests/:id/cancel', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const record = await leaveRequestService.getRecord(req.params.id);
+  if (!record || record.empCode !== req.apEmployee.empCode) return res.status(404).json({ ok: false, error: 'Request not found.' });
+  const result = await leaveRequestService.cancelRequest(req.params.id, req.apEmployee.empCode);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.post('/leave-requests/:id/resubmit', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const record = await leaveRequestService.getRecord(req.params.id);
+  if (!record || record.empCode !== req.apEmployee.empCode) return res.status(404).json({ ok: false, error: 'Request not found.' });
+  const result = await leaveRequestService.resubmitRequest(req.params.id, req.apEmployee.empCode);
+  if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });
 // Comp-off register (demo's own coCard) - earned/expiry/used/left, for

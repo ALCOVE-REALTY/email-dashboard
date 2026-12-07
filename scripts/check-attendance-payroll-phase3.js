@@ -60,7 +60,11 @@ async function callAttendxRoute(router, method, routePath, { body, params, query
 
 const FAKE_EMPLOYEES = [
   { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000001' },
-  { employeeId: 'E2', name: 'Priyanka Das', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000002' },
+  // E2's own Employee Data "HOD-1 ID" is E1 (2026-12 employee-wise HOD
+  // redesign) - /profile's `approver` field for E2 must resolve to E1's
+  // real name, never 'HR', while E1 itself (hodEmpCode unset) still falls
+  // back to 'HR'.
+  { employeeId: 'E2', name: 'Priyanka Das', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000002', hodEmpCode: 'E1' },
   { employeeId: 'E3', name: 'No Phone Employee', department: 'Sales', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'E4', name: 'Allowlist Test Employee', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000004' },
   { employeeId: 'E5', name: 'Otp Status Test Employee', department: 'Finance', status: 'ACTIVE', contactNumber: '9830000005' },
@@ -282,10 +286,16 @@ async function main() {
     await checkAsync('GET /profile returns the richer More-sheet fields (company/location/DOJ/approver/shift/face), never crashing when some are unset', async () => {
       const res = await callAttendxRoute(attendxRoutes, 'get', '/profile', { empCode: 'E1' });
       // This fixture employee has no shift assignment/face registration/
-      // reportingDoer at all - every one of those must come back as a
-      // clean null/false, never a thrown error or a guessed value.
+      // hodEmpCode at all - every one of those must come back as a
+      // clean null/false/'HR' fallback, never a thrown error or a guessed
+      // value.
       return res.status === 200 && res.body.ok === true && res.body.empCode === 'E1' &&
-        res.body.faceRegistered === false && res.body.faceRegisteredAt === null && res.body.shift === null;
+        res.body.faceRegistered === false && res.body.faceRegisteredAt === null && res.body.shift === null &&
+        res.body.approver === 'HR';
+    });
+    await checkAsync('GET /profile - approver resolves to the real HOD-1 employee\'s name (E2\'s own hodEmpCode is E1), never \'HR\', when one is on file', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/profile', { empCode: 'E2' });
+      return res.status === 200 && res.body.ok === true && res.body.approver === 'Arindam Saha';
     });
     await checkAsync('GET /co-ledger returns this employee\'s own Comp-off register shape (credits/uses/avail/lapsed/earned)', async () => {
       const res = await callAttendxRoute(attendxRoutes, 'get', '/co-ledger', { empCode: 'E1' });
@@ -751,6 +761,40 @@ async function main() {
       const getRes = await callAttendanceRoute(attendancePayrollRoutes, 'get', '/policy/matching', { email: 'full-p3@test.local' });
       const matches = getRes.body.ok === true && getRes.body.livenessMode === 'ai_strict' && getRes.body.faceThreshold === 0.5;
       await policyService.updatePolicy({ faceThreshold: 0.5, livenessMode: 'ai' }, 'owner@test.local');
+      return matches;
+    });
+
+    console.log('='.repeat(70));
+    console.log('Routes - POST /policy (demo\'s own V.policy page, every other setPol() key) - Console Phase 2 write-hooks, STRICT whitelist');
+    console.log('='.repeat(70));
+    await checkAsync('policyService.DEFAULT_POLICY now includes real plAnnual/otMultiplier/hrWhatsappNumber fields (Console Phase 2), matching the demo bridge\'s own former fixed literals byte-for-byte', async () => {
+      const p = await policyService.getPolicy();
+      return p.plAnnual === 15 && p.otMultiplier === 0 && p.hrWhatsappNumber === '919830000001';
+    });
+    await checkAsync('POST /policy - Approvals only gets 403 (stricter than apFaces\' normal write gate - Owner/Full access only)', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy', { email: 'approvals-p3@test.local', body: { plAnnual: 18 } })).status === 403);
+    await checkAsync('POST /policy - an empty body is rejected cleanly (no field given)', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy', { email: 'full-p3@test.local', body: {} });
+      return res.status === 400 && res.body.ok === false;
+    });
+    await checkAsync('POST /policy - an unknown key is rejected (never silently ignored)', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy', { email: 'full-p3@test.local', body: { notARealKey: 1 } });
+      return res.status === 400 && /Unknown policy key/.test(res.body.error);
+    });
+    await checkAsync('POST /policy - an out-of-range numeric value is rejected (otMult above its max of 10)', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy', { email: 'full-p3@test.local', body: { otMult: 50 } });
+      return res.status === 400 && /between/.test(res.body.error);
+    });
+    await checkAsync('POST /policy - hrWa must be 10-15 plain digits (no +/spaces)', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy', { email: 'full-p3@test.local', body: { hrWa: '+91 98300 00001' } });
+      return res.status === 400 && /10-15 digits/.test(res.body.error);
+    });
+    await checkAsync('POST /policy - a valid combined update (wfhCap, plAnnual, pfRate as a %, hrWa) saves correctly, with pfRate scaled to a fraction for storage', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy', { email: 'full-p3@test.local', body: { wfhCap: 6, plAnnual: 18, pfRate: 12, hrWa: '919876543210' } });
+      if (res.status === 403 || !res.body.ok) return false;
+      const p = await policyService.getPolicy();
+      const matches = p.wfhMonthlyCap === 6 && p.plAnnual === 18 && p.pfRate === 0.12 && p.hrWhatsappNumber === '919876543210';
+      // restore every default this suite's other tests (and the bridge suites) rely on
+      await policyService.updatePolicy({ wfhMonthlyCap: 4, plAnnual: 15, pfRate: 0.12, hrWhatsappNumber: '919830000001' }, 'owner@test.local');
       return matches;
     });
 

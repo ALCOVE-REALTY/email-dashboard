@@ -33,6 +33,19 @@ const COLS = {
                          // one actually requested for the dashboard)
   reportingManager: 44,  // sheet column literally named "HOD-1" - shown here under the
                          // "Reporting Manager" heading per user request
+  // hodEmpCode (Attendance & Payroll employee-wise HOD redesign, 2026-12,
+  // direct instruction, after a live AGE CHECK) - "HOD-1 ID", the sheet's
+  // own employee-code companion to "HOD-1"/"DEPT HOD" (both carry the
+  // identical NAME, confirmed live - this is the matching CODE). This is
+  // a PER-EMPLOYEE field (this employee's own HOD), not a per-department
+  // one - confirmed live that 20 of 53 real departments have 2+ distinct
+  // HOD-1 ID values among their own active employees, so treating it as
+  // "this department's one HOD" would be silently wrong for over a third
+  // of real departments. Deliberately NOT reusing reportingManager/
+  // reportingDoer above (direct instruction) - those stay exactly as they
+  // already are, for their own existing, unrelated callers (HR data
+  // queries, dashboards, the AttendX profile "Approver" field).
+  hodEmpCode: 47,
   doj: 12,
   tenure: 14,            // sheet computes this itself, taken as-is
   totalExperience: 15,   // Total Yrs. of Exp. - total career experience, distinct from Tenure (time at this company)
@@ -119,6 +132,7 @@ function parseRow(row, index) {
     reportingDoerKey: normalizeKey(cleanValue(row[COLS.reportingDoer])),
     reportingManager: cleanValue(row[COLS.reportingManager]),
     reportingManagerKey: normalizeKey(cleanValue(row[COLS.reportingManager])),
+    hodEmpCode: cleanValue(row[COLS.hodEmpCode]),
     doj: parseSheetDate(row[COLS.doj]),
     tenure: cleanValue(row[COLS.tenure]),
     totalExperience: cleanValue(row[COLS.totalExperience]),
@@ -193,11 +207,12 @@ let inFlightGen = -1;
 
 async function fetchRawRows() {
   const sheets = getSheetsReadOnlyClient();
-  // Only A:AS (through HOD-1) is ever read — cuts payload size vs the full
-  // A:BC range, which included columns this app never uses.
+  // Widened A:AS -> A:AV (2026-12, direct instruction) to reach "HOD-1 ID"
+  // (col AV, COLS.hodEmpCode) for the employee-wise HOD redesign - still
+  // far short of the full A:BC range, which has columns this app never uses.
   const res = await sheets.spreadsheets.values.get({
     spreadsheetId: SHEET_ID,
-    range: `'${TAB_NAME}'!A${DATA_START_ROW}:AS`
+    range: `'${TAB_NAME}'!A${DATA_START_ROW}:AV`
   });
   return res.data.values || [];
 }

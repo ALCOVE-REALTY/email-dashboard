@@ -220,6 +220,14 @@ async function main() {
       return r.script.includes('faceTh:0.42') && r.script.includes('pfCeiling:18000') && r.script.includes('esicEE:1') && r.script.includes('wfhCap:6') &&
         !r.script.includes('faceTh:0.5,faceLive') /* the demo's own hardcoded default is gone */;
     });
+    await checkAsync('Console Phase 2 - POLICY also bridges plAnnual/otMult/hrWa as real fields now (previously fixed literals, flagged as such in this file\'s own comment)', async () => {
+      const policyService = require('../src/attendancePayroll/policyService');
+      await policyService.updatePolicy({ plAnnual: 20, otMultiplier: 1.5, hrWhatsappNumber: '919111222333' }, 'owner@test.local');
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      const matches = r.script.includes('plAnnual:20') && r.script.includes('otMult:1.5') && r.script.includes('hrWa:"919111222333"');
+      await policyService.updatePolicy({ plAnnual: 15, otMultiplier: 0, hrWhatsappNumber: '919830000001' }, 'owner@test.local'); // restore defaults for tests below
+      return matches;
+    });
   } finally {
     salaryService.grossInForce = origGrossInForce;
   }
@@ -261,6 +269,16 @@ async function main() {
         !/window\.ODR/.test(codeOnly) && !/window\.ME\b/.test(codeOnly);
     })());
   check('never touches saveOda/saveSites - those are WI-console/HR actions (Part B, not yet built), not something the employee app ever calls', !/^\s*saveOda\s*=|^\s*saveSites\s*=/m.test(writeBridgeSrc));
+  // Console Phase 2 write-hooks (2026-12) - cancelReq/resubmit, 'L' key
+  // only (confirmed dead for outdoor duty - see this file's own comment).
+  check('wraps the bare `cancelReq`/`resubmit` identifiers, gating on k===\'L\' before ever reaching the real leave-request cancel/resubmit endpoints',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      return /^\s*cancelReq\s*=\s*function/m.test(codeOnly) && /^\s*resubmit\s*=\s*function/m.test(codeOnly) &&
+        /k === 'L'/.test(codeOnly) &&
+        /leave-requests\/' \+ encodeURIComponent\(id\) \+ '\/cancel'/.test(codeOnly) &&
+        /leave-requests\/' \+ encodeURIComponent\(id\) \+ '\/resubmit'/.test(codeOnly);
+    })());
   // LIVE BUG, found and fixed while building the ODR write-path (2026-12):
   // the ORIGINAL wrapPersist also compared against a `before` snapshot taken
   // at the START of the SAME call - but lvSubmit() always pushes to LEAVES

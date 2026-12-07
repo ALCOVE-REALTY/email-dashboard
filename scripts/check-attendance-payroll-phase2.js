@@ -96,6 +96,20 @@ async function main() {
       return finance.hodEmpCode === 'E1' && finance.managerAccess === true && sales.hodEmpCode === null;
     });
     await checkAsync('managerAccessDepartmentsFor returns Finance for E1 (manager access on)', async () => (await departmentService.managerAccessDepartmentsFor('E1')).includes('Finance'));
+    await checkAsync('Console Phase 2 ("delDept") - clearOverlay rejects an unknown department (not found in Employee Data)', async () => (await departmentService.clearOverlay('Nonexistent', 'owner@test.local')).ok === false);
+    await checkAsync('clearOverlay on a department with NO overlay set yet is a clean no-op (ok:true, record:null - never an error)', async () => {
+      const r = await departmentService.clearOverlay('Sales', 'owner@test.local'); // Sales has no overlay from the tests above
+      return r.ok === true && r.record === null;
+    });
+    await checkAsync('clearOverlay removes Finance\'s own HOD/manager-access overlay (set earlier in this suite), back to "no HOD set"', async () => {
+      const r = await departmentService.clearOverlay('Finance', 'owner@test.local');
+      if (!r.ok) return false;
+      const items = await departmentService.listDepartmentsWithOverlay();
+      const finance = items.find((d) => d.name === 'Finance');
+      return finance.hodEmpCode === null && finance.managerAccess !== true;
+    });
+    await checkAsync('clearOverlay is itself idempotent - clearing an already-cleared department is still a clean no-op', async () => (await departmentService.clearOverlay('Finance', 'owner@test.local')).ok === true);
+    await checkAsync('re-set Finance\'s overlay for every route/HR-console test below this point that expects it', async () => (await departmentService.setOverlay({ name: 'Finance', hodEmpCode: 'E1', managerAccess: true, by: 'owner@test.local' })).ok === true);
 
     console.log('='.repeat(70));
     console.log('Office Locations - validation, CRUD, Haversine distance, geofence');
@@ -315,6 +329,15 @@ async function main() {
     await checkAsync('GET /departments - Full access gets through', async () => (await callRoute(attendancePayrollRoutes, 'get', '/departments', { email: 'full@test.local' })).status !== 403);
     await checkAsync('POST /departments - View only gets 403 (read-only permission, write blocked)', async () => (await callRoute(attendancePayrollRoutes, 'post', '/departments', { email: 'viewonly@test.local', body: { name: 'Finance', hodEmpCode: 'E1' } })).status === 403);
     await checkAsync('GET /departments - View only also gets 403 (apHods is not in its allowed list either - §2 View only = Overview/Reports/Audit/Org)', async () => (await callRoute(attendancePayrollRoutes, 'get', '/departments', { email: 'viewonly@test.local' })).status === 403);
+    await checkAsync('DELETE /departments/:name ("delDept") - View only gets 403 (same write gate as POST /departments)', async () => (await callRoute(attendancePayrollRoutes, 'delete', '/departments/:name', { email: 'viewonly@test.local', params: { name: 'Finance' } })).status === 403);
+    await checkAsync('DELETE /departments/:name - Full access clears Finance\'s overlay, reflected immediately in GET /departments', async () => {
+      const del = await callRoute(attendancePayrollRoutes, 'delete', '/departments/:name', { email: 'full@test.local', params: { name: 'Finance' } });
+      if (del.status === 403 || !del.body.ok) return false;
+      const list = await callRoute(attendancePayrollRoutes, 'get', '/departments', { email: 'full@test.local' });
+      const finance = list.body.items.find((d) => d.name === 'Finance');
+      return finance.hodEmpCode === null;
+    });
+    await checkAsync('re-set Finance\'s overlay for every test below this point that expects it', async () => (await departmentService.setOverlay({ name: 'Finance', hodEmpCode: 'E1', managerAccess: true, by: 'owner@test.local' })).ok === true);
     await checkAsync('POST /holidays - Full access can write', async () => {
       const res = await callRoute(attendancePayrollRoutes, 'post', '/holidays', { email: 'full@test.local', body: { date: '2099-03-03', name: 'Test', type: 'Company' } });
       return res.status !== 403 && res.body.ok === true;

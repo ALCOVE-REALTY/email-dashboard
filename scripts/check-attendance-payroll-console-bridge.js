@@ -21,10 +21,16 @@ async function checkAsync(label, fn) {
   catch (err) { fail++; failures.push(label + ' (threw: ' + err.message + ')'); console.log('[FAIL]', label, '- threw:', err.message); }
 }
 
+// hodEmpCode (2026-12 employee-wise HOD redesign) - E2's own Employee Data
+// "HOD-1 ID" is E1, so E1 is E2's real L1 approver/manager-access/scope -
+// never a whole-department fact (E3 shares E1's OLD "Finance" department
+// label in spirit via the department name only, kept distinct here as
+// "Sales" precisely so a stray department-name-based scope check would
+// fail loudly instead of silently passing for the wrong reason).
 const FAKE_EMPLOYEES = [
-  { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance', status: 'ACTIVE', designation: 'Executive', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2022-04-11', reportingDoer: 'Priyanka Das', email: 'hod.finance@alcoverealty.in' },
-  { employeeId: 'E2', name: 'Priyanka Das', department: 'Finance', status: 'ACTIVE', designation: 'Manager', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2020-01-01', reportingDoer: '' },
-  { employeeId: 'E3', name: 'Sales Person', department: 'Sales', status: 'ACTIVE', designation: 'Executive', companyLocation: 'Site A', company: 'Alcove Construction', doj: '2021-01-01', reportingDoer: '' }
+  { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance', status: 'ACTIVE', designation: 'Executive', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2022-04-11', reportingDoer: 'Priyanka Das', email: 'hod.finance@alcoverealty.in', hodEmpCode: '' },
+  { employeeId: 'E2', name: 'Priyanka Das', department: 'Finance', status: 'ACTIVE', designation: 'Manager', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2020-01-01', reportingDoer: '', hodEmpCode: 'E1' },
+  { employeeId: 'E3', name: 'Sales Person', department: 'Sales', status: 'ACTIVE', designation: 'Executive', companyLocation: 'Site A', company: 'Alcove Construction', doj: '2021-01-01', reportingDoer: '', hodEmpCode: '' }
 ];
 
 async function main() {
@@ -129,6 +135,31 @@ async function main() {
     check('Owner\'s script includes salary gating flag true', templated.includeSalary === true);
     check('the demo\'s own evalDay function body is still present, byte-for-byte (not a function this bridge touches)', templated.script.includes('function evalDay('));
     check('the embedded-mode EMBEDDED flag is present in the templated output (Phase 1 mount hook)', templated.script.includes('const EMBEDDED='));
+    await checkAsync('LIVE BUG FIX - POLICY substitution actually fires here at all (the regex was silently stale, missing `debugPunch:false,` added to the shared demo-engine.js source by the FACE PUNCH BUG FIX - this replace never matched since then, so the WI Console silently kept serving the demo\'s stale fixture POLICY values regardless of real configuration; no test ever caught it until now) - faceTh/wfhCap come from the real store, AND Console Phase 2\'s plAnnual/otMult/hrWa bridge as real fields too', async () => {
+      const policyService = require('../src/attendancePayroll/policyService');
+      await policyService.updatePolicy({ faceThreshold: 0.37, wfhMonthlyCap: 7, plAnnual: 22, otMultiplier: 2, hrWhatsappNumber: '919444555666' }, 'owner@test.local');
+      const t = await apConsoleBridgeService.buildTemplatedConsoleScript('owner@alcoverealty.in');
+      const matches = t.script.includes('faceTh:0.37') && t.script.includes('wfhCap:7') &&
+        t.script.includes('plAnnual:22') && t.script.includes('otMult:2') && t.script.includes('hrWa:"919444555666"') &&
+        !t.script.includes("faceTh:0.5,faceLive:'auto',demoMode:true") /* the demo's own stale fixture line is gone */;
+      await policyService.updatePolicy({ faceThreshold: 0.5, wfhMonthlyCap: 4, plAnnual: 15, otMultiplier: 0, hrWhatsappNumber: '919830000001' }, 'owner@test.local');
+      return matches;
+    });
+
+    await checkAsync('Console Phase 2 - "delDept hide" + "Add department hide": neither button\'s onclick survives in the console-bridged script, and the replacement note is present exactly once', async () => {
+      fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
+      const t = await apConsoleBridgeService.buildTemplatedConsoleScript('owner@alcoverealty.in');
+      new Function(t.script); // eslint-disable-line no-new-func
+      return !t.script.includes('onclick="delDept(') && !t.script.includes('onclick="addDept()') &&
+        t.script.split('Departments come from Employee Data.').length - 1 === 1;
+    });
+    await checkAsync('the SAME hide patch never touches the employee-app bridge (apBridgeService.js) - delDept/addDept stay reachable there, this is console-only', async () => {
+      const apBridgeService = require('../src/attendancePayroll/apBridgeService');
+      const employeeService = require('../src/employeeService');
+      employeeService.getEmployeeData = async () => ({ employees: FAKE_EMPLOYEES.slice() });
+      const result = await apBridgeService.buildTemplatedEngineScript('E1');
+      return result.script.includes('onclick="delDept(') && result.script.includes('onclick="addDept()');
+    });
 
     await checkAsync('Approvals-only HOD gets a scoped script (2 employees, no salary) that is still syntactically valid', async () => {
       fakeAccess = { permission: 'Approvals only', active: true, isOwner: false, readOnly: true, allowedViews: [] };

@@ -60,7 +60,21 @@ const DEFAULT_POLICY = {
   esicLimit: 21000,
   esicEeRate: 0.0075,
   esicErRate: 0.0325,
-  wfhMonthlyCap: 4
+  wfhMonthlyCap: 4,
+  // Console Phase 2 write-hooks (2026-12) - the demo's own policy page
+  // (V.policy) edits these 3 via setPol() too, but until now they were
+  // never backed by a real field here at all - apBridgeService.js/
+  // apConsoleBridgeService.js bridged them as FIXED literals
+  // (plAnnual:15, otMult:0, hrWa:'919830000001') with a comment saying so
+  // explicitly. Defaults below match those exact literals, so bridging
+  // them for real changes nothing for anyone who hasn't used the new
+  // POST /policy route yet. `cutoff`/`geoRadius`/`mpLop` stay OUT of this
+  // store on purpose - the demo's own cutoff input is `disabled` (locked
+  // by design, hardcoded 24th - see attendance-payroll-console.html's
+  // own sbf text) and geoRadius/mpLop have no setPol() UI at all.
+  plAnnual: 15,
+  otMultiplier: 0,
+  hrWhatsappNumber: '919830000001'
 };
 
 const LEGACY_LIVENESS_MODES = { auto: 'ai', blink: 'ai', off: 'ai' };

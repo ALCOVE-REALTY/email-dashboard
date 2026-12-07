@@ -41,9 +41,14 @@ const RP_TEAM_IDS = Array.from({ length: 12 }, (_, i) => 'RP' + (i + 1));
 const FAKE_EMPLOYEES = [
   { employeeId: 'OV1', name: 'Overview Tester One', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'OV2', name: 'Overview Tester Two', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
-  { employeeId: 'RPHOD', name: 'Reports Hod Tester', department: RP_DEPT, status: 'ACTIVE', email: 'rphod@ap-phase5-test.local', emailPersonal: '' },
-  ...RP_TEAM_IDS.map((id, i) => ({ employeeId: id, name: 'Reports Team Member ' + (i + 1), department: RP_DEPT, status: 'ACTIVE', email: '', emailPersonal: '' })),
-  { employeeId: 'RPX', name: 'Reports Outsider', department: RP_OTHER_DEPT, status: 'ACTIVE', email: '', emailPersonal: '' }
+  { employeeId: 'RPHOD', name: 'Reports Hod Tester', department: RP_DEPT, status: 'ACTIVE', email: 'rphod@ap-phase5-test.local', emailPersonal: '', hodEmpCode: '' },
+  // hodEmpCode (2026-12 employee-wise HOD redesign) - each team member's own
+  // Employee Data "HOD-1 ID" is RPHOD; this is a per-EMPLOYEE fact, never a
+  // whole-department one (RPX shares no hodEmpCode with RPHOD despite being
+  // in a different department anyway, kept that way so a stray department-
+  // name-based scope check would fail loudly instead of silently passing).
+  ...RP_TEAM_IDS.map((id, i) => ({ employeeId: id, name: 'Reports Team Member ' + (i + 1), department: RP_DEPT, status: 'ACTIVE', email: '', emailPersonal: '', hodEmpCode: 'RPHOD' })),
+  { employeeId: 'RPX', name: 'Reports Outsider', department: RP_OTHER_DEPT, status: 'ACTIVE', email: '', emailPersonal: '', hodEmpCode: '' }
 ];
 function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
 
@@ -61,7 +66,6 @@ async function main() {
   const sectionAccessService = require('../src/attendancePayroll/sectionAccessService');
   const leaveRequestService = require('../src/attendancePayroll/leaveRequestService');
   const outdoorRequestService = require('../src/attendancePayroll/outdoorRequestService');
-  const departmentService = require('../src/attendancePayroll/departmentService');
   const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');
 
   try {
@@ -143,7 +147,6 @@ async function main() {
     console.log('='.repeat(70));
     console.log('Reports - Request Report (2026-12): ODR type, multi-select, CSV export, HOD team-only scoping');
     console.log('='.repeat(70));
-    await departmentService.setOverlay({ name: RP_DEPT, hodEmpCode: 'RPHOD', managerAccess: true, by: 'owner@test.local' });
     for (const id of RP_TEAM_IDS.concat(['RPX'])) {
       await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: id, policyCode: 'HO', by: 'owner@test.local' });
     }
@@ -187,7 +190,7 @@ async function main() {
       const lines = csv.split('\n');
       return jsonRes.body.items.length === 5 && lines.length === 5 + 1 && lines[0] === 'Type,Employee Code,Employee Name,From,To,Days,Status,Reason,Applied On';
     });
-    await checkAsync('GET /reports/requests - a HOD (Approvals only, resolves via departmentService) sees ONLY their own team\'s records, never the outsider RPX\'s, even when RPX is explicitly included in empCodes', async () => {
+    await checkAsync('GET /reports/requests - a HOD (Approvals only, resolves via hodService - employee-wise HOD-1 ID) sees ONLY their own team\'s records, never the outsider RPX\'s, even when RPX is explicitly included in empCodes', async () => {
       const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests', { email: 'rphod@ap-phase5-test.local', query: { type: 'All', status: 'All', empCodes: RP_TEAM_IDS.concat(['RPX']).join(',') } });
       return res.body.ok && res.body.items.length === 5 && !res.body.items.some((r) => r.empCode === 'RPX');
     });

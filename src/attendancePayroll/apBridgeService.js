@@ -328,9 +328,13 @@ async function buildTemplatedEngineScript(empCode) {
   // are bridged - faceTh/faceLive (used server-side for the real punch
   // verify too) and the payroll constants (pf/esic/wfhCap), scaled from
   // policyService's own fraction shape (0.12) to the demo's own percentage-
-  // number shape (12). plAnnual/mpLop/cutoff/geoRadius/hrWa/otMult have NO
-  // real configurable field anywhere in this codebase yet (flagged, not
-  // guessed) - they stay the demo's own fixture values, same as before.
+  // number shape (12). Console Phase 2 write-hooks (2026-12) added real
+  // fields for plAnnual/otMult/hrWa too (policyService.DEFAULT_POLICY's
+  // own comment explains why their defaults match these exact literals
+  // byte-for-byte) - `mpLop`/`cutoff`/`geoRadius` still have NO real
+  // configurable field anywhere in this codebase (flagged, not guessed;
+  // the demo's own cutoff input is `disabled`, geoRadius/mpLop have no
+  // setPol() UI at all) - they stay the demo's own fixture values.
   const apStore = require('./apStore');
   const policyService = require('./policyService');
   // CRITICAL SECURITY FIX (2026-12 - see PROGRESS_REPORT.md "Round 12"):
@@ -357,10 +361,10 @@ async function buildTemplatedEngineScript(empCode) {
   src = src.replace(
     /let POLICY=\{faceTh:0\.5,faceLive:'auto',demoMode:true,debugPunch:false,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
-      ',demoMode:' + demoModeAllowed + ',debugPunch:' + debugPunchAllowed + ',plAnnual:15,mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
+      ',demoMode:' + demoModeAllowed + ',debugPunch:' + debugPunchAllowed + ',plAnnual:' + jsLiteral(realPolicy.plAnnual) + ',mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
       ',esicEE:' + jsLiteral(realPolicy.esicEeRate * 100) + ',esicER:' + jsLiteral(realPolicy.esicErRate * 100) +
-      ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:\'919830000001\',otMult:0};'
+      ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:' + jsLiteral(realPolicy.hrWhatsappNumber) + ',otMult:' + jsLiteral(realPolicy.otMultiplier) + '};'
   );
 
   return {

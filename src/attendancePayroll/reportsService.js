@@ -23,8 +23,9 @@
 // coincide with a different employee's own listed email - accepted here,
 // same as there, because the failure direction is the SAFE one: an
 // unresolvable email simply sees an EMPTY team, never everyone), then
-// departmentService.managerAccessDepartmentsFor(employeeId) for the
-// department(s) they head. Owner/Full access always sees everyone
+// hodService.teamOf(employeeId) (2026-12 employee-wise HOD redesign -
+// every active employee whose own Employee Data "HOD-1 ID" is them,
+// never a whole department). Owner/Full access always sees everyone
 // regardless - never team-restricted. The caller (the route handler)
 // resolves `scope = { fullAccess, hrEmail }` from sectionAccessService's
 // own resolveAccess() result; this module only ever trusts fullAccess
@@ -35,7 +36,7 @@ const employeeService = require('./../employeeService');
 const leaveRequestService = require('./leaveRequestService');
 const outdoorRequestService = require('./outdoorRequestService');
 const leaveService = require('./leaveService');
-const departmentService = require('./departmentService');
+const hodService = require('./hodService');
 
 async function employeeAttendanceReport(empCode, from, to) {
   const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
@@ -57,11 +58,12 @@ function toCsv(headers, rows) {
 }
 
 // Resolves which employee codes a non-full-access caller's Reports view
-// is restricted to: the real department(s) they head (manager access),
-// ACTIVE employees only, excluding themselves - matching the demo's own
+// is restricted to: every real ACTIVE employee whose own Employee Data
+// "HOD-1 ID" is them (hodService.teamOf, 2026-12 employee-wise HOD
+// redesign - never a whole department), matching the demo's own
 // myTeam() (e.id!==id). An email that doesn't resolve to any employee,
-// or an employee who heads no department, gets an EMPTY team (the
-// restrictive default - this is deliberately never "everyone").
+// or an employee no one reports to, gets an EMPTY team (the restrictive
+// default - this is deliberately never "everyone").
 async function resolveHodTeamEmpCodes(hrEmail) {
   const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
   const normalized = String(hrEmail || '').trim().toLowerCase();
@@ -69,11 +71,8 @@ async function resolveHodTeamEmpCodes(hrEmail) {
   const me = (employees || []).find((e) =>
     (e.email && e.email.toLowerCase() === normalized) || (e.emailPersonal && e.emailPersonal.toLowerCase() === normalized));
   if (!me) return [];
-  const deptNames = await departmentService.managerAccessDepartmentsFor(me.employeeId);
-  if (!deptNames.length) return [];
-  return (employees || [])
-    .filter((e) => e.employeeId !== me.employeeId && e.status === 'ACTIVE' && deptNames.includes(e.department))
-    .map((e) => e.employeeId);
+  const team = await hodService.teamOf(me.employeeId);
+  return team.map((e) => e.employeeId);
 }
 
 // The employees a Reports caller is allowed to pick from in the

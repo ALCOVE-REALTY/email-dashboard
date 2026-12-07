@@ -209,6 +209,51 @@ async function main() {
     await checkAsync('decideRequest again on an already-decided request fails cleanly', async () => (await leaveRequestService.decideRequest(plRequestId, 'Rejected', 'hr@test.local')).ok === false);
 
     console.log('='.repeat(70));
+    console.log('Console Phase 2 write-hooks - cancelRequest/resubmitRequest (demo\'s own cancelReq/resubmit, \'L\' key only - employee self-service)');
+    console.log('='.repeat(70));
+    await leaveService.creditLedger({ empCode: 'LEAVE1E', type: 'PL', days: 10, remark: 'extra seed for cancel/resubmit tests', by: 'owner@test.local' });
+    const TUE = nextDateForWeekday(2, ANCHOR, payCycleService);
+    const WED = nextDateForWeekday(3, ANCHOR, payCycleService);
+    let pendingCancelId, rejectedResubmitId;
+    await checkAsync('setup - a fresh Pending PL request to cancel', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'LEAVE1E', type: 'PL', from: TUE, to: TUE, reason: 'cancel-me', by: 'LEAVE1E' });
+      pendingCancelId = r.record && r.record.id;
+      return r.ok === true && r.record.status === 'Pending';
+    });
+    await checkAsync('setup - a fresh PL request, then Rejected, to resubmit', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'LEAVE1E', type: 'PL', from: WED, to: WED, reason: 'reject-then-resubmit', by: 'LEAVE1E' });
+      rejectedResubmitId = r.record && r.record.id;
+      if (!r.ok) return false;
+      const dec = await leaveRequestService.decideRequest(rejectedResubmitId, 'Rejected', 'hr@test.local');
+      return dec.ok === true && dec.record.status === 'Rejected';
+    });
+    await checkAsync('cancelRequest on a nonexistent id fails cleanly', async () => (await leaveRequestService.cancelRequest('no-such-id', 'LEAVE1E')).ok === false);
+    await checkAsync('cancelRequest refuses a non-Pending request (the already-Approved plRequestId from above)', async () => (await leaveRequestService.cancelRequest(plRequestId, 'LEAVE1E')).ok === false);
+    await checkAsync('cancelRequest succeeds on a genuinely Pending request, moving it to Cancelled with a trail entry', async () => {
+      const r = await leaveRequestService.cancelRequest(pendingCancelId, 'LEAVE1E');
+      return r.ok === true && r.record.status === 'Cancelled' && r.record.trail.some((t) => t.s === 'Cancelled');
+    });
+    await checkAsync('resubmitRequest refuses a non-Rejected request (the just-Cancelled pendingCancelId)', async () => (await leaveRequestService.resubmitRequest(pendingCancelId, 'LEAVE1E')).ok === false);
+    await checkAsync('resubmitRequest succeeds on a genuinely Rejected request, moving it back to Pending with a trail entry', async () => {
+      const r = await leaveRequestService.resubmitRequest(rejectedResubmitId, 'LEAVE1E');
+      return r.ok === true && r.record.status === 'Pending' && r.record.trail.some((t) => t.s === 'Resubmitted');
+    });
+    await checkAsync('AttendX POST /leave-requests/:id/cancel - a different employee cannot cancel someone else\'s request (404, ownership check)', async () => {
+      const r2 = await leaveRequestService.createRequest({ empCode: 'LEAVE1E', type: 'PL', from: addDaysLocal(WED, 7), to: addDaysLocal(WED, 7), reason: 'not-yours', by: 'LEAVE1E' });
+      const res = await callRoute(attendxRoutes, 'post', '/leave-requests/:id/cancel', { empCode: 'WFH1E', params: { id: r2.record.id } });
+      return res.status === 404;
+    });
+    await checkAsync('AttendX POST /leave-requests/:id/cancel - the real owner succeeds', async () => {
+      const r2 = await leaveRequestService.createRequest({ empCode: 'LEAVE1E', type: 'PL', from: addDaysLocal(WED, 14), to: addDaysLocal(WED, 14), reason: 'cancel-via-route', by: 'LEAVE1E' });
+      const res = await callRoute(attendxRoutes, 'post', '/leave-requests/:id/cancel', { empCode: 'LEAVE1E', params: { id: r2.record.id } });
+      return res.status !== 404 && res.body.ok === true && res.body.record.status === 'Cancelled';
+    });
+    await checkAsync('AttendX POST /leave-requests/:id/resubmit - a different employee cannot resubmit someone else\'s request (404, ownership check)', async () => {
+      const res = await callRoute(attendxRoutes, 'post', '/leave-requests/:id/resubmit', { empCode: 'WFH1E', params: { id: rejectedResubmitId } });
+      return res.status === 404;
+    });
+
+    console.log('='.repeat(70));
     console.log('WFH rule FINAL (approval-based, no punch) - overlay, Comp-off auto-credit, split leave');
     console.log('='.repeat(70));
     function addDaysLocal(ymd, n) {
