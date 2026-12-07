@@ -237,9 +237,9 @@ async function main() {
     await checkAsync('registerFace succeeds for E1 with consent', async () => (await faceTemplateService.registerFace({ empCode: 'E1', descriptor: DESC_A, consent: true, registeredBy: 'owner@test.local' })).ok === true);
     await checkAsync('registerFace for E2 with a near-identical descriptor is rejected as a likely duplicate of E1', async () => (await faceTemplateService.registerFace({ empCode: 'E2', descriptor: DESC_A_NEAR, consent: true })).ok === false);
     await checkAsync('registerFace for E2 with a genuinely different descriptor succeeds', async () => (await faceTemplateService.registerFace({ empCode: 'E2', descriptor: DESC_B, consent: true, registeredBy: 'owner@test.local' })).ok === true);
-    await checkAsync('listMeta never exposes the encrypted template or a raw descriptor', async () => {
+    await checkAsync('listMeta never exposes a raw descriptor - every stored template is encrypted', async () => {
       const items = await faceTemplateService.listMeta();
-      return items.every((m) => typeof m.templateEncrypted === 'string' && !Array.isArray(m.templateEncrypted));
+      return items.every((m) => m.templates.length > 0 && m.templates.every((t) => typeof t.templateEncrypted === 'string' && !Array.isArray(t.templateEncrypted)));
     });
     await checkAsync('verifyMatch for E1 with E1\'s own (near-identical) live descriptor matches', async () => {
       const r = await faceTemplateService.verifyMatch('E1', DESC_A_NEAR, 0.5);

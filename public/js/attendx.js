@@ -843,5 +843,20 @@
   document.getElementById('axMoreCloseBtn').addEventListener('click', () => closeSheet('axMoreSheet'));
   document.getElementById('axMoreLogoutBtn').addEventListener('click', doLogout);
 
+  // FINAL DEVICE RULE (2026-12, direct instruction) - a device HR just
+  // reset (or any other revoked session) bounces here via attendx-demo.html's
+  // s.onerror / demo-engine.js's own 401 redirect, both appending
+  // ?reason=device-reset - shown in the SAME red error box the OTP flow
+  // already uses (demo-style look, no new CSS).
+  (function showDeviceResetMessageIfAny() {
+    try {
+      if (new URLSearchParams(location.search).get('reason') !== 'device-reset') return;
+      const errEl = document.getElementById('axPhoneErr');
+      if (!errEl) return;
+      errEl.textContent = 'Your device was reset by HR. Please log in again.';
+      errEl.classList.remove('hidden');
+    } catch (err) { /* best-effort only */ }
+  })();
+
   checkSession();
 })();

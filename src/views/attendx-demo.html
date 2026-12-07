@@ -50,7 +50,7 @@
     (function () {
       var s = document.createElement('script');
       s.src = '/api/attendx/demo-engine.js';
-      s.onerror = function () { window.location.href = '/attendx'; };
+      s.onerror = function () { window.location.href = '/attendx?reason=device-reset'; };
       s.onload = function () {
         // WRITE direction (rule C.6) - loaded only after the engine
         // script above has already run once, so every global it wraps

@@ -93,6 +93,39 @@ async function clearFaceMismatches(empCode) {
   if (redis) await redis.del(FACE_FAIL_PREFIX + empCode);
 }
 
+// FACE PUNCH BUG FIX (2026-12, direct instruction) - DEBUG PANEL data.
+// Real per-attempt numbers (best face distance per frame, nearest-OTHER-
+// employee distance, anti-spoof scores, which check actually rejected)
+// so a real failing attempt can be diagnosed from real webcam data,
+// instead of guessing - but NEVER in production, and NEVER unless this
+// machine is genuinely a local/dev store (same gate devLogin.js/
+// apHolidaysService's migration/apBridgeService's demoMode already use -
+// AP_LOCAL_STORE=1 AND not NODE_ENV==='production'). A production punch
+// response never carries this field at all, not even an empty one.
+function debugPunchEnabled() {
+  return apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
+}
+function buildDebugPayload({ faceResult, liveness } = {}) {
+  if (!debugPunchEnabled()) return undefined;
+  const out = {};
+  if (faceResult && Array.isArray(faceResult.frames)) {
+    out.faceFrames = faceResult.frames.map((f) => ({
+      distance: Number(f.distance.toFixed(3)),
+      nearestOtherDistance: f.nearestOtherDistance != null ? Number(f.nearestOtherDistance.toFixed(3)) : null,
+      matched: f.matched
+    }));
+    out.faceBestDistance = faceResult.bestDistance != null ? Number(faceResult.bestDistance.toFixed(3)) : null;
+  } else if (faceResult && faceResult.error) {
+    out.faceError = faceResult.error;
+  }
+  if (liveness) {
+    out.antiSpoofAvgScore = Number(liveness.avgScore.toFixed(3));
+    out.antiSpoofMinScore = liveness.minScore != null ? Number(liveness.minScore.toFixed(3)) : null;
+    out.antiSpoofPerFrame = (liveness.perFrame || []).map((s) => Number(s.toFixed(3)));
+  }
+  return out;
+}
+
 function getClient() {
   return apStore.getClient();
 }
@@ -259,27 +292,30 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
 
   const policy = await policyService.getPolicy();
 
-  // 1:1 IDENTITY - every one of >= 3 separately-captured frames must
-  // INDEPENDENTLY clear the strict threshold and the nearest-other check
-  // (faceTemplateService.verifyMatchStrict - no averaging/majority vote).
-  const faceResult = await faceTemplateService.verifyMatchStrict(empCode, faceDescriptors, policy.faceThreshold);
-  if (!faceResult.ok) { await logRejection(empCode, 'face_error', { error: faceResult.error }); return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE }; }
+  // BEST-OF-N IDENTITY (FACE PUNCH BUG FIX, 2026-12 - see faceTemplateService.
+  // verifyMatchBestOfN's own comment): the punch is accepted as soon as ANY
+  // ONE of the >= 3 separately-captured frames clears the threshold against
+  // the employee's own best-matching stored template, and isn't a closer
+  // match to another employee on that same frame. Replaces the earlier
+  // "every frame must independently match" rule.
+  const faceResult = await faceTemplateService.verifyMatchBestOfN(empCode, faceDescriptors, policy.faceThreshold);
+  if (!faceResult.ok) { await logRejection(empCode, 'face_error', { error: faceResult.error }); return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult }) }; }
   if (!faceResult.matched) {
     await logRejection(empCode, 'face_no_match', { frames: faceResult.frames });
     await recordFaceMismatch(empCode);
-    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
+    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult }) };
   }
 
   // AI ANTI-SPOOF (passive liveness) - a real MiniFASNet score per
   // submitted frame, averaged (antiSpoofService.assessLiveness). A
   // confidently-fake score rejects outright regardless of mode.
   const liveness = await antiSpoofService.assessLiveness(antiSpoofFrames);
-  if (!liveness.ok) { await logRejection(empCode, 'liveness_error', { error: liveness.error }); return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE }; }
+  if (!liveness.ok) { await logRejection(empCode, 'liveness_error', { error: liveness.error }); return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult }) }; }
 
   if (liveness.avgScore < policy.livenessChallengeScore) {
     await logRejection(empCode, 'spoof_detected', { avgScore: liveness.avgScore });
     await punchFlagService.recordSpoofRejection(empCode, 'spoof_detected');
-    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
+    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
   }
 
   // 'ai_strict' (explicit opt-in, HR site-wise) always runs the active
@@ -294,21 +330,21 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     const consumed = await challengeTokenService.consumeChallenge(challengeToken, empCode);
     if (!consumed) {
       await logRejection(empCode, 'challenge_expired');
-      return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
+      return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
     }
     const passed = challengeTokenService.yawSwingMatchesDirection(consumed.direction, challengeYaws);
     if (!passed) {
       await logRejection(empCode, 'challenge_failed', { direction: consumed.direction });
-      return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
+      return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
     }
     challengeResult = { direction: consumed.direction, passed: true };
   } else if (liveness.avgScore < policy.livenessPassScore) {
     if (antiSpoofFrames.length < BORDERLINE_RETRY_FRAME_COUNT) {
-      return { ok: false, requiresMoreFrames: true };
+      return { ok: false, requiresMoreFrames: true, debug: buildDebugPayload({ faceResult, liveness }) };
     }
     await logRejection(empCode, 'spoof_borderline_after_retry', { avgScore: liveness.avgScore });
     await punchFlagService.recordSpoofRejection(empCode, 'spoof_borderline_after_retry');
-    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE };
+    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
   }
 
   // resolveMode's WFH/outdoor-access lookups are for TODAY (the real
@@ -324,8 +360,8 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     distanceM: modeResult.distanceM != null ? modeResult.distanceM : null,
     outdoorAccessId: modeResult.outdoorAccessId || null, duty: modeResult.duty || null, site: modeResult.site || null,
     face: {
-      score: faceResult.maxDistance != null ? Math.max(0, Math.round((1 - faceResult.maxDistance / 1.2) * 100)) : null,
-      dist: faceResult.maxDistance != null ? Number(faceResult.maxDistance.toFixed(3)) : null,
+      score: faceResult.bestDistance != null ? Math.max(0, Math.round((1 - faceResult.bestDistance / 1.2) * 100)) : null,
+      dist: faceResult.bestDistance != null ? Number(faceResult.bestDistance.toFixed(3)) : null,
       liveScore: Number(liveness.avgScore.toFixed(3)),
       livenessMode: policy.livenessMode,
       challenge: challengeResult
@@ -335,7 +371,7 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   };
   await saveRecord(record);
   await clearFaceMismatches(empCode);
-  return { ok: true, record };
+  return { ok: true, record, debug: buildDebugPayload({ faceResult, liveness }) };
 }
 
 // MULTIPLE PUNCH rule - the button state machine (point 3): no IN yet
@@ -361,5 +397,5 @@ async function todayState(empCode) {
 module.exports = {
   listRecords, listForEmployee, recordPunch, todayState, resolveMode,
   getFaceLockRemainingMs, FACE_FAIL_MAX, FACE_LOCK_MS,
-  UNAUTHORIZED_FACE_MESSAGE, BORDERLINE_RETRY_FRAME_COUNT
+  UNAUTHORIZED_FACE_MESSAGE, BORDERLINE_RETRY_FRAME_COUNT, debugPunchEnabled
 };

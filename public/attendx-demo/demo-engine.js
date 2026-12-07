@@ -27,7 +27,7 @@ function dl(name,rows){const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g
 /* ================= MASTER DATA ================= */
 const REALNOW=new Date();const TODAY=(()=>{const d=new Date(REALNOW.getFullYear(),REALNOW.getMonth(),REALNOW.getDate());return d>=new Date(2026,9,25)?d:new Date(2026,11,2)})();
 const APP='ess';let ME=(()=>{try{return localStorage.getItem('attendx_me')||'ALC1042'}catch(_){return 'ALC1042'}})();const MGR='ALC1001';
-let POLICY={faceTh:0.5,faceLive:'auto',demoMode:true,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0};
+let POLICY={faceTh:0.5,faceLive:'auto',demoMode:true,debugPunch:false,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0};
 /* pay cycles 25th → 24th, generated up to the cycle that contains today (rolls over automatically on the 25th) */
 const CYCLES=(()=>{const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];const fixed={'2026-09':3,'2026-10':4,'2026-11':1,'2026-12':2};const out=[];let n=5;
  const last=TODAY>new Date(2026,10,25)?TODAY:new Date(2026,10,25);for(let c=new Date(2026,7,25);c<=last;c=new Date(c.getFullYear(),c.getMonth()+1,25)){const e=new Date(c.getFullYear(),c.getMonth()+1,24);const key=e.getFullYear()+'-'+String(e.getMonth()+1).padStart(2,'0');
@@ -148,7 +148,7 @@ function faceLoad(){if(FACE.p)return FACE.p;FACE.st='loading';
    FACE.st='ready';res(true)}catch(e){FACE.st='failed';FACE.err=e&&e.message||'load error';FACE.p=null;res(false)}};
   if(window.faceapi)return go2();const sc=document.createElement('script');sc.src=FACE_CDN+'/dist/face-api.js';sc.onload=go2;sc.onerror=()=>{FACE.st='failed';FACE.err='Face engine could not be downloaded';FACE.p=null;sc.remove();res(false)};document.head.appendChild(sc)});
  return FACE.p}
-const fOpts=s=>new faceapi.TinyFaceDetectorOptions({inputSize:s||224,scoreThreshold:.5});
+const fOpts=s=>new faceapi.TinyFaceDetectorOptions({inputSize:s||224,scoreThreshold:.35});
 const fDist=(a,b)=>{let s=0;for(let i=0;i<a.length;i++){const d=a[i]-b[i];s+=d*d}return Math.sqrt(s)};
 const fScore=d=>Math.max(0,Math.min(100,Math.round((1-d/1.2)*100)));
 const faceTh=()=>+POLICY.faceTh||0.5;
@@ -158,12 +158,18 @@ function fLive(lm){const p=lm.positions;const ear=(a,b,c,d,e,f)=>(Math.hypot(p[b
  const E=(ear(36,37,38,39,40,41)+ear(42,43,44,45,46,47))/2;const lx=(p[36].x+p[39].x)/2,rx=(p[42].x+p[45].x)/2;const yaw=(p[30].x-(lx+rx)/2)/Math.max(1,rx-lx);return {E,yaw}}
 /* best other-employee match — stops a colleague punching for someone else */
 function fNearestOther(desc,me){let best=null;Object.keys(FACES).forEach(id=>{if(id===me)return;const d=fDist(desc,FACES[id].d);if(!best||d<best.d)best={id,d}});return best}
+/* DEBUG PANEL (AP_LOCAL_STORE + non-production only, see POLICY.debugPunch / punchService.debugPunchEnabled) -
+   surfaces per-attempt client detection stats and the server's own real reject reason/distances so a real
+   webcam attempt can be diagnosed directly, never shown to a real employee in production. */
+function debugNote(msg){if(!POLICY.debugPunch)return;CAM.dbg=CAM.dbg||[];CAM.dbg.push({t:Date.now(),msg});if(CAM.dbg.length>30)CAM.dbg.shift();renderDebugPanel()}
+function renderDebugPanel(){if(!POLICY.debugPunch)return;const el=$('#pdbg');if(!el)return;const lines=(CAM.dbg||[]).slice(-14).map(e=>`<div>${new Date(e.t).toLocaleTimeString('en-IN',{hour12:false})} · ${e.msg}</div>`).join('');el.innerHTML=`<div style="color:#fff;font-weight:600;margin-bottom:4px">DEBUG (local test store only)</div>${lines}`}
+function debugServerNote(result){if(!POLICY.debugPunch||!result||!result.debug)return;const d=result.debug;const parts=[];if(Array.isArray(d.faceFrames))d.faceFrames.forEach((f,i)=>parts.push('frame'+(i+1)+' dist='+f.distance+(f.nearestOtherDistance!=null?' nearestOther='+f.nearestOtherDistance:'')+' matched='+f.matched));if(d.faceBestDistance!=null)parts.push('best='+d.faceBestDistance);if(d.faceError)parts.push('face error: '+d.faceError);if(d.antiSpoofAvgScore!=null)parts.push('antiSpoof avg='+d.antiSpoofAvgScore+(d.antiSpoofMinScore!=null?' min='+d.antiSpoofMinScore:''));if(result.error)parts.push('server said: '+result.error);debugNote('server reply — '+(parts.join(' · ')||'(no detail)'))}
 
 /* ---- punch flow ---- */
-let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,done:false,frames:[],lastCapture:0,challenge:null,frameTarget:3};
+let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,done:false,frames:[],lastCapture:0,challenge:null,frameTarget:3,rejectStreak:0,dbg:[]};
 function stopCam(){CAM.loop=false;if(CAM.stream){CAM.stream.getTracks().forEach(t=>t.stop());CAM.stream=null}if(CAM.clock){clearInterval(CAM.clock);CAM.clock=null}}
 function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's IN and OUT are already marked");return}if(type==='OUT'&&!todayState().i){toast('Punch IN first');return}
- stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,frames:[],lastCapture:0,challenge:null,frameTarget:3,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
+ stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,frames:[],lastCapture:0,challenge:null,frameTarget:3,rejectStreak:0,dbg:[],live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
  const reg=FACES[ME];
  openM(`<div class="fv"><div class="fvh"><button class="fvb" onclick="closeM()" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><div class="fvt"><b>Face Verification</b><span>Punch ${type}</span></div><button class="fvb" onclick="closeM();go('attendance')" aria-label="Attendance history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg></button></div>
  <div class="fvbody"><div class="camwrap" id="camwrap"><video id="pvid" autoplay playsinline muted></video><div class="fring" id="fring"><i></i><i></i><i></i><i></i></div><div class="fvok" id="fvok"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><div class="camst" id="camst">${reg?'Starting camera…':''}</div></div>
@@ -174,6 +180,7 @@ function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's 
  <div class="fvr"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5a7 7 0 0 0-7 7c0 5.2 7 12 7 12s7-6.8 7-12a7 7 0 0 0-7-7Zm0 9.6a2.6 2.6 0 1 1 0-5.2 2.6 2.6 0 0 1 0 5.2Z"/></svg><div><span>Location</span><b id="plocv">Getting your location…</b></div></div></div>
  <div id="ploc" class="locbox">📍 Getting your current location…</div>
  <div id="fvdone"></div>
+ ${POLICY.debugPunch?'<div id="pdbg" style="margin-top:10px;padding:8px 10px;background:#0b1220;color:#8fd3ff;border-radius:8px;font:11px/1.5 ui-monospace,monospace;max-height:160px;overflow:auto"></div>':''}
  <div class="row" style="justify-content:center;margin-top:12px" id="pbtns"><button class="btn" onclick="closeM()">Cancel</button></div></div></div>`);$('#mc').classList.add('mfv');
  const tick=()=>{const a=$('#pclock');if(!a)return stopCam();const n=new Date();a.textContent=n.toLocaleTimeString('en-IN',{hour12:true}).toUpperCase();$('#pdate').textContent=DOWF[n.getDay()].slice(0,3)+', '+fdy(n);fvSync()};tick();CAM.clock=setInterval(tick,1000);
  getLoc();
@@ -200,10 +207,13 @@ function camFail(m){const st=$('#camst');if(st){st.textContent='⚠ '+m;st.class
 async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst');if(!CAM.loop||!v){return}
  if(!v.videoWidth){setTimeout(faceLoop,80);return}
  let r=null;try{r=await faceapi.detectSingleFace(v,fOpts(224)).withFaceLandmarks(true).withFaceDescriptor()}catch(e){}
+ if(!r){try{r=await faceapi.detectSingleFace(v,fOpts(320)).withFaceLandmarks(true).withFaceDescriptor()}catch(e){}}
  if(!CAM.loop||!$('#pvid'))return;
- if(!r){st.textContent='Position your face inside the frame';ring.className='fring';setTimeout(faceLoop,60);return}
+ if(!r){if(!CAM.match){st.textContent='Position your face inside the frame';ring.className='fring';st.className='camst'}setTimeout(faceLoop,60);return}
  const bw=r.detection.box.width/v.videoWidth;
- if(bw<.22){st.textContent='Move a little closer';ring.className='fring warn';setTimeout(faceLoop,60);return}
+ if(bw<.22){if(!CAM.match){st.textContent='Move a little closer';ring.className='fring warn';st.className='camst'}setTimeout(faceLoop,60);return}
+ if(!CAM.match&&r.detection.score<.6){st.textContent='Face not clear — move to better light';ring.className='fring warn';st.className='camst'}
+ if(!CAM.match)debugNote('detect size='+bw.toFixed(3)+' score='+r.detection.score.toFixed(3));
  /* SECURITY-FIRST (direct instruction): identity + anti-spoof are verified server-side only, in
     confirmPunch() - never locally against FACES[ME].d (never bridged to the client, by design - see
     apBridgeService.buildFaces). This loop only captures live frames (face-api descriptor + two-scale
@@ -218,7 +228,7 @@ async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst
   CAM.frames.push({descriptor:Array.from(r.descriptor),scale2p7Pixels:Array.from(faceAntiSpoofCrop(v,r.detection.box,2.7,80)),scale4p0Pixels:Array.from(faceAntiSpoofCrop(v,r.detection.box,4.0,80)),yaw:L.yaw});
   CAM.lastCapture=now2;
   if(CAM.frames.length>=CAM.frameTarget){CAM.match={ms:Math.round(performance.now()-CAM.t0)};fStep('fs1','ok')}}
- if(CAM.match){ring.className='fring ok';if(lv.ok){fStep('fs2','ok')}else{st.textContent=CAM.challenge?'Turn your head '+CAM.challenge.direction+'…':'✓ '+emp(ME).name.split(' ')[0]+' · hold still';fStep('fs2','wait')}}
+ if(CAM.match){ring.className='fring ok';st.className='camst';if(lv.ok){fStep('fs2','ok')}else{st.textContent=CAM.challenge?'Turn your head '+CAM.challenge.direction+'…':'✓ '+emp(ME).name.split(' ')[0]+' · hold still';fStep('fs2','wait')}}
  else if(CAM.challenge){st.textContent='Turn your head '+CAM.challenge.direction+'…';ring.className='fring warn'}
  if(tryAutoPunch())return;
  setTimeout(faceLoop,40)}
@@ -263,8 +273,9 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   challengeYaws:CAM.challenge?CAM.frames.map(f=>f.yaw):undefined,
   clientTimestamp:new Date().toISOString()};
  let result;
- try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});result=await res.json()}
+ try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(res.status===401){location.href='/attendx?reason=device-reset';return}result=await res.json()}
  catch(e){result={ok:false,error:'Could not reach the server — check connection and retry.'}}
+ debugServerNote(result);
  if(result&&result.requiresChallenge){
   CAM.challenge={token:result.challenge.token,direction:result.challenge.direction};
   CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
@@ -276,11 +287,17 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   faceLoop();return}
  if(!result||!result.ok){
   CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;CAM.challenge=null;CAM.frameTarget=3;
+  CAM.rejectStreak=(CAM.rejectStreak||0)+1;
+  if(CAM.rejectStreak<2){
+   const ring0=$('#fring');if(ring0)ring0.className='fring warn';
+   const st0=$('#camst');if(st0){st0.textContent='Verifying…';st0.className='camst'}
+   CAM.loop=true;faceLoop();return}
   const ring=$('#fring');if(ring)ring.className='fring bad';
   const st=$('#fvst');if(st){st.className='fvst bad';st.innerHTML=`<span class="fvdot"><svg viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="3" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span><b>${(result&&result.error)||'Verification failed'}</b>`}
   const st2=$('#camst');if(st2){st2.textContent='Unauthorized face';st2.className='camst bad'}
   const b=$('#pbtns');if(b)b.innerHTML=`<button class="btn p" onclick="punchSheet('${CAM.type}')">↻ Try again</button><button class="btn" onclick="closeM()">Cancel</button>`;
   CAM.loop=true;faceLoop();return}
+ CAM.rejectStreak=0;
  CAM.snap=fvSnap();stopCam();
  const r=result.record;const now=new Date(r.serverTs);
  const p={id:r.id,emp:ME,type:r.type,date:ymd(now),sd:r.shiftDate,ts:now.toISOString(),lat:r.lat,lng:r.lng,acc:r.accuracyM,dist:r.distanceM,inside:r.mode==='OFFICE',wfh:r.mode==='WFH',mode:r.mode,odaId:r.outdoorAccessId,duty:r.duty,site:r.site,

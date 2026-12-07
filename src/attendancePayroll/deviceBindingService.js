@@ -5,35 +5,40 @@
 // device-bound session - but until now nothing ever COMPARED that
 // deviceId against anything: any device could log in freely. This file
 // is the actual binding: the FIRST device an employee ever logs in from
-// is auto-bound (no HR step needed for day-one onboarding); every LATER
-// login from a DIFFERENT device is held as a pending "device change
-// request" - no session is issued for it - until Owner/Full access
-// approves it (binding the new device AND revoking the old device's
-// session via employeeAuthService.revokeEmployeeSessions, so the old,
-// possibly-compromised device can't keep punching) or rejects it
-// (binding stays exactly as it was, nothing changes for the old device).
+// is auto-bound (no HR step needed for day-one onboarding).
+//
+// FINAL DEVICE RULE (your own direct instruction, 2026-12, REPLACES the
+// earlier "pending device-change-request + HR approve/reject" design):
+// a login from any OTHER device is blocked outright - no request is ever
+// created, no "request device change" action exists anywhere for the
+// employee. The attempt is just flagged for HR review
+// (listBlockedLoginAttempts, surfaced in the HR console's "Flagged"
+// list). The device NEVER changes silently or automatically - the only
+// way to let a new device in is HR proactively using the existing
+// "Reset device" action (resetBinding, unchanged), which clears the
+// binding AND revokes the old device's session right away, so the old
+// phone's very next request is logged out. The device is also never
+// shared the OTHER way - the same deviceId can't bind to a second
+// employee either (deviceOwner reverse index below).
 //
 // KNOWN EDGE CASE (flagged, not solved here): getDeviceId() in
 // public/js/attendx.js falls back to a fresh id ('no-storage-' + Date.now())
 // whenever localStorage is unavailable (e.g. private/incognito browsing)
 // - on a device like that, EVERY login looks like a brand-new device,
-// which would perpetually require HR approval. Acceptable for a company-
-// mandated attendance app used from a normal phone browser/PWA; a real
-// fix (e.g. a server-remembered fallback) is a follow-up, not blocking.
+// which would perpetually be blocked. Acceptable for a company-mandated
+// attendance app used from a normal phone browser/PWA; a real fix (e.g.
+// a server-remembered fallback) is a follow-up, not blocking.
 const apStore = require('./apStore');
 const employeeService = require('./../employeeService');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 
 const BINDING_PREFIX = 'ap-device-binding:';
-const REQUEST_PREFIX = 'ap-device-change-request:';
-const REQUEST_IDS_KEY = 'ap-device-change-request-ids';
+const DEVICE_OWNER_PREFIX = 'ap-device-owner:'; // deviceId -> empCode (reverse index, rule: one device = one employee too)
 const AUDIT_GROUP = 'attendance-payroll-device-binding';
+const BLOCKED_LOGIN_ACTIONS = new Set(['login-blocked-new-device', 'login-blocked-device-in-use']);
 
 function getClient() {
   return apStore.getClient();
-}
-function newId() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
 async function getBinding(empCode) {
@@ -45,12 +50,20 @@ async function getBinding(empCode) {
     return typeof raw === 'string' ? JSON.parse(raw) : raw;
   } catch (err) { return null; }
 }
+async function getDeviceOwner(deviceId) {
+  const redis = getClient();
+  if (!redis) return null;
+  try {
+    return (await redis.get(DEVICE_OWNER_PREFIX + deviceId)) || null;
+  } catch (err) { return null; }
+}
 
 async function saveBinding(empCode, deviceId, by) {
   const redis = getClient();
   if (!redis) return null;
   const record = { empCode, deviceId, boundAt: Date.now(), by: by || null };
   await redis.set(BINDING_PREFIX + empCode, JSON.stringify(record));
+  await redis.set(DEVICE_OWNER_PREFIX + deviceId, empCode);
   return record;
 }
 
@@ -64,91 +77,52 @@ async function resetBinding(empCode, by) {
   if (!emp) return { ok: false, error: 'Unknown employee code.' };
   const redis = getClient();
   const before = await getBinding(empCode);
-  if (redis) await redis.del(BINDING_PREFIX + empCode);
+  if (redis) {
+    await redis.del(BINDING_PREFIX + empCode);
+    if (before && before.deviceId) await redis.del(DEVICE_OWNER_PREFIX + before.deviceId);
+  }
   const employeeAuthService = require('./employeeAuthService');
   await employeeAuthService.revokeEmployeeSessions(empCode, by);
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'reset', before, after: null, source: by || null });
   return { ok: true };
 }
 
-async function saveRequest(record) {
-  const redis = getClient();
-  if (!redis) return null;
-  await redis.set(REQUEST_PREFIX + record.id, JSON.stringify(record));
-  await redis.sadd(REQUEST_IDS_KEY, record.id);
-  return record;
-}
-async function getRequest(id) {
-  const redis = getClient();
-  if (!redis) return null;
-  try {
-    const raw = await redis.get(REQUEST_PREFIX + id);
-    if (!raw) return null;
-    return typeof raw === 'string' ? JSON.parse(raw) : raw;
-  } catch (err) { return null; }
-}
-async function listChangeRequests({ status } = {}) {
-  const redis = getClient();
-  if (!redis) return [];
-  try {
-    const ids = (await redis.smembers(REQUEST_IDS_KEY)) || [];
-    if (!ids.length) return [];
-    const raws = await redis.mget(...ids.map((id) => REQUEST_PREFIX + id));
-    const all = raws.map((raw) => { try { return typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (err) { return null; } }).filter(Boolean);
-    const filtered = status ? all.filter((r) => r.status === status) : all;
-    return filtered.sort((a, b) => b.requestedAt - a.requestedAt);
-  } catch (err) { return []; }
-}
-
 // The core login-time hook - called from attendxRoutes.js right after a
 // successful OTP/one-time-code verify, BEFORE issueSession. Never issues
-// or blocks a session itself - just reports what the caller should do.
+// a session itself - just reports whether the caller may proceed.
 async function checkDeviceAndMaybeBind(empCode, deviceId) {
   const normalizedDeviceId = String(deviceId || '').trim();
   if (!normalizedDeviceId) return { ok: true, bound: true }; // no deviceId sent at all - nothing to bind against, fail open (never block a login over a missing client-side value)
   const existing = await getBinding(empCode);
   if (!existing) {
+    // Rule: the same device can't be bound to a DIFFERENT employee either -
+    // checked even on this employee's own first-ever login.
+    const ownerOfDevice = await getDeviceOwner(normalizedDeviceId);
+    if (ownerOfDevice && ownerOfDevice !== empCode) {
+      await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'login-blocked-device-in-use', before: null, after: { empCode, deviceId: normalizedDeviceId, ownerOfDevice }, source: 'auto' });
+      return { ok: false, error: 'This device is already linked to another employee’s account. Kindly contact HR.' };
+    }
     await saveBinding(empCode, normalizedDeviceId, 'auto-first-login');
     await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'first-bind', before: null, after: { empCode, deviceId: normalizedDeviceId }, source: 'auto' });
     return { ok: true, bound: true, firstBind: true };
   }
   if (existing.deviceId === normalizedDeviceId) return { ok: true, bound: true };
 
-  // Different device - never silently re-bind. Reuse an already-pending
-  // request for this EXACT new device (never spam a fresh request every
-  // time the same new device retries login while still waiting).
-  const pending = await listChangeRequests({ status: 'pending' });
-  const already = pending.find((r) => r.empCode === empCode && r.newDeviceId === normalizedDeviceId);
-  if (already) return { ok: false, changeRequested: true, requestId: already.id };
-
-  const record = {
-    id: newId(), empCode, oldDeviceId: existing.deviceId, newDeviceId: normalizedDeviceId,
-    requestedAt: Date.now(), status: 'pending', decidedBy: null, decidedAt: null
-  };
-  await saveRequest(record);
-  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'change-requested', before: existing, after: record, source: 'auto' });
-  return { ok: false, changeRequested: true, requestId: record.id };
+  // Different device than this employee's own bound one - blocked outright,
+  // never silently re-bound and never turned into a request. HR must
+  // proactively use "Reset device" once satisfied this is genuine.
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'login-blocked-new-device', before: existing, after: { empCode, deviceId: normalizedDeviceId }, source: 'auto' });
+  return { ok: false, error: 'This account is logged in on another device. Kindly contact HR to reset your device.' };
 }
 
-async function decideChangeRequest(requestId, decision, by) {
-  const request = await getRequest(requestId);
-  if (!request) return { ok: false, error: 'That device change request no longer exists.' };
-  if (request.status !== 'pending') return { ok: false, error: 'That request has already been decided.' };
-  if (decision !== 'approved' && decision !== 'rejected') return { ok: false, error: 'Unknown decision.' };
-
-  const updated = Object.assign({}, request, { status: decision, decidedBy: by || null, decidedAt: Date.now() });
-  await saveRequest(updated);
-
-  if (decision === 'approved') {
-    await saveBinding(request.empCode, request.newDeviceId, by || null);
-    const employeeAuthService = require('./employeeAuthService');
-    await employeeAuthService.revokeEmployeeSessions(request.empCode, by || null);
-  }
-  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'change-decided', before: request, after: updated, source: by || null });
-  return { ok: true, request: updated };
+// HR-facing "Flagged" list feed - every blocked login attempt (a new
+// device, or a device already claimed by someone else), read-only, never
+// mutated in place (the underlying audit trail is append-only).
+async function listBlockedLoginAttempts(limit) {
+  const entries = await settingsAuditLog.listSettingsAudit(AUDIT_GROUP, limit || 200);
+  return entries.filter((e) => e && BLOCKED_LOGIN_ACTIONS.has(e.action) && e.after && e.after.empCode);
 }
 
 module.exports = {
-  getBinding, saveBinding, resetBinding, checkDeviceAndMaybeBind,
-  listChangeRequests, decideChangeRequest
+  getBinding, saveBinding, resetBinding, checkDeviceAndMaybeBind, listBlockedLoginAttempts
 };

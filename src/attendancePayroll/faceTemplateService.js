@@ -21,6 +21,15 @@ const AUDIT_GROUP = 'attendance-payroll-face-templates';
 // Phase 2's own seed default mirrors the demo's "Standard 0.50").
 const DUPLICATE_DISTANCE_THRESHOLD = 0.45;
 const DESCRIPTOR_LENGTH = 128;
+// FACE PUNCH BUG FIX (2026-12, direct instruction) - MULTIPLE TEMPLATES per
+// employee (e.g. one photo upload + a couple of live-camera angles), not
+// just one. Matching (verifyMatchBestOfN) checks a live frame against
+// EVERY one of this employee's stored templates and keeps the best (lowest
+// distance) - a real face naturally looks a little different from a single
+// old registration photo (lighting, angle, glasses), and a second/third
+// template closes that gap without loosening the duplicate-face check
+// (still run against every OTHER employee's every template, unchanged).
+const MAX_TEMPLATES_PER_EMPLOYEE = 3;
 
 function getClient() {
   return apStore.getClient();
@@ -32,6 +41,29 @@ function encryptDescriptor(floatArray) {
 
 function decryptDescriptor(payload) {
   return cryptoUtil.decryptJson('AP_FACE_ENCRYPTION_KEY', payload);
+}
+
+function newTemplateId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// Back-compat read path - an older record (before multi-template support)
+// stored a single `templateEncrypted` directly on the record, no
+// `templates` array at all. Normalizing on every read means no migration
+// script is needed and no existing stored face is ever invalidated.
+function normalizeMeta(record) {
+  if (!record) return null;
+  if (Array.isArray(record.templates)) return record;
+  if (!record.templateEncrypted) return Object.assign({}, record, { templates: [] });
+  return Object.assign({}, record, {
+    templates: [{
+      id: newTemplateId(),
+      templateEncrypted: record.templateEncrypted,
+      quality: record.quality || null,
+      source: 'legacy',
+      addedAt: record.registeredAt || Date.now()
+    }]
+  });
 }
 
 // Euclidean distance between two 128-d descriptors - same formula the
@@ -71,19 +103,25 @@ async function listMeta() {
 }
 
 // Checked BEFORE encrypting/storing anything - decrypts every OTHER
-// employee's template to compare (small headcount, fine to do on every
-// registration attempt) and rejects if the new face is a near-match to
-// someone already registered (handover §6d anti-buddy-punching rule,
-// enforced again at registration time, not just at punch time).
+// employee's EVERY template to compare (small headcount, fine to do on
+// every registration/punch attempt) and rejects if the new/live face is a
+// near-match to someone already registered (handover §6d anti-buddy-
+// punching rule, enforced again at registration time, not just at punch
+// time) - multi-template (up to MAX_TEMPLATES_PER_EMPLOYEE) never loosens
+// this: the BEST (closest) match across every other employee's every
+// template still wins.
 async function findNearestOther(descriptor, excludeEmpCode) {
   const all = await listMeta();
   let best = null;
-  for (const meta of all) {
-    if (meta.empCode === excludeEmpCode) continue;
-    let otherDescriptor;
-    try { otherDescriptor = decryptDescriptor(meta.templateEncrypted); } catch (err) { continue; }
-    const d = descriptorDistance(descriptor, otherDescriptor);
-    if (!best || d < best.distance) best = { empCode: meta.empCode, distance: d };
+  for (const raw of all) {
+    const meta = normalizeMeta(raw);
+    if (!meta || meta.empCode === excludeEmpCode) continue;
+    for (const t of meta.templates) {
+      let otherDescriptor;
+      try { otherDescriptor = decryptDescriptor(t.templateEncrypted); } catch (err) { continue; }
+      const d = descriptorDistance(descriptor, otherDescriptor);
+      if (!best || d < best.distance) best = { empCode: meta.empCode, distance: d };
+    }
   }
   return best;
 }
@@ -92,7 +130,7 @@ function validateDescriptor(descriptor) {
   return Array.isArray(descriptor) && descriptor.length === DESCRIPTOR_LENGTH && descriptor.every((n) => typeof n === 'number' && Number.isFinite(n));
 }
 
-async function registerFace({ empCode, descriptor, quality, consent, registeredBy }) {
+async function registerFace({ empCode, descriptor, quality, consent, registeredBy, source }) {
   // NOTE: the "local test store only" restriction (direct instruction,
   // 2026-12) is enforced at the HTTP route layer (attendancePayrollRoutes.js),
   // not here - this function is also called directly by test fixtures
@@ -106,18 +144,33 @@ async function registerFace({ empCode, descriptor, quality, consent, registeredB
   if (dup && dup.distance < DUPLICATE_DISTANCE_THRESHOLD) {
     return { ok: false, error: 'This face appears to already be registered to another employee.' };
   }
-  const before = await getMeta(empCode);
-  const record = {
-    empCode,
+  const before = normalizeMeta(await getMeta(empCode));
+  // FACE PUNCH BUG FIX (2026-12) - ADD a template (up to
+  // MAX_TEMPLATES_PER_EMPLOYEE), never just replace the one on file. Once
+  // already at the cap, the OLDEST template is dropped automatically - no
+  // "pick one to replace" step is needed for a simple re-register; HR can
+  // still Remove + register fresh for a full reset.
+  let templates = before ? before.templates.slice() : [];
+  if (templates.length >= MAX_TEMPLATES_PER_EMPLOYEE) {
+    templates = templates.slice().sort((a, b) => a.addedAt - b.addedAt).slice(1);
+  }
+  templates.push({
+    id: newTemplateId(),
     templateEncrypted: encryptDescriptor(descriptor),
     // No photo/thumbnail is ever stored (direct instruction) - only the
     // encrypted descriptor. A thumbnailDataUrl the client sends anyway is
     // never read here.
     quality: Number(quality) || null,
+    source: source || 'upload',
+    addedAt: Date.now()
+  });
+  const record = {
+    empCode,
+    templates,
     consentBy: registeredBy || null,
     consentAt: Date.now(),
     registeredBy: registeredBy || null,
-    registeredAt: Date.now()
+    registeredAt: Date.now() // most recent template's addedAt - back-compat for apBridgeService/attendance-payroll.js's own "registered on" display
   };
   await saveMeta(record);
   // Never log the descriptor itself - audit the fact of registration only
@@ -125,11 +178,11 @@ async function registerFace({ empCode, descriptor, quality, consent, registeredB
   // reusing the record as-is).
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, {
     action: before ? 're-registered' : 'registered',
-    before: before ? { empCode: before.empCode, registeredAt: before.registeredAt } : null,
-    after: { empCode: record.empCode, registeredAt: record.registeredAt },
+    before: before ? { empCode: before.empCode, registeredAt: before.registeredAt, templateCount: before.templates.length } : null,
+    after: { empCode: record.empCode, registeredAt: record.registeredAt, templateCount: templates.length },
     source: registeredBy || null
   });
-  return { ok: true, record: { empCode, registeredAt: record.registeredAt } };
+  return { ok: true, record: { empCode, registeredAt: record.registeredAt, templateCount: templates.length } };
 }
 
 async function removeFace(empCode, by) {
@@ -143,47 +196,58 @@ async function removeFace(empCode, by) {
 }
 
 // Server-side re-verification for Phase 3's punch flow - decrypts ONLY
-// this one employee's stored template, compares, and also checks the
-// live descriptor isn't a closer match to anyone else (handover §6d).
-// The live descriptor passed in is used only for this one comparison and
-// is never itself stored anywhere.
+// this one employee's stored templates, compares against the BEST (lowest
+// distance) one, and also checks the live descriptor isn't a closer match
+// to anyone else (handover §6d). The live descriptor passed in is used
+// only for this one comparison and is never itself stored anywhere.
 async function verifyMatch(empCode, liveDescriptor, threshold) {
   if (!validateDescriptor(liveDescriptor)) return { ok: false, error: 'No usable face descriptor was provided.' };
-  const meta = await getMeta(empCode);
-  if (!meta) return { ok: false, error: 'Face not registered.' };
-  const template = decryptDescriptor(meta.templateEncrypted);
-  const distance = descriptorDistance(liveDescriptor, template);
+  const meta = normalizeMeta(await getMeta(empCode));
+  if (!meta || !meta.templates.length) return { ok: false, error: 'Face not registered.' };
+  let distance = Infinity;
+  for (const t of meta.templates) {
+    const d = descriptorDistance(liveDescriptor, decryptDescriptor(t.templateEncrypted));
+    if (d < distance) distance = d;
+  }
   const nearestOther = await findNearestOther(liveDescriptor, empCode);
   const matchesOtherInstead = Boolean(nearestOther && nearestOther.distance < distance && nearestOther.distance < threshold);
   const matched = distance < threshold && !matchesOtherInstead;
   return { ok: true, matched, distance, nearestOtherDistance: nearestOther ? nearestOther.distance : null };
 }
 
-// CRITICAL SECURITY FIX (2026-12 - see PROGRESS_REPORT.md "Round 12"): a
-// SINGLE frame's distance occasionally fell under threshold by chance
-// against the WRONG person when the captured image was degraded (e.g. a
-// recaptured photo-of-a-screen loses fidelity, making the descriptor
-// noisier). `verifyMatch` above is kept only for callers that still need
-// a single-frame comparison (punch-reject preview, older tests) - the
-// real punch flow must use THIS function instead: every one of >= 3
-// separately-captured live frames must INDEPENDENTLY clear the threshold
-// and the nearest-other check. One bad frame is enough to reject the
-// whole punch - there is no averaging/majority vote, by design, since
-// averaging is exactly what would let one spoofed/degraded frame drag
-// a borderline match over the line.
-async function verifyMatchStrict(empCode, liveDescriptors, threshold) {
+// FACE PUNCH BUG FIX (2026-12, direct instruction after a live incident -
+// a registered employee, AR000356, genuinely could not punch for 30+
+// seconds even looking directly at the camera). This REPLACES the old
+// "every one of >= 3 frames must independently match" rule (verifyMatchStrict,
+// see PROGRESS_REPORT.md "Round 12") with BEST-OF-N: the client still
+// captures >= 3 separately-captured live frames, but the punch is accepted
+// as soon as ANY ONE frame's best-matching template clears the threshold
+// (and that same frame isn't a closer match to another employee) - a
+// single noisy/blurry frame (ordinary webcam quality, not a spoof) no
+// longer rejects an otherwise-genuine attempt. This does not loosen
+// anti-spoof (antiSpoofService.assessLiveness, averaged across ALL
+// frames, unchanged) or the anti-buddy-punching nearest-other check (run
+// on every frame, exactly as before) - only the "one bad frame kills the
+// whole batch" identity strictness is relaxed, and multi-template
+// matching (MAX_TEMPLATES_PER_EMPLOYEE) gives a real face more than one
+// genuine angle/lighting condition to clear in the first place.
+async function verifyMatchBestOfN(empCode, liveDescriptors, threshold) {
   if (!Array.isArray(liveDescriptors) || liveDescriptors.length < 3) {
     return { ok: false, error: 'At least 3 separately-captured face frames are required.' };
   }
   if (!liveDescriptors.every(validateDescriptor)) {
     return { ok: false, error: 'No usable face descriptor was provided.' };
   }
-  const meta = await getMeta(empCode);
-  if (!meta) return { ok: false, error: 'Face not registered.' };
-  const template = decryptDescriptor(meta.templateEncrypted);
+  const meta = normalizeMeta(await getMeta(empCode));
+  if (!meta || !meta.templates.length) return { ok: false, error: 'Face not registered.' };
+  const ownTemplates = meta.templates.map((t) => decryptDescriptor(t.templateEncrypted));
   const frames = [];
   for (const liveDescriptor of liveDescriptors) {
-    const distance = descriptorDistance(liveDescriptor, template);
+    let distance = Infinity;
+    for (const template of ownTemplates) {
+      const d = descriptorDistance(liveDescriptor, template);
+      if (d < distance) distance = d;
+    }
     const nearestOther = await findNearestOther(liveDescriptor, empCode);
     const matchesOtherInstead = Boolean(nearestOther && nearestOther.distance < distance && nearestOther.distance < threshold);
     frames.push({
@@ -192,12 +256,19 @@ async function verifyMatchStrict(empCode, liveDescriptors, threshold) {
       matched: distance < threshold && !matchesOtherInstead
     });
   }
-  const matched = frames.every((f) => f.matched);
-  return { ok: true, matched, frames, maxDistance: Math.max(...frames.map((f) => f.distance)) };
+  const matched = frames.some((f) => f.matched);
+  // bestDistance - the distance actually used to accept (the best MATCHING
+  // frame) when matched; otherwise the closest attempt across all frames,
+  // purely for the reject-side debug/score display (never shown to the
+  // employee as a raw number - see punchService.js's UNAUTHORIZED_FACE_MESSAGE).
+  const bestDistance = matched
+    ? Math.min(...frames.filter((f) => f.matched).map((f) => f.distance))
+    : Math.min(...frames.map((f) => f.distance));
+  return { ok: true, matched, frames, bestDistance };
 }
 
 module.exports = {
-  DUPLICATE_DISTANCE_THRESHOLD, DESCRIPTOR_LENGTH,
-  descriptorDistance, validateDescriptor,
-  listMeta, getMeta, registerFace, removeFace, findNearestOther, verifyMatch, verifyMatchStrict
+  DUPLICATE_DISTANCE_THRESHOLD, DESCRIPTOR_LENGTH, MAX_TEMPLATES_PER_EMPLOYEE,
+  descriptorDistance, validateDescriptor, normalizeMeta,
+  listMeta, getMeta, registerFace, removeFace, findNearestOther, verifyMatch, verifyMatchBestOfN
 };

@@ -31,15 +31,20 @@ const AUDIT_GROUP = 'attendance-payroll-policy';
 // Any legacy stored value ('auto'/'blink'/'off') is upgraded to 'ai' on
 // read (normalizeLivenessMode below) - never silently kept insecure.
 //
-// faceThreshold also moves from the old "Standard 0.50" default to
-// "Strict 0.45" (handover §6d's own two named presets) - 1:1 identity
-// matching now additionally requires EVERY one of 3 separately-captured
-// live frames to independently clear this threshold (faceTemplateService.
-// verifyMatchStrict), not just a single frame, closing the other half of
-// the same incident (a single noisy/degraded frame occasionally fell
-// under the old looser 0.50 cutoff by chance).
+// FACE PUNCH BUG FIX (2026-12, direct instruction after a live incident -
+// a registered employee, AR000356, genuinely could not punch for 30+
+// seconds straight even looking directly at the camera): the "Strict 0.45
+// + every one of >=3 frames must independently match" combination from
+// the incident above was TOO strict for a normal webcam - a single noisy/
+// blurry frame (common on a laptop webcam under ordinary lighting) failed
+// the WHOLE batch, even though most frames matched fine. Reverted to
+// "Standard 0.50" (handover §6d's own two named presets) now that
+// faceTemplateService's matching is best-of-N across frames (any ONE
+// frame clearing the threshold, plus the anti-buddy-punching nearest-
+// other check on that same frame, is enough) instead of requiring every
+// frame to independently pass - see verifyMatchBestOfN's own comment.
 const DEFAULT_POLICY = {
-  faceThreshold: 0.45,
+  faceThreshold: 0.5,
   livenessMode: 'ai', // 'ai' | 'ai_strict' - see comment above, nothing else is valid anymore
   // Anti-spoof (MiniFASNet) thresholds - the real/spoof score is a 0-1
   // "real" class probability, averaged across every submitted crop (see

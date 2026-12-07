@@ -12,6 +12,7 @@
 const apStore = require('./apStore');
 const payCycleService = require('./payCycleService');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
+const deviceBindingService = require('./deviceBindingService');
 
 // Same group name punchService.js's own logRejection() already writes
 // every punch rejection to - read here, never written under a second name.
@@ -96,13 +97,23 @@ async function recordSpoofRejection(empCode, reason) {
   return { count: n, blocked: false };
 }
 
-// HR-facing "Flagged punches" list - a READ of the SAME rejection audit
+// HR-facing "Flagged" list - merges two independently-logged sources into
+// one feed HR reviews in one place: (1) a READ of the SAME rejection audit
 // trail punchService.js's own logRejection() already writes every
 // rejection to (REJECTION_AUDIT_GROUP), filtered to genuine spoof signals
-// only - never a second, parallel log of its own.
+// only, and (2) deviceBindingService's own blocked-login-attempt log
+// (FINAL DEVICE RULE, 2026-12 - a login from an unrecognized/already-claimed
+// device). Neither source is a second, parallel log of its own - this
+// function only reads and merges what each already writes.
 async function listFlaggedPunches(limit) {
-  const entries = await settingsAuditLog.listSettingsAudit(REJECTION_AUDIT_GROUP, limit || 200);
-  return entries.filter((e) => e && e.after && isSpoofReason(e.after.reason));
+  const lim = limit || 200;
+  const [rejectionEntries, deviceEntries] = await Promise.all([
+    settingsAuditLog.listSettingsAudit(REJECTION_AUDIT_GROUP, lim),
+    deviceBindingService.listBlockedLoginAttempts(lim)
+  ]);
+  const spoof = rejectionEntries.filter((e) => e && e.after && isSpoofReason(e.after.reason)).map((e) => Object.assign({ kind: 'spoof' }, e));
+  const device = deviceEntries.map((e) => Object.assign({ kind: 'device' }, e));
+  return spoof.concat(device).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, lim);
 }
 
 // "Clear" - HR has reviewed a flagged entry and dismissed it as fine

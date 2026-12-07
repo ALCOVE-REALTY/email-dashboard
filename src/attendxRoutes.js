@@ -86,7 +86,7 @@ router.post('/auth/verify-otp', async (req, res) => {
   // deviceBindingService.js's own header for the full first-bind / change-
   // request flow.
   const deviceCheck = await deviceBindingService.checkDeviceAndMaybeBind(result.empCode, deviceId);
-  if (!deviceCheck.ok) return res.status(403).json({ ok: false, error: 'This account is already linked to another device. A device change request has been sent to HR for approval.', changeRequested: true });
+  if (!deviceCheck.ok) return res.status(403).json({ ok: false, error: deviceCheck.error });
   await employeeAuthService.issueSession(req, res, { empCode: result.empCode, deviceId });
   res.json({ ok: true });
 });
@@ -96,7 +96,7 @@ router.post('/auth/verify-one-time-code', async (req, res) => {
   const result = await employeeAuthService.verifyOneTimeCode({ code, deviceId });
   if (!result.ok) return res.status(400).json(result);
   const deviceCheck = await deviceBindingService.checkDeviceAndMaybeBind(result.empCode, deviceId);
-  if (!deviceCheck.ok) return res.status(403).json({ ok: false, error: 'This account is already linked to another device. A device change request has been sent to HR for approval.', changeRequested: true });
+  if (!deviceCheck.ok) return res.status(403).json({ ok: false, error: deviceCheck.error });
   await employeeAuthService.issueSession(req, res, { empCode: result.empCode, deviceId });
   res.json({ ok: true });
 });

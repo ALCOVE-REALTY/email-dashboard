@@ -346,11 +346,18 @@ async function buildTemplatedEngineScript(empCode) {
   // check at all. NODE_ENV==='production' now always wins, exactly like
   // every other dev-only gate in this feature.
   const demoModeAllowed = apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
+  // debugPunch (FACE PUNCH BUG FIX, 2026-12) - bridges the exact same real
+  // gate punchService.debugPunchEnabled() already enforces server-side (the
+  // server never even INCLUDES a `debug` field in its response unless this
+  // is true) - gates the client's own debug panel the same way demoMode
+  // gates "Demo only · simulate match": never present outside AP_LOCAL_STORE
+  // + non-production, not even as a hidden/disabled element.
+  const debugPunchAllowed = punchService.debugPunchEnabled();
   const realPolicy = await policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY);
   src = src.replace(
-    /let POLICY=\{faceTh:0\.5,faceLive:'auto',demoMode:true,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0\};/,
+    /let POLICY=\{faceTh:0\.5,faceLive:'auto',demoMode:true,debugPunch:false,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
-      ',demoMode:' + demoModeAllowed + ',plAnnual:15,mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
+      ',demoMode:' + demoModeAllowed + ',debugPunch:' + debugPunchAllowed + ',plAnnual:15,mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
       ',esicEE:' + jsLiteral(realPolicy.esicEeRate * 100) + ',esicER:' + jsLiteral(realPolicy.esicErRate * 100) +
       ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:\'919830000001\',otMult:0};'

@@ -338,8 +338,8 @@ router.post('/faces', async (req, res) => {
   // faceTemplateService.registerFace() itself, which test fixtures across
   // this codebase call directly with AP_LOCAL_STORE deliberately off.
   if (!apStore.isLocalStoreEnabled()) return res.status(400).json({ ok: false, error: 'Face registration is only available on a local test store for now (AP_LOCAL_STORE=1) - ask before enabling it against real employee data.' });
-  const { empCode, descriptor, quality, consent } = req.body || {};
-  const result = await faceTemplateService.registerFace({ empCode, descriptor, quality, consent, registeredBy: req.hrUser.email });
+  const { empCode, descriptor, quality, consent, source } = req.body || {};
+  const result = await faceTemplateService.registerFace({ empCode, descriptor, quality, consent, registeredBy: req.hrUser.email, source });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });
@@ -413,21 +413,6 @@ router.post('/employee-access/:empCode/reset-device', async (req, res) => {
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });
-router.get('/device-change-requests', async (req, res) => {
-  const access = await gateOwnerOrFullAccess(req, res);
-  if (!access) return;
-  const items = await deviceBindingService.listChangeRequests(req.query.status ? { status: req.query.status } : {});
-  res.json({ ok: true, items });
-});
-router.post('/device-change-requests/:id/decide', async (req, res) => {
-  const access = await gateOwnerOrFullAccess(req, res);
-  if (!access) return;
-  const decision = (req.body || {}).decision;
-  const result = await deviceBindingService.decideChangeRequest(req.params.id, decision, req.hrUser.email);
-  if (!result.ok) return res.status(400).json(result);
-  res.json(result);
-});
-
 // Part C - "Flagged punches" + 3-spoof-per-day auto-block. Owner/Full
 // access only, same gate as device binding above (both are security
 // actions, not everyday attendance edits).

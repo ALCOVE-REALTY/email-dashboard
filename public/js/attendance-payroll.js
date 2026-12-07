@@ -912,7 +912,6 @@
     if (accessSelect) accessSelect.innerHTML = employeeOptionsHtml(employees, null);
     await refreshFacesList();
     await loadMatchingSettings();
-    await refreshDeviceRequests();
     await refreshFlaggedPunches();
   }
   // Matching settings (2026-12, direct instruction) - global bridge onto
@@ -1005,39 +1004,6 @@
       () => { infoEl.textContent = 'Device binding cleared for ' + empCode + '.'; },
       { toastFn: errElToast(errEl) });
   });
-  async function refreshDeviceRequests() {
-    const listEl = document.getElementById('apDeviceRequestsList');
-    if (!listEl) return;
-    listEl.innerHTML = '<div class="wf-rem-empty">Loading…</div>';
-    try {
-      const res = await fetch('/api/attendance/device-change-requests?status=pending');
-      const data = await res.json();
-      renderDeviceRequests(data.items || []);
-    } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
-  }
-  function renderDeviceRequests(items) {
-    const listEl = document.getElementById('apDeviceRequestsList');
-    if (!items.length) { listEl.innerHTML = '<div class="wf-rem-empty">No pending device-change requests.</div>'; return; }
-    listEl.innerHTML = items.map((r) =>
-      '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between;flex-wrap:wrap">' +
-        '<span>' + escapeHtml(r.empCode) + ' - requested ' + new Date(r.requestedAt).toLocaleString() + '</span>' +
-        '<span style="display:flex;gap:6px">' +
-          '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-device-decide="' + escapeHtml(r.id) + '|approved">Approve</button>' +
-          '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-device-decide="' + escapeHtml(r.id) + '|rejected">Reject</button>' +
-        '</span>' +
-      '</div>'
-    ).join('');
-  }
-  document.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-ap-device-decide]');
-    if (!btn) return;
-    const [id, decision] = btn.dataset.apDeviceDecide.split('|');
-    if (decision === 'approved' && !confirm('Approve this new device? It will revoke the old device\'s session.')) return;
-    withBusy(btn, () => fetch('/api/attendance/device-change-requests/' + encodeURIComponent(id) + '/decide', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision })
-    }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not decide.'); return result; }),
-      () => refreshDeviceRequests(), { toastFn: (msg) => alert(msg) });
-  });
   async function refreshFlaggedPunches() {
     const listEl = document.getElementById('apFlaggedPunchesList');
     if (!listEl) return;
@@ -1061,8 +1027,11 @@
     listEl.innerHTML = Object.keys(byEmp).map((empCode) => {
       const entries = byEmp[empCode];
       const latest = entries[0];
+      const hasDevice = entries.some((e) => e.kind === 'device');
+      const hasSpoof = entries.some((e) => e.kind !== 'device');
+      const kindLabel = (hasSpoof ? 'spoof' : '') + (hasSpoof && hasDevice ? ' + ' : '') + (hasDevice ? 'unrecognized device login' : '');
       return '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between;flex-wrap:wrap">' +
-        '<span>' + escapeHtml(empCode) + ' - ' + entries.length + ' flagged, latest ' + new Date(latest.at).toLocaleString() + '</span>' +
+        '<span>' + escapeHtml(empCode) + ' - ' + entries.length + ' flagged (' + kindLabel + '), latest ' + new Date(latest.at).toLocaleString() + '</span>' +
         '<span style="display:flex;gap:6px">' +
           '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-flag-action="' + escapeHtml(empCode) + '|clear">Clear</button>' +
           '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-flag-action="' + escapeHtml(empCode) + '|block">Block</button>' +

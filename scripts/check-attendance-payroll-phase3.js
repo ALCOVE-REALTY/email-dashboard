@@ -415,9 +415,10 @@ async function main() {
     console.log('='.repeat(70));
     await officeLocationService.upsertLocation({ name: 'HQ', lat: 22.5517, lng: 88.3516, radiusM: 150, by: 'owner@test.local' });
     const E1_DESCRIPTOR = new Array(128).fill(0).map((_, i) => i * 0.001);
-    // CRITICAL SECURITY FIX (2026-12): the punch flow now requires >= 3
-    // separately-captured live frames, every one independently re-verified
-    // against the stored template (faceTemplateService.verifyMatchStrict) -
+    // The punch flow requires >= 3 separately-captured live frames,
+    // re-verified against the stored template(s) with BEST-OF-N matching
+    // (faceTemplateService.verifyMatchBestOfN - FACE PUNCH BUG FIX, 2026-12,
+    // replacing the earlier "every frame must independently match" rule) -
     // these 3 are each a tiny bit different, same as 3 real consecutive
     // camera frames of the same live person.
     const E1_LIVE_FRAMES = [0.0001, 0.0002, 0.0003].map((d) => E1_DESCRIPTOR.map((n) => n + d));
@@ -452,10 +453,11 @@ async function main() {
       return r.ok === false && r.error === punchService.UNAUTHORIZED_FACE_MESSAGE;
     });
     await checkAsync('recordPunch rejects a face that does not match (a colleague\'s face is refused)', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
-    await checkAsync('recordPunch rejects when only ONE of the 3 frames is a genuine match (no averaging/majority vote - every frame must independently pass)', async () => {
+    await checkAsync('verifyMatchBestOfN matches when some (not all) of the frames individually clear the threshold (FACE PUNCH BUG FIX - best-of-N, ANY one genuine frame is enough, not every frame) - checked directly against faceTemplateService, never via recordPunch, so this never leaves a punch record behind to affect the punch-flow tests below', async () => {
       const mixedFrames = [E1_LIVE_FRAMES[0], E1_LIVE_FRAMES[1], OTHER_DESCRIPTOR];
-      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: mixedFrames, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
-      return r.ok === false;
+      const policy = await policyService.getPolicy();
+      const r = await faceTemplateService.verifyMatchBestOfN('E1', mixedFrames, policy.faceThreshold);
+      return r.ok === true && r.matched === true;
     });
     await checkAsync('recordPunch rejects a location outside every office, with no WFH/outdoor access', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
 
@@ -706,9 +708,9 @@ async function main() {
     console.log('Routes - Matching settings (apFaces page, 2026-12 direct instruction) - global faceThreshold/livenessMode bridge');
     console.log('='.repeat(70));
     await checkAsync('GET /policy/matching - Approvals only (apFaces not in its list) gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/policy/matching', { email: 'approvals-p3@test.local' })).status === 403);
-    await checkAsync('GET /policy/matching - Full access returns the real policy (default "ai")', async () => {
+    await checkAsync('GET /policy/matching - Full access returns the real policy (default "ai", faceThreshold 0.5 - FACE PUNCH BUG FIX reverted Strict 0.45 back to Standard 0.5 now that matching is best-of-N)', async () => {
       const res = await callAttendanceRoute(attendancePayrollRoutes, 'get', '/policy/matching', { email: 'full-p3@test.local' });
-      return res.status !== 403 && res.body.ok === true && res.body.livenessMode === 'ai' && res.body.faceThreshold === 0.45;
+      return res.status !== 403 && res.body.ok === true && res.body.livenessMode === 'ai' && res.body.faceThreshold === 0.5;
     });
     await checkAsync('POST /policy/matching - Approvals only gets 403, never writes', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy/matching', { email: 'approvals-p3@test.local', body: { faceThreshold: 0.5, livenessMode: 'ai_strict' } })).status === 403);
     await checkAsync('POST /policy/matching - rejects an invalid livenessMode (never silently falls back)', async () => {
@@ -724,12 +726,12 @@ async function main() {
       if (saveRes.status === 403 || !saveRes.body.ok || saveRes.body.livenessMode !== 'ai_strict') return false;
       const getRes = await callAttendanceRoute(attendancePayrollRoutes, 'get', '/policy/matching', { email: 'full-p3@test.local' });
       const matches = getRes.body.ok === true && getRes.body.livenessMode === 'ai_strict' && getRes.body.faceThreshold === 0.5;
-      await policyService.updatePolicy({ faceThreshold: 0.45, livenessMode: 'ai' }, 'owner@test.local');
+      await policyService.updatePolicy({ faceThreshold: 0.5, livenessMode: 'ai' }, 'owner@test.local');
       return matches;
     });
 
     console.log('='.repeat(70));
-    console.log('Part C - deviceBindingService ("AttendX Device" binding / ONNO SAFEGUARD)');
+    console.log('Part C - deviceBindingService ("AttendX Device" binding / FINAL DEVICE RULE, 2026-12)');
     console.log('='.repeat(70));
     await checkAsync('PC3 has no device binding yet', async () => (await deviceBindingService.getBinding('PC3')) === null);
     await checkAsync('first-ever login auto-binds the device, no HR step needed', async () => {
@@ -737,7 +739,7 @@ async function main() {
       const binding = await deviceBindingService.getBinding('PC3');
       return r.ok === true && r.firstBind === true && binding && binding.deviceId === 'device-R';
     });
-    await checkAsync('a later login from the SAME device passes straight through, no pending request', async () => {
+    await checkAsync('a later login from the SAME device passes straight through', async () => {
       const r = await deviceBindingService.checkDeviceAndMaybeBind('PC3', 'device-R');
       return r.ok === true && !r.firstBind;
     });
@@ -749,67 +751,48 @@ async function main() {
       const session = await employeeAuthService.readSession({ headers: { cookie: oldSessionCookie } });
       return session && session.empCode === 'PC3' && session.deviceId === 'device-R';
     });
-    let firstRequestId;
-    await checkAsync('a login from a DIFFERENT device never silently rebinds - creates a pending change request instead', async () => {
+    await checkAsync('FINAL DEVICE RULE: a login from a DIFFERENT device is blocked outright - no request, no pending state, binding never changes', async () => {
       const r = await deviceBindingService.checkDeviceAndMaybeBind('PC3', 'device-S');
-      firstRequestId = r.requestId;
       const binding = await deviceBindingService.getBinding('PC3');
-      return r.ok === false && r.changeRequested === true && typeof firstRequestId === 'string' && binding.deviceId === 'device-R';
+      return r.ok === false && !r.changeRequested && /logged in on another device/i.test(r.error) && binding.deviceId === 'device-R';
     });
-    await checkAsync('the SAME new device retrying login reuses the SAME pending request, never a second one', async () => {
-      const r = await deviceBindingService.checkDeviceAndMaybeBind('PC3', 'device-S');
-      return r.ok === false && r.requestId === firstRequestId;
-    });
-    await checkAsync('listChangeRequests({status:"pending"}) shows the real request for PC3', async () => {
-      const items = await deviceBindingService.listChangeRequests({ status: 'pending' });
-      const mine = items.find((i) => i.id === firstRequestId);
-      return mine && mine.empCode === 'PC3' && mine.oldDeviceId === 'device-R' && mine.newDeviceId === 'device-S';
-    });
-    await checkAsync('rejecting a change request leaves the binding completely unchanged', async () => {
-      const r = await deviceBindingService.decideChangeRequest(firstRequestId, 'rejected', 'full-p3@test.local');
-      const binding = await deviceBindingService.getBinding('PC3');
-      return r.ok === true && r.request.status === 'rejected' && binding.deviceId === 'device-R';
-    });
-    await checkAsync('the old session (device-R) is STILL valid after a reject - nothing was revoked', async () => {
+    await checkAsync('the old session (device-R) is STILL valid - a blocked login attempt never revokes anything', async () => {
       const session = await employeeAuthService.readSession({ headers: { cookie: oldSessionCookie } });
       return session && session.empCode === 'PC3';
     });
-    await checkAsync('deciding an already-decided request a second time fails cleanly, never re-applies', async () => {
-      const r = await deviceBindingService.decideChangeRequest(firstRequestId, 'approved', 'full-p3@test.local');
-      return r.ok === false && /already been decided/i.test(r.error);
+    await checkAsync('the blocked attempt is flagged for HR review (listBlockedLoginAttempts)', async () => {
+      const items = await deviceBindingService.listBlockedLoginAttempts();
+      const mine = items.filter((i) => i.after && i.after.empCode === 'PC3');
+      return mine.length >= 1 && mine[0].action === 'login-blocked-new-device';
     });
-    await checkAsync('deciding an unknown request id fails cleanly', async () => {
-      const r = await deviceBindingService.decideChangeRequest('no-such-request-id', 'approved', 'full-p3@test.local');
-      return r.ok === false && /no longer exists/i.test(r.error);
+    await checkAsync('punchFlagService.listFlaggedPunches() shows the SAME device-mismatch flag (one merged HR-facing list)', async () => {
+      const items = await punchFlagService.listFlaggedPunches();
+      return items.some((i) => i.kind === 'device' && i.after && i.after.empCode === 'PC3');
     });
-    let secondRequestId;
-    await checkAsync('the rejected device trying again opens a genuinely NEW pending request (the old one is no longer pending)', async () => {
+    await checkAsync('retrying the same new device is blocked again, every time - never auto-approved by repetition', async () => {
       const r = await deviceBindingService.checkDeviceAndMaybeBind('PC3', 'device-S');
-      secondRequestId = r.requestId;
-      return r.ok === false && r.changeRequested === true && secondRequestId !== firstRequestId;
-    });
-    await checkAsync('deciding with an unknown decision string fails cleanly', async () => {
-      const r = await deviceBindingService.decideChangeRequest(secondRequestId, 'maybe', 'full-p3@test.local');
-      return r.ok === false && /unknown decision/i.test(r.error);
-    });
-    await checkAsync('approving a change request binds the NEW device AND revokes the OLD device\'s session', async () => {
-      const r = await deviceBindingService.decideChangeRequest(secondRequestId, 'approved', 'full-p3@test.local');
       const binding = await deviceBindingService.getBinding('PC3');
-      const oldSessionNowInvalid = (await employeeAuthService.readSession({ headers: { cookie: oldSessionCookie } })) === null;
-      return r.ok === true && binding.deviceId === 'device-S' && oldSessionNowInvalid;
+      return r.ok === false && binding.deviceId === 'device-R';
+    });
+    await checkAsync('FINAL DEVICE RULE: the same device cannot also bind to a SECOND employee (device-R is PC3\'s)', async () => {
+      const r = await deviceBindingService.checkDeviceAndMaybeBind('PC-OTHER-EMP', 'device-R');
+      const binding = await deviceBindingService.getBinding('PC-OTHER-EMP');
+      return r.ok === false && /already linked to another employee/i.test(r.error) && binding === null;
     });
     await checkAsync('resetBinding on an unknown employee code fails cleanly', async () => (await deviceBindingService.resetBinding('NO-SUCH-EMP', 'full-p3@test.local')).ok === false);
     await checkAsync('resetBinding clears the binding entirely and revokes the current session', async () => {
-      const req = { headers: {} }; const res = fakeRes();
-      await employeeAuthService.issueSession(req, res, { empCode: 'PC3', deviceId: 'device-S' });
-      const cookie = res._headers['Set-Cookie'][0].split(';')[0];
       const r = await deviceBindingService.resetBinding('PC3', 'full-p3@test.local');
       const binding = await deviceBindingService.getBinding('PC3');
-      const sessionNowInvalid = (await employeeAuthService.readSession({ headers: { cookie } })) === null;
+      const sessionNowInvalid = (await employeeAuthService.readSession({ headers: { cookie: oldSessionCookie } })) === null;
       return r.ok === true && binding === null && sessionNowInvalid;
     });
-    await checkAsync('after a reset, the very next login (any device) auto-binds again, same as day one', async () => {
-      const r = await deviceBindingService.checkDeviceAndMaybeBind('PC3', 'device-T');
+    await checkAsync('after a reset, the very next login (the previously-blocked NEW device) auto-binds, same as day one', async () => {
+      const r = await deviceBindingService.checkDeviceAndMaybeBind('PC3', 'device-S');
+      const binding = await deviceBindingService.getBinding('PC3');
+      return r.ok === true && r.firstBind === true && binding.deviceId === 'device-S';
+    });
+    await checkAsync('after the reset, device-R is free again - a different employee can now bind to it', async () => {
+      const r = await deviceBindingService.checkDeviceAndMaybeBind('PC-OTHER-EMP', 'device-R');
       return r.ok === true && r.firstBind === true;
     });
 
@@ -870,10 +853,10 @@ async function main() {
         const r = await punchService.recordPunch({ empCode: 'PC4', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_DUMMY_SPOOF_FRAMES });
         return r.ok === false && /blocked/i.test(r.error) && r.error !== punchService.UNAUTHORIZED_FACE_MESSAGE;
       });
-      await checkAsync('"Flagged punches" list surfaces exactly PC4\'s 3 spoof_detected rejections, never a non-spoof reason', async () => {
+      await checkAsync('"Flagged punches" list surfaces exactly PC4\'s 3 spoof_detected rejections, never a non-spoof reason among the spoof-kind entries', async () => {
         const items = await punchFlagService.listFlaggedPunches();
         const mine = items.filter((i) => i.after && i.after.empCode === 'PC4');
-        return mine.length >= 3 && mine.every((i) => i.after.reason === 'spoof_detected') && items.every((i) => punchFlagService.isSpoofReason(i.after.reason));
+        return mine.length >= 3 && mine.every((i) => i.after.reason === 'spoof_detected') && items.filter((i) => i.kind === 'spoof').every((i) => punchFlagService.isSpoofReason(i.after.reason));
       });
       await checkAsync('unblocking PC4 also resets today\'s running spoof counter (does not instantly re-trigger)', async () => {
         const r = await punchFlagService.unblockEmployee('PC4', 'full-p3@test.local');
@@ -921,7 +904,7 @@ async function main() {
       return res.statusCode === 200 && res._json && res._json.ok === true && Array.isArray(res._headers['Set-Cookie']);
     });
     await deviceBindingService.saveBinding('PC6', 'pc6-device-original', 'test-setup');
-    await checkAsync('a login from a DIFFERENT device is blocked with 403 + changeRequested, and issues NO session cookie at all', async () => {
+    await checkAsync('a login from a DIFFERENT device is blocked with 403 and issues NO session cookie at all (FINAL DEVICE RULE - no request is ever created)', async () => {
       sentMessages.length = 0;
       await employeeAuthService.requestOtp('9830000008');
       await employeeAuthService.__waitForLastBackgroundSendForTest();
@@ -931,7 +914,7 @@ async function main() {
       const res = fakeRes();
       await handler(req, res);
       const binding = await deviceBindingService.getBinding('PC6');
-      return res.statusCode === 403 && res._json.ok === false && res._json.changeRequested === true && binding.deviceId === 'pc6-device-original' && !res._headers['Set-Cookie'];
+      return res.statusCode === 403 && res._json.ok === false && /logged in on another device/i.test(res._json.error) && binding.deviceId === 'pc6-device-original' && !res._headers['Set-Cookie'];
     });
 
     console.log('='.repeat(70));
@@ -946,20 +929,6 @@ async function main() {
     await checkAsync('POST /employee-access/:empCode/reset-device - Full access succeeds and clears the binding', async () => {
       const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/:empCode/reset-device', { email: 'full-p3@test.local', params: { empCode: 'PC3' } });
       return res.status !== 403 && res.body.ok === true && (await deviceBindingService.getBinding('PC3')) === null;
-    });
-    await checkAsync('GET /device-change-requests - Approvals only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/device-change-requests', { email: 'approvals-p3@test.local' })).status === 403);
-    let pc6RequestId;
-    await checkAsync('GET /device-change-requests - Full access lists PC6\'s real pending request', async () => {
-      const res = await callAttendanceRoute(attendancePayrollRoutes, 'get', '/device-change-requests', { email: 'full-p3@test.local', query: { status: 'pending' } });
-      const mine = (res.body.items || []).find((i) => i.empCode === 'PC6');
-      pc6RequestId = mine && mine.id;
-      return res.status !== 403 && res.body.ok === true && Boolean(pc6RequestId);
-    });
-    await checkAsync('POST /device-change-requests/:id/decide - Approvals only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'post', '/device-change-requests/:id/decide', { email: 'approvals-p3@test.local', params: { id: pc6RequestId }, body: { decision: 'approved' } })).status === 403);
-    await checkAsync('POST /device-change-requests/:id/decide - Full access approves it, binding updates to the new device', async () => {
-      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/device-change-requests/:id/decide', { email: 'full-p3@test.local', params: { id: pc6RequestId }, body: { decision: 'approved' } });
-      const binding = await deviceBindingService.getBinding('PC6');
-      return res.status !== 403 && res.body.ok === true && binding.deviceId === 'pc6-device-new';
     });
     await checkAsync('GET /flagged-punches - Approvals only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/flagged-punches', { email: 'approvals-p3@test.local' })).status === 403);
     await checkAsync('GET /flagged-punches - Full access lists real flagged entries', async () => {

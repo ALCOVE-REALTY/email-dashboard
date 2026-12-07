@@ -3727,17 +3727,17 @@
       <div class="wf-auto-hint" id="apDeviceInfo" style="padding:0 4px 6px"></div>
 
       <!-- Part C - "AttendX Device" binding (ONNO SAFEGUARD): one employee =
-           one device. A later login from a different device is held here for
-           Owner/Full access review, never silently rebound. -->
-      <div class="ap-section-title">Device change requests</div>
-      <div class="wf-auto-hint" style="padding:0 4px">A login from a device different to the one on file is held here instead of rebinding automatically.</div>
-      <div class="wf-rem-list" id="apDeviceRequestsList"></div>
-
-      <!-- Part C - "Flagged punches": a confidently-fake or still-borderline-
-           after-retry anti-spoof result on a real punch attempt. 3 on the
-           same real day auto-blocks that employee's punching until reviewed. -->
-      <div class="ap-section-title">Flagged punches (anti-spoof)</div>
-      <div class="wf-auto-hint" style="padding:0 4px">3 flagged attempts in one day auto-blocks that employee's punching until reviewed here.</div>
+           one device, FINAL DEVICE RULE (2026-12) - a login from any other
+           device is blocked outright (no request, never silent rebinding)
+           and listed below with every other flagged item; Reset device
+           above is the only way to let a new device in. -->
+      <!-- Part C - "Flagged": a confidently-fake or still-borderline-
+           after-retry anti-spoof result on a real punch attempt (3 on the
+           same real day auto-blocks that employee's punching), merged with
+           every blocked login attempt from an unrecognized/already-claimed
+           device - reviewed in one place. -->
+      <div class="ap-section-title">Flagged</div>
+      <div class="wf-auto-hint" style="padding:0 4px">3 flagged spoof attempts in one day auto-blocks that employee's punching. A login from an unrecognized or already-claimed device is blocked outright and listed here too.</div>
       <div class="wf-rem-list" id="apFlaggedPunchesList"></div>
     </section>
 

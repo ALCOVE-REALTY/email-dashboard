@@ -619,3 +619,98 @@ Playwright/pixel-diff ei feature-r jonno relevant na. "Flagged punches" list ekh
 ### Commit
 
 `src/attendancePayroll/deviceBindingService.js`, `src/attendancePayroll/punchFlagService.js`, `src/attendancePayroll/punchService.js`, `src/attendxRoutes.js`, `src/attendancePayrollRoutes.js`, `scripts/check-attendance-payroll-phase3.js`, `src/views/workforce.html`, `public/js/attendance-payroll.js`, ei PROGRESS_REPORT.md — `feature/attendance-payroll`-e **local commit only, push/deploy kora hoyni**.
+
+## Round 19 — FINAL DEVICE RULE (Round 18-er "pending request + approve/reject" design bodle dewa holo, tomar direct instruction)
+
+Tumi nijer theke Round 18-er "device change request + HR approve/reject" design-ta **completely supersede** kore notun, shoroler FINAL DEVICE RULE dile: kono "Request device change" button/screen employee-side-e thakbe NA ar kokhono — onno device theke login mane sidha **block** (403, kono request/session issue na), HR-er "Flagged" list-e ekta entry, ar unblock korar ekmatro upay **already-banano Reset device button-i** (notun kichu na). Ek device duijon employee-r moddhe share-o kokhono hobe na (reverse index diye enforce).
+
+### 1. `deviceBindingService.js` — fully rewritten
+
+Purono `saveRequest/getRequest/listChangeRequests/decideChangeRequest` + `ap-device-change-request:*` store **shob remove**. Notun shape:
+- `checkDeviceAndMaybeBind(empCode, deviceId)` — prothom-bar login hole auto-bind (age-i chhilo), **mismatch hole ekhon sidha block** (`{ok:false, error:'...contact HR to reset your device.'}`) — kono pending state toiri hoy na, shudhu `settingsAuditLog`-e ekta `login-blocked-new-device` entry log hoy.
+- Notun reverse index: `ap-device-owner:<deviceId> → empCode` — same device-e দ্বিতীয় employee login korte gele-o sidha block (`login-blocked-device-in-use`), even nijer FIRST-EVER login-e.
+- `resetBinding` **unchanged logic** (binding clear + reverse-index clear + `revokeEmployeeSessions` — purono device-r session sathe sathe revoke) — ekhon-i ekmatro un-block path.
+- `listBlockedLoginAttempts(limit)` — notun, dutor type-i (`login-blocked-new-device` + `login-blocked-device-in-use`) merge kore HR-er "Flagged" list-er jonno.
+
+### 2. Login-time routes (`attendxRoutes.js`)
+
+`/auth/verify-otp` ar `/auth/verify-one-time-code` — `deviceCheck.error` direct pass-through kora hoy response-e (`403 {ok:false, error:...}`), kono `changeRequested` flag ar nei.
+
+### 3. HR routes cleanup (`attendancePayrollRoutes.js`)
+
+`GET /device-change-requests` ar `POST /device-change-requests/:id/decide` — dutoi **delete kora hoyeche** (dead route, kono UI r call kore na). `employee-access/:empCode/device` + `/reset-device` **ageri moto achche**, unchanged.
+
+### 4. "Flagged" list merge (`punchFlagService.js`)
+
+`listFlaggedPunches` ekhon spoof-reject + blocked-device-login duto-i merge kore pathay (`kind:'spoof'|'device'` tag soho) — notun parallel store na, existing audit groups-i read hoy.
+
+### 5. HR console UI (`workforce.html` + `attendance-payroll.js`)
+
+"Device change requests" section **sidha remove** kora hoyeche. "Flagged punches (anti-spoof)" renamed to shudhu **"Flagged"**, hint text-e spoof + device-login duto-i mention kora hoy. Per-employee row-e ekhon `kind` onujayi label dekhay ("spoof", "unrecognized device login", ba duto-i).
+
+### 6. Login page red-box message (`public/js/attendx.js`, `src/views/attendx-demo.html`, `demo-engine.js`)
+
+HR Reset device chaple purono device-r session revoke hoy — notun request-e 401 pay (`requireEmployeeAuth`), ekhon `attendx-demo.html`-er `s.onerror` ar `demo-engine.js`-er `confirmPunch`-er 401-check dutoi `/attendx?reason=device-reset` e redirect kore. `public/js/attendx.js`-e notun ekta chhoto IIFE — URL-e `reason=device-reset` thakle existing `.ax-err` red box-e "Your device was reset by HR. Please log in again." dekhay (notun CSS lagena, demo style-i). `demo-engine.js`-r `confirmPunch` patch-ta `scripts/check-attendance-payroll-demo-sync.js`-e notun approved patch (#13) hisebe add kora hoyeche.
+
+### Test + Gate
+
+- `scripts/check-attendance-payroll-phase3.js` — deviceBindingService-er pura test section rewrite (first-bind, same-device, device-in-use-by-another-employee block, mismatched-device block, resetBinding round-trip), login-hook route tests (403 + exact error text), `device-change-requests` route test-gulo remove kora holo (dead route). Ekta pre-existing "Flagged punches" assertion ektu too-broad chilo (merged list-e notun `kind:'device'` entry-r `reason` field thake na) — `kind==='spoof'` filter kore scope kora holo. **135/135 clean** (standalone).
+- `scripts/check-attendance-payroll-demo-sync.js` — notun patch #13 soho **17/17 clean** (standalone) — re-derived `demo-engine.js` exact hand-edited copy-r shathe byte-identical.
+- Full 74-suite parallel gate + 3-consecutive-clean run — ei round-e EKHONO baki (console UI port-er por ekshathe run hobe).
+
+### Ja ei round-e kora hoyni (explicitly deferred)
+
+FINAL DEVICE RULE-er point 5 ("Reset device card console COPY-te-o port hobe") — demo console copy (`attendance-payroll-console.html`/`apConsoleBridgeService.js`)-e Device + Flagged UI port kora ekhono baki, scope/impact-check-er jonno aage check-in kora hocche (notun real-write fetch, ager-i READ-ONLY console-e). Spinner pass (Leave/WFH Apply+Cancel, notun cancel endpoint), Outdoor Duty save-first-then-tap-WhatsApp redesign, Console Phase 2 write-hooks — shob-i ager plan moto still pending, ei round-e touch kora hoyni.
+
+### Commit
+
+`src/attendancePayroll/deviceBindingService.js`, `src/attendancePayroll/punchFlagService.js`, `src/attendxRoutes.js`, `src/attendancePayrollRoutes.js`, `public/js/attendx.js`, `public/attendx-demo/demo-engine.js`, `src/views/attendx-demo.html`, `src/views/workforce.html`, `public/js/attendance-payroll.js`, `scripts/check-attendance-payroll-phase3.js`, `scripts/check-attendance-payroll-demo-sync.js`, ei PROGRESS_REPORT.md — `feature/attendance-payroll`-e commit-er jonno ready, ekhono commit kora hoyni (full gate 3x baki).
+
+## Round 20 — FACE PUNCH BUG FIX (AR000356 30+ sec punch korte parchilo na — TOP PRIORITY, tomar direct instruction)
+
+Tumi pasted spec dile: no-face-e laal error, intermittent "Unauthorized face" flicker, match-er por abar error-e fire asha, ar purono "Liveness check failed… blink or turn your head" message. Shathe 6-point fix spec — DEBUG panel, purono message sorano, client detection+state, server best-of-N, registration, test.
+
+### 1. Server-side — `faceTemplateService.js` best-of-N + multi-template
+
+`verifyMatchStrict` (Round 12-er "every frame must independently match") **rename+rewrite** holo `verifyMatchBestOfN` — ekhon ANY ONE frame (≥3-er modhye) threshold clear korleo match hoy, baki frame noisy hoyeo matter kore na. Ekta single noisy laptop-webcam frame-e r pura batch reject hoy na — eita-i symptom (b)/(c)-er (flicker + match-tarpor-error cycle) root cause chhilo.
+
+Multi-template storage (`MAX_TEMPLATES_PER_EMPLOYEE = 3`) — ekjon employee-r max 3-ta template (photo upload + live-capture angle), purono single-`templateEncrypted` record `normalizeMeta()` diye transparently notun `templates:[...]` array-e convert hoy (migration script lagena). `registerFace` ekhon notun template APPEND kore, capacity-e pouche gele shobcheye purono-ta (by `addedAt`) auto-replace kore. Matching employee-r shob template-er modhye BEST (lowest distance) ta nei.
+
+`policyService.js`-er `faceThreshold` **0.45 → 0.5 (Standard)** e revert — Strict 0.45 ta best-of-N-er age-r strict-all-frame rule-er jonno chhilo, ekhon r dorkar nei.
+
+### 2. Server-side — DEBUG payload (`punchService.js`)
+
+`debugPunchEnabled()` = `apStore.isLocalStoreEnabled() && NODE_ENV!=='production'` (devLogin.js-er shathe same pattern, belt-and-braces). Shob reject/success response-e `debug` field add hoy (per-frame distance, nearestOtherDistance, matched, bestDistance, anti-spoof avg/min/per-frame score) — **shudhu ei gate thakle**, production-e kokhono na, even ekta empty field hisebeo na. `attendxRoutes.js`-er `/api/attendx/punch` route `res.json(result)` direct pass-through kore, tai zero route-change-e debug field client-e pouche jay.
+
+### 3. Client-side — root-caused + fixed 3-ta symptom (`demo-engine.js`, 9-ta notun approved patch, #14-22)
+
+- **(a) stale `camst` CSS class bug** — ekta server-reject-er por `camst` div-e 'bad' class lege thakto, tarpor porer no-face/too-close frame-gulo shudhu `textContent` update korto, `className` kokhono reset hoto na — tai mukh frame-e thakleo fvSync purono 'bad' class dekhe laal "Unable to verify" dekhiye dito. Fix: no-face/too-close/match — protyek branch-e EXPLICIT `st.className='camst'` reset, match hole o protibar reset (sticky).
+- **Match sticky** — CAM.match true thakle no-face/too-close branch r status override kore na (age kore ফেলত), tai match-er por GPS-er jonno wait korar shomoy ekta transient no-face frame "✓ matched" display ke ar revert kore na.
+- **(c) fOpts two-pass** — `scoreThreshold` 0.5→0.35 (beshi lenient), detection prothome inputSize 224, face na pele SHA 320-e retry (same frame).
+- **Low-light hint** — detector confidence score < 0.6 hole neutral "Face not clear — move to better light" dekhay, laal error na. *(Scoping note: ei app-e real blur/exposure analysis nei, tai detector confidence-ke best-available proxy hisebe use kora hoyeche — exact blur-detection na, flag kore rakhlam.)*
+- **(e) RETRY BUFFER (`CAM.rejectStreak`)** — user-er spec-e asha "CAM.best ≥ faceTh client-e check koro" **implement kora hoyni** — eta SECURITY-FIRST (Round 12)-er "real template kokhono client-e bridge hoy na" rule-er shathe directly conflict kore (client-e distance check korte hole template-i lagbe). Substitute: pratham consecutive server reject silently retry hoy ("Verifying…", laal flash na); SHUDHU dwitiyo consecutive reject-e real error dekhay. Same UX goal (ekta noisy frame-e laal flash na) SECURITY hole na kheye.
+- **(f) DEBUG PANEL** — `debugNote`/`renderDebugPanel`/`debugServerNote`, `POLICY.debugPunch` diye gated (server-er `punchService.debugPunchEnabled()` theke bridge kora, `apBridgeService.js`). Client detection size/score + server-er real per-frame distance/nearest-other/anti-spoof score/reject reason — shob dekhay, employee-facing message (`UNAUTHORIZED_FACE_MESSAGE`) অপরিবর্তিত.
+
+### 4. "Liveness check failed… blink or turn your head" — investigated, NOT found in the live flow
+
+Exhaustive grep (server responses, served `demo-engine.js`, pristine source doc) — exact phrase kothao nei. `public/js/attendx.js`-e ekta KACHAKACHI wording pawa geche (`'✓ Face verified · blink once or turn your head slightly'`, line ~467) — kintu eita OLD native punch UI-r code, ja age-i (ei session-er age) confirm kora hoyeche je **unreachable**: `showMain()` (eta entry point) kothao call hoy na, ar `checkSession()` prottek valid session-ke sidha `/api/attendx/app` (bridged demo-engine.js)-e redirect kore. **Tomake jiggesh korchi**: ei message dekhar shomoy URL bar-ta exactly ki chhilo, ba eita kono installed-PWA shortcut/cached tab chhilo kina — code theke ar beshi nishchit hote parchi na.
+
+### 5. Registration flow — SCOPED DOWN (explicit decision, not silently dropped)
+
+Spec-er item 5-er "live camera capture-ke default tab banao" + "re-register-e kon template replace korbo choose korte dao" UI **ei pass-e kora hoyni** — backend-e auto-replace-oldest-template logic (MAX_TEMPLATES_PER_EMPLOYEE=3) already done, UI-side choice/tab-swap out of scope rakha holo (time/scope-er jonno), flag kore janachhi.
+
+### Test + Gate
+
+- `check-attendance-payroll-phase2.js` — **85/85** clean (listMeta-r schema-change assertion update kora holo notun `templates:[...]` array shape-er jonno).
+- `check-attendance-payroll-phase3.js` — **135/135** clean. 4-ta test fix lagche: (1) "only ONE of 3 frames matches, reject" test — best-of-N semantics-er shathe obsolete, `faceTemplateService.verifyMatchBestOfN` direct call-e rewrite kora holo (recordPunch punch-record side-effect create kore na, tai pore-r test-gulo-r state contaminate hoy na); (2)/(3) cascading failure — oi test-i recordPunch call korto, best-of-N-e succeed kore E1-er ekta IN punch create kore felto, tai porer "outside office" + "todayState" test-gulo spam-duplicate-e merge hoye jachhilo — fix (1)-i eita-o solve kore dilo; (4) `faceThreshold === 0.45` assertion → `0.5`.
+- `check-attendance-payroll-bridge.js` — **36/36** clean (3-ta notun test add holo `debugPunch`-er jonno, `demoMode`-er shathe EXACT same security-gate pattern: AP_LOCAL_STORE off → false, on → true, production → always false).
+- `check-attendance-payroll-demo-sync.js` — **26/26** clean (9-ta notun approved patch #14-22, demo-engine.js re-derivation byte-identical).
+- **Full 74-suite parallel gate — 3 CONSECUTIVE clean run** (380s/402s/381s), kono notun `flaky-tests.md` entry create hoyni.
+
+### Ja ei round-e kora hoyni (explicitly deferred/scoped out)
+
+Registration UI (live-camera-default-tab + replace-which-template choice) — §5 upore dekho. Console Phase 2, Outdoor Duty redesign, spinner pass — ager rounds-er moto still pending, ei round-e touch kora hoyni.
+
+### Commit
+
+`src/attendancePayroll/faceTemplateService.js`, `src/attendancePayroll/policyService.js`, `src/attendancePayroll/punchService.js`, `src/attendancePayrollRoutes.js`, `src/attendancePayroll/apBridgeService.js`, `public/attendx-demo/demo-engine.js`, `scripts/check-attendance-payroll-phase2.js`, `scripts/check-attendance-payroll-phase3.js`, `scripts/check-attendance-payroll-bridge.js`, `scripts/check-attendance-payroll-demo-sync.js`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean, local commit-er jonno ready. Push/deploy na (spec-er explicit instruction).
