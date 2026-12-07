@@ -869,3 +869,27 @@ Console Phase 2 write-hook status table, baki write-hook-gulo complete kora, ar 
 ### Commit
 
 `src/attendancePayroll/apBridgeService.js`, `src/attendancePayroll/apConsoleBridgeService.js`, `scripts/check-attendance-payroll-bridge.js`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean, local commit-er jonno ready. Push/deploy na.
+
+## Round 25 — Console Phase 2 write-hook status table + first genuine gap fixed: `coAct` (comp-off credit Approve/Reject, real console UI)
+
+Tomar instruction-er item 2 ("write-hook list-er status table dao, baki-gulo ei order-e shesh koro") onujayi, protyek listed write-hook (act, assignLeave, coAct, odrApprove/Reject/Notify, odaGrant/Revoke, saveShift/delShift/saveGrp/delGrp/setAssign/bulkShift/restore, addHol/delHol/renHol/typHol, addSite/delSite/setSite/setRad/setUnit/pinHere, fregSave/faceDel+Matching, addHr/setHrRole/toggleHr, doStep+exports, Salary Master port, Part C Device/Flagged UI port) real production console-e (`public/js/attendance-payroll.js` + `src/attendancePayrollRoutes.js`) actually wired kina direct verify kora holo (route grep + UI fetch-call grep, kono guess na) — **demo-bridge** (`apConsoleBridgeService.js`) na, karon oi file nijei nijer header comment-e explicit bole "Read-side only... write-side save hooks don't exist yet" — tai status table real production console-er against-i.
+
+**Finding**: Phase 1-6-e already built onek write-hook-i already wired beriye elo (act/assignLeave/odrApprove-Reject/odaGrant-Revoke/saveShift-delShift-saveGrp-delGrp-setAssign-bulkShift/addHol-delHol-renHol-typHol/addSite-delSite-setSite-setRad-setUnit-pinHere/fregSave-faceDel+Matching/addHr/doStep+exports/Salary Master/Part C Device-Flagged UI — shob already real route + real UI call diye wired). `restore` demo-only browser-localStorage convenience, real console-e N/A (always live server theke read kore). Shudhu **3-ta genuine gap** pawa gelo: `coAct` (backend route `POST /comp-off/:empCode/:date/decide` already chhilo, kintu UI kokhono call-i korto na — comp-off register read-only chhilo), `odrNotify` (kono route/UI-i nei), ar `setHrRole`/`toggleHr` (backend `upsertAccess` support korte pare, kintu UI-te shudhu Add-new + hard Remove ache, kono existing-grantee role-edit ba disable-without-delete action nei).
+
+### Fix — `coAct` (list-er order onujayi prothom genuine gap)
+
+`public/js/attendance-payroll.js`-er `renderCompOffCreditsList` — shudhu `Pending` credit-er jonno Approve/Reject button (empCode+date diye identify kora hoy, credit-er nijer id nei), existing `data-ap-decide-leave`-style delegated-click pattern-i mirror kore. Click → `POST /comp-off/:empCode/:date/decide` (already-existing `coLedgerService.decideCoCredit`), success-e `refreshLeaveLedgerList()` diye list reload.
+
+### Test
+
+Notun headless UI check `scripts/check-attendance-payroll-comp-off-ui.js` — real `workforce.html` + mocked `/api/attendance/*` diye employee select, ekta Pending + ekta Approved credit mock kore: shudhu Pending credit-er jonno-i Approve/Reject button render hoy (Approved-er pashe kichu na), Approve click correct `empCode`/`date`/`{decision:"Approved"}` body-soho decide request pathay, kono notun JS error na. Revert-korে-re-run kore confirm kora holo test-ta genuinely regression catch kore (fix chara 5-ta assertion fail hoy). `run-pre-push-checks.js`-er `UI_CHECKS`-e wire kora holo.
+
+### Full gate — 3 CONSECUTIVE clean run (373s/354s/381s), kono flaky na.
+
+### Ja ei round-e kora hoyni (baki 2-ta genuine gap, order onujayi pore)
+
+`odrNotify`, `setHrRole`/`toggleHr` — pore, ei-i order-e.
+
+### Commit
+
+`public/js/attendance-payroll.js`, `scripts/check-attendance-payroll-comp-off-ui.js` (new), `scripts/run-pre-push-checks.js`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean, local commit-er jonno ready. Push/deploy na.

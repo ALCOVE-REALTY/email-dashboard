@@ -475,7 +475,7 @@
         const coData = await coRes.json();
         const l = coData.ledger || {};
         compOffLine.textContent = 'Available: ' + (l.avail || 0) + ' · Lapsed: ' + (l.lapsed || 0) + ' · Earned (last 90 days): ' + (l.earned || 0);
-        renderCompOffCreditsList(l.credits || []);
+        renderCompOffCreditsList(l.credits || [], empCode);
       } else {
         balancesLine.textContent = 'Pick an employee above to see their balance.';
         compOffLine.textContent = 'Pick an employee above to see their Comp-off register.';
@@ -489,7 +489,7 @@
     if (Number.isNaN(d.getTime())) return ds;
     return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
   }
-  function renderCompOffCreditsList(credits) {
+  function renderCompOffCreditsList(credits, empCode) {
     const listEl = document.getElementById('apCompOffList');
     if (!listEl) return;
     if (!credits.length) { listEl.innerHTML = ''; return; }
@@ -498,12 +498,32 @@
         ? 'Approved' + (c.by ? ' · ' + escapeHtml(c.by) : '') + (c.on ? ' · ' + escapeHtml(fmtApDate(c.on)) : '')
         : c.st === 'Rejected' ? 'Rejected' + (c.by ? ' · ' + escapeHtml(c.by) : '')
         : 'With HOD';
+      // GAP FIX (direct instruction, 2026-12, Console Phase 2 write-hook
+      // "coAct") - the HOD decide action on a Pending worked-hours/OT
+      // credit; a credit has no id of its own, so empCode+date (both
+      // already known here) identify it, matching
+      // coLedgerService.decideCoCredit's own (empCode, date, decision)
+      // signature exactly.
+      const actions = c.st === 'Pending' && empCode
+        ? '<button type="button" class="plain" data-ap-decide-co="' + escapeHtml(empCode) + '|' + escapeHtml(c.date) + '" data-ap-decision="Approved" style="margin-left:8px">Approve</button>' +
+          '<button type="button" class="plain" data-ap-decide-co="' + escapeHtml(empCode) + '|' + escapeHtml(c.date) + '" data-ap-decision="Rejected">Reject</button>'
+        : '';
       return '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
         '<span>' + escapeHtml(fmtApDate(c.date)) + ' · ' + c.days + ' day(s)' + (c.why ? ' — ' + escapeHtml(c.why) : '') + '</span>' +
-        '<span class="muted" style="font-size:11.5px">' + approval + '</span>' +
+        '<span class="muted" style="font-size:11.5px">' + approval + actions + '</span>' +
       '</div>';
     }).join('');
   }
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ap-decide-co]');
+    if (!btn) return;
+    const [empCode, date] = btn.dataset.apDecideCo.split('|');
+    withBusy(btn, () => fetch('/api/attendance/comp-off/' + encodeURIComponent(empCode) + '/' + encodeURIComponent(date) + '/decide', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: btn.dataset.apDecision })
+    }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
+      () => refreshLeaveLedgerList(),
+      { toastFn: (msg) => alert(msg), resetAfterSuccess: true });
+  });
   function renderLeaveLedgerList(items) {
     const listEl = document.getElementById('apLeaveLedgerList');
     if (!items.length) { listEl.innerHTML = '<div class="wf-rem-empty">No ledger entries yet.</div>'; return; }
