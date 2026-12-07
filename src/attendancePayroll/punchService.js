@@ -394,8 +394,60 @@ async function todayState(empCode) {
   };
 }
 
+// ANTI-SPOOF CALIBRATION MODE (2026-12, direct instruction, live incident -
+// AR000356's own genuine face got auto-blocked by 3 false spoof_detected
+// rejections). Local-store-ONLY (apStore.isLocalStoreEnabled(), hard
+// 400 otherwise - same structural gate as faceTemplateService's own
+// registerFace route, never trusted to a route-layer check alone) -
+// never touches a real punch record, never calls recordFaceMismatch/
+// punchFlagService.recordSpoofRejection, so repeated calibration
+// attempts can never trip the real cooldown/auto-block this is meant to
+// help FIX. Runs the exact same real verifyMatchBestOfN/assessLiveness
+// calls recordPunch itself uses - never a second, drifting copy of the
+// match/liveness logic - and appends ONE numbers-only row (no photo, no
+// descriptor, no pixel crop) to a local CSV for Subhodeep to review.
+const fs = require('fs');
+const path = require('path');
+const CALIBRATION_CSV_PATH = path.join(__dirname, '..', '..', '.local-store', 'attendance-test', 'calibration.csv');
+const CALIBRATION_LABELS = new Set(['own_face', 'own_photo', 'other_photo']);
+const CALIBRATION_CSV_HEADER = 'timestamp,empCode,label,condition,frameCount,faceMatched,faceBestDistance,livenessAvgScore,livenessMinScore,livenessPerFrame\n';
+
+function appendCalibrationRow(row) {
+  const dir = path.dirname(CALIBRATION_CSV_PATH);
+  fs.mkdirSync(dir, { recursive: true });
+  if (!fs.existsSync(CALIBRATION_CSV_PATH)) fs.writeFileSync(CALIBRATION_CSV_PATH, CALIBRATION_CSV_HEADER);
+  const csvEscape = (v) => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const line = [
+    row.timestamp, row.empCode, row.label, row.condition, row.frameCount,
+    row.faceMatched, row.faceBestDistance, row.livenessAvgScore, row.livenessMinScore, row.livenessPerFrame
+  ].map(csvEscape).join(',');
+  fs.appendFileSync(CALIBRATION_CSV_PATH, line + '\n');
+}
+
+async function recordCalibrationAttempt({ empCode, faceDescriptors, antiSpoofFrames, label, condition }) {
+  if (!apStore.isLocalStoreEnabled()) return { ok: false, error: 'Calibration mode is only available on a local test store (AP_LOCAL_STORE=1).' };
+  if (!CALIBRATION_LABELS.has(label)) return { ok: false, error: 'label must be one of: ' + Array.from(CALIBRATION_LABELS).join(', ') + '.' };
+  if (!Array.isArray(faceDescriptors) || !faceDescriptors.length) return { ok: false, error: 'At least one captured frame is required.' };
+
+  const policy = await policyService.getPolicy();
+  const faceResult = await faceTemplateService.verifyMatchBestOfN(empCode, faceDescriptors, policy.faceThreshold);
+  const liveness = await antiSpoofService.assessLiveness(antiSpoofFrames);
+
+  const row = {
+    timestamp: new Date().toISOString(), empCode, label, condition: condition || '',
+    frameCount: faceDescriptors.length,
+    faceMatched: faceResult.ok ? faceResult.matched : null,
+    faceBestDistance: faceResult.ok && faceResult.bestDistance != null ? Number(faceResult.bestDistance.toFixed(3)) : null,
+    livenessAvgScore: liveness.ok ? Number(liveness.avgScore.toFixed(3)) : null,
+    livenessMinScore: liveness.ok && liveness.minScore != null ? Number(liveness.minScore.toFixed(3)) : null,
+    livenessPerFrame: liveness.ok ? (liveness.perFrame || []).map((s) => Number(s.toFixed(3))).join(';') : ''
+  };
+  appendCalibrationRow(row);
+  return { ok: true, row, debug: buildDebugPayload({ faceResult, liveness }) };
+}
+
 module.exports = {
-  listRecords, listForEmployee, recordPunch, todayState, resolveMode,
+  listRecords, listForEmployee, recordPunch, recordCalibrationAttempt, todayState, resolveMode,
   getFaceLockRemainingMs, FACE_FAIL_MAX, FACE_LOCK_MS,
   UNAUTHORIZED_FACE_MESSAGE, BORDERLINE_RETRY_FRAME_COUNT, debugPunchEnabled
 };

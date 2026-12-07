@@ -417,3 +417,4 @@ body.wi input.inp{height:38px}body.wi table input.inp,body.wi .tw input.inp{heig
 .hint-early{margin-top:10px;font-size:11.5px;line-height:1.45;color:#ffe3a3;background:rgba(255,200,80,.12);border:1px solid rgba(255,200,80,.3);border-radius:10px;padding:7px 10px;text-align:center}
 .msel{width:100%;max-width:100%;min-width:0;box-sizing:border-box;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;cursor:pointer;background:#fff}.msel span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rplist{max-height:52vh;overflow:auto;border:1px solid var(--line,#e5e9f0);border-radius:12px}.rprow{display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid #eef1f6;cursor:pointer}.rprow:last-child{border-bottom:0}.rprow input{width:18px;height:18px;flex:none}
+.fv .fsteps{display:none}.fv .camst:empty{display:none}.fv .camst.bad{display:none}.fvst.empty{display:none}

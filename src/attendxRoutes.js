@@ -7,6 +7,7 @@
 const express = require('express');
 const router = express.Router();
 const employeeAuthService = require('./attendancePayroll/employeeAuthService');
+const apStore = require('./attendancePayroll/apStore');
 const deviceBindingService = require('./attendancePayroll/deviceBindingService');
 const punchService = require('./attendancePayroll/punchService');
 const leaveService = require('./attendancePayroll/leaveService');
@@ -156,6 +157,20 @@ router.post('/punch', employeeAuthService.requireEmployeeAuth, async (req, res) 
   });
   if (result.requiresChallenge) return res.json(result); // not an error - client resubmits with the challenge
   if (result.requiresMoreFrames) return res.json(result); // not an error - client silently captures a few more frames and resubmits (FACE PUNCH UX SIMPLIFY)
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// ANTI-SPOOF CALIBRATION MODE (2026-12, direct instruction) - local-store
+// ONLY, double-gated: punchService.recordCalibrationAttempt itself hard-
+// refuses outside AP_LOCAL_STORE, and this route checks it too (same
+// belt-and-braces convention as the /faces registration route) so a
+// production call never even reaches the service function. Never a real
+// punch, never touches block/flag/cooldown counters.
+router.post('/punch/calibrate', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  if (!apStore.isLocalStoreEnabled()) return res.status(400).json({ ok: false, error: 'Calibration mode is only available on a local test store (AP_LOCAL_STORE=1).' });
+  const { faceDescriptors, antiSpoofFrames, label, condition } = req.body || {};
+  const result = await punchService.recordCalibrationAttempt({ empCode: req.apEmployee.empCode, faceDescriptors, antiSpoofFrames, label, condition });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });

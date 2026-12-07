@@ -21,7 +21,17 @@ const FLAG_AUDIT_GROUP = 'attendance-payroll-punch-flags';
 const SPOOF_COUNT_PREFIX = 'ap-punch-spoof-count:'; // + empCode + ':' + ymd
 const SPOOF_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60; // generous - a count, not a lock
 const BLOCK_PREFIX = 'ap-punch-block:';
-const SPOOF_BLOCK_THRESHOLD = 3;
+// ANTI-SPOOF CALIBRATION MODE (2026-12, direct instruction, live incident -
+// AR000356's own genuine face auto-blocked by 3 false spoof_detected
+// rejections before calibration data existed to retune antiSpoofService's
+// own thresholds). Raised to 10 on a LOCAL test store ONLY so a real
+// tester isn't auto-blocked mid-session while that calibration work is
+// still in progress - production stays at 3, unchanged, always. Computed
+// per-call (never cached at module load) so a test that flips
+// AP_LOCAL_STORE mid-run sees the right value immediately.
+function spoofBlockThreshold() {
+  return apStore.isLocalStoreEnabled() ? 10 : 3;
+}
 const SPOOF_REASONS = new Set(['spoof_detected', 'spoof_borderline_after_retry']);
 
 function getClient() {
@@ -85,7 +95,7 @@ async function recordSpoofRejection(empCode, reason) {
   const key = SPOOF_COUNT_PREFIX + empCode + ':' + payCycleService.ymd(new Date());
   const n = await redis.incr(key);
   if (n === 1 && typeof redis.expire === 'function') await redis.expire(key, SPOOF_COUNT_TTL_SECONDS);
-  if (n >= SPOOF_BLOCK_THRESHOLD) {
+  if (n >= spoofBlockThreshold()) {
     const already = await isBlocked(empCode);
     if (!already) {
       await setBlock(empCode, `Auto-blocked: ${n} spoof-detected punch attempts today`, 'auto');
@@ -127,5 +137,5 @@ async function clearFlag(empCode, by) {
 
 module.exports = {
   isBlocked, getBlock, blockEmployee, unblockEmployee, recordSpoofRejection,
-  listFlaggedPunches, clearFlag, isSpoofReason, SPOOF_BLOCK_THRESHOLD
+  listFlaggedPunches, clearFlag, isSpoofReason, spoofBlockThreshold
 };
