@@ -38,6 +38,7 @@ const SAVE_DEBOUNCE_MS = 300;
 let store = new Map(); // key -> { value: any, expiresAt: number|null }
 let saveTimer = null;
 let loaded = false;
+let pendingFlushResolvers = []; // test-only - see _flushForTest
 
 function ensureLoaded() {
   if (loaded) return;
@@ -70,9 +71,21 @@ function scheduleSave() {
       // particular write didn't reach disk (the in-process Map above
       // already has it either way, which is what setLocal's own
       // immediate return value reflects).
+    } finally {
+      const resolvers = pendingFlushResolvers;
+      pendingFlushResolvers = [];
+      resolvers.forEach((resolve) => resolve());
     }
   }, SAVE_DEBOUNCE_MS);
   if (saveTimer.unref) saveTimer.unref();
+}
+
+// Test-only - resolves once the current debounced save has actually reached
+// disk (or immediately if nothing is pending), so a test can wait for a real
+// state instead of a fixed sleep racing SAVE_DEBOUNCE_MS under CPU load.
+function _flushForTest() {
+  if (!saveTimer) return Promise.resolve();
+  return new Promise((resolve) => { pendingFlushResolvers.push(resolve); });
 }
 
 function pruneExpired(key) {
@@ -198,6 +211,8 @@ function _resetForTest() {
   store = new Map();
   loaded = false;
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  pendingFlushResolvers.forEach((resolve) => resolve());
+  pendingFlushResolvers = [];
   try { if (fs.existsSync(STORE_FILE)) fs.unlinkSync(STORE_FILE); } catch (err) { /* best effort */ }
 }
 
@@ -207,5 +222,5 @@ module.exports = {
   wasContentSentRecently, recordContentSent,
   recentSendCount, recordSend,
   getLastSeenIdLocal, setLastSeenIdLocal,
-  _resetForTest, STORE_FILE
+  _resetForTest, _flushForTest, STORE_FILE
 };

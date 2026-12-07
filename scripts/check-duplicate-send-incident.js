@@ -108,8 +108,10 @@ async function main() {
     localDedupeStore._resetForTest();
     localDedupeStore.markHandled('910000006801', 42);
     // markHandled's own disk write is debounced (SAVE_DEBOUNCE_MS) - wait
-    // for it to actually flush before simulating the restart.
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // for the real flush-to-disk event instead of a fixed sleep racing it
+    // (a fixed sleep flaked under CPU contention when the debounce timer
+    // itself got delayed past the sleep).
+    await localDedupeStore._flushForTest();
     delete require.cache[require.resolve('../src/localDedupeStore')];
     const reloaded = require('../src/localDedupeStore');
     const result = reloaded.isHandled('910000006801', 42);

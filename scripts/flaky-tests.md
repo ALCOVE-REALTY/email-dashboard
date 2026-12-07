@@ -406,42 +406,6 @@ Failed checks:
 ======================================================================
 ```
 
-## check-duplicate-send-incident.js
-Flaked on 2026-12-04T11:25:10.348Z - failed once, passed on a lone solo retry.
-```
-Using a local in-memory fake Upstash store (http://127.0.0.1:64670) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
-======================================================================
-LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
-======================================================================
-[ok] a message is processed exactly once across 3 poll ticks while KV writes are failing throughout (the local fallback keeps the dedup guarantee working)
-[FAIL] on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved 
-[redis] recovered after 12 failure(s)
-[ok] once KV recovers mid-incident, the message stays correctly marked (no re-send on recovery either)
-======================================================================
-localDedupeStore - the fallback module itself
-======================================================================
-[ok] markHandled/isHandled round-trip purely in-process
-[ok] wasContentSentRecently/recordContentSent: a 6h window correctly reports a recent match and never a different hash
-[ok] recentSendCount/recordSend: counts sends within the window, excludes a different phone
-======================================================================
-5/6 passed, 1 FAILED
-Failed checks:
- - on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved
-======================================================================
-[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (2 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (6 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (9 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (11 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
-```
-
 ## check-hr-report-service.js
 Flaked on 2026-12-03T10:59:40.438Z - failed once, passed on a lone solo retry.
 ```
@@ -591,41 +555,18 @@ SUITE CRASHED page.waitForFunction: Timeout 15000ms exceeded.
 }
 ```
 
-## check-duplicate-send-incident.js
-Flaked on 2026-12-06T08:01:36.226Z - failed once, passed on a lone solo retry.
-```
-Using a local in-memory fake Upstash store (http://127.0.0.1:50508) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
-======================================================================
-LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
-======================================================================
-[ok] a message is processed exactly once across 3 poll ticks while KV writes are failing throughout (the local fallback keeps the dedup guarantee working)
-[FAIL] on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved 
-[redis] recovered after 12 failure(s)
-[ok] once KV recovers mid-incident, the message stays correctly marked (no re-send on recovery either)
-======================================================================
-localDedupeStore - the fallback module itself
-======================================================================
-[ok] markHandled/isHandled round-trip purely in-process
-[ok] wasContentSentRecently/recordContentSent: a 6h window correctly reports a recent match and never a different hash
-[ok] recentSendCount/recordSend: counts sends within the window, excludes a different phone
-======================================================================
-5/6 passed, 1 FAILED
-Failed checks:
- - on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved
-======================================================================
-[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (2 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (6 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (9 in a row): Unable to parse response body: simulated KV outage
-[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (11 in a row): Unable to parse response body: simulated KV outage
-[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
-```
+(check-duplicate-send-incident.js flaked on 2026-12-04T11:25:10.348Z and twice more on
+2026-12-06 (08:01:36Z, 11:29:48Z) - always the SAME single check, "on-disk persistence
+survives a simulated RESTART", never any other check in the suite. Root cause found and
+fixed (2026-12-06): the test waited a FIXED 500ms sleep for `markHandled`'s debounced
+disk write (`src/localDedupeStore.js`'s `SAVE_DEBOUNCE_MS = 300`) to flush before
+simulating a restart - exactly the "fixed sleep racing a wall-clock threshold" anti-
+pattern this file's own rule above warns about; under the full gate's CPU contention,
+the 300ms debounce timer itself could be delayed past the test's 500ms wait. Fixed by
+adding a real completion signal instead: `localDedupeStore._flushForTest()` (test-only,
+new) returns a promise that resolves only once the pending debounced write has actually
+reached disk (or resolves immediately if nothing is pending) - the test now awaits that
+instead of sleeping. Re-run 3x standalone clean (6/6 each time) after the fix.)
 
 ## check-whatsapp-poll-scheduler.js
 Flaked on 2026-12-05T19:36:15.061Z - failed once, passed on a lone solo retry.
