@@ -448,6 +448,17 @@ router.post('/employee-access/:empCode/clear-punch-flag', async (req, res) => {
   const result = await punchFlagService.clearFlag(req.params.empCode, req.hrUser.email);
   res.json(result);
 });
+// Live bug fix (2026-12) - HR override to end a face-fail cooldown early
+// (e.g. a genuine bad-lighting streak), distinct from clear-punch-flag
+// (which is review-only/no state change) since this one actually lifts
+// the lock, same convention as unblock-punch.
+router.post('/employee-access/:empCode/clear-cooldown', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const result = await punchService.clearFaceLock(req.params.empCode, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
 
 // ---------------- Punch audit (read-only; no edit/delete route exists
 // for a punch anywhere, for any role - handover §6d/§9) ----------------

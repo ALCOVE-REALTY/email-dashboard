@@ -21,6 +21,19 @@ const FLAG_AUDIT_GROUP = 'attendance-payroll-punch-flags';
 const SPOOF_COUNT_PREFIX = 'ap-punch-spoof-count:'; // + empCode + ':' + ymd
 const SPOOF_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60; // generous - a count, not a lock
 const BLOCK_PREFIX = 'ap-punch-block:';
+// Direct-enumeration companion to BLOCK_PREFIX (2026-12, live bug - a
+// genuinely blocked employee with no recent matching rejection-log/
+// device-log entry simply never appeared in listFlaggedPunches(), since
+// that function only ever read two CAPPED, shared, append-only audit
+// logs - never the durable block record itself. apStore has no SCAN/KEYS
+// primitive (confirmed by reading it directly), so a directly-enumerable
+// Redis SET of currently-blocked empCodes is kept in sync here instead,
+// using the sadd/srem/smembers surface apStore already exposes. getBlock()
+// self-heals (re-adds to this set) any block record it finds that predates
+// this change, so an already-blocked employee becomes visible the next
+// time anything checks their block (e.g. their own next punch attempt),
+// with no manual backfill needed.
+const BLOCKED_SET_KEY = 'ap-punch-blocked-empcodes';
 // ANTI-SPOOF CALIBRATION MODE (2026-12, direct instruction, live incident -
 // AR000356's own genuine face auto-blocked by 3 false spoof_detected
 // rejections before calibration data existed to retune antiSpoofService's
@@ -47,7 +60,14 @@ async function getBlock(empCode) {
   try {
     const raw = await redis.get(BLOCK_PREFIX + empCode);
     if (!raw) return null;
-    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const record = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    // Self-heal: a block record saved before BLOCKED_SET_KEY existed (or
+    // one a direct Redis edit created outside setBlock()) still needs to
+    // show up in listCurrentlyBlocked() - this is the one place every
+    // block-check code path (isBlocked, the single-employee /punch-block
+    // route, listCurrentlyBlocked itself) already passes through.
+    await redis.sadd(BLOCKED_SET_KEY, empCode);
+    return record;
   } catch (err) { return null; }
 }
 async function isBlocked(empCode) {
@@ -58,7 +78,20 @@ async function setBlock(empCode, reason, by) {
   if (!redis) return null;
   const record = { empCode, reason: reason || 'Blocked by HR', blockedAt: Date.now(), by: by || null };
   await redis.set(BLOCK_PREFIX + empCode, JSON.stringify(record));
+  await redis.sadd(BLOCKED_SET_KEY, empCode);
   return record;
+}
+
+// Direct enumeration of every CURRENTLY blocked employee, read straight
+// from the durable block record (never from a capped/rotating log) - the
+// user's own explicit requirement: "current block record theke sorasori
+// dekhabe" (show directly from the current block record).
+async function listCurrentlyBlocked() {
+  const redis = getClient();
+  if (!redis) return [];
+  const empCodes = await redis.smembers(BLOCKED_SET_KEY);
+  const records = await Promise.all(empCodes.map((empCode) => getBlock(empCode)));
+  return records.filter(Boolean);
 }
 
 // Owner/Full-access-only action (enforced by the ROUTE, same convention as
@@ -75,6 +108,7 @@ async function unblockEmployee(empCode, by) {
   const redis = getClient();
   if (redis) {
     await redis.del(BLOCK_PREFIX + empCode);
+    await redis.srem(BLOCKED_SET_KEY, empCode);
     // Clear today's running spoof counter too, so an unblock doesn't
     // instantly re-trigger auto-block on the very next rejection just
     // because today's earlier count is still sitting at/over threshold.
@@ -117,13 +151,33 @@ async function recordSpoofRejection(empCode, reason) {
 // function only reads and merges what each already writes.
 async function listFlaggedPunches(limit) {
   const lim = limit || 200;
-  const [rejectionEntries, deviceEntries] = await Promise.all([
+  // Lazy require (not a top-level one) - punchService.js already requires
+  // THIS file at module-load time, so a top-level require here would be
+  // circular; by the time this function actually RUNS both modules are
+  // already fully loaded, so this is always safe.
+  const punchService = require('./punchService');
+  const [rejectionEntries, deviceEntries, blockedRecords, lockedRecords] = await Promise.all([
     settingsAuditLog.listSettingsAudit(REJECTION_AUDIT_GROUP, lim),
-    deviceBindingService.listBlockedLoginAttempts(lim)
+    deviceBindingService.listBlockedLoginAttempts(lim),
+    listCurrentlyBlocked(),
+    punchService.listCurrentlyLocked()
   ]);
   const spoof = rejectionEntries.filter((e) => e && e.after && isSpoofReason(e.after.reason)).map((e) => Object.assign({ kind: 'spoof' }, e));
   const device = deviceEntries.map((e) => Object.assign({ kind: 'device' }, e));
-  return spoof.concat(device).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, lim);
+  const historical = spoof.concat(device).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, lim);
+  // Every currently-blocked/currently-cooldown-locked employee is ALWAYS
+  // included, never subject to the historical-log cap above - a block or
+  // an active cooldown is a durable/live state, not a log entry that
+  // should be able to rotate out of view ("current record theke sorasori
+  // dekhabe").
+  const blocked = blockedRecords.map((b) => ({ kind: 'blocked', at: new Date(b.blockedAt).toISOString(), action: 'currently-blocked', after: b }));
+  const cooldown = lockedRecords.map((l) => ({
+    kind: 'cooldown',
+    at: new Date(l.until - punchService.FACE_LOCK_MS).toISOString(),
+    action: 'currently-in-cooldown',
+    after: { empCode: l.empCode, reason: 'Too many failed face checks', lockRemainingMs: l.remainingMs }
+  }));
+  return blocked.concat(cooldown).concat(historical).sort((a, b) => new Date(b.at) - new Date(a.at));
 }
 
 // "Clear" - HR has reviewed a flagged entry and dismissed it as fine
@@ -137,5 +191,5 @@ async function clearFlag(empCode, by) {
 
 module.exports = {
   isBlocked, getBlock, blockEmployee, unblockEmployee, recordSpoofRejection,
-  listFlaggedPunches, clearFlag, isSpoofReason, spoofBlockThreshold
+  listFlaggedPunches, listCurrentlyBlocked, clearFlag, isSpoofReason, spoofBlockThreshold
 };

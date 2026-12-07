@@ -591,7 +591,31 @@ async function main() {
     });
     await checkAsync('while locked, even a genuinely matching face is rejected with the lock error (never silently let through)', async () => {
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
-      return r.ok === false && r.lockRemainingMs > 0;
+      return r.ok === false && r.lockRemainingMs > 0 && /^Too many attempts\. Please try again in \d+ minutes?\.$/.test(r.error);
+    });
+    await checkAsync('live bug fix - the cooldown lock is directly enumerable via listCurrentlyLocked(), read from the live lock record', async () => {
+      const current = await punchService.listCurrentlyLocked();
+      return current.some((l) => l.empCode === 'E1' && l.remainingMs > 0);
+    });
+    await checkAsync('live bug fix - punchFlagService.listFlaggedPunches() surfaces E1 directly as a "cooldown" entry with the real remaining time, never relying on the rotating rejection log alone', async () => {
+      const items = await punchFlagService.listFlaggedPunches();
+      const mine = items.filter((i) => i.kind === 'cooldown' && i.after && i.after.empCode === 'E1');
+      return mine.length === 1 && mine[0].after.reason === 'Too many failed face checks' && mine[0].after.lockRemainingMs > 0;
+    });
+    await checkAsync('clearFaceLock on an employee who is not locked fails cleanly', async () => (await punchService.clearFaceLock('E2-NOT-LOCKED', 'full-p3@test.local')).ok === false);
+    await checkAsync('live bug fix - HR clearFaceLock lifts the cooldown immediately, and E1 disappears from both listCurrentlyLocked() and the "cooldown" kind in listFlaggedPunches()', async () => {
+      const r = await punchService.clearFaceLock('E1', 'full-p3@test.local');
+      if (!r.ok) return false;
+      const stillLocked = (await punchService.getFaceLockRemainingMs('E1')) > 0;
+      const current = await punchService.listCurrentlyLocked();
+      const items = await punchFlagService.listFlaggedPunches();
+      return !stillLocked
+        && !current.some((l) => l.empCode === 'E1')
+        && !items.some((i) => i.kind === 'cooldown' && i.after && i.after.empCode === 'E1');
+    });
+    await checkAsync('after clearFaceLock, E1 can punch again immediately with a genuinely matching face (the fail-counter was also reset, not just the lock)', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === true;
     });
 
     await faceTemplateService.registerFace({ empCode: 'E2', descriptor: OTHER_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
@@ -805,6 +829,24 @@ async function main() {
       const r = await punchFlagService.blockEmployee('PC2', 'test manual block', 'full-p3@test.local');
       return r.ok === true && (await punchFlagService.isBlocked('PC2')) === true;
     });
+    await checkAsync('live bug fix - PC2 appears directly in listCurrentlyBlocked() and listFlaggedPunches() (kind:"blocked") the moment it is blocked, with ZERO matching rejection/device-log entries', async () => {
+      const current = await punchFlagService.listCurrentlyBlocked();
+      const flagged = await punchFlagService.listFlaggedPunches();
+      return current.some((b) => b.empCode === 'PC2' && b.reason === 'test manual block')
+        && flagged.some((i) => i.kind === 'blocked' && i.after && i.after.empCode === 'PC2');
+    });
+    await checkAsync('live bug fix - a block record saved BEFORE the direct-enumeration set existed (simulated: write the raw key, bypassing setBlock/sadd) is still found by listCurrentlyBlocked() once anything reads its block (self-heals)', async () => {
+      const apStore = require('../src/attendancePayroll/apStore');
+      const redis = apStore.getClient();
+      await redis.set('ap-punch-block:PC2-LEGACY', JSON.stringify({ empCode: 'PC2-LEGACY', reason: 'legacy block, no set entry', blockedAt: Date.now(), by: null }));
+      const beforeHeal = await redis.smembers('ap-punch-blocked-empcodes');
+      const stillMissing = !beforeHeal.includes('PC2-LEGACY');
+      await punchFlagService.isBlocked('PC2-LEGACY'); // any normal block-check path self-heals it
+      const current = await punchFlagService.listCurrentlyBlocked();
+      const nowPresent = current.some((b) => b.empCode === 'PC2-LEGACY');
+      const cleanup = await punchFlagService.unblockEmployee('PC2-LEGACY', 'full-p3@test.local');
+      return stillMissing && nowPresent && cleanup.ok === true;
+    });
     await checkAsync('a blocked employee\'s punch is rejected BEFORE the "face not registered" check even runs (PC2 has no face registered at all)', async () => {
       const r = await punchService.recordPunch({ empCode: 'PC2', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: [], antiSpoofFrames: [] });
       return r.ok === false && /blocked/i.test(r.error) && !/face/i.test(r.error);
@@ -812,6 +854,11 @@ async function main() {
     await checkAsync('unblockEmployee clears the block', async () => {
       const r = await punchFlagService.unblockEmployee('PC2', 'full-p3@test.local');
       return r.ok === true && (await punchFlagService.isBlocked('PC2')) === false;
+    });
+    await checkAsync('live bug fix - after unblocking, PC2 no longer appears as a "blocked" entry anywhere', async () => {
+      const current = await punchFlagService.listCurrentlyBlocked();
+      const flagged = await punchFlagService.listFlaggedPunches();
+      return !current.some((b) => b.empCode === 'PC2') && !flagged.some((i) => i.kind === 'blocked' && i.after && i.after.empCode === 'PC2');
     });
     await checkAsync('after unblocking, the SAME punch now reaches the real "face not registered" error instead (the block check no longer short-circuits it)', async () => {
       const r = await punchService.recordPunch({ empCode: 'PC2', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: [], antiSpoofFrames: [] });
@@ -855,8 +902,13 @@ async function main() {
       });
       await checkAsync('"Flagged punches" list surfaces exactly PC4\'s 3 spoof_detected rejections, never a non-spoof reason among the spoof-kind entries', async () => {
         const items = await punchFlagService.listFlaggedPunches();
-        const mine = items.filter((i) => i.after && i.after.empCode === 'PC4');
-        return mine.length >= 3 && mine.every((i) => i.after.reason === 'spoof_detected') && items.filter((i) => i.kind === 'spoof').every((i) => punchFlagService.isSpoofReason(i.after.reason));
+        const mineSpoof = items.filter((i) => i.kind === 'spoof' && i.after && i.after.empCode === 'PC4');
+        return mineSpoof.length >= 3 && mineSpoof.every((i) => i.after.reason === 'spoof_detected') && items.filter((i) => i.kind === 'spoof').every((i) => punchFlagService.isSpoofReason(i.after.reason));
+      });
+      await checkAsync('the auto-block ALSO surfaces PC4 directly as a "blocked" entry (the live bug fix - a block record is shown directly, not just via rotating log entries)', async () => {
+        const items = await punchFlagService.listFlaggedPunches();
+        const mine = items.filter((i) => i.kind === 'blocked' && i.after && i.after.empCode === 'PC4');
+        return mine.length === 1;
       });
       await checkAsync('unblocking PC4 also resets today\'s running spoof counter (does not instantly re-trigger)', async () => {
         const r = await punchFlagService.unblockEmployee('PC4', 'full-p3@test.local');

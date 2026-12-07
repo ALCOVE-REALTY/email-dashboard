@@ -66,15 +66,69 @@ const FACE_LOCK_PREFIX = 'ap-punch-face-lock:';
 const FACE_FAIL_WINDOW_SECONDS = 600;
 const FACE_FAIL_MAX = 10;
 const FACE_LOCK_MS = 5 * 60 * 1000;
+// Direct-enumeration companion to FACE_LOCK_PREFIX (2026-12, same "live
+// bug" family as punchFlagService's BLOCKED_SET_KEY - a currently-
+// cooldown-locked employee must be directly visible to HR, not just
+// inferable from a capped rejection-audit log entry that can rotate out).
+const FACE_LOCK_SET_KEY = 'ap-punch-face-lock-empcodes';
 
-async function getFaceLockRemainingMs(empCode) {
+// Returns full lock info ({empCode, until, remainingMs}) or null if not
+// currently locked - the one place that reads/self-heals/cleans up
+// FACE_LOCK_PREFIX + FACE_LOCK_SET_KEY together, so getFaceLockRemainingMs
+// and listCurrentlyLocked can never disagree about lock state.
+async function getFaceLockInfo(empCode) {
   const redis = getClient();
-  if (!redis) return 0;
+  if (!redis) return null;
   const raw = await redis.get(FACE_LOCK_PREFIX + empCode);
-  if (!raw) return 0;
+  if (!raw) return null;
   const until = Number(raw);
-  if (!until || until <= Date.now()) { await redis.del(FACE_LOCK_PREFIX + empCode); return 0; }
-  return until - Date.now();
+  if (!until || until <= Date.now()) {
+    await redis.del(FACE_LOCK_PREFIX + empCode);
+    await redis.srem(FACE_LOCK_SET_KEY, empCode);
+    return null;
+  }
+  // Self-heal: a lock set before FACE_LOCK_SET_KEY existed still becomes
+  // enumerable the next time anything checks it (e.g. the employee's own
+  // next punch attempt).
+  await redis.sadd(FACE_LOCK_SET_KEY, empCode);
+  return { empCode, until, remainingMs: until - Date.now() };
+}
+async function getFaceLockRemainingMs(empCode) {
+  const info = await getFaceLockInfo(empCode);
+  return info ? info.remainingMs : 0;
+}
+// "X minute(s)" from a remaining-ms figure, rounded UP so the employee is
+// never told a shorter wait than the real one (e.g. 61s still reads "2
+// minutes", never "1 minute" when 1m01s genuinely remain).
+function formatLockMinutes(remainingMs) {
+  const minutes = Math.max(1, Math.ceil(remainingMs / 60000));
+  return minutes + (minutes === 1 ? ' minute' : ' minutes');
+}
+// Direct enumeration of every employee CURRENTLY in a face-fail cooldown,
+// read straight from the live lock record - never from the capped,
+// shared rejection-audit log (same "current record theke sorasori
+// dekhabe" requirement as punchFlagService.listCurrentlyBlocked).
+async function listCurrentlyLocked() {
+  const redis = getClient();
+  if (!redis) return [];
+  const empCodes = await redis.smembers(FACE_LOCK_SET_KEY);
+  const records = await Promise.all(empCodes.map((empCode) => getFaceLockInfo(empCode)));
+  return records.filter(Boolean);
+}
+// HR override - lets a cooldown-locked employee punch again immediately
+// (e.g. a genuine bad-lighting streak), rather than waiting out the full
+// 5 minutes. Also clears the running fail-counter so clearing the lock
+// doesn't instantly re-trip it on the very next mismatch.
+async function clearFaceLock(empCode, by) {
+  const redis = getClient();
+  if (!redis) return { ok: false, error: 'Store not available.' };
+  const info = await getFaceLockInfo(empCode);
+  if (!info) return { ok: false, error: 'This employee is not currently in a cooldown.' };
+  await redis.del(FACE_LOCK_PREFIX + empCode);
+  await redis.del(FACE_FAIL_PREFIX + empCode);
+  await redis.srem(FACE_LOCK_SET_KEY, empCode);
+  await settingsAuditLog.logSettingsAudit(REJECTION_AUDIT_GROUP, { action: 'rate-limit-cleared', before: info, after: null, source: by || null }).catch(() => {});
+  return { ok: true };
 }
 async function recordFaceMismatch(empCode) {
   const redis = getClient();
@@ -84,6 +138,7 @@ async function recordFaceMismatch(empCode) {
   if (n === 1 && typeof redis.expire === 'function') await redis.expire(key, FACE_FAIL_WINDOW_SECONDS);
   if (n >= FACE_FAIL_MAX) {
     await redis.set(FACE_LOCK_PREFIX + empCode, String(Date.now() + FACE_LOCK_MS));
+    await redis.sadd(FACE_LOCK_SET_KEY, empCode);
     await redis.del(key);
     await settingsAuditLog.logSettingsAudit(REJECTION_AUDIT_GROUP, { action: 'rate_limited', before: null, after: { empCode, fails: n }, source: empCode }).catch(() => {});
   }
@@ -260,7 +315,7 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   // rejected outright until an Owner/Full-access HR user unblocks them.
   if (await punchFlagService.isBlocked(empCode)) {
     await logRejection(empCode, 'blocked');
-    return { ok: false, error: 'Your attendance punching has been blocked. Please contact HR.' };
+    return { ok: false, error: 'Punching blocked. Please contact HR.' };
   }
 
   const now = Date.now();
@@ -276,7 +331,7 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   const lockRemainingMs = await getFaceLockRemainingMs(empCode);
   if (lockRemainingMs > 0) {
     await logRejection(empCode, 'rate_limited');
-    return { ok: false, error: 'Too many failed face checks. Please try again in a few minutes.', lockRemainingMs };
+    return { ok: false, error: 'Too many attempts. Please try again in ' + formatLockMinutes(lockRemainingMs) + '.', lockRemainingMs };
   }
 
   // Multiple IN/OUT is always allowed (no more "already punched in"/
@@ -448,6 +503,6 @@ async function recordCalibrationAttempt({ empCode, faceDescriptors, antiSpoofFra
 
 module.exports = {
   listRecords, listForEmployee, recordPunch, recordCalibrationAttempt, todayState, resolveMode,
-  getFaceLockRemainingMs, FACE_FAIL_MAX, FACE_LOCK_MS,
+  getFaceLockRemainingMs, listCurrentlyLocked, clearFaceLock, FACE_FAIL_MAX, FACE_LOCK_MS,
   UNAUTHORIZED_FACE_MESSAGE, BORDERLINE_RETRY_FRAME_COUNT, debugPunchEnabled
 };

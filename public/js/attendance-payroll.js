@@ -1028,11 +1028,18 @@
       const entries = byEmp[empCode];
       const latest = entries[0];
       const hasDevice = entries.some((e) => e.kind === 'device');
-      const hasSpoof = entries.some((e) => e.kind !== 'device');
+      const hasSpoof = entries.some((e) => e.kind === 'spoof');
+      const hasBlocked = entries.some((e) => e.kind === 'blocked');
+      const cooldownEntry = entries.find((e) => e.kind === 'cooldown');
       const kindLabel = (hasSpoof ? 'spoof' : '') + (hasSpoof && hasDevice ? ' + ' : '') + (hasDevice ? 'unrecognized device login' : '');
+      const blockedTag = hasBlocked ? '<strong style="color:#b42318">⚠ CURRENTLY BLOCKED</strong> · ' : '';
+      const cooldownMinutesLeft = cooldownEntry ? Math.max(1, Math.ceil((cooldownEntry.after.lockRemainingMs || 0) / 60000)) : 0;
+      const cooldownTag = cooldownEntry ? '<strong style="color:#b45309">⏳ COOLDOWN (~' + cooldownMinutesLeft + ' min left)</strong> · ' : '';
+      const cooldownBtn = cooldownEntry ? '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-flag-action="' + escapeHtml(empCode) + '|clearcooldown">Clear cooldown</button>' : '';
       return '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between;flex-wrap:wrap">' +
-        '<span>' + escapeHtml(empCode) + ' - ' + entries.length + ' flagged (' + kindLabel + '), latest ' + new Date(latest.at).toLocaleString() + '</span>' +
+        '<span>' + blockedTag + cooldownTag + escapeHtml(empCode) + ' - ' + entries.length + ' flagged' + (kindLabel ? ' (' + kindLabel + ')' : '') + ', latest ' + new Date(latest.at).toLocaleString() + '</span>' +
         '<span style="display:flex;gap:6px">' +
+          cooldownBtn +
           '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-flag-action="' + escapeHtml(empCode) + '|clear">Clear</button>' +
           '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-flag-action="' + escapeHtml(empCode) + '|block">Block</button>' +
           '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-flag-action="' + escapeHtml(empCode) + '|unblock">Unblock</button>' +
@@ -1044,7 +1051,7 @@
     const btn = e.target.closest('[data-ap-flag-action]');
     if (!btn) return;
     const [empCode, action] = btn.dataset.apFlagAction.split('|');
-    const routeByAction = { clear: 'clear-punch-flag', block: 'block-punch', unblock: 'unblock-punch' };
+    const routeByAction = { clear: 'clear-punch-flag', block: 'block-punch', unblock: 'unblock-punch', clearcooldown: 'clear-cooldown' };
     const route = routeByAction[action];
     if (!route) return;
     if (action === 'block' && !confirm('Block ' + empCode + '\'s punching until manually unblocked?')) return;
