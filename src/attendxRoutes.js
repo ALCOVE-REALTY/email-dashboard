@@ -45,6 +45,12 @@ router.get('/app', async (req, res) => {
   // serves an actual page a person navigates to directly, not an API call.
   const session = await employeeAuthService.readSession(req);
   if (!session) return res.redirect('/attendx');
+  // FACE PUNCH BUG FIX (2026-12) - a browser/iframe hard-reload doesn't
+  // reliably bypass cache for a nested frame's own document the same way
+  // it does for a top-level navigation; this shell must always be
+  // re-fetched so a just-restarted server's updated engine bootstrap
+  // (version-stamped script src below) actually reaches the page.
+  res.set('Cache-Control', 'no-store');
   const isMobileDevice = MOBILE_USER_AGENT.test(req.headers['user-agent'] || '');
   if (req.query.embedded === '1' || isMobileDevice) {
     return res.sendFile(path.join(__dirname, 'views', 'attendx-demo.html'));
@@ -157,13 +163,13 @@ router.get('/punch/history', employeeAuthService.requireEmployeeAuth, async (req
 // The one punch endpoint - server time, server-side face re-verify, no
 // image stored, no edit/delete endpoint exists anywhere for any role.
 router.post('/punch', employeeAuthService.requireEmployeeAuth, async (req, res) => {
-  const { type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp } = req.body || {};
+  const { type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId } = req.body || {};
   const result = await punchService.recordPunch({
     empCode: req.apEmployee.empCode, type, lat, lng, accuracyM,
-    faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp
+    faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId
   });
   if (result.requiresChallenge) return res.json(result); // not an error - client resubmits with the challenge
-  if (result.requiresMoreFrames) return res.json(result); // not an error - client silently captures a few more frames and resubmits (FACE PUNCH UX SIMPLIFY)
+  if (result.requiresBetterLight) return res.json(result); // not an error - client silently recaptures and resubmits, no counter incremented
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });

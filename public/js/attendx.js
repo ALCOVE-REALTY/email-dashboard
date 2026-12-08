@@ -104,7 +104,17 @@
     try {
       const res = await fetch('/api/attendx/me');
       if (!res.ok) { showLogin(); return; }
-      window.location.href = '/api/attendx/app';
+      // FACE PUNCH BUG FIX (2026-12) - this page is ALWAYS reached via an
+      // ?embedded=1 request (a real phone's own UA already bypasses the
+      // desktop shell at every hop, so this redirect never needed the
+      // param for a real employee) - but on a DESKTOP TEST, dropping it
+      // here sent this same desktop UA through attendxRoutes.js's /app
+      // route a second time with neither embedded=1 nor a mobile UA,
+      // which re-wrapped the real app in ANOTHER attendx-shell.html
+      // iframe instead of loading it directly - a harmless-looking but
+      // pointless double-iframe nesting that was the actual reason a
+      // local debug-only UI change could look like it "wasn't showing".
+      window.location.href = '/api/attendx/app?embedded=1';
     } catch (err) { console.error('[AttendX] checkSession failed', err); showLogin(); }
   }
 

@@ -914,3 +914,59 @@ Ei round-e `check-integrations-ui.js`-e 2-bar alada-alada specific assertion-e f
 ### Commit
 
 `src/attendancePayrollRoutes.js`, `public/js/attendance-payroll.js`, `scripts/check-attendance-payroll-phase4.js`, `scripts/check-attendance-payroll-odr-notify-ui.js` (new), `scripts/run-pre-push-checks.js`, `scripts/flaky-tests.md`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean, local commit-er jonno ready. Push/deploy na.
+
+## Round 29 — Live calibration dropdown bug fix + calibration data analysis/cleanup + CALIBRATION-DRIVEN ANTI-SPOOF REDESIGN (direct instruction, major pivot)
+
+### Fix 1 — calibration dropdown not showing (double-nested-iframe bug, desktop-browser-only)
+
+Live report: punch screen-e calibration dropdown/debug panel dekhacche na, server restart + hard reload-er porou. Live Playwright reproduction diye root cause ber kora holo: `localhost:3000/attendx` (desktop UA) → `attendx-login-shell.html` → iframe `?embedded=1` → purono login SPA (`public/js/attendx.js`) → session confirm hole `checkSession()` `/api/attendx/app`-e redirect korto **`?embedded=1` chhara** → iframe-er UA desktop bole `attendxRoutes.js`-r `/app` route-r `isMobileDevice` check fail kore **ABAR** ekta shell (`attendx-shell.html`) serve korto, ekta nested iframe-in-iframe toiri hoye — shudhu desktop-browser testing-e manifest hoy, real phone-e kokhono na. Fix: `attendx.js`-r redirect-e `?embedded=1` add kora holo. Live Playwright reproduction-e verify kora holo: fix-er age 3 nested frame, fix-er por thik 2-ta, `POLICY.debugPunch`/`#calLabel` confirm present. Sathe, `src/attendxRoutes.js`-r `/app` route-e `Cache-Control: no-store` ar `attendx-demo.html`-r bootstrap script-e `?v=Date.now()` cache-busting (defense-in-depth) add kora holo.
+
+### Fix 2 — test-isolation bug (CSV path), IMPACT CHECK-e flag kore user-ke janiye tarpor fix
+
+Calibration test-run-er CALX/CALY/CALZ synthetic row REAL `.local-store/attendance-test/calibration.csv`-e likhe gechilo — `CALIBRATION_CSV_PATH` (`punchService.js`) hardcoded chhilo, baki shob store-r moto `apStore.js`-r test/live switch-er through na giye. Fix: notun `AP_CALIBRATION_CSV_PATH` env-var override, `scripts/testBootstrap.js`-e `os.tmpdir()`-er unique-per-process path set kora hoy. 4-ta CALX row real CSV theke soriye deoya holo. Verify kora holo test-suite run-er por-o real CSV-r 92 row-e kono change hoyni.
+
+### Calibration data analysis + cleanup (user-er explicit decision onujayi)
+
+20+ real calibration attempt (own face/own photo/other's photo, alada alada alo) analyze kora holo label/condition-wise min/avg/max (anti-spoof real score, match distance, detection score). Finding: own-face-in-low-light ar a convincing spoof-er liveness score catastrophically overlap kore (own face kokhono 0 pete pare low-light-e, spoof kokhono 0.804 pete pare) — ekta single threshold diye alada kora jay na. User-er decision onujayi: row 47-57 (distance range other_photo-r shathe mile) → `other_photo` hisebe relabel; row 73-84 (own_face+phone-photo, distance own-range-er shathe mile) → `own_photo` relabel; row 85 (transition artifact) → drop. Result: 92 clean row.
+
+### THE REDESIGN (user-er point 4-er exact spec)
+
+Purono single avg-score band (`livenessChallengeScore`/`livenessPassScore` + stateless frame-count retry) completely সরিয়ে notun logic (default `'ai'` mode-e, `'ai_strict'`-er hard-floor+active-challenge flow UNCHANGED thake):
+
+1. **Frame quality gate** (`antiSpoofService.assessFrameQuality` — new, brightness/contrast per-frame, conservative starting cutoffs since kono brightness data kokhono log hoyni real CSV-e) — kharap alo/blur frame hole kono decision-i na, client silently retry kore (`requiresBetterLight:true`, `CAM.tries` counter barbe na — client-e `(CAM.tries||1)-1` diye cancel kora hoy).
+2. **Per-frame MAJORITY vote** (`livenessMajorityThreshold=0.45`): submitted frame-gulor ≥ half (rounded up) nijer nijer ≥0.45 clear korle "live" dhora hoy — ek frame spike-e (ba ek frame dip-e) decision na.
+3. **Shadow vs Enforce spoofMode** (default `'shadow'`): majority-vote fail hole shadow mode-e punch BLOCK HOY NA (face match + location still enforce thake), shudhu HR-er jonno `spoofSuspected:true` flag hoy (`record.face.spoofSuspected`, `punchFlagService.listFlaggedPunches()`-e notun `kind:'spoof_suspected', status:'suspected'` — existing definite-spoof `kind:'spoof'`-er theke alada, amber "◔ SUSPECTED" badge console-e). `'enforce'` mode-e same fail REAL reject + 3-per-day auto-block-e count hoy.
+4. Head-turn active challenge default-e kokhono na — shudhu `'ai_strict'` (HR "Strict" policy) opt-in-e.
+
+Client (`public/attendx-demo/demo-engine.js`): purono `requiresMoreFrames` branch soriye `requiresBetterLight` branch (counter cancel + warn ring + hint text + silent faceLoop retry) add kora holo. `scripts/check-attendance-payroll-demo-sync.js`-r patch #22 update kora holo notun comment+branch match korte.
+
+### Simulation — cleaned 92-row CSV-e notun majority-vote logic re-run (user-er point 5)
+
+Quality gate (brightness/contrast) simulate kora jায়নি — kono brightness/contrast kokhono CSV-te log hoyni (ei limitation already known/documented), shudhu majority-vote (threshold 0.45) simulate kora holo:
+
+| Label / condition | Total | Majority PASS (live) | Majority FAIL (flagged suspected) |
+|---|---|---|---|
+| own_face / back-light | 10 | 10 | 0 |
+| own_face / front-light | 3 | 3 | 0 |
+| own_face / normal | 10 | 9 | 1 |
+| own_face / (blank, very first 2 warm-up attempts) | 2 | 0 | 2 |
+| own_face / low-light (+ "lowlight") | 31 | 7 | 24 |
+| **own_face TOTAL** | **56** | **29 (52%)** | **27 (48%)** |
+| own_photo / phone-photo | 12 | 1 | 11 |
+| other_photo / low-light + phone-photo | 24 | 0 | 24 |
+
+Mane: nijer bhalo-alo-r face (back-light/front-light/normal) 22/23 majority pass kore — matches expectation. Low-light own-face 31-r modhye 24-ta majority-vote FAIL kore — kintu SHADOW mode-e ei 24-i REAL PUNCH HISEBE SUCCEED kore (block hoy na), shudhu HR-flagged "suspected" hisebe log hoy — eita-i exact fix jeta AR000356-r auto-block incident address korche. Spoof side-e: other_photo 24/24 (100%) correctly suspected/reject hoy; own_photo 12-r modhye 1-ta majority-vote-e pass kore jay (residual gap — ekta single phone-photo attempt-er shob 3 frame-i uchcho score peyeche, likely bhalo lighting+angle-e spoof) — ei 1-ta risk flag kora holo, kintu shadow mode-e eta otherwise-o block hoto na, ar enforce mode-eo ei nirdishto attempt-ta miss hoto — user-ke explicitly janano holo, notun threshold change kora hoyni (user-er nijer "faceTh 0.50 thakbe, bodlabe na" ar "threshold AMAR OK-er por set korbe" instruction onujayi, ei redesign-er kono number change-i user-er fresh sign-off chhara kora hoyni).
+
+### Test
+
+`scripts/check-attendance-payroll-phase3.js` — notun/rewritten tests (169/169): quality-gate → `requiresBetterLight` (no reject, no counter); exact-majority (2/3) pass vs less-than-majority (1/3) fail boundary; shadow mode non-blocking + `listFlaggedPunches()`-e `spoof_suspected` entry; enforce mode blocking + 3-strike count; `'ai_strict'` mode UNCHANGED (hard floor + challenge, same `spoof_detected` reason) — PC4/CALX/CALY/CALZ auto-block ar calibration-mode-safety-net section-gulo notun design-er shathe match kore rewrite kora holo (mode switch `ai_strict` ↔ `ai`+`enforce`/`shadow` test-er moddhe, `assessFrameQuality` stub protidin section-e add kora holo). `check-attendance-payroll-demo-sync.js` (26/26), `check-attendance-payroll-bridge.js` (42/42), `check-attendance-payroll-console-bridge.js` (28/28) — shobgulo clean.
+
+### Full gate — 3 CONSECUTIVE clean run (344s/494s/526s)
+
+`check-subh-panel-ui.js` (x2, SAME pre-existing "Letter settings: Send test to me" timing checks — recurring, documented CPU-contention artifact, unrelated to ei session) ar `check-workflow-v2-phase6.js` (ekbar, transient Windows filesystem-read error, unrelated) flake hoyeche — protibar-i standalone re-run-e clean, `flaky-tests.md`-e dismissal note soho remove kora holo.
+
+### Commit
+
+`public/attendx-demo/demo-engine.js`, `public/js/attendance-payroll.js`, `public/js/attendx.js`, `src/attendxRoutes.js`, `src/views/attendx-demo.html`, `src/attendancePayroll/antiSpoofService.js`, `src/attendancePayroll/policyService.js`, `src/attendancePayroll/punchFlagService.js`, `src/attendancePayroll/punchService.js`, `scripts/testBootstrap.js`, `scripts/check-attendance-payroll-demo-sync.js`, `scripts/check-attendance-payroll-phase3.js`, `scripts/flaky-tests.md`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean, local commit-er jonno ready. Push/deploy na.
+
+User-er nijer threshold OK-er wait korchi na (user explicitly bolechen "complete koro, wait korona"), kintu kono NUMBER (faceTh, livenessMajorityThreshold, quality-gate cutoffs) ei commit-e change kora hoyni — shob EXACTLY user-er nijer 2026-12-08 decision message-er spec onujayi implement kora hoyeche. Ager pending order-e (A5 baki → D23 → C14 write-hook groups → C16 → D24 → C19→C20→C21 → A8) continue kora hocche.

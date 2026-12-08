@@ -211,6 +211,18 @@ async function setupTestEnvironment() {
   if (process.env.WHATSAPP_SEND_RECOVERY_GAP_MS === undefined) process.env.WHATSAPP_SEND_RECOVERY_GAP_MS = '50';
   usableTestKey = setupApiKey();
   installModelCallGate(shouldSkipRealModel());
+  // FACE PUNCH BUG FIX (2026-12, direct instruction after a live incident -
+  // see punchService.js's own CALIBRATION_CSV_PATH comment) - this
+  // filesystem write bypasses apStore.js's Redis test/live switch
+  // entirely, so it needs its own explicit override here, same reasoning
+  // as AP_LOCAL_STORE being force-cleared above. A unique path per test
+  // process (pid + timestamp) also avoids parallel suites colliding on
+  // one shared file, same concern as this file's own fake-Redis-per-
+  // process design.
+  process.env.AP_CALIBRATION_CSV_PATH = require('path').join(
+    require('os').tmpdir(),
+    'ap-calibration-test-' + process.pid + '-' + Date.now() + '.csv'
+  );
   // AI usage log (2026-11, direct instruction) - marks every real call
   // ANY test script makes (including check-whatsapp-scenarios.js's real-
   // model runs, and an ALLOW_LIVE=1 diagnostic against the real store) as

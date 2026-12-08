@@ -34,14 +34,6 @@ const REJECTION_AUDIT_GROUP = 'attendance-payroll-punch-rejections';
 // registered, no GPS, outside location, the 10-fail lockout, an expired
 // 'ai_strict' challenge token) keep their own specific message, unchanged.
 const UNAUTHORIZED_FACE_MESSAGE = 'Unauthorized face found. Please check & try again.';
-// A borderline passive anti-spoof score in the default 'ai' policy mode no
-// longer issues an active challenge (see the liveness block below) - the
-// client silently captures a few MORE frames and resubmits the COMBINED
-// set for one fresh re-score, max once. This is stateless by design (no
-// new token/store): the very first attempt always sends exactly the
-// minimum 3 frames, so `antiSpoofFrames.length` alone tells the server
-// whether this is the initial submission or the already-retried one.
-const BORDERLINE_RETRY_FRAME_COUNT = 5;
 
 // MULTIPLE PUNCH rule (2026-12, direct instruction - ported from the
 // demo's own sessionsFrom()/fiLo(), see Alcove_AttendX_Employee_App.html
@@ -71,6 +63,65 @@ const FACE_LOCK_MS = 5 * 60 * 1000;
 // cooldown-locked employee must be directly visible to HR, not just
 // inferable from a capped rejection-audit log entry that can rotate out).
 const FACE_LOCK_SET_KEY = 'ap-punch-face-lock-empcodes';
+
+// FACE PUNCH PATIENCE WINDOW (2026-12, direct instruction): the client now
+// silently retries within one ~2-3s "window" (one `attemptId`, see
+// demo-engine.js's CAM.attemptId) before ever showing the employee an
+// error - up to 2 real submissions per window (the existing borderline-
+// liveness retry, or one fresh retry on a first-try face mismatch). The
+// 10-fail/5-min cooldown and 3-spoof/day auto-block must count ONE window
+// as ONE attempt, never one per silent in-window retry, or a single
+// genuine employee's brief bad-lighting window could trip a real lockout
+// on its own. Enforced server-side (never just trusting the client to
+// behave) via a short-lived per-(empCode, attemptId) dedup key - the FIRST
+// rejection seen for a given attemptId is the one that counts; every
+// later reject sharing the same attemptId is still logged (logRejection,
+// for audit) but never double-counted. A call with no attemptId (an
+// older client, or the local-only calibration path) always counts, same
+// as before this change - never a silent bypass of the real limiter.
+const ATTEMPT_DEDUP_PREFIX = 'ap-punch-attempt-counted:';
+const ATTEMPT_DEDUP_TTL_SECONDS = 10;
+async function shouldCountRejectionForAttempt(empCode, attemptId) {
+  if (!attemptId) return true;
+  const redis = getClient();
+  if (!redis) return true;
+  try {
+    const got = await redis.set(ATTEMPT_DEDUP_PREFIX + empCode + ':' + attemptId, '1', { nx: true, ex: ATTEMPT_DEDUP_TTL_SECONDS });
+    return got === 'OK' || got === true;
+  } catch (err) { return true; }
+}
+
+// CALIBRATION MODE SAFETY NET (2026-12, direct instruction, live incident -
+// AR000356 got auto-blocked AGAIN while "doing calibration", because every
+// one of those attempts actually reached the real /punch endpoint (the
+// client's own calibration dropdown silently resets to "Normal punch" on
+// every punch-screen reopen - fixed separately in demo-engine.js) and real
+// spoof rejections piled up exactly like a genuine mismatch would. This is
+// a local-store-ONLY, auto-managed belt-and-braces flag, never a manual
+// toggle an employee/tester has to remember to flip: every successful
+// recordCalibrationAttempt() call renews a short sliding-window flag for
+// that empCode; while it's active, a REAL /punch call for that same
+// empCode never checks or counts toward the 10-fail cooldown or the
+// 3-spoof-per-day auto-block - so even if a request leaks to the real
+// endpoint during an active calibration session (dropdown bug, human
+// error, anything), it can never trip either safeguard. Hard-gated to
+// apStore.isLocalStoreEnabled() in BOTH functions, same as every other
+// local-only mechanism in this file - this can never exist in production,
+// regardless of what the flag's own value happens to be.
+const CALIBRATION_MODE_PREFIX = 'ap-calibration-mode-active:';
+const CALIBRATION_MODE_TTL_SECONDS = 15 * 60;
+async function markCalibrationModeActive(empCode) {
+  if (!apStore.isLocalStoreEnabled()) return;
+  const redis = getClient();
+  if (!redis) return;
+  await redis.set(CALIBRATION_MODE_PREFIX + empCode, '1', { ex: CALIBRATION_MODE_TTL_SECONDS });
+}
+async function isCalibrationModeActive(empCode) {
+  if (!apStore.isLocalStoreEnabled()) return false;
+  const redis = getClient();
+  if (!redis) return false;
+  return Boolean(await redis.get(CALIBRATION_MODE_PREFIX + empCode));
+}
 
 // Returns full lock info ({empCode, until, remainingMs}) or null if not
 // currently locked - the one place that reads/self-heals/cleans up
@@ -300,20 +351,23 @@ async function resolveMode(empCode, lat, lng, accuracyM, todayYmd) {
 // active left/right head-turn challenge ('ai_strict' policy only).
 //
 // FACE PUNCH UX SIMPLIFY (2026-12, direct instruction): the default 'ai'
-// policy mode never asks for that active challenge - a borderline passive
-// anti-spoof score instead returns `requiresMoreFrames: true`, and the
-// client silently (no user-facing prompt) captures a few more frames and
-// resubmits the SAME call with the combined, longer `antiSpoofFrames`/
-// `faceDescriptors` arrays for one fresh re-score (see
-// BORDERLINE_RETRY_FRAME_COUNT above).
-async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp }) {
+// policy mode never asks for that active challenge - see the liveness
+// block below (CALIBRATION-DRIVEN REDESIGN) for its own majority-vote
+// decision instead. A too-dark/blurry frame (either mode) instead returns
+// `requiresBetterLight: true`, and the client silently (no counter, no
+// user-facing reject) recaptures and resubmits.
+async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId }) {
   if (type !== 'IN' && type !== 'OUT') return { ok: false, error: 'Invalid punch type.' };
   if (lat == null || lng == null) { await logRejection(empCode, 'no_gps'); return { ok: false, error: 'Location is required to punch.' }; }
+
+  // CALIBRATION MODE SAFETY NET - see its own comment above. Computed once;
+  // every block/cooldown/counter gate below is skipped while this is true.
+  const calibrationModeActive = await isCalibrationModeActive(empCode);
 
   // 3-spoof-per-day auto-block (Part C) - checked before any other work,
   // same as the face-lock check below: a blocked employee's punch is
   // rejected outright until an Owner/Full-access HR user unblocks them.
-  if (await punchFlagService.isBlocked(empCode)) {
+  if (!calibrationModeActive && await punchFlagService.isBlocked(empCode)) {
     await logRejection(empCode, 'blocked');
     return { ok: false, error: 'Punching blocked. Please contact HR.' };
   }
@@ -328,7 +382,7 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   const spamDuplicate = await findSpamDuplicate(empCode, shiftDate, type, now);
   if (spamDuplicate) return { ok: true, record: spamDuplicate, merged: true };
 
-  const lockRemainingMs = await getFaceLockRemainingMs(empCode);
+  const lockRemainingMs = calibrationModeActive ? 0 : await getFaceLockRemainingMs(empCode);
   if (lockRemainingMs > 0) {
     await logRejection(empCode, 'rate_limited');
     return { ok: false, error: 'Too many attempts. Please try again in ' + formatLockMinutes(lockRemainingMs) + '.', lockRemainingMs };
@@ -357,27 +411,39 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   if (!faceResult.ok) { await logRejection(empCode, 'face_error', { error: faceResult.error }); return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult }) }; }
   if (!faceResult.matched) {
     await logRejection(empCode, 'face_no_match', { frames: faceResult.frames });
-    await recordFaceMismatch(empCode);
+    if (!calibrationModeActive && await shouldCountRejectionForAttempt(empCode, attemptId)) await recordFaceMismatch(empCode);
     return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult }) };
   }
 
+  // FRAME QUALITY GATE (2026-12, direct instruction after reviewing real
+  // calibration data) - checked BEFORE any liveness verdict, for both
+  // policy modes: a dark/washed-out frame can't be trusted for a pass OR
+  // a fail, so the employee is asked to improve lighting and silently
+  // retry - never counted as a real attempt (no logRejection, no fail/
+  // spoof counter, no sticky-reject state). See antiSpoofService.
+  // assessFrameQuality's own comment for why (and its cutoffs' caveat).
+  const quality = antiSpoofService.assessFrameQuality(antiSpoofFrames);
+  if (!quality.ok) {
+    return { ok: false, requiresBetterLight: true, error: 'Face not clear — move to better light.', debug: buildDebugPayload({ faceResult }) };
+  }
+
   // AI ANTI-SPOOF (passive liveness) - a real MiniFASNet score per
-  // submitted frame, averaged (antiSpoofService.assessLiveness). A
-  // confidently-fake score rejects outright regardless of mode.
+  // submitted frame (antiSpoofService.assessLiveness).
   const liveness = await antiSpoofService.assessLiveness(antiSpoofFrames);
   if (!liveness.ok) { await logRejection(empCode, 'liveness_error', { error: liveness.error }); return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult }) }; }
 
-  if (liveness.avgScore < policy.livenessChallengeScore) {
-    await logRejection(empCode, 'spoof_detected', { avgScore: liveness.avgScore });
-    await punchFlagService.recordSpoofRejection(empCode, 'spoof_detected');
-    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
-  }
-
   // 'ai_strict' (explicit opt-in, HR site-wise) always runs the active
-  // head-turn challenge, regardless of score. The default 'ai' mode never
-  // does - see BORDERLINE_RETRY_FRAME_COUNT's own comment above.
+  // head-turn challenge, regardless of score - UNCHANGED. A confidently-
+  // fake score still rejects outright even in 'ai_strict', before any
+  // challenge is ever issued.
   let challengeResult = null;
+  let spoofSuspected = false;
   if (policy.livenessMode === 'ai_strict') {
+    if (liveness.avgScore < policy.livenessChallengeScore) {
+      await logRejection(empCode, 'spoof_detected', { avgScore: liveness.avgScore });
+      if (!calibrationModeActive && await shouldCountRejectionForAttempt(empCode, attemptId)) await punchFlagService.recordSpoofRejection(empCode, 'spoof_detected');
+      return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
+    }
     if (!challengeToken) {
       const challenge = await challengeTokenService.issueChallenge(empCode);
       return { ok: false, requiresChallenge: true, challenge };
@@ -393,13 +459,30 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
       return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
     }
     challengeResult = { direction: consumed.direction, passed: true };
-  } else if (liveness.avgScore < policy.livenessPassScore) {
-    if (antiSpoofFrames.length < BORDERLINE_RETRY_FRAME_COUNT) {
-      return { ok: false, requiresMoreFrames: true, debug: buildDebugPayload({ faceResult, liveness }) };
+  } else {
+    // CALIBRATION-DRIVEN REDESIGN (2026-12, direct instruction) - replaces
+    // the old single avg-score band + stateless frame-count retry (real
+    // calibration data showed a genuinely live face in low light and a
+    // held-up photo occupying badly overlapping avg-score ranges - no
+    // single number could separate them). A MAJORITY of the submitted
+    // frames must independently score >= livenessMajorityThreshold for
+    // the attempt to count as live - one high or low outlier frame never
+    // decides it alone.
+    const perFrame = liveness.perFrame || [];
+    const passCount = perFrame.filter((s) => s >= policy.livenessMajorityThreshold).length;
+    const majorityNeeded = Math.ceil(perFrame.length / 2);
+    spoofSuspected = passCount < majorityNeeded;
+    if (spoofSuspected) {
+      await logRejection(empCode, 'spoof_suspected_shadow', { avgScore: liveness.avgScore, passCount, frameCount: perFrame.length });
+      if (policy.spoofMode === 'enforce') {
+        if (!calibrationModeActive && await shouldCountRejectionForAttempt(empCode, attemptId)) await punchFlagService.recordSpoofRejection(empCode, 'spoof_suspected_shadow');
+        return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
+      }
+      // SHADOW MODE (default, 'shadow') - never blocks: face match +
+      // location are still enforced normally below: only the suspicion
+      // itself is non-blocking. The punch record is flagged further down,
+      // once it's actually built.
     }
-    await logRejection(empCode, 'spoof_borderline_after_retry', { avgScore: liveness.avgScore });
-    await punchFlagService.recordSpoofRejection(empCode, 'spoof_borderline_after_retry');
-    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
   }
 
   // resolveMode's WFH/outdoor-access lookups are for TODAY (the real
@@ -419,7 +502,10 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
       dist: faceResult.bestDistance != null ? Number(faceResult.bestDistance.toFixed(3)) : null,
       liveScore: Number(liveness.avgScore.toFixed(3)),
       livenessMode: policy.livenessMode,
-      challenge: challengeResult
+      challenge: challengeResult,
+      // Shadow mode (2026-12) - a non-blocking "suspected" marker, never
+      // shown to the employee, surfaced to HR via Flagged punches instead.
+      spoofSuspected: spoofSuspected || false
       // Never a photo/descriptor/pixel crop - only these summary numbers.
     },
     clientTimestamp: clientTimestamp || null
@@ -463,7 +549,17 @@ async function todayState(empCode) {
 // descriptor, no pixel crop) to a local CSV for Subhodeep to review.
 const fs = require('fs');
 const path = require('path');
-const CALIBRATION_CSV_PATH = path.join(__dirname, '..', '..', '.local-store', 'attendance-test', 'calibration.csv');
+// TEST ISOLATION FIX (2026-12, direct instruction after a live incident -
+// a test run's own synthetic CALX/CALY/CALZ calibration rows ended up
+// mixed into the REAL dev-server's calibration.csv, since this path was
+// previously hardcoded with no store-aware override at all, unlike every
+// Redis-backed store in this app (which routes through apStore.js's own
+// test/live switch). scripts/testBootstrap.js's setupTestEnvironment()
+// now sets AP_CALIBRATION_CSV_PATH to a fresh os.tmpdir() file for every
+// test process - a real local dev run (AP_LOCAL_STORE=1, no override set)
+// is completely unaffected and keeps writing to the same real file.
+const CALIBRATION_CSV_PATH = process.env.AP_CALIBRATION_CSV_PATH
+  || path.join(__dirname, '..', '..', '.local-store', 'attendance-test', 'calibration.csv');
 const CALIBRATION_LABELS = new Set(['own_face', 'own_photo', 'other_photo']);
 const CALIBRATION_CSV_HEADER = 'timestamp,empCode,label,condition,frameCount,faceMatched,faceBestDistance,livenessAvgScore,livenessMinScore,livenessPerFrame\n';
 
@@ -487,6 +583,7 @@ async function recordCalibrationAttempt({ empCode, faceDescriptors, antiSpoofFra
   const policy = await policyService.getPolicy();
   const faceResult = await faceTemplateService.verifyMatchBestOfN(empCode, faceDescriptors, policy.faceThreshold);
   const liveness = await antiSpoofService.assessLiveness(antiSpoofFrames);
+  await markCalibrationModeActive(empCode);
 
   const row = {
     timestamp: new Date().toISOString(), empCode, label, condition: condition || '',
@@ -504,5 +601,5 @@ async function recordCalibrationAttempt({ empCode, faceDescriptors, antiSpoofFra
 module.exports = {
   listRecords, listForEmployee, recordPunch, recordCalibrationAttempt, todayState, resolveMode,
   getFaceLockRemainingMs, listCurrentlyLocked, clearFaceLock, FACE_FAIL_MAX, FACE_LOCK_MS,
-  UNAUTHORIZED_FACE_MESSAGE, BORDERLINE_RETRY_FRAME_COUNT, debugPunchEnabled
+  UNAUTHORIZED_FACE_MESSAGE, debugPunchEnabled
 };

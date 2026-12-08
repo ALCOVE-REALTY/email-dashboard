@@ -49,7 +49,11 @@
   <script>
     (function () {
       var s = document.createElement('script');
-      s.src = '/api/attendx/demo-engine.js';
+      // FACE PUNCH BUG FIX (2026-12) - the route itself already sends
+      // Cache-Control: no-store, but a per-load version query guarantees
+      // a fresh network fetch regardless of any intermediate cache
+      // (iframe/proxy/older browser) that ignores that header.
+      s.src = '/api/attendx/demo-engine.js?v=' + Date.now();
       s.onerror = function () { window.location.href = '/attendx?reason=device-reset'; };
       s.onload = function () {
         // WRITE direction (rule C.6) - loaded only after the engine

@@ -114,9 +114,69 @@ async function assessLiveness(frames) {
   return { ok: true, avgScore, minScore, perFrame };
 }
 
+// FRAME QUALITY GATE (2026-12, direct instruction, calibration incident -
+// AR000356's own real calibration run showed the anti-spoof model's score
+// collapsing toward 0 for genuinely live attempts specifically in low
+// light - not a threshold-tuning problem, the model simply has far less
+// signal to work with on a dark/flat frame). This is a deliberately
+// simple, fast brightness/contrast check on the SAME 80x80 crops already
+// captured for anti-spoof scoring (no new capture, no extra round-trip) -
+// its only job is to catch a frame too dark/washed-out to trust EITHER a
+// pass or a fail on, so the employee is asked to improve lighting and
+// retry (never counted as a real attempt) instead of getting a wrong
+// verdict either way. The identity check (own vs. another employee's
+// face) is a completely separate, unaffected comparison - this gate only
+// ever affects the liveness decision.
+//
+// These cutoffs are a conservative STARTING POINT, not calibrated against
+// real captured brightness data - this session's own calibration CSV
+// never logged brightness at all (only match distance + liveness score),
+// so there is no real-world sample to tune against yet. Revisit once
+// Shadow mode (punchFlagService's spoofMode='shadow') has logged real
+// production numbers.
+const MIN_FRAME_BRIGHTNESS = 40; // mean 0-255 luminance across the crop
+const MIN_FRAME_CONTRAST = 10;   // stddev of luminance - catches a near-flat/washed-out frame even if "bright" on average
+
+// pixels: the same flat RGBA array assessLiveness's frames carry
+// (scale2p7Pixels). Returns null for a missing/malformed crop so a
+// caller can just skip it rather than crash.
+function frameQualityScore(pixels) {
+  if (!validatePixels(pixels)) return null;
+  const n = INPUT_SIZE * INPUT_SIZE;
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += (pixels[i * 4] + pixels[i * 4 + 1] + pixels[i * 4 + 2]) / 3;
+  const mean = sum / n;
+  let sumSq = 0;
+  for (let i = 0; i < n; i++) {
+    const lum = (pixels[i * 4] + pixels[i * 4 + 1] + pixels[i * 4 + 2]) / 3;
+    sumSq += (lum - mean) * (lum - mean);
+  }
+  return { brightness: mean, contrast: Math.sqrt(sumSq / n) };
+}
+
+// frames: the same antiSpoofService.assessLiveness frames array (>= 3
+// {scale2p7Pixels, scale4p0Pixels}). A MAJORITY of frames must be bright/
+// sharp enough - the same majority-vote philosophy as the liveness
+// decision itself, so one bad frame in the window (a passing shadow, a
+// blink) never blocks an otherwise good attempt.
+function assessFrameQuality(frames) {
+  if (!Array.isArray(frames) || !frames.length) return { ok: false, scores: [] };
+  const scores = [];
+  let goodCount = 0;
+  for (const frame of frames) {
+    const q = frame && frameQualityScore(frame.scale2p7Pixels);
+    if (!q) continue;
+    scores.push(q);
+    if (q.brightness >= MIN_FRAME_BRIGHTNESS && q.contrast >= MIN_FRAME_CONTRAST) goodCount++;
+  }
+  const majorityNeeded = Math.ceil(frames.length / 2);
+  return { ok: goodCount >= majorityNeeded, scores };
+}
+
 module.exports = {
   INPUT_SIZE, REAL_CLASS_INDEX,
   validatePixels, rgbaPixelsToBgrChwTensor, softmax,
   scoreFrame, assessLiveness,
+  frameQualityScore, assessFrameQuality, MIN_FRAME_BRIGHTNESS, MIN_FRAME_CONTRAST,
   getSessionV2, getSessionV1SE
 };

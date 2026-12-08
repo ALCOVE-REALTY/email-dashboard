@@ -55,6 +55,31 @@ const DEFAULT_POLICY = {
   // confidently-fake score).
   livenessPassScore: 0.7,
   livenessChallengeScore: 0.4,
+  // CALIBRATION-DRIVEN REDESIGN (2026-12, direct instruction after reviewing
+  // AR000356's real calibration data) - livenessPassScore/livenessChallengeScore
+  // above now apply ONLY to 'ai_strict' mode's own hard-floor-then-challenge
+  // flow (unchanged). The default 'ai' mode no longer uses a single avg-score
+  // band with a stateless frame-count retry (BORDERLINE_RETRY_FRAME_COUNT is
+  // retired) - the real data showed badly overlapping ranges between a
+  // genuinely live face in low light and a held-up photo, so a single avg
+  // threshold could never cleanly separate them. Replaced with: (1) a frame
+  // quality gate (antiSpoofService.assessFrameQuality) that asks for better
+  // lighting instead of guessing on a dark/blurry frame, then (2) a per-frame
+  // MAJORITY vote at this one threshold - a MAJORITY of the submitted frames
+  // (>= half, rounded up) must independently score >= livenessMajorityThreshold
+  // for the attempt to count as live. A single high-scoring frame among mostly
+  // low ones (or vice versa) never decides it alone.
+  livenessMajorityThreshold: 0.45,
+  // Anti-spoof enforcement mode (2026-12, direct instruction, pilot rollout) -
+  // 'shadow' (default): a majority-vote liveness FAIL is recorded as a
+  // suspected-spoof flag (visible to HR in Flagged punches as "suspected")
+  // but never blocks the punch itself - face match + location are still
+  // enforced normally. 'enforce': the same fail actually rejects the punch
+  // and counts toward the existing 3-per-day auto-block, same as the old
+  // spoof_detected/spoof_borderline_after_retry behavior. Switch to 'enforce'
+  // only once Shadow mode has logged enough real production data to trust
+  // the majority-vote threshold above.
+  spoofMode: 'shadow',
   pfRate: 0.12,
   pfCeiling: 15000,
   esicLimit: 21000,

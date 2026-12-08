@@ -166,13 +166,39 @@ function renderDebugPanel(){if(!POLICY.debugPunch)return;const el=$('#pdbg');if(
 function debugServerNote(result){if(!POLICY.debugPunch||!result||!result.debug)return;const d=result.debug;const parts=[];if(Array.isArray(d.faceFrames))d.faceFrames.forEach((f,i)=>parts.push('frame'+(i+1)+' dist='+f.distance+(f.nearestOtherDistance!=null?' nearestOther='+f.nearestOtherDistance:'')+' matched='+f.matched));if(d.faceBestDistance!=null)parts.push('best='+d.faceBestDistance);if(d.faceError)parts.push('face error: '+d.faceError);if(d.antiSpoofAvgScore!=null)parts.push('antiSpoof avg='+d.antiSpoofAvgScore+(d.antiSpoofMinScore!=null?' min='+d.antiSpoofMinScore:''));if(result.error)parts.push('server said: '+result.error);debugNote('server reply — '+(parts.join(' · ')||'(no detail)'))}
 
 /* ---- punch flow ---- */
-let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,best:null,szi:0,done:false,frames:[],lastCapture:0,challenge:null,frameTarget:3,rejectStreak:0,dbg:[]};
+let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,best:null,szi:0,done:false,frames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:null,dbg:[]};
+/* CALIBRATION DROPDOWN PERSISTENCE (2026-12, direct instruction, live
+   incident - AR000356 got auto-blocked again because every calibration
+   test actually went to the real /punch endpoint: punchSheet() rebuilds
+   this whole screen's HTML from scratch on every open (first tap AND every
+   "Try again" retry), which used to silently reset the dropdown back to
+   "Normal punch" each time - a tester who selects "Calibrate: own face"
+   once, then retries, was unknowingly submitting REAL punches from then
+   on. Tracked here, OUTSIDE CAM (which punchSheet() fully resets every
+   open), so the choice survives across opens; defaults to "own_face" per
+   direct instruction, local-only (only ever rendered at all when
+   POLICY.debugPunch is true - see punchSheet() below). */
+let LAST_CAL_LABEL='own_face',LAST_CAL_COND='';
 function stopCam(){CAM.loop=false;if(CAM.stream){CAM.stream.getTracks().forEach(t=>t.stop());CAM.stream=null}if(CAM.clock){clearInterval(CAM.clock);CAM.clock=null}}
+/* FACE PUNCH PATIENCE WINDOW (2026-12, direct instruction): one punchSheet() open (the
+   initial Punch tap, or a "Try again" tap - both call this same function) = one fresh
+   "window" and a fresh CAM.attemptId. Within that window the client sends at most 2 real
+   verification submissions to the server (CAM.tries, incremented in confirmPunch() right
+   before each real fetch - this already covers the existing borderline-liveness
+   requiresMoreFrames retry, so a liveness retry + one more genuine mismatch still only
+   ever reaches 2, never a 3rd). The SAME attemptId rides on every submission in this
+   window so the server can count the 10-fail cooldown / 3-spoof-per-day auto-block ONCE
+   per window, never once per silent in-window retry (see punchService.js's
+   shouldCountRejectionForAttempt). CAM.best is intentionally never a real distance number -
+   the real template/distance is never bridged to the client (security rule, Round 12) -
+   this is a pure accept/reject patience window, not a client-side match check. */
 function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's IN and OUT are already marked");return}if(type==='OUT'&&!todayState().i){toast('Punch IN first');return}
- stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,best:null,frames:[],lastCapture:0,challenge:null,frameTarget:3,rejectStreak:0,dbg:[],live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
+ stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,best:null,frames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:Date.now().toString(36)+Math.random().toString(36).slice(2,8),dbg:[],live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
  const reg=FACES[ME];
  openM(`<div class="fv"><div class="fvh"><button class="fvb" onclick="closeM()" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><div class="fvt"><b>Face Verification</b><span>Punch ${type}</span></div><button class="fvb" onclick="closeM();go('attendance')" aria-label="Attendance history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg></button></div>
  <div class="fvbody"><div class="camwrap" id="camwrap"><video id="pvid" autoplay playsinline muted></video><div class="fring" id="fring"><i></i><i></i><i></i><i></i></div><div class="fvok" id="fvok"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><div class="camst" id="camst">${reg?'Starting camera…':''}</div></div>
+ ${POLICY.debugPunch?`<div style="margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><select id="calLabel" class="inp" style="width:auto;font-size:12px" onchange="LAST_CAL_LABEL=this.value"><option value="own_face"${LAST_CAL_LABEL==='own_face'?' selected':''}>Calibrate: own face</option><option value=""${LAST_CAL_LABEL===''?' selected':''}>Normal punch</option><option value="own_photo"${LAST_CAL_LABEL==='own_photo'?' selected':''}>Calibrate: own photo</option><option value="other_photo"${LAST_CAL_LABEL==='other_photo'?' selected':''}>Calibrate: other\'s photo</option></select><input id="calCond" class="inp" style="width:auto;font-size:12px" placeholder="condition e.g. low-light" value="${LAST_CAL_COND}" oninput="LAST_CAL_COND=this.value"></div>`:''}
+ ${POLICY.debugPunch?'<div id="pdbg" style="margin-top:10px;padding:8px 10px;background:#0b1220;color:#8fd3ff;border-radius:8px;font:11px/1.5 ui-monospace,monospace;max-height:160px;overflow:auto"></div>':''}
  <div class="fvst empty" id="fvst"></div>
  <div class="fsteps" id="fsteps"><span id="fs1">● Face</span><span id="fs2">● Live</span><span id="fs3">● Location</span></div>
  <div class="fvcard"><div class="fvr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h2M12 14h2M16 14h.5M8 17h2M12 17h2"/></svg><div><span>Date &amp; Time</span><b><span id="pdate"></span> · <span id="pclock">--:--:--</span></b></div></div>
@@ -180,8 +206,6 @@ function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's 
  <div class="fvr"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5a7 7 0 0 0-7 7c0 5.2 7 12 7 12s7-6.8 7-12a7 7 0 0 0-7-7Zm0 9.6a2.6 2.6 0 1 1 0-5.2 2.6 2.6 0 0 1 0 5.2Z"/></svg><div><span>Location</span><b id="plocv">Getting your location…</b></div></div></div>
  <div id="ploc" class="locbox">📍 Getting your current location…</div>
  <div id="fvdone"></div>
- ${POLICY.debugPunch?'<div id="pdbg" style="margin-top:10px;padding:8px 10px;background:#0b1220;color:#8fd3ff;border-radius:8px;font:11px/1.5 ui-monospace,monospace;max-height:160px;overflow:auto"></div>':''}
- ${POLICY.debugPunch?'<div style="margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><select id="calLabel" class="inp" style="width:auto;font-size:12px"><option value="">Normal punch</option><option value="own_face">Calibrate: own face</option><option value="own_photo">Calibrate: own photo</option><option value="other_photo">Calibrate: other\'s photo</option></select><input id="calCond" class="inp" style="width:auto;font-size:12px" placeholder="condition e.g. low-light"></div>':''}
  <div class="row" style="justify-content:center;margin-top:12px" id="pbtns"><button class="btn" onclick="closeM()">Cancel</button></div></div></div>`);$('#mc').classList.add('mfv');
  const tick=()=>{const a=$('#pclock');if(!a)return stopCam();const n=new Date();a.textContent=n.toLocaleTimeString('en-IN',{hour12:true}).toUpperCase();$('#pdate').textContent=DOWF[n.getDay()].slice(0,3)+', '+fdy(n);fvSync()};tick();CAM.clock=setInterval(tick,1000);
  getLoc();
@@ -212,7 +236,7 @@ async function startCam(){const st=$('#camst');
 /* DEMO ONLY: lets the sample be tried where the viewer blocks the camera or the engine. Remove in the live app. */
 function demoBtn(){return POLICY.demoMode&&FACES[ME]?`<button class="btn sm" style="opacity:.75" onclick="demoFace()">Demo only · simulate match</button>`:''}
 function demoFace(){if(!CAM.pos){const s0=SITES[0];CAM.pos={lat:s0.lat,lng:s0.lng,acc:10,dist:0,inside:true,wfh:false,mode:'OFFICE',allowed:true,odaId:null,duty:null,site:s0.n+' (demo location)'};fStep('fs3','ok')}CAM.match={d:.32,score:fScore(.32),ms:640,demo:true};CAM.live.ok=true;fStep('fs1','ok');fStep('fs2','ok');tryAutoPunch()}
-function camFail(m){const st=$('#camst');if(st){st.textContent='⚠ '+m;st.className='camst bad'}}
+function camFail(m){const st=$('#camst');if(st){st.textContent=m;st.className='camst bad'}}
 async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst');if(!CAM.loop||!v){return}
  if(!v.videoWidth){setTimeout(faceLoop,80);return}
  let r=null;try{r=await faceapi.detectSingleFace(v,fOpts(224,.35)).withFaceLandmarks(true).withFaceDescriptor()}catch(e){}
@@ -269,11 +293,12 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   return}
  /* SECURITY-FIRST (direct instruction): every captured frame (face-api descriptor + both anti-spoof
     crops) is sent for the server to verify independently - identity/liveness are never judged
-    on-device. A borderline score silently asks for a FEW MORE frames (requiresMoreFrames, FACE PUNCH
-    UX SIMPLIFY 2026-12) - never an active challenge in the default policy; only the opt-in "Strict"
-    policy issues one, which keeps the camera running and resubmits fresh frames + the captured yaw
-    swing, never a stale frame. A hard reject never stops the camera either - the live preview keeps
-    running so "Try again" (or an automatic re-match) never needs to reopen it. */
+    on-device. A too-dark/blurry frame silently asks to recapture (requiresBetterLight, CALIBRATION-
+    DRIVEN REDESIGN 2026-12) with NO counter increase at all - never an active challenge in the
+    default policy; only the opt-in "Strict" policy issues one, which keeps the camera running and
+    resubmits fresh frames + the captured yaw swing, never a stale frame. A hard reject never stops
+    the camera either - the live preview keeps running so "Try again" (or an automatic re-match)
+    never needs to reopen it. */
  const calLabel=POLICY.debugPunch&&$('#calLabel')?$('#calLabel').value:'';
  if(calLabel){
   const calBody={faceDescriptors:CAM.frames.map(f=>f.descriptor),antiSpoofFrames:CAM.frames.map(f=>({scale2p7Pixels:f.scale2p7Pixels,scale4p0Pixels:f.scale4p0Pixels})),label:calLabel,condition:$('#calCond')?$('#calCond').value:''};
@@ -289,7 +314,9 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   antiSpoofFrames:CAM.frames.map(f=>({scale2p7Pixels:f.scale2p7Pixels,scale4p0Pixels:f.scale4p0Pixels})),
   challengeToken:CAM.challenge?CAM.challenge.token:undefined,
   challengeYaws:CAM.challenge?CAM.frames.map(f=>f.yaw):undefined,
+  attemptId:CAM.attemptId,
   clientTimestamp:new Date().toISOString()};
+ CAM.tries=(CAM.tries||0)+1;
  let result;
  try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(res.status===401){location.href='/attendx?reason=device-reset';return}result=await res.json()}
  catch(e){result={ok:false,error:'Could not reach the server — check connection and retry.'}}
@@ -300,13 +327,22 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   const st2=$('#camst');if(st2)st2.textContent='One more check — turn your head '+CAM.challenge.direction+'…';
   const ring2=$('#fring');if(ring2)ring2.className='fring warn';
   faceLoop();return}
- if(result&&result.requiresMoreFrames){
-  CAM.frameTarget=Math.max(CAM.frameTarget,5);CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
-  faceLoop();return}
+ if(result&&result.requiresBetterLight){
+  /* CALIBRATION-DRIVEN REDESIGN (2026-12) - a dark/blurry frame never counts as a real attempt:
+     CAM.tries is cancelled back out (it was pre-incremented above, before the response was known)
+     so this retry never contributes to the sticky-reject window below. */
+  CAM.tries=Math.max(0,(CAM.tries||1)-1);
+  CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
+  const ring3=$('#fring');if(ring3)ring3.className='fring warn';
+  const st3=$('#camst');if(st3){st3.textContent=result.error||'Face not clear — move to better light';st3.className='camst'}
+  CAM.loop=true;faceLoop();return}
  if(!result||!result.ok){
   CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;CAM.challenge=null;CAM.frameTarget=3;
-  CAM.rejectStreak=(CAM.rejectStreak||0)+1;
-  if(CAM.rejectStreak<2){
+  /* STICKY, NO INSTANT FLIP (2026-12, direct instruction): within this window (at most 2
+     real submissions, CAM.tries), a reject never shows the employee anything but a quiet
+     "Verifying…" - the visible red "Unauthorized" state (camFail below) is reached only
+     once the window's 2nd (final) submission has also failed, never on the first. */
+  if(CAM.tries<2){
    const ring0=$('#fring');if(ring0)ring0.className='fring warn';
    const st0=$('#camst');if(st0){st0.textContent='Verifying…';st0.className='camst'}
    CAM.loop=true;faceLoop();return}
@@ -315,7 +351,7 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   fvSync();
   const b=$('#pbtns');if(b)b.innerHTML=`<button class="btn p" onclick="punchSheet('${CAM.type}')">↻ Try again</button><button class="btn" onclick="closeM()">Cancel</button>`;
   CAM.loop=true;faceLoop();return}
- CAM.rejectStreak=0;
+ CAM.tries=0;
  CAM.snap=fvSnap();stopCam();
  const r=result.record;const now=new Date(r.serverTs);
  const p={id:r.id,emp:ME,type:r.type,date:ymd(now),sd:r.shiftDate,ts:now.toISOString(),lat:r.lat,lng:r.lng,acc:r.accuracyM,dist:r.distanceM,inside:r.mode==='OFFICE',wfh:r.mode==='WFH',mode:r.mode,odaId:r.outdoorAccessId,duty:r.duty,site:r.site,

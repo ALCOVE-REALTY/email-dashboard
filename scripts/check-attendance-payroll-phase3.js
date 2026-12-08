@@ -447,10 +447,20 @@ async function main() {
     // end of this section.
     const origAssessLiveness = antiSpoofService.assessLiveness;
     let stubbedAvgScore = 0.95; // "clearly live" by default
+    let stubbedPerFrame = null; // set to override the per-frame majority-vote array directly
     antiSpoofService.assessLiveness = async (frames) => {
       if (!Array.isArray(frames) || frames.length < 3) return { ok: false, error: 'At least 3 face frames are required for the liveness check.' };
-      return { ok: true, avgScore: stubbedAvgScore, minScore: stubbedAvgScore, perFrame: frames.map(() => stubbedAvgScore) };
+      const perFrame = stubbedPerFrame || frames.map(() => stubbedAvgScore);
+      return { ok: true, avgScore: stubbedAvgScore, minScore: Math.min(...perFrame), perFrame };
     };
+    // FRAME QUALITY GATE stub (CALIBRATION-DRIVEN REDESIGN, 2026-12) - every
+    // test in this file uses synthetic {} "pixel" frames with no real
+    // brightness/contrast signal, so the real antiSpoofService.
+    // assessFrameQuality would fail every one of them; stubbed the same way
+    // as assessLiveness above, restored at the end of this section.
+    const origAssessFrameQuality = antiSpoofService.assessFrameQuality;
+    let stubbedQualityOk = true; // "good light" by default
+    antiSpoofService.assessFrameQuality = (frames) => ({ ok: stubbedQualityOk, scores: [] });
     const DUMMY_SPOOF_FRAMES = [{}, {}, {}];
 
     console.log('='.repeat(70));
@@ -512,35 +522,70 @@ async function main() {
     advanceClock(70000);
 
     console.log('='.repeat(70));
-    console.log('Punch flow - AI anti-spoof (FACE PUNCH UX SIMPLIFY, 2026-12 direct instruction): default \'ai\' mode never issues an active challenge - a borderline score silently asks for a few MORE frames instead; only the opt-in \'ai_strict\' mode still uses the active challenge');
+    console.log('Punch flow - CALIBRATION-DRIVEN ANTI-SPOOF REDESIGN (2026-12, direct instruction): frame quality gate, per-frame majority vote, shadow vs enforce spoofMode - only the opt-in \'ai_strict\' mode still uses the active challenge');
     console.log('='.repeat(70));
-    const EXTENDED_SPOOF_FRAMES = [{}, {}, {}, {}, {}]; // length >= BORDERLINE_RETRY_FRAME_COUNT - signals "this is already the retry"
     // E1 stays on its original HO policy throughout - MULTIPLE PUNCH applies
     // regardless of policy now, GRP.multi is no longer read anywhere (point 5).
     await checkAsync('default policy liveness mode is "ai" (the old auto/blink/off modes no longer exist)', async () => (await policyService.getPolicy()).livenessMode === 'ai');
-    await checkAsync('a confidently-fake score (below livenessChallengeScore) is rejected outright with the unified message, never offered a challenge or more frames', async () => {
-      stubbedAvgScore = 0.1;
+    await checkAsync('default policy carries the new majority-vote threshold and shadow spoofMode', async () => {
+      const p = await policyService.getPolicy();
+      return p.livenessMajorityThreshold === 0.45 && p.spoofMode === 'shadow';
+    });
+    await checkAsync('a too-dark/blurry frame set never gets a liveness verdict at all - requiresBetterLight, never a reject, never counted', async () => {
+      stubbedQualityOk = false;
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
-      stubbedAvgScore = 0.95;
-      return r.ok === false && !r.requiresChallenge && !r.requiresMoreFrames && r.error === punchService.UNAUTHORIZED_FACE_MESSAGE;
+      stubbedQualityOk = true;
+      return r.ok === false && r.requiresBetterLight === true && !r.requiresChallenge && r.error === 'Face not clear — move to better light.';
     });
-    await checkAsync('a borderline score (between the two thresholds), default "ai" mode: asks for more frames, never an active challenge', async () => {
-      stubbedAvgScore = 0.5;
+    await checkAsync('every frame well below the majority threshold, default "ai" mode, shadow spoofMode: the punch still SUCCEEDS (never blocks) but is flagged spoofSuspected', async () => {
+      stubbedPerFrame = [0.05, 0.08, 0.1];
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
-      return r.ok === false && r.requiresMoreFrames === true && !r.requiresChallenge && !r.challenge;
-    });
-    await checkAsync('resubmitting with the combined/extended frame set, STILL borderline, rejects with the unified message (never loops asking for more again)', async () => {
-      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: EXTENDED_SPOOF_FRAMES });
-      return r.ok === false && !r.requiresMoreFrames && r.error === punchService.UNAUTHORIZED_FACE_MESSAGE;
-    });
-    await checkAsync('resubmitting with the extended frame set once the score clears the pass threshold completes the punch - no challenge, face.challenge is null', async () => {
-      stubbedAvgScore = 0.8;
-      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: EXTENDED_SPOOF_FRAMES });
-      stubbedAvgScore = 0.95;
+      stubbedPerFrame = null;
       if (!r.ok) return false;
       advanceClock(70000);
       await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
-      return r.record.face.challenge === null && r.record.face.livenessMode === 'ai';
+      return r.record.face.spoofSuspected === true && !r.requiresChallenge;
+    });
+    await checkAsync('shadow-mode suspicion surfaces in punchFlagService.listFlaggedPunches() as a non-blocking "suspected" entry, distinct from a real/blocking spoof', async () => {
+      const items = await punchFlagService.listFlaggedPunches();
+      const mine = items.filter((i) => i.kind === 'spoof_suspected' && i.after && i.after.empCode === 'E1');
+      return mine.length >= 1 && mine[0].status === 'suspected';
+    });
+    advanceClock(70000);
+    await checkAsync('exactly a MAJORITY (2 of 3) frames clearing the threshold is enough - one low outlier frame never flags suspicion', async () => {
+      stubbedPerFrame = [0.9, 0.9, 0.1];
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      stubbedPerFrame = null;
+      if (!r.ok) return false;
+      advanceClock(70000);
+      await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.record.face.spoofSuspected === false;
+    });
+    advanceClock(70000);
+    await checkAsync('a LESS-than-majority (1 of 3) frames clearing the threshold IS flagged suspected (the inverse boundary)', async () => {
+      stubbedPerFrame = [0.9, 0.1, 0.1];
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      stubbedPerFrame = null;
+      if (!r.ok) return false;
+      advanceClock(70000);
+      await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.record.face.spoofSuspected === true;
+    });
+    advanceClock(70000);
+    await checkAsync('ENFORCE spoofMode: the same majority-vote fail now actually BLOCKS the punch with the unified message, never a silent shadow flag', async () => {
+      await policyService.updatePolicy({ spoofMode: 'enforce' }, 'owner@test.local');
+      stubbedPerFrame = [0.05, 0.08, 0.1];
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      stubbedPerFrame = null;
+      await policyService.updatePolicy({ spoofMode: 'shadow' }, 'owner@test.local');
+      return r.ok === false && !r.requiresChallenge && r.error === punchService.UNAUTHORIZED_FACE_MESSAGE;
+    });
+    await checkAsync('a clearly-live score (every frame well above threshold) completes the punch with no suspicion at all - no challenge, face.challenge is null', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      if (!r.ok) return false;
+      advanceClock(70000);
+      await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.record.face.challenge === null && r.record.face.livenessMode === 'ai' && r.record.face.spoofSuspected === false;
     });
     advanceClock(70000);
     await policyService.updatePolicy({ livenessMode: 'ai_strict' }, 'owner@test.local');
@@ -628,6 +673,36 @@ async function main() {
       return r.ok === true;
     });
 
+    console.log('='.repeat(70));
+    console.log('Punch flow - FACE PUNCH PATIENCE WINDOW: the 10-fail cooldown counts ONE window (one attemptId) once, never once per silent in-window retry');
+    console.log('='.repeat(70));
+    await checkAsync('5 consecutive mismatches sharing the SAME attemptId (one client "window") only ever count as 1 fail toward the cooldown', async () => {
+      // type OUT (E1 has an open IN from the test just above) - an IN here would hit the
+      // 60s same-type spam-duplicate guard against that just-recorded real IN and never
+      // even reach face matching at all.
+      for (let i = 0; i < 5; i++) {
+        await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, attemptId: 'win-1' });
+      }
+      // 8 more, each its own distinct window/attemptId (so each one genuinely counts) - 1 (from win-1) + 8 = 9, still short of the 10-fail lock.
+      for (let i = 0; i < 8; i++) {
+        await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, attemptId: 'win-distinct-' + i });
+      }
+      return (await punchService.getFaceLockRemainingMs('E1')) === 0;
+    });
+    await checkAsync('one more distinct-window mismatch is exactly the 10th real fail (proving win-1\'s 5 silent rejects really did count as only 1, not 0 and not 5) and locks E1', async () => {
+      await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, attemptId: 'win-distinct-last' });
+      return (await punchService.getFaceLockRemainingMs('E1')) > 0;
+    });
+    await checkAsync('cleanup - HR clears the lock so later tests in this file start unlocked', async () => (await punchService.clearFaceLock('E1', 'full-p3@test.local')).ok === true);
+    await checkAsync('a mismatch with NO attemptId at all always counts (an older client, or a call with nothing to dedupe on, is never a silent bypass of the real limiter)', async () => {
+      for (let i = 0; i < 9; i++) {
+        await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      }
+      await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: OTHER_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return (await punchService.getFaceLockRemainingMs('E1')) > 0;
+    });
+    await checkAsync('cleanup - HR clears the lock again before the rest of this file\'s tests run', async () => (await punchService.clearFaceLock('E1', 'full-p3@test.local')).ok === true);
+
     await faceTemplateService.registerFace({ empCode: 'E2', descriptor: OTHER_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
     await checkAsync('an OUT with no open IN is rejected ("punch IN first")', async () => {
       await ruleVersionEngine.setAssignment({ effectiveFrom: '2026-01-01', empCode: 'E2', policyCode: 'SITE', by: 'owner@test.local' }); // SITE allows multi - distinct fixture, not yet punched at all
@@ -682,6 +757,7 @@ async function main() {
     });
 
     antiSpoofService.assessLiveness = origAssessLiveness;
+    antiSpoofService.assessFrameQuality = origAssessFrameQuality;
     Date.now = origDateNow;
 
     console.log('='.repeat(70));
@@ -917,14 +993,20 @@ async function main() {
     const PC4_LIVE_FRAMES = [0.0001, 0.0002, 0.0003].map((d) => PC4_DESCRIPTOR.map((n) => n + d));
     await faceTemplateService.registerFace({ empCode: 'PC4', descriptor: PC4_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
     const origAssessLivenessPC = antiSpoofService.assessLiveness;
+    const origAssessFrameQualityPC = antiSpoofService.assessFrameQuality;
     let pcStubbedAvgScore = 0.95;
     antiSpoofService.assessLiveness = async (frames) => {
       if (!Array.isArray(frames) || frames.length < 3) return { ok: false, error: 'At least 3 face frames are required for the liveness check.' };
       return { ok: true, avgScore: pcStubbedAvgScore, minScore: pcStubbedAvgScore, perFrame: frames.map(() => pcStubbedAvgScore) };
     };
+    antiSpoofService.assessFrameQuality = () => ({ ok: true, scores: [] });
     const PC_DUMMY_SPOOF_FRAMES = [{}, {}, {}];
-    const PC_EXTENDED_SPOOF_FRAMES = [{}, {}, {}, {}, {}];
     try {
+      // The first call site below is 'ai_strict' mode's own hard-floor
+      // reject (UNCHANGED by the CALIBRATION-DRIVEN REDESIGN) - switched on
+      // for this sub-section so a confidently-fake score still means
+      // 'spoof_detected' exactly as before this redesign.
+      await policyService.updatePolicy({ livenessMode: 'ai_strict' }, 'owner@test.local');
       await checkAsync('PC4 is not blocked before any spoof rejection', async () => (await punchFlagService.isBlocked('PC4')) === false);
       pcStubbedAvgScore = 0.1; // confidently fake - below the default livenessChallengeScore (0.4) regardless of livenessMode
       await checkAsync('1st confidently-fake (spoof_detected) rejection - not blocked yet', async () => {
@@ -957,20 +1039,123 @@ async function main() {
       await checkAsync('unblocking PC4 also resets today\'s running spoof counter (does not instantly re-trigger)', async () => {
         const r = await punchFlagService.unblockEmployee('PC4', 'full-p3@test.local');
         if (!r.ok || (await punchFlagService.isBlocked('PC4')) !== false) return false;
+        // Switch to the OTHER call site (default 'ai' mode, ENFORCE spoofMode -
+        // the majority-vote path) here - 'ai_strict' ALWAYS demands an active
+        // challenge regardless of score, which a plain "good score succeeds
+        // directly" check below is not expecting.
+        await policyService.updatePolicy({ livenessMode: 'ai', spoofMode: 'enforce' }, 'owner@test.local');
         pcStubbedAvgScore = 0.95;
         const good = await punchService.recordPunch({ empCode: 'PC4', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_DUMMY_SPOOF_FRAMES });
         return good.ok === true && (await punchFlagService.isBlocked('PC4')) === false;
       });
-      await checkAsync('the OTHER spoof call site (borderline-after-retry) also counts toward the same 3-strike auto-block', async () => {
-        pcStubbedAvgScore = 0.5; // between livenessChallengeScore(0.4) and livenessPassScore(0.7) - "borderline"
-        await punchService.recordPunch({ empCode: 'PC4', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_EXTENDED_SPOOF_FRAMES });
-        await punchService.recordPunch({ empCode: 'PC4', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_EXTENDED_SPOOF_FRAMES });
-        const third = await punchService.recordPunch({ empCode: 'PC4', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_EXTENDED_SPOOF_FRAMES });
+      await checkAsync('the OTHER spoof call site (default "ai" mode, ENFORCE spoofMode - the majority-vote path) also counts toward the SAME 3-strike auto-block', async () => {
+        pcStubbedAvgScore = 0.1; // every frame well below livenessMajorityThreshold (0.45) - spoofSuspected on every call
+        await punchService.recordPunch({ empCode: 'PC4', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_DUMMY_SPOOF_FRAMES });
+        await punchService.recordPunch({ empCode: 'PC4', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_DUMMY_SPOOF_FRAMES });
+        const third = await punchService.recordPunch({ empCode: 'PC4', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_DUMMY_SPOOF_FRAMES });
         return third.ok === false && third.error === punchService.UNAUTHORIZED_FACE_MESSAGE && (await punchFlagService.isBlocked('PC4')) === true;
       });
       await punchFlagService.unblockEmployee('PC4', 'full-p3@test.local');
     } finally {
       antiSpoofService.assessLiveness = origAssessLivenessPC;
+      antiSpoofService.assessFrameQuality = origAssessFrameQualityPC;
+      await policyService.updatePolicy({ livenessMode: 'ai', spoofMode: 'shadow' }, 'owner@test.local');
+    }
+
+    console.log('='.repeat(70));
+    console.log('CALIBRATION MODE SAFETY NET - live incident (AR000356 auto-blocked again');
+    console.log('while "doing calibration" - every attempt actually reached the real /punch');
+    console.log('endpoint, see demo-engine.js\'s own dropdown-reset fix) - a real /punch call');
+    console.log('during an active local calibration window must never count toward, or be');
+    console.log('rejected by, the 3-spoof/day block or the 10-fail/5-min cooldown');
+    console.log('='.repeat(70));
+    {
+      // apStore.isLocalStoreEnabled() is patched to true ONLY as the
+      // external interface punchService.js calls through `apStore.` -
+      // apStore.js's OWN internal getClient() routing is untouched (it
+      // calls its closure-scoped isLocalStoreEnabled directly, never
+      // through module.exports), so this test still runs entirely against
+      // the same safe fake Redis every other test in this file uses -
+      // never the real local JSON file (.local-store/attendance-test/),
+      // which the live dev server may be using at the same time.
+      const apStore = require('../src/attendancePayroll/apStore');
+      const origIsLocalStoreEnabled = apStore.isLocalStoreEnabled;
+      const CALX_DESCRIPTOR = new Array(128).fill(0).map((_, i) => 0.8 + i * 0.0005);
+      const CALX_LIVE_FRAMES = [0.0001, 0.0002, 0.0003].map((d) => CALX_DESCRIPTOR.map((n) => n + d));
+      const CAL_DUMMY_SPOOF_FRAMES = [{}, {}, {}];
+      await faceTemplateService.registerFace({ empCode: 'CALX', descriptor: CALX_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
+      const origAssessLivenessCalx = antiSpoofService.assessLiveness;
+      const origAssessFrameQualityCalx = antiSpoofService.assessFrameQuality;
+      let calxStubbedAvgScore = 0.1; // confidently-fake every time, by default, for this block
+      antiSpoofService.assessLiveness = async (frames) => {
+        if (!Array.isArray(frames) || frames.length < 3) return { ok: false, error: 'At least 3 face frames are required for the liveness check.' };
+        return { ok: true, avgScore: calxStubbedAvgScore, minScore: calxStubbedAvgScore, perFrame: frames.map(() => calxStubbedAvgScore) };
+      };
+      antiSpoofService.assessFrameQuality = () => ({ ok: true, scores: [] });
+      try {
+        // default 'ai' mode + ENFORCE spoofMode (CALIBRATION-DRIVEN REDESIGN) -
+        // a confidently-fake score below is rejected (majority-vote fail),
+        // a genuinely good score below passes straight through - 'ai_strict'
+        // doesn't fit here since it ALWAYS demands an active challenge
+        // regardless of score, which this section's "good score succeeds
+        // directly" test below is not expecting.
+        await policyService.updatePolicy({ livenessMode: 'ai', spoofMode: 'enforce' }, 'owner@test.local');
+        apStore.isLocalStoreEnabled = () => true;
+        await checkAsync('CALX is not blocked before anything', async () => (await punchFlagService.isBlocked('CALX')) === false);
+        await checkAsync('a real recordCalibrationAttempt() call renews the calibration-mode window for CALX', async () => {
+          const r = await punchService.recordCalibrationAttempt({ empCode: 'CALX', faceDescriptors: CALX_LIVE_FRAMES, antiSpoofFrames: CAL_DUMMY_SPOOF_FRAMES, label: 'own_face', condition: 'low-light' });
+          return r.ok === true;
+        });
+        await checkAsync('with calibration mode active, 5 confidently-fake REAL /punch rejections in a row never block CALX (would auto-block at the 3rd otherwise - see the PC4 proof above)', async () => {
+          for (let i = 0; i < 5; i++) {
+            const r = await punchService.recordPunch({ empCode: 'CALX', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: CALX_LIVE_FRAMES, antiSpoofFrames: CAL_DUMMY_SPOOF_FRAMES });
+            if (r.ok !== false || r.error !== punchService.UNAUTHORIZED_FACE_MESSAGE) return false;
+          }
+          return (await punchFlagService.isBlocked('CALX')) === false;
+        });
+        await checkAsync('"Flagged punches" shows none of those 5 rejections as a spoof-count entry that moved CALX toward auto-block (still not blocked, no block record at all)', async () => {
+          const items = await punchFlagService.listFlaggedPunches();
+          return !items.some((i) => i.kind === 'blocked' && i.after && i.after.empCode === 'CALX');
+        });
+        await checkAsync('calibration mode also suspends the face-mismatch cooldown (10 real mismatches never locks CALX)', async () => {
+          for (let i = 0; i < 10; i++) await punchService.recordPunch({ empCode: 'CALX', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: CALX_LIVE_FRAMES, antiSpoofFrames: CAL_DUMMY_SPOOF_FRAMES });
+          return (await punchService.getFaceLockRemainingMs('CALX')) === 0;
+        });
+        await checkAsync('once calibration mode is active, a genuinely good face+liveness attempt still succeeds normally (never short-circuited into calibration-only behavior)', async () => {
+          calxStubbedAvgScore = 0.95;
+          const r = await punchService.recordPunch({ empCode: 'CALX', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: CALX_LIVE_FRAMES, antiSpoofFrames: CAL_DUMMY_SPOOF_FRAMES });
+          calxStubbedAvgScore = 0.1;
+          return r.ok === true;
+        });
+        await checkAsync('control - the SAME repeated rejections for a DIFFERENT employee with no calibration window active still auto-blocks normally (proves the gate actually distinguishes, not just "always off") - still under the local-store-raised 10-strike threshold (isLocalStoreEnabled is still patched true here), so this takes 10 rejections, not 3 (see the PC4 proof above for the production 3-strike case)', async () => {
+          const CALY_DESCRIPTOR = new Array(128).fill(0).map((_, i) => 0.6 + i * 0.0005);
+          const CALY_LIVE_FRAMES = [0.0001, 0.0002, 0.0003].map((d) => CALY_DESCRIPTOR.map((n) => n + d));
+          await faceTemplateService.registerFace({ empCode: 'CALY', descriptor: CALY_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
+          for (let i = 0; i < 9; i++) await punchService.recordPunch({ empCode: 'CALY', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: CALY_LIVE_FRAMES, antiSpoofFrames: CAL_DUMMY_SPOOF_FRAMES });
+          const tenth = await punchService.recordPunch({ empCode: 'CALY', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: CALY_LIVE_FRAMES, antiSpoofFrames: CAL_DUMMY_SPOOF_FRAMES });
+          const blocked = await punchFlagService.isBlocked('CALY');
+          await punchFlagService.unblockEmployee('CALY', 'full-p3@test.local');
+          return tenth.ok === false && blocked === true;
+        });
+        await checkAsync('the calibration-mode flag itself is local-store-ONLY - with isLocalStoreEnabled back to false (production-like), the exact same calibration call never suspends anything (control, different empCode so it starts clean, and the production 3-strike threshold applies again)', async () => {
+          apStore.isLocalStoreEnabled = origIsLocalStoreEnabled;
+          const CALZ_DESCRIPTOR = new Array(128).fill(0).map((_, i) => 0.4 + i * 0.0005);
+          const CALZ_LIVE_FRAMES = [0.0001, 0.0002, 0.0003].map((d) => CALZ_DESCRIPTOR.map((n) => n + d));
+          await faceTemplateService.registerFace({ empCode: 'CALZ', descriptor: CALZ_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
+          const cal = await punchService.recordCalibrationAttempt({ empCode: 'CALZ', faceDescriptors: CALZ_LIVE_FRAMES, antiSpoofFrames: CAL_DUMMY_SPOOF_FRAMES, label: 'own_face', condition: '' });
+          for (let i = 0; i < 2; i++) await punchService.recordPunch({ empCode: 'CALZ', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: CALZ_LIVE_FRAMES, antiSpoofFrames: CAL_DUMMY_SPOOF_FRAMES });
+          const third = await punchService.recordPunch({ empCode: 'CALZ', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: CALZ_LIVE_FRAMES, antiSpoofFrames: CAL_DUMMY_SPOOF_FRAMES });
+          const blocked = await punchFlagService.isBlocked('CALZ');
+          await punchFlagService.unblockEmployee('CALZ', 'full-p3@test.local');
+          return cal.ok === false && third.ok === false && blocked === true;
+        });
+      } finally {
+        apStore.isLocalStoreEnabled = origIsLocalStoreEnabled;
+        antiSpoofService.assessLiveness = origAssessLivenessCalx;
+        antiSpoofService.assessFrameQuality = origAssessFrameQualityCalx;
+        await policyService.updatePolicy({ livenessMode: 'ai', spoofMode: 'shadow' }, 'owner@test.local');
+        await punchFlagService.unblockEmployee('CALX', 'full-p3@test.local').catch(() => {});
+      }
     }
 
     console.log('='.repeat(70));

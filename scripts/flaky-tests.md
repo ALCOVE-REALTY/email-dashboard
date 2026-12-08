@@ -785,3 +785,26 @@ same session) - a different specific timing-sensitive assertion is marginal each
 time depending on CPU load, not a reproducible bug in any one of them. This suite
 was not touched during this session (Attendance & Payroll odrNotify/coAct work
 only). Removed per this file's own rule above.)
+
+(check-subh-panel-ui.js flaked once on 2026-12-08T10:07:19.816Z on the SAME
+"Letter settings: Send test to me" loading-state/success-tick timing checks that have
+flaked before - passed on its own lone solo retry that same run, then a fully
+standalone re-run came back 320/320 clean. This suite was not touched during this
+session (Attendance & Payroll calibration-driven anti-spoof redesign only). Removed
+per this file's own rule above - the same CPU-contention timing artifact, not a
+reproducible bug.)
+
+(check-workflow-v2-phase6.js flaked once on 2026-12-08T10:17:00.907Z - a
+`fs.readFileSync` transient `UNKNOWN: unknown error, read` (Windows filesystem/antivirus-
+scan contention under full parallel gate load, not a code or test bug - the suite does
+no file I/O of its own beyond `require()`). Passed on its own lone solo retry, then a
+fully standalone re-run came back 26/26 clean. This suite was not touched during this
+session (Attendance & Payroll calibration-driven anti-spoof redesign only). Removed
+per this file's own rule above.)
+
+(check-subh-panel-ui.js flaked AGAIN on 2026-12-08T10:18:44.445Z, same gate run, on the
+SAME "Letter settings" timing-sensitive checks (loading state/success tick/PDF preview/
+Email-to-me) that have flaked repeatedly before under CPU load. Passed on its own lone
+solo retry, then a fully standalone re-run came back 320/320 clean. Not touched during
+this session. Removed per this file's own rule above - the same recurring CPU-contention
+timing artifact.)

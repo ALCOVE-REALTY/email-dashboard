@@ -46,12 +46,22 @@ function spoofBlockThreshold() {
   return apStore.isLocalStoreEnabled() ? 10 : 3;
 }
 const SPOOF_REASONS = new Set(['spoof_detected', 'spoof_borderline_after_retry']);
+// Shadow mode (2026-12, direct instruction, pilot rollout) - a majority-
+// vote liveness fail in policy.spoofMode='shadow' (the default) never
+// blocks the punch, just flags it for HR review - kept in its OWN set
+// (never merged into SPOOF_REASONS) so listFlaggedPunches can tag it
+// "suspected" rather than a definite spoof/block, same distinction the
+// user asked for.
+const SUSPECTED_SPOOF_REASONS = new Set(['spoof_suspected_shadow']);
 
 function getClient() {
   return apStore.getClient();
 }
 function isSpoofReason(reason) {
   return SPOOF_REASONS.has(reason);
+}
+function isSuspectedSpoofReason(reason) {
+  return SUSPECTED_SPOOF_REASONS.has(reason);
 }
 
 async function getBlock(empCode) {
@@ -163,8 +173,9 @@ async function listFlaggedPunches(limit) {
     punchService.listCurrentlyLocked()
   ]);
   const spoof = rejectionEntries.filter((e) => e && e.after && isSpoofReason(e.after.reason)).map((e) => Object.assign({ kind: 'spoof' }, e));
+  const suspected = rejectionEntries.filter((e) => e && e.after && isSuspectedSpoofReason(e.after.reason)).map((e) => Object.assign({ kind: 'spoof_suspected', status: 'suspected' }, e));
   const device = deviceEntries.map((e) => Object.assign({ kind: 'device' }, e));
-  const historical = spoof.concat(device).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, lim);
+  const historical = spoof.concat(suspected).concat(device).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, lim);
   // Every currently-blocked/currently-cooldown-locked employee is ALWAYS
   // included, never subject to the historical-log cap above - a block or
   // an active cooldown is a durable/live state, not a log entry that
@@ -191,5 +202,5 @@ async function clearFlag(empCode, by) {
 
 module.exports = {
   isBlocked, getBlock, blockEmployee, unblockEmployee, recordSpoofRejection,
-  listFlaggedPunches, listCurrentlyBlocked, clearFlag, isSpoofReason, spoofBlockThreshold
+  listFlaggedPunches, listCurrentlyBlocked, clearFlag, isSpoofReason, isSuspectedSpoofReason, spoofBlockThreshold
 };

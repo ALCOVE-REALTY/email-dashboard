@@ -1069,10 +1069,12 @@
       const latest = entries[0];
       const hasDevice = entries.some((e) => e.kind === 'device');
       const hasSpoof = entries.some((e) => e.kind === 'spoof');
+      const hasSuspected = entries.some((e) => e.kind === 'spoof_suspected');
       const hasBlocked = entries.some((e) => e.kind === 'blocked');
       const cooldownEntry = entries.find((e) => e.kind === 'cooldown');
-      const kindLabel = (hasSpoof ? 'spoof' : '') + (hasSpoof && hasDevice ? ' + ' : '') + (hasDevice ? 'unrecognized device login' : '');
-      const blockedTag = hasBlocked ? '<strong style="color:#b42318">⚠ CURRENTLY BLOCKED</strong> · ' : '';
+      const kindParts = [hasSpoof ? 'spoof' : '', hasSuspected ? 'suspected (shadow mode)' : '', hasDevice ? 'unrecognized device login' : ''].filter(Boolean);
+      const kindLabel = kindParts.join(' + ');
+      const blockedTag = hasBlocked ? '<strong style="color:#b42318">⚠ CURRENTLY BLOCKED</strong> · ' : (hasSuspected && !hasSpoof ? '<strong style="color:#b45309">◔ SUSPECTED</strong> · ' : '');
       const cooldownMinutesLeft = cooldownEntry ? Math.max(1, Math.ceil((cooldownEntry.after.lockRemainingMs || 0) / 60000)) : 0;
       const cooldownTag = cooldownEntry ? '<strong style="color:#b45309">⏳ COOLDOWN (~' + cooldownMinutesLeft + ' min left)</strong> · ' : '';
       const cooldownBtn = cooldownEntry ? '<button type="button" class="wf-ai-action-btn outline" style="padding:4px 10px" data-ap-flag-action="' + escapeHtml(empCode) + '|clearcooldown">Clear cooldown</button>' : '';
