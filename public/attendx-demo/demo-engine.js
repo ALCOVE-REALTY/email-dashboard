@@ -346,11 +346,28 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
    const ring0=$('#fring');if(ring0)ring0.className='fring warn';
    const st0=$('#camst');if(st0){st0.textContent='Verifying…';st0.className='camst'}
    CAM.loop=true;faceLoop();return}
+  /* WINDOW TRULY OVER - STOP, DON'T SILENTLY RETRY (2026-12, A5 flicker fix, direct
+     instruction): the 2nd (final) submission in this window also failed. The capture
+     loop is stopped here (CAM.loop=false, no faceLoop() call) instead of being
+     restarted - previously the loop kept running after this point, so a moment later
+     a fresh match could silently re-trigger tryAutoPunch()->confirmPunch() again
+     (visibly stomping the "Unauthorized/Try again" state just rendered, and
+     resubmitting with no further window/attempt cap of its own - CAM.tries only
+     gates what happens INSIDE one window, not whether another window can start
+     itself). faceLoop() itself is gated on CAM.loop (`if(!CAM.loop||!v){return}`) and
+     is the only caller of tryAutoPunch, so stopping it here is enough on its own -
+     CAM.done is left exactly as every other reset in this function already leaves
+     it (false), since fvSync()'s own rendering is gated on CAM.done too
+     (`if(!st||CAM.done)return`) and must still update the status line below with
+     this final message. Only an explicit "Try again" tap (a brand-new punchSheet()
+     open, its own fresh window/attemptId) starts verifying again; the camera stream
+     itself is left running (no stopCam()) so that tap doesn't need to reopen it. */
+  CAM.loop=false;
   const ring=$('#fring');if(ring)ring.className='fring bad';
   camFail((result&&result.error)||'Verification failed');
   fvSync();
   const b=$('#pbtns');if(b)b.innerHTML=`<button class="btn p" onclick="punchSheet('${CAM.type}')">↻ Try again</button><button class="btn" onclick="closeM()">Cancel</button>`;
-  CAM.loop=true;faceLoop();return}
+  return}
  CAM.tries=0;
  CAM.snap=fvSnap();stopCam();
  const r=result.record;const now=new Date(r.serverTs);
