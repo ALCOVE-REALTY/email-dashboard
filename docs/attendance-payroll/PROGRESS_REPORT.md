@@ -969,4 +969,47 @@ Mane: nijer bhalo-alo-r face (back-light/front-light/normal) 22/23 majority pass
 
 `public/attendx-demo/demo-engine.js`, `public/js/attendance-payroll.js`, `public/js/attendx.js`, `src/attendxRoutes.js`, `src/views/attendx-demo.html`, `src/attendancePayroll/antiSpoofService.js`, `src/attendancePayroll/policyService.js`, `src/attendancePayroll/punchFlagService.js`, `src/attendancePayroll/punchService.js`, `scripts/testBootstrap.js`, `scripts/check-attendance-payroll-demo-sync.js`, `scripts/check-attendance-payroll-phase3.js`, `scripts/flaky-tests.md`, ei PROGRESS_REPORT.md — full gate 3x consecutive clean, local commit-er jonno ready. Push/deploy na.
 
+## A5 — Face punch flicker fix (remaining part), 2026-12
+
+Roadmap (`docs/attendance-payroll/ROADMAP.md`) onujayi A5-er bullet (a)/(b)/(c) check kora holo code
+reading diye — already somoy-e thik implement kora chhilo (2-3 sec window = 1 attempt,
+`CAM.tries<2`-e silent sticky retry, `CAM.tries>=2`-e-i "Unauthorized" message). Eita proof korar
+jonno age-theke-thaka ekta headless Playwright test (`scripts/check-attendance-payroll-face-punch-patience-ui.js`,
+real `demo-engine.js` browser-e drive kore, shudhu `startCam`/`faceLoop` stub kore detection bypass kore)
+chalu korte giye 3-ta pre-existing harness bug paoya gelo ar fix kora holo — `window.CAM` kokhono real na
+(classic `<script>`-e top-level `let` `window`-er property hoy na, bare `CAM` use korte hoy), geolocation
+override silently no-op hochhilo (`navigator.geolocation` accessor-only, `Object.defineProperty` lagbe),
+ar `page.setContent()`-e `addInitScript` kokhono fire hoy na (`page.goto()`-e real static server lagiye
+fix kora holo, `check-subh-panel-ui.js`-r convention follow kore). Test-er mocked success record-e
+`lat`/`lng`/`accuracyM`/`distanceM` missing chhilo (real `punchService.js` record shape-er shathe mile
+na) — eta test-fixture bug, fix kora holo.
+
+Test kaj korar por bullet (d)-er real root cause pawa gelo: `confirmPunch()`-er FINAL (2nd/window-
+exhausted) reject branch-e, terminal "Unauthorized/Try again" UI dekhanor por-o capture loop restart
+hochhilo (`CAM.loop=true;faceLoop();return`) — ar `CAM.done` shei-i branch-e `false`-e reset hochhilo,
+tai ekta mohurter fresh match abar silently `confirmPunch()` trigger kore dichhilo, "Try again"/"Cancel"
+state-ta overwrite kore — eta-i likely "Verified" dekhay kintu punch stuck-at-Cancel bug-er root cause.
+Fix: oi branch-e `CAM.loop=false` set kora holo (loop restart na kore), `faceLoop()` (ja `tryAutoPunch`-er
+EKMATRO caller, nijei `CAM.loop` diye gated) ar kokhono fire hobe na — tai silent re-submit ar hobe na.
+`CAM.done=false` reset অপরিবর্তিত rakha holo, karon `fvSync()`-er nijer rendering-o `CAM.done`-e gated
+(`if(!st||CAM.done)return`) — eta true rakle final "Unauthorized face found" message-i kokhono dekhano
+jeto na (ekta first attempt-e eta regression hishebe dhora pore revert kora holo).
+
+`check-attendance-payroll-face-punch-patience-ui.js`-e notun assertion add kora holo
+(`CAM.loop===false` final reject-er por) — `git stash`/`pop` diye proven eta real regression dhorte pare
+(revert kore re-run korle exactly oi 1-ta assertion-i fail kore, baki 6-ta pass thake).
+`check-attendance-payroll-demo-sync.js`-r matching patch entry update kora holo.
+
+### Test — full result
+`check-attendance-payroll-face-punch-patience-ui.js`: 7/7 pass. `check-attendance-payroll-demo-sync.js`:
+26/26 pass. `check-attendance-payroll-phase3.js`: 169/169 pass (server-side logic-e kono regression na,
+change-ta purely client-side). `check-attendance-payroll-bridge.js`: 42/42. `check-attendance-payroll-console-bridge.js`:
+28/28. Full gate (`run-pre-push-checks.js`): 78/78 deterministic suite + headless UI — 3 CONSECUTIVE
+clean run (370s/364s/370s), kono flake dhora pore nai.
+
+### Commit
+`d64c263` — `public/attendx-demo/demo-engine.js`, `scripts/check-attendance-payroll-demo-sync.js`,
+`scripts/check-attendance-payroll-face-punch-patience-ui.js` (notun file, age-theke scratch hishebe
+chhilo). Local commit, push/deploy na. A5 group ekhon DONE — porer group: **D23** (device reset message).
+
 User-er nijer threshold OK-er wait korchi na (user explicitly bolechen "complete koro, wait korona"), kintu kono NUMBER (faceTh, livenessMajorityThreshold, quality-gate cutoffs) ei commit-e change kora hoyni — shob EXACTLY user-er nijer 2026-12-08 decision message-er spec onujayi implement kora hoyeche. Ager pending order-e (A5 baki → D23 → C14 write-hook groups → C16 → D24 → C19→C20→C21 → A8) continue kora hocche.
