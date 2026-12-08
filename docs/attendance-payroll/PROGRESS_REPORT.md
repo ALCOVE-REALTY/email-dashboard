@@ -1012,4 +1012,41 @@ clean run (370s/364s/370s), kono flake dhora pore nai.
 `scripts/check-attendance-payroll-face-punch-patience-ui.js` (notun file, age-theke scratch hishebe
 chhilo). Local commit, push/deploy na. A5 group ekhon DONE — porer group: **D23** (device reset message).
 
+## D23 / D23b — Device reset message + profile sheet fixes, 2026-12
+
+**D23** (`/attendx?reason=device-reset` → login page-e "Your device was reset by HR. Please log in
+again.") already-thake `public/js/attendx.js`-e correctly implement kora chhilo — `showDeviceResetMessageIfAny()`
+(line 861-869) query-param check kore `#axPhoneErr`-e message set kore, tarpor `checkSession()` call
+hoy; `checkSession()`-er 401 branch `showLogin()` call kore (ja `#axPhoneErr`-ke touch kore na) — tai
+message-ta survive kore. Kono code change lagini, code reading diye confirm kora holo.
+
+**D23b** — duita fix:
+1. Approver text: `approverOf()`/`l1Name()`-er fallback `'HR (no HOD set)'` theke plain `'HR'`-e change
+   kora holo (HOD-1 ID set thakle age-er moto `<name> (HOD)`-i thakbe) — roadmap-er exact spec onujayi
+   "no HOD set" wording remove kora holo.
+2. "Demo sign-in" button (AttendX profile sheet, `essMore()`) — production-e kokhono dekhano jabe na
+   spec onujayi, notun `essProfileAuthBtn()` helper `POLICY.demoMode` (same flag `demoBtn()`-er "Demo
+   only · simulate match" button already use kore, `apBridgeService.js`-e `NODE_ENV==='production'`-e
+   false hoy) diye gate kora holo — demo mode-e age-er moto "Demo sign-in" thakbe, production-e real
+   "Logout" button (`essLogout()`, `POST /api/attendx/auth/logout` — same real endpoint
+   `public/js/attendx.js`-er `doLogout()` already use kore — call kore login shell-e ferot jay).
+   WI console-er nijer "Demo sign-in" (`moveSheet()`, `APP==='console'`) ei scope-er baire — eta sales-
+   demo-only page, kokhono real bridged data-r shathe serve hoy na, tai touch kora hoyni.
+
+`check-attendance-payroll-demo-sync.js`-e 4-ta notun patch entry add kora holo (`l1Name`, `approverOf`,
+`demoBtn`/`essProfileAuthBtn`+`essLogout`, `essMore()`-er button line) — patch-chain derivation sync-e
+rakhte.
+
+### Test
+`check-attendance-payroll-phase2.js`: 93/93 (department-overlay test-er "no HOD set" description string
+confirm kora holo server-side overlay state-er kotha bolche, client wording-er shathe unrelated).
+`check-attendance-payroll-bridge.js`: 42/42. `check-attendance-payroll-phase3.js`: 169/169.
+`check-attendance-payroll-demo-sync.js`: 30/30 (26 age-er + 4 notun patch). Full gate: 78/78 + headless
+UI — 3 CONSECUTIVE clean run (440s/429s/384s).
+
+### Commit
+`6b7ac08` — `public/attendx-demo/demo-engine.js`, `scripts/check-attendance-payroll-demo-sync.js`.
+Local commit, push/deploy na. D23 group ekhon DONE — porer group: **C14** (console write-hooks, 7
+sub-group: shift rules → holidays → office locations → face+matching → access → policy → payroll).
+
 User-er nijer threshold OK-er wait korchi na (user explicitly bolechen "complete koro, wait korona"), kintu kono NUMBER (faceTh, livenessMajorityThreshold, quality-gate cutoffs) ei commit-e change kora hoyni — shob EXACTLY user-er nijer 2026-12-08 decision message-er spec onujayi implement kora hoyeche. Ager pending order-e (A5 baki → D23 → C14 write-hook groups → C16 → D24 → C19→C20→C21 → A8) continue kora hocche.
