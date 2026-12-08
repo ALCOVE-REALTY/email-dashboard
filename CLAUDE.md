@@ -114,6 +114,32 @@ live-data diagnostic (none exists in the blocking gate today, per its own GATE S
 comment in run-pre-push-checks.js - next one added should start life as its own
 check:live script, never folded into check:all).
 
+## Gate cadence on `feature/attendance-payroll` — branch-scoped speed rule (2026-12,
+direct instruction, "safety rekhe speed barao")
+
+**Scoped to this branch only** - the standing "3 consecutive full-gate passes before
+committing a new/changed test" rule above stays the default everywhere else in this
+repo. On `feature/attendance-payroll`, while working through the Attendance & Payroll/
+AttendX build, the cadence is instead:
+
+1. **Every local commit**: run that change's own related suite, then the FULL gate
+   (`node scripts/run-pre-push-checks.js`) ONCE clean - not 3x.
+2. **Every GROUP's end** (A5, D23, each C14 write-hook group, C16, D24, C19-20) - full
+   gate 3 CONSECUTIVE clean runs before starting the next group.
+3. **Before merging to main, pushing, or deploying** - full gate 3x clean PLUS
+   Subhodeep's own manual test. This does not change.
+4. **One logical commit per group's small changes** - not a separate commit per
+   function/file touched within the same group.
+5. **A known flaky test** (listed in `scripts/flaky-tests.md`) failing under the gate
+   gets ONE solo retry; a pass on that retry is treated as flaky, not broken, and
+   doesn't block the commit - same meaning as the standing flaky-retry rule above,
+   just restated here since it still applies at this relaxed cadence.
+
+Roadmap order this cadence applies to, unchanged: commit plan (demo-engine fix →
+write-hooks/shadow-id fix → docs source-of-truth → scratch cleanup) → A5 → D23 → each
+C14 write-hook group in order → C16 → D24 → C19→C20→C21 → A8. A short status report
+is due at the end of every group, before moving to the next one.
+
 ## Sub-agent/fork scope — HARD RULE (2026-11, direct instruction)
 
 Found live: a research-only fork, spawned purely to read code and report back, went
