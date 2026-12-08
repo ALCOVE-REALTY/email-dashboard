@@ -1050,3 +1050,52 @@ Local commit, push/deploy na. D23 group ekhon DONE — porer group: **C14** (con
 sub-group: shift rules → holidays → office locations → face+matching → access → policy → payroll).
 
 User-er nijer threshold OK-er wait korchi na (user explicitly bolechen "complete koro, wait korona"), kintu kono NUMBER (faceTh, livenessMajorityThreshold, quality-gate cutoffs) ei commit-e change kora hoyni — shob EXACTLY user-er nijer 2026-12-08 decision message-er spec onujayi implement kora hoyeche. Ager pending order-e (A5 baki → D23 → C14 write-hook groups → C16 → D24 → C19→C20→C21 → A8) continue kora hocche.
+
+## C14 group 1 — Shift Rules console write-hooks, 2026-12-08
+
+Server-side routes (`/api/attendance/shift-rules/*`) already existed age theke (earlier
+phase-e build kora) — ei group-er real kaj chhilo WI console-er demo-copy page-ta
+(`apConsoleBridgeWrite.js`) oi real route-gulor shathe wire kora, same server-first +
+spinner + afterWrite scoped refetch + audit convention-e (already-established pattern,
+`wrapAct`/`wrapAssignLeave`/`wrapOdaGrant` theke) — notun kono server logic likhte hoyni.
+
+6-ta write-hook add kora holo: `saveShift`, `delShift`, `saveGrp`, `delGrp`, `setAssign`,
+`bulkShift` — protyekta original demo function-er exact field-reading+validation
+duplicate kore (established convention, `wrapAssignLeave` already same kore), server-first
+POST/DELETE pathay, tarpor confirm hole original local mutation chalay + ekta notun
+`'rv'` collection (`GET /console-refresh/rv`, `apBridgeService.buildRv()` reuse kore)
+diye scoped refetch kore — page-er RV kokhono optimistic local guess thake na, shob somoy
+server-confirmed.
+
+**saveShift-er embedded late-marks side-write** (shift-er "Late IN → Late mark" rule
+change korle sibling policy-gulor `latePer` field-o change hote pare) — eta full existing
+policy object + notun `latePer` diye `/shift-rules/policies` POST(s) hishebe, main shift
+POST-er shathe ekshathe awaited, original function run howar AGE.
+
+**`restore()` fix** (roadmap-e explicitly flagged bug): tar nijer unguarded localStorage
+merge (`if(o.RV&&o.RV.length){RV=o.RV;syncRV()}`) silently real, server-bridged RV-ke
+clobber korte parto SAME BROWSER-er stale demo localStorage data diye (public demo page-e
+age kokhono visit korle). Fix: (1) page load-e ekbar immediate RV re-sync (boot-time
+`restore()` call already clobber kore fele thakle seta undo kore, user kichu dekhar age),
+(2) `restore` wrap kora holo — future protyek call (WI topbar-er "Refresh" button, cross-
+tab storage event) -er por-o RV abar server theke re-sync hoy. Onno shob field (LEAVES/
+POLICY/DEPTS/HOL/HOLT/COAPP/LADJ/HRUSERS/WISH/AUDIT) ei group-er scope-er baire — nijer
+C14 group ashle fix hobe.
+
+### Test
+`check-attendance-payroll-console-write-bridge.js`-e 10-ta notun real click/call-driven
+test (real server, real fake-Redis, real browser): shift create+edit, delShift blocked
+(in-use) vs real delete, policy create, delGrp blocked (assigned) vs real delete, employee
+assignment, bulk assign, ar `restore()`-er RV-clobber guard (bogus localStorage seed kore
+proven discard hoy). `check-attendance-payroll-console-bridge.js`: 28/28.
+`check-attendance-payroll-phase1.js`: 34/34. `check-attendance-payroll-phase2.js`: 93/93.
+Full gate: 78/78 — 3 CONSECUTIVE clean run (493s/438s/410s). Ekta unrelated flake
+(`check-whatsapp-gateway-v1-feed.js` — CPU-contention timing, unrelated subsystem, clean
+standalone 49/49 re-run diye confirm kora holo) `flaky-tests.md`-e dismiss kora holo,
+established convention onujayi.
+
+### Commit
+`d159e39` — `public/attendx-demo/apConsoleBridgeWrite.js`, `src/attendancePayrollRoutes.js`
+(notun `'rv'` console-refresh collection), `scripts/check-attendance-payroll-console-write-bridge.js`,
+`scripts/flaky-tests.md`. Local commit, push/deploy na. C14 group 1 (Shift Rules) DONE —
+porer group: **C14 group 2** (Holidays — addHol/delHol/renHol/typHol).
