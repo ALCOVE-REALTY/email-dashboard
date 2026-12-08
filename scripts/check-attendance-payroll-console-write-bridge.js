@@ -444,6 +444,65 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('Holidays (C14 group 2) - addHol/delHol/renHol/typHol, real server-first');
+    console.log('='.repeat(70));
+    const apHolidaysService = require('../src/attendancePayroll/apHolidaysService');
+    await checkAsync('addHol() creates a brand-new holiday via the real route - the real server record reflects it', async () => {
+      await page.evaluate(() => { go('holidays'); });
+      await page.waitForSelector('#hd', { timeout: 5000 });
+      await page.evaluate(() => {
+        document.getElementById('hd').value = '2031-03-15';
+        document.getElementById('hn2').value = 'Test Holiday';
+        document.getElementById('ht').value = 'Company';
+        return addHol();
+      });
+      await page.waitForTimeout(400);
+      const record = await apHolidaysService.getRecord('2031-03-15');
+      return Boolean(record && record.name === 'Test Holiday' && record.type === 'Company');
+    });
+    await checkAsync('addHol() on a date that already has a holiday (the one just created) is blocked client-side - no POST is ever even sent, server record unchanged', async () => {
+      await page.evaluate(() => {
+        window.__toasts = [];
+        const origToast = toast;
+        toast = function (msg) { window.__toasts.push(msg); return origToast.apply(this, arguments); };
+        document.getElementById('hd').value = '2031-03-15';
+        document.getElementById('hn2').value = 'Duplicate Attempt';
+        document.getElementById('ht').value = 'National';
+        addHol();
+      });
+      await page.waitForTimeout(200);
+      const record = await apHolidaysService.getRecord('2031-03-15');
+      const sawDupeToast = await page.evaluate(() => (window.__toasts || []).some((m) => /already a holiday/i.test(m)));
+      return sawDupeToast === true && record.name === 'Test Holiday';
+    });
+    await checkAsync('renHol() renames the real holiday via the real route, keeping its real type unchanged', async () => {
+      await page.evaluate(() => { renHol('2031-03-15', 'Renamed Holiday'); });
+      await page.waitForTimeout(400);
+      const record = await apHolidaysService.getRecord('2031-03-15');
+      return record.name === 'Renamed Holiday' && record.type === 'Company';
+    });
+    await checkAsync('typHol() changes the real holiday\'s type via the real route, keeping its real name unchanged', async () => {
+      await page.evaluate(() => { typHol('2031-03-15', 'National'); });
+      await page.waitForTimeout(400);
+      const record = await apHolidaysService.getRecord('2031-03-15');
+      return record.type === 'National' && record.name === 'Renamed Holiday';
+    });
+    await checkAsync('delHol() genuinely deletes the real holiday via the real route', async () => {
+      await page.evaluate(() => { delHol('2031-03-15'); });
+      await page.waitForTimeout(400);
+      const record = await apHolidaysService.getRecord('2031-03-15');
+      return !record;
+    });
+    await checkAsync('RESTORE GUARD: restore()\'s own localStorage merge can never leave HOL/HOLT clobbered with stale demo data - after seeding a bogus attendx_core4.HOL/HOLT in localStorage and calling restore(), the page\'s HOL/HOLT is re-synced back to the real (empty, post-delete) server copy, never the bogus local one', async () => {
+      await page.evaluate(() => {
+        localStorage.setItem('attendx_core4', JSON.stringify({ HOL: { '2031-03-15': 'Bogus Holiday' }, HOLT: { '2031-03-15': 'National' } }));
+        restore();
+      });
+      await page.waitForTimeout(500);
+      return page.evaluate(() => !HOL['2031-03-15']);
+    });
+
+    console.log('='.repeat(70));
     console.log('coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console\'s own NAV_C today (same structural gap - these views only exist in NAV_E, the employee/manager self-service nav, not the HR console\'s own NAV_C)');
     console.log('='.repeat(70));
     check('coAct is defensively wrapped anyway (same convention as apBridgeWrite.js wrapping saveOda/saveSites before they were reachable) - flagged in PROGRESS_REPORT.md for a real reachability decision, not a behavioral test this round',

@@ -465,23 +465,84 @@
     };
   }
 
-  // restore() (C14 group 1, direct instruction) - its own unguarded
-  // localStorage merge (`if(o.RV&&o.RV.length){RV=o.RV;syncRV()}`) can
-  // silently clobber this page's real, server-bridged RV with stale demo
-  // data left in THIS SAME BROWSER's localStorage from an earlier visit to
-  // the public, unauthenticated demo page (shared `attendx_*` keys) -
-  // called unconditionally at page boot (before this file even loads, so
-  // wrapping alone can't prevent that first call), by the WI topbar's own
-  // "Refresh" button (`onclick="restore();render();toast(...)"`), and by
-  // the cross-tab `storage` event listener. Fixed two ways: (1) an
-  // immediate one-time RV refetch right here, undoing whatever the
-  // boot-time call already did, before the user has had a chance to see
-  // or act on a clobbered screen; (2) wrapping restore() so every FUTURE
-  // call (Refresh button, storage event) re-syncs RV from the server
-  // immediately afterward too. Every OTHER field restore() touches
-  // (LEAVES/POLICY/DEPTS/HOL/HOLT/COAPP/LADJ/HRUSERS/WISH/AUDIT) is
-  // deliberately left as-is here - out of scope for this group, addressed
-  // by each field's own C14 group as it's built.
+  // ---------------- HOLIDAYS (C14 group 2) ----------------
+
+  function refreshHol() { return afterCreate('hol', function (data) { HOL = data.hol; HOLT = data.holt; }); }
+
+  function wrapAddHol() {
+    if (typeof addHol !== 'function') return;
+    var origAddHol = addHol;
+    addHol = function () {
+      var args = arguments;
+      var d = byId('hd').value, n = byId('hn2').value.trim(), t = byId('ht').value;
+      if (!d || !n) { toast('Date and holiday name are required'); return; }
+      if (isLocked(d)) { toast('🔒 ' + fdy(d) + ' is in a closed pay cycle — cannot be changed'); return; }
+      if (HOL[d]) { toast(fdy(d) + ' is already a holiday (' + HOL[d] + ')'); return; }
+      runButtonAction(function () {
+        return postJson('/api/attendance/holidays', { date: d, name: n, type: t });
+      }).then(function () { origAddHol.apply(this, args); return refreshHol(); }).catch(function () {});
+    };
+  }
+
+  function wrapDelHol() {
+    if (typeof delHol !== 'function') return;
+    var origDelHol = delHol;
+    delHol = function (d) {
+      var args = arguments;
+      if (isLocked(d)) { toast('🔒 Closed pay cycle — cannot be changed'); return; }
+      runButtonAction(function () {
+        return fetch('/api/attendance/holidays/' + encodeURIComponent(d), { method: 'DELETE' }).then(parseJsonOrThrow);
+      }).then(function () { origDelHol.apply(this, args); return refreshHol(); }).catch(function () {});
+    };
+  }
+
+  // renHol/typHol's own triggering elements are an inline <input>/<select>
+  // onchange, never a <button> - triggeringButton()'s own documented
+  // defensive fallback (no spinner, action still runs) applies here, same
+  // as every other non-button-triggered write-hook in this file.
+  function wrapRenHol() {
+    if (typeof renHol !== 'function') return;
+    var origRenHol = renHol;
+    renHol = function (d, v) {
+      var args = arguments;
+      v = v.trim();
+      if (!v || isLocked(d)) { render(); return; }
+      runButtonAction(function () {
+        return postJson('/api/attendance/holidays', { date: d, name: v, type: HOLT[d] || 'Festival' });
+      }).then(function () { origRenHol.apply(this, args); return refreshHol(); }).catch(function () {});
+    };
+  }
+
+  function wrapTypHol() {
+    if (typeof typHol !== 'function') return;
+    var origTypHol = typHol;
+    typHol = function (d, t) {
+      var args = arguments;
+      if (isLocked(d)) { render(); return; }
+      runButtonAction(function () {
+        return postJson('/api/attendance/holidays', { date: d, name: HOL[d] || '', type: t });
+      }).then(function () { origTypHol.apply(this, args); return refreshHol(); }).catch(function () {});
+    };
+  }
+
+  // restore() (C14 group 1/2, direct instruction) - its own unguarded
+  // localStorage merge (`if(o.RV&&o.RV.length){RV=o.RV;syncRV()}`,
+  // `if(o.HOL)HOL=o.HOL;if(o.HOLT)HOLT=o.HOLT;`) can silently clobber this
+  // page's real, server-bridged RV/HOL/HOLT with stale demo data left in
+  // THIS SAME BROWSER's localStorage from an earlier visit to the public,
+  // unauthenticated demo page (shared `attendx_*` keys) - called
+  // unconditionally at page boot (before this file even loads, so wrapping
+  // alone can't prevent that first call), by the WI topbar's own "Refresh"
+  // button (`onclick="restore();render();toast(...)"`), and by the
+  // cross-tab `storage` event listener. Fixed two ways: (1) an immediate
+  // one-time refetch right here, undoing whatever the boot-time call
+  // already did, before the user has had a chance to see or act on a
+  // clobbered screen; (2) wrapping restore() so every FUTURE call (Refresh
+  // button, storage event) re-syncs from the server immediately afterward
+  // too. Every OTHER field restore() touches (LEAVES/POLICY/DEPTS/COAPP/
+  // LADJ/HRUSERS/WISH/AUDIT) is deliberately left as-is here - out of scope
+  // for these two groups, addressed by each field's own C14 group as it's
+  // built.
   function wrapRestore() {
     if (typeof restore !== 'function') return;
     var origRestore = restore;
@@ -489,6 +550,7 @@
       var args = arguments;
       origRestore.apply(this, args);
       refreshRv().catch(function () {});
+      refreshHol().catch(function () {});
     };
   }
 
@@ -506,9 +568,14 @@
   wrapDelGrp();
   wrapSetAssign();
   wrapBulkShift();
+  wrapAddHol();
+  wrapDelHol();
+  wrapRenHol();
+  wrapTypHol();
   wrapRestore();
-  // One-time boot-time RV re-sync (see wrapRestore's own comment above) -
+  // One-time boot-time RV/HOL re-sync (see wrapRestore's own comment above) -
   // undoes whatever the page's own unconditional restore() call already
-  // did to RV before this file loaded.
+  // did to RV/HOL/HOLT before this file loaded.
   refreshRv().catch(function () {});
+  refreshHol().catch(function () {});
 })();

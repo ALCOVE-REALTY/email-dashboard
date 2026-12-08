@@ -148,6 +148,18 @@ async function buildRv() {
   }));
 }
 
+// HOL/HOLT - the real holiday master (apHolidaysService / ap_holidays) in
+// the demo's own {date:name}/{date:type} shape - the one source of truth,
+// shared by the employee app's own templating above AND the WI console's
+// write-hook afterWrite refetch (C14 group 2 - attendancePayrollRoutes.js's
+// console-refresh/hol).
+async function buildHolidays() {
+  const holidays = await apHolidaysService.listHolidays().catch(() => []);
+  const hol = {}; const holt = {};
+  holidays.forEach((h) => { hol[h.date] = h.name; holt[h.date] = h.type; });
+  return { hol, holt };
+}
+
 // SITES - the real office locations (officeLocationService, Phase 2),
 // never the demo's own 5 fixed Kolkata addresses. Critical for the punch
 // flow's own geofencing to mean anything real.
@@ -282,9 +294,7 @@ async function buildTemplatedEngineScript(empCode) {
     status: l.status, applied: payCycleService.ymd(new Date(l.appliedAt)),
     trail: (l.trail || []).map((t) => ({ s: t.s, by: t.by, at: new Date(t.at).toLocaleString('en-IN') }))
   }));
-  const holidays = await apHolidaysService.listHolidays().catch(() => []);
-  const hol = {}; const holt = {};
-  holidays.forEach((h) => { hol[h.date] = h.name; holt[h.date] = h.type; });
+  const { hol, holt } = await buildHolidays();
   // Both fall back to the demo's own fixture (never inject an empty/null
   // array - RV=[]/SITES=[] would make the demo's own rv()/nearestSite()
   // throw or behave nonsensically) when there's genuinely nothing real
@@ -438,5 +448,5 @@ async function buildTemplatedEngineScript(empCode) {
 
 module.exports = {
   buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor, buildDepts, buildLadj,
-  buildRv, buildSites, buildOutdoor, buildFaces, jsLiteral, ENGINE_TEMPLATE_PATH
+  buildRv, buildSites, buildOutdoor, buildFaces, buildHolidays, jsLiteral, ENGINE_TEMPLATE_PATH
 };

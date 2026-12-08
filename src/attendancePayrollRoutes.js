@@ -896,6 +896,16 @@ router.get('/console-refresh/:collection', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     return res.json({ ok: true, rv });
   }
+  // hol (C14 group 2) - the real holiday master, same apBridge.buildHolidays()
+  // the employee app's own templating already uses - this group's own
+  // "afterWrite scoped refetch" for addHol/delHol/renHol/typHol.
+  if (collection === 'hol') {
+    const access = await gateView(req, res, 'apHolidays');
+    if (!access) return;
+    const { hol, holt } = await apBridge.buildHolidays();
+    res.set('Cache-Control', 'no-store');
+    return res.json({ ok: true, hol, holt });
+  }
   res.status(400).json({ ok: false, error: 'Unknown collection' });
 });
 
