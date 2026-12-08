@@ -808,3 +808,15 @@ Email-to-me) that have flaked repeatedly before under CPU load. Passed on its ow
 solo retry, then a fully standalone re-run came back 320/320 clean. Not touched during
 this session. Removed per this file's own rule above - the same recurring CPU-contention
 timing artifact.)
+
+(check-whatsapp-gateway-v1-feed.js flaked once on 2026-12-08T13:24:45.620Z - 2 timing-
+sensitive checks (a bulk 20,000+ message seed's own KV pipeline call, and pollOnce()'s
+own completion time with that backdrop) failed under the full parallel gate's CPU load
+- "KV call timed out after 3000ms: pipeline.exec" and `pollOnce()` taking 66672ms instead
+of its normal budget. Passed on its own lone solo retry, then a fully standalone re-run
+came back 49/49 clean (pollOnce() took 1520ms). Not touched during this session
+(Attendance & Payroll C14 shift-rules console write-hooks only, an unrelated
+subsystem). Removed per this file's own rule above - the same recurring CPU-contention
+timing artifact already documented for other suites above.)
+======================================================================
+```

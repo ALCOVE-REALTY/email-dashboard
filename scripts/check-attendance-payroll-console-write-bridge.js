@@ -333,6 +333,117 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('Shift Rules (C14 group 1) - saveShift/delShift/saveGrp/delGrp/setAssign/bulkShift/restore, real server-first');
+    console.log('='.repeat(70));
+    await checkAsync('shiftForm() + saveShift(null) creates a brand-new shift via the real route - the real server version reflects it (never just a local optimistic copy)', async () => {
+      await page.evaluate(() => { go('shifts'); });
+      await page.waitForSelector('#shCard', { timeout: 5000 });
+      await page.evaluate(() => {
+        shiftForm();
+        document.getElementById('f_code').value = 'EVE1';
+        document.getElementById('f_name').value = 'Evening Shift';
+        document.getElementById('f_s').value = '14:00';
+        document.getElementById('f_e').value = '22:00';
+        document.getElementById('f_req').value = '8';
+        document.getElementById('f_half').value = '4';
+        return saveShift(null);
+      });
+      await page.waitForTimeout(400);
+      const version = await ruleVersionEngine.versionInForce(EFF);
+      return Boolean(version.shifts.EVE1 && version.shifts.EVE1.name === 'Evening Shift' && version.shifts.EVE1.s === '14:00');
+    });
+    await checkAsync('shiftForm(\'HO2\') + saveShift(\'HO2\') edits an EXISTING shift via the real route - the real server version reflects the rename', async () => {
+      await page.evaluate(() => {
+        shiftForm('HO2');
+        document.getElementById('f_name').value = 'Saturday Shift (renamed)';
+        return saveShift('HO2');
+      });
+      await page.waitForTimeout(400);
+      const version = await ruleVersionEngine.versionInForce(EFF);
+      return version.shifts.HO2.name === 'Saturday Shift (renamed)';
+    });
+    await checkAsync('delShift on a shift that is genuinely in use (HO1, used by the seeded HO policy roster) is blocked client-side - no DELETE request is ever even sent, server state unchanged', async () => {
+      const before = await ruleVersionEngine.versionInForce(EFF);
+      await page.evaluate(() => {
+        window.__toasts = [];
+        const origToast = toast;
+        toast = function (msg) { window.__toasts.push(msg); return origToast.apply(this, arguments); };
+        delShift('HO1');
+      });
+      await page.waitForTimeout(200);
+      const after = await ruleVersionEngine.versionInForce(EFF);
+      const sawInUseToast = await page.evaluate(() => (window.__toasts || []).some((m) => /is in use/i.test(m)));
+      return sawInUseToast === true && Boolean(after.shifts.HO1);
+    });
+    await checkAsync('delShift on EVE1 (created above, not used by any policy/employee) genuinely deletes it via the real route', async () => {
+      await page.evaluate(() => { delShift('EVE1'); });
+      await page.waitForTimeout(400);
+      const version = await ruleVersionEngine.versionInForce(EFF);
+      return !version.shifts.EVE1;
+    });
+    await checkAsync('grpForm() + saveGrp(null) creates a brand-new policy via the real route', async () => {
+      await page.evaluate(() => {
+        grpForm();
+        document.getElementById('g_code').value = 'TESTPOL';
+        document.getElementById('g_name').value = 'Test Policy';
+        for (let i = 0; i < 7; i++) document.getElementById('g_d' + i).value = 'HO1';
+        document.getElementById('g_oh').value = '5';
+        document.getElementById('g_of').value = '10';
+        document.getElementById('g_wh').value = '4.5';
+        document.getElementById('g_wf').value = '8.5';
+        return saveGrp(null);
+      });
+      await page.waitForTimeout(400);
+      const version = await ruleVersionEngine.versionInForce(EFF);
+      return Boolean(version.policies.TESTPOL && version.policies.TESTPOL.name === 'Test Policy');
+    });
+    await checkAsync('delGrp on a policy genuinely assigned to an employee (seeded CW1/CW2 -> HO above) is blocked client-side - no DELETE request is ever even sent, server state unchanged', async () => {
+      await page.evaluate(() => {
+        window.__toasts = [];
+        const origToast = toast;
+        toast = function (msg) { window.__toasts.push(msg); return origToast.apply(this, arguments); };
+        delGrp('HO');
+      });
+      await page.waitForTimeout(200);
+      const after = await ruleVersionEngine.versionInForce(EFF);
+      const sawInUseToast = await page.evaluate(() => (window.__toasts || []).some((m) => /employee\(s\) are on this policy/i.test(m)));
+      return sawInUseToast === true && Boolean(after.policies.HO);
+    });
+    await checkAsync('delGrp on TESTPOL (created above, not assigned to anyone) genuinely deletes it via the real route', async () => {
+      await page.evaluate(() => { delGrp('TESTPOL'); });
+      await page.waitForTimeout(400);
+      const version = await ruleVersionEngine.versionInForce(EFF);
+      return !version.policies.TESTPOL;
+    });
+    await checkAsync('setAssign(\'CW1\',\'grp\',\'SALES\') assigns CW1 to the real SALES policy via the real route', async () => {
+      await page.evaluate(() => { setAssign('CW1', 'grp', 'SALES'); });
+      await page.waitForTimeout(400);
+      const version = await ruleVersionEngine.versionInForce(EFF);
+      return version.assignments.CW1 && version.assignments.CW1.policyCode === 'SALES';
+    });
+    await checkAsync('bulkShift() assigns the whole Finance department (CW1 + CW2) to SITE via the real route', async () => {
+      await page.evaluate(() => {
+        document.getElementById('ba').value = 'Finance';
+        document.getElementById('bg').value = 'SITE';
+        document.getElementById('bs').value = '';
+        return bulkShift();
+      });
+      await page.waitForTimeout(400);
+      const version = await ruleVersionEngine.versionInForce(EFF);
+      return version.assignments.CW1.policyCode === 'SITE' && version.assignments.CW2.policyCode === 'SITE';
+    });
+    await checkAsync('RESTORE GUARD: restore()\'s own localStorage merge can never leave RV clobbered with stale demo data - after seeding a bogus attendx_core4.RV in localStorage and calling restore() (the WI topbar\'s own "Refresh" action), the page\'s RV is re-synced back to the real server copy, never the bogus local one', async () => {
+      await page.evaluate(() => {
+        localStorage.setItem('attendx_core4', JSON.stringify({ RV: [{ from: '2000-01-01', SH: { BOGUS: { name: 'Bogus', off: true } }, GRP: { BOGUS: { name: 'Bogus', days: Array(7).fill('BOGUS'), otHalf: 1, otFull: 2, offHalf: 1, offFull: 2, coValid: 'month' } }, ASG: {}, on: '2000-01-01', by: 'Attacker' }] }));
+        restore();
+      });
+      await page.waitForTimeout(500);
+      const sawBogus = await page.evaluate(() => RV.some((v) => v.SH && v.SH.BOGUS));
+      const hasRealShifts = await page.evaluate(() => RV.some((v) => v.SH && v.SH.HO1));
+      return sawBogus === false && hasRealShifts === true;
+    });
+
+    console.log('='.repeat(70));
     console.log('coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console\'s own NAV_C today (same structural gap - these views only exist in NAV_E, the employee/manager self-service nav, not the HR console\'s own NAV_C)');
     console.log('='.repeat(70));
     check('coAct is defensively wrapped anyway (same convention as apBridgeWrite.js wrapping saveOda/saveSites before they were reachable) - flagged in PROGRESS_REPORT.md for a real reachability decision, not a behavioral test this round',

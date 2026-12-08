@@ -880,6 +880,22 @@ router.get('/console-refresh/:collection', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     return res.json({ ok: true, ladj });
   }
+  // rv (C14 group 1, direct instruction) - the real, server-persisted
+  // rule-version snapshot array, same shape apConsoleBridgeService already
+  // templates the console page with (apBridge.buildRv()'s own {from,SH,
+  // GRP,ASG,on,by} per version). Used both as this group's own "afterWrite
+  // scoped refetch" (after saveShift/delShift/saveGrp/delGrp/setAssign/
+  // bulkShift) and to re-sync RV whenever restore()'s own localStorage
+  // merge would otherwise clobber it (see apConsoleBridgeWrite.js's own
+  // wrapRestore). No empCodes scoping needed - unlike oda/ladj this isn't
+  // filtered to one employee/department window at all.
+  if (collection === 'rv') {
+    const access = await gateView(req, res, 'apShifts');
+    if (!access) return;
+    const rv = await apBridge.buildRv();
+    res.set('Cache-Control', 'no-store');
+    return res.json({ ok: true, rv });
+  }
   res.status(400).json({ ok: false, error: 'Unknown collection' });
 });
 

@@ -313,6 +313,185 @@
     };
   }
 
+  // ---------------- SHIFT RULES (C14 group 1) ----------------
+  //
+  // Every save*/del*/setAssign/bulkShift function below duplicates its
+  // ORIGINAL demo function's own field-reading + validation exactly (same
+  // convention as wrapAssignLeave/wrapOdaGrant above - the original
+  // function's own validation runs a SECOND time, harmlessly, once the
+  // server has already accepted the write) so a bad request is never even
+  // sent to the server. RV has no record id of its own in the demo's data
+  // shape (keyed by `from` date, not an id) - the "scoped refetch" here is
+  // about discarding whatever local optimistic shape the original function
+  // computed (which may differ in subtle ways from the server's own
+  // applyObj forward-cascade/diff-merge across later scheduled versions)
+  // in favor of the real, server-computed RV, not a shadow-id fix.
+  function refreshRv() { return afterCreate('rv', function (data) { RV = data.rv; syncRV(); }); }
+
+  function wrapSaveShift() {
+    if (typeof saveShift !== 'function') return;
+    var origSaveShift = saveShift;
+    saveShift = function (orig) {
+      var args = arguments;
+      var SH = VV().SH, GRP = VV().GRP;
+      var v = function (id) { var el = byId(id); return el ? el.value : ''; };
+      var code = (orig || v('f_code') || '').trim().toUpperCase(), name = v('f_name').trim(), off = v('f_type') === 'off';
+      if (!/^[A-Z0-9_-]{1,10}$/.test(code)) { toast('Shift code: 1–10 letters / numbers'); return; }
+      if (!orig && SH[code]) { toast('Shift code ' + code + ' already exists'); return; }
+      if (!name) { toast('Shift name is required'); return; }
+      var x;
+      if (off) { x = { name: name, off: true }; }
+      else {
+        var s1 = v('f_s'), e1 = v('f_e'), req = +v('f_req'), half = +v('f_half'), mx = v('f_max') || '', gm = +v('f_gm') || 0, gd = Math.round(+v('f_gd') || 0), la = v('f_late');
+        if (!s1 || !e1 || s1 === e1) { toast('Enter a valid start and end time'); return; }
+        if (!(req > 0 && req <= 24)) { toast('Full-day hours must be between 0 and 24'); return; }
+        if (!(half > 0 && half < req)) { toast('Half-day hours must be more than 0 and less than full-day hours'); return; }
+        if (mx && t2m(mx) < t2m(s1)) { toast('Last on-time IN cannot be before the start time'); return; }
+        if (gm < 0 || gm > 120 || gd < 0) { toast('Grace must be 0–120 minutes'); return; }
+        x = { name: name, s: s1, e: e1, req: req, half: half, maxIn: mx, graceMin: gm, graceDays: gd, lateAct: la };
+      }
+      var ef = v('f_eff');
+      if (orig && off && !SH[orig].off && RV.filter(function (z) { return z.from >= ef; }).some(function (z) { return Object.values(z.ASG).some(function (a) { return a.sh === orig; }); })) {
+        toast(orig + ' is an employee override — remove the override first'); return;
+      }
+      // Late-marks side-write (same `if(x.lateAct==='MARK')` loop the
+      // ORIGINAL saveShift does inline) - each affected policy's FULL
+      // current object (server needs every field, not a partial patch -
+      // see ruleVersionEngine.savePolicy's own validatePolicy) with only
+      // latePer overridden, submitted alongside the shift write itself so
+      // nothing optimistic is shown before the server confirms both.
+      var latePatches = [];
+      if (x.lateAct === 'MARK') {
+        Object.keys(GRP).forEach(function (g) {
+          var el = byId('f_lp_' + g);
+          if (!el) return;
+          var n = Math.max(0, Math.round(+el.value || 0));
+          if (n !== (GRP[g].latePer || 0)) {
+            latePatches.push(Object.assign({ effectiveFrom: ef, isNew: false, code: g }, GRP[g], { latePer: n }));
+          }
+        });
+      }
+      runButtonAction(function () {
+        return postJson('/api/attendance/shift-rules/shifts', Object.assign({ effectiveFrom: ef, isNew: !orig, code: code }, x))
+          .then(function () { return Promise.all(latePatches.map(function (body) { return postJson('/api/attendance/shift-rules/policies', body); })); });
+      }).then(function () { origSaveShift.apply(this, args); return refreshRv(); }).catch(function () {});
+    };
+  }
+
+  function wrapDelShift() {
+    if (typeof delShift !== 'function') return;
+    var origDelShift = delShift;
+    delShift = function (c) {
+      var args = arguments;
+      var ef = (byId('f_eff') || {}).value || viewFrom();
+      var GRP = rv(ef).GRP;
+      var pol = Object.keys(GRP).filter(function (g) { return GRP[g].days.includes(c); });
+      var ov = EMPS.filter(function (e) { return asgOf(e.id, ef).sh === c; });
+      if (pol.length || ov.length) { toast(c + ' is in use (' + pol.join(', ') + (ov.length ? (pol.length ? ' · ' : '') + ov.length + ' employee override' : '') + ') — change those first'); return; }
+      runButtonAction(function () {
+        return fetch('/api/attendance/shift-rules/shifts/' + encodeURIComponent(c) + '?effectiveFrom=' + encodeURIComponent(ef), { method: 'DELETE' }).then(parseJsonOrThrow);
+      }).then(function () { origDelShift.apply(this, args); return refreshRv(); }).catch(function () {});
+    };
+  }
+
+  function wrapSaveGrp() {
+    if (typeof saveGrp !== 'function') return;
+    var origSaveGrp = saveGrp;
+    saveGrp = function (orig) {
+      var args = arguments;
+      var SH = VV().SH, GRP = VV().GRP;
+      var v = function (id) { return byId(id).value; };
+      var c = function (id) { return byId(id).checked; };
+      var g = (orig || v('g_code')).trim().toUpperCase(), name = v('g_name').trim();
+      if (!/^[A-Z0-9_-]{1,12}$/.test(g)) { toast('Policy code: 1–12 letters / numbers'); return; }
+      if (!orig && GRP[g]) { toast('Policy ' + g + ' already exists'); return; }
+      if (!name) { toast('Policy name is required'); return; }
+      var days = [0, 1, 2, 3, 4, 5, 6].map(function (i) { return v('g_d' + i); });
+      if (!days.some(function (d) { return SH[d] && !SH[d].off; })) { toast('Roster needs at least one working day'); return; }
+      var oh = +v('g_oh'), of2 = +v('g_of'), wh = +v('g_wh'), wf = +v('g_wf'), lp = Math.round(+v('g_lp') || 0);
+      if (!(oh > 0 && of2 > oh) || !(wh > 0 && wf > wh)) { toast('Comp-off hours: the "1 Comp-off" value must be more than the "0.5" value'); return; }
+      var cm = v('g_cm');
+      var cv = cm === 'days' ? Math.max(1, Math.round(+v('g_cd') || 30)) : cm;
+      var ef = v('g_eff');
+      var ng = { name: name, days: days, pxLop: +v('g_px'), latePer: lp, otCO: c('g_ot'), otHalf: oh, otFull: of2, offHalf: wh, offFull: wf, coValid: cv, coAutoAdj: c('g_adj') };
+      runButtonAction(function () {
+        return postJson('/api/attendance/shift-rules/policies', Object.assign({ effectiveFrom: ef, isNew: !orig, code: g }, ng));
+      }).then(function () { origSaveGrp.apply(this, args); return refreshRv(); }).catch(function () {});
+    };
+  }
+
+  function wrapDelGrp() {
+    if (typeof delGrp !== 'function') return;
+    var origDelGrp = delGrp;
+    delGrp = function (g) {
+      var args = arguments;
+      var ef = (byId('g_eff') || {}).value || viewFrom();
+      var GRP = rv(ef).GRP;
+      var n = EMPS.filter(function (e) { return asgOf(e.id, ef).grp === g; }).length;
+      if (n) { toast(n + ' employee(s) are on this policy — move them first'); return; }
+      if (Object.keys(GRP).length < 2) { toast('At least one policy is required'); return; }
+      runButtonAction(function () {
+        return fetch('/api/attendance/shift-rules/policies/' + encodeURIComponent(g) + '?effectiveFrom=' + encodeURIComponent(ef), { method: 'DELETE' }).then(parseJsonOrThrow);
+      }).then(function () { origDelGrp.apply(this, args); return refreshRv(); }).catch(function () {});
+    };
+  }
+
+  function wrapSetAssign() {
+    if (typeof setAssign !== 'function') return;
+    var origSetAssign = setAssign;
+    setAssign = function (id, k, v) {
+      var args = arguments;
+      var ef = viewFrom();
+      var a = Object.assign({}, asgOf(id, ef));
+      a[k] = v;
+      if (!a.sh) delete a.sh;
+      runButtonAction(function () {
+        return postJson('/api/attendance/shift-rules/assignment', { effectiveFrom: ef, empCode: id, policyCode: a.grp, shiftOverride: a.sh || null });
+      }).then(function () { origSetAssign.apply(this, args); return refreshRv(); }).catch(function () {});
+    };
+  }
+
+  function wrapBulkShift() {
+    if (typeof bulkShift !== 'function') return;
+    var origBulkShift = bulkShift;
+    bulkShift = function () {
+      var args = arguments;
+      var a = byId('ba').value, g = byId('bg').value, sh = byId('bs').value;
+      var list = EMPS.filter(function (e) { return a === 'ALL' || e.dept === a; });
+      var ef = viewFrom();
+      runButtonAction(function () {
+        return postJson('/api/attendance/shift-rules/bulk-assign', { effectiveFrom: ef, empCodes: list.map(function (e) { return e.id; }), policyCode: g, shiftOverride: sh || null });
+      }).then(function () { origBulkShift.apply(this, args); return refreshRv(); }).catch(function () {});
+    };
+  }
+
+  // restore() (C14 group 1, direct instruction) - its own unguarded
+  // localStorage merge (`if(o.RV&&o.RV.length){RV=o.RV;syncRV()}`) can
+  // silently clobber this page's real, server-bridged RV with stale demo
+  // data left in THIS SAME BROWSER's localStorage from an earlier visit to
+  // the public, unauthenticated demo page (shared `attendx_*` keys) -
+  // called unconditionally at page boot (before this file even loads, so
+  // wrapping alone can't prevent that first call), by the WI topbar's own
+  // "Refresh" button (`onclick="restore();render();toast(...)"`), and by
+  // the cross-tab `storage` event listener. Fixed two ways: (1) an
+  // immediate one-time RV refetch right here, undoing whatever the
+  // boot-time call already did, before the user has had a chance to see
+  // or act on a clobbered screen; (2) wrapping restore() so every FUTURE
+  // call (Refresh button, storage event) re-syncs RV from the server
+  // immediately afterward too. Every OTHER field restore() touches
+  // (LEAVES/POLICY/DEPTS/HOL/HOLT/COAPP/LADJ/HRUSERS/WISH/AUDIT) is
+  // deliberately left as-is here - out of scope for this group, addressed
+  // by each field's own C14 group as it's built.
+  function wrapRestore() {
+    if (typeof restore !== 'function') return;
+    var origRestore = restore;
+    restore = function () {
+      var args = arguments;
+      origRestore.apply(this, args);
+      refreshRv().catch(function () {});
+    };
+  }
+
   wrapAct();
   wrapCoAct();
   wrapAssignLeave();
@@ -321,4 +500,15 @@
   wrapOdrNotify();
   wrapOdaGrant();
   wrapOdaRevoke();
+  wrapSaveShift();
+  wrapDelShift();
+  wrapSaveGrp();
+  wrapDelGrp();
+  wrapSetAssign();
+  wrapBulkShift();
+  wrapRestore();
+  // One-time boot-time RV re-sync (see wrapRestore's own comment above) -
+  // undoes whatever the page's own unconditional restore() call already
+  // did to RV before this file loaded.
+  refreshRv().catch(function () {});
 })();
