@@ -74,6 +74,25 @@
         fetch('/api/attendx/leave-requests', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: l.type, session: l.ses, from: l.from, to: l.to, reason: l.reason, workPlan: l.plan })
+        }).then((res) => res.json()).then((data) => {
+          // Local shadow-id fix (same class of bug as the WI console's own
+          // odrApprove/odaGrant/assignLeave, direct instruction 2026-12):
+          // lvSubmit()'s own local push assigns this row a throwaway,
+          // locally-incrementing `++LID` id with no relationship to the
+          // real server id - an immediate cancelReq/resubmit on this exact
+          // row (both called with THIS id) would otherwise fail against
+          // the real server. `l` is the SAME object LEAVES already holds
+          // (filter() keeps the original references), so patching `l.id`
+          // in place is enough - no second remapping/refetch of the whole
+          // LEAVES array needed (unlike the console, LEAVES here also
+          // carries read-only colleague/department rows this bridge never
+          // owns, so a full-array replace isn't a safe fit for this file).
+          if (data && data.ok && data.record && data.record.id != null) {
+            knownLeaveIds.delete(l.id);
+            l.id = data.record.id;
+            knownLeaveIds.add(l.id);
+            render();
+          }
         }).catch((err) => console.error('[AttendX bridge] real leave-request save failed', err));
       });
       knownLeaveIds = idSet(LEAVES);

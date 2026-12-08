@@ -239,6 +239,31 @@ async function main() {
       const r = await leaveRequestService.resubmitRequest(rejectedResubmitId, 'LEAVE1E');
       return r.ok === true && r.record.status === 'Pending' && r.record.trail.some((t) => t.s === 'Resubmitted');
     });
+
+    console.log('='.repeat(70));
+    console.log('Console Phase 2 "act" write-hook (Round 27) - the demo\'s own act(\'L\',id,\'Review\') "forward/send back" decision');
+    console.log('='.repeat(70));
+    const THU = nextDateForWeekday(4, ANCHOR, payCycleService);
+    const FRI = nextDateForWeekday(5, ANCHOR, payCycleService);
+    let reviewRequestId;
+    await checkAsync('setup - a fresh Pending PL request to send back for review', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'LEAVE1E', type: 'PL', from: THU, to: THU, reason: 'review-me', by: 'LEAVE1E' });
+      reviewRequestId = r.record && r.record.id;
+      return r.ok === true && r.record.status === 'Pending';
+    });
+    await checkAsync('decideRequest(Review) moves a Pending request to Review (not a balance-checked final decision), with a trail entry', async () => {
+      const r = await leaveRequestService.decideRequest(reviewRequestId, 'Review', 'hr@test.local');
+      return r.ok === true && r.record.status === 'Review' && r.record.trail.some((t) => t.s === 'Review');
+    });
+    await checkAsync('decideRequest(Review) again on an already-Review request fails cleanly (not Pending any more)', async () => (await leaveRequestService.decideRequest(reviewRequestId, 'Review', 'hr@test.local')).ok === false);
+    await checkAsync('decideRequest rejects an invalid decision string (never a silent no-op)', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'LEAVE1E', type: 'PL', from: FRI, to: FRI, reason: 'bad-decision', by: 'LEAVE1E' });
+      return (await leaveRequestService.decideRequest(r.record.id, 'Forwarded', 'hr@test.local')).ok === false;
+    });
+    await checkAsync('resubmitRequest ALSO accepts a Review-status request (not just Rejected), moving it back to Pending with a trail entry', async () => {
+      const r = await leaveRequestService.resubmitRequest(reviewRequestId, 'LEAVE1E');
+      return r.ok === true && r.record.status === 'Pending' && r.record.trail.some((t) => t.s === 'Resubmitted');
+    });
     await checkAsync('AttendX POST /leave-requests/:id/cancel - a different employee cannot cancel someone else\'s request (404, ownership check)', async () => {
       const r2 = await leaveRequestService.createRequest({ empCode: 'LEAVE1E', type: 'PL', from: addDaysLocal(WED, 7), to: addDaysLocal(WED, 7), reason: 'not-yours', by: 'LEAVE1E' });
       const res = await callRoute(attendxRoutes, 'post', '/leave-requests/:id/cancel', { empCode: 'WFH1E', params: { id: r2.record.id } });

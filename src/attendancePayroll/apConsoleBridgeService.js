@@ -35,6 +35,7 @@ const payCycleService = require('./payCycleService');
 const apHolidaysService = require('./apHolidaysService');
 const policyService = require('./policyService');
 const apBridge = require('./apBridgeService');
+const { normalizePhone } = require('../whatsappGatewayFacade');
 
 const { jsLiteral, ENGINE_TEMPLATE_PATH } = apBridge;
 
@@ -91,7 +92,14 @@ async function buildConsoleEmps(list, includeSalary) {
       gross: gross != null ? gross : 0, mgr: mgrId,
       seed: String(e.employeeId).split('').reduce((a, c) => a + c.charCodeAt(0), 0) % 100,
       late: 0.15, ot: Boolean(policy && policy.otCO), tds: 0,
-      doj: e.doj ? payCycleService.ymd(new Date(e.doj)) : '2020-01-01', dob: '1990-01-01'
+      doj: e.doj ? payCycleService.ymd(new Date(e.doj)) : '2020-01-01', dob: '1990-01-01',
+      // Console Phase 2 "odrNotify"/"Wish" write-hook (direct instruction) -
+      // the demo's own `phoneOf(e)=e.ph||<synthetic fallback>` must never
+      // silently fall back to a GUESSED number for a real console send -
+      // `ph` is the real, normalized Employee Data contact number, or ''
+      // when none is on file (phoneOf's own console-patched copy below
+      // never falls back when this is empty - see the `phoneOf` replace).
+      ph: normalizePhone(e.contactNumber || '') || ''
     };
   }));
 }
@@ -217,6 +225,28 @@ async function buildTemplatedConsoleScript(hrEmail) {
   src = src.split(
     '<div class="card"><h3>Add department</h3><div class="sub">From HR data (Employee Data) or type a new one</div><div class="form"><div><label>Department *</label><input class="inp" id="dn" list="dlist" placeholder="Department name"><datalist id="dlist">${fromData.map(n=>`<option value="${n}">`).join(\'\')}</datalist></div><div><label>HOD</label><select class="inp" id="dh"><option value="">— Select later —</option>${EMPS.map(e=>`<option value="${e.id}">${e.name} · ${e.dept}</option>`).join(\'\')}</select></div><div class="full"><button class="btn p" onclick="addDept()">+ Add department</button></div></div></div>'
   ).join('<div class="card"><div class="note">Departments come from Employee Data.</div></div>');
+  // "Wish/setWish lukano (deferred)" (direct instruction) - the demo's own
+  // birthday/work-anniversary WhatsApp wish button has no real write-hook
+  // yet (and no confirmed check of whether SUBH/WI already sends these
+  // elsewhere) - hidden in the console's own copy only, exact-literal
+  // string replace, employee app bridge (apBridgeService.js) untouched.
+  src = src.replace(
+    "function wishBtn(e,t){return WISHED[wKey(e.id,t)]?`<button class=\"btn sm\" disabled title=\"Already wished today\">✓ Wished</button>`:`<button class=\"btn sm ok\" onclick=\"wish('${e.id}','${t}')\">${t==='bday'?'🎂':'🏆'} Wish</button>`}",
+    "function wishBtn(e,t){return ''}"
+  );
+  // "odrNotify (WhatsApp allowlist)" (direct instruction) - the demo's own
+  // phoneOf() falls back to a SYNTHETIC, deterministically-guessed number
+  // when an employee has no `ph` set - fine for a self-contained demo, but
+  // a real console must never let a WhatsApp deep-link go out to a number
+  // nobody actually verified. Console-only patch: no fallback at all - an
+  // employee with no real contact number on file gets phoneOf(e)==='' (the
+  // write-bridge's own odrNotify wrapper below turns this into a clear
+  // "no contact number on file" toast instead of opening wa.me with no
+  // number). Employee app bridge (`ph` is never used there) is unaffected.
+  src = src.replace(
+    "const phoneOf=e=>e.ph||('919830'+e.id.slice(3).padStart(6,'0'));",
+    "const phoneOf=e=>e.ph||'';"
+  );
   src = src.replace(
     /let HRUSERS=\[[\s\S]*?\];/,
     'let HRUSERS=' + jsLiteral(hrUsers) + ';'

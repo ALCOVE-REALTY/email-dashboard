@@ -46,21 +46,24 @@
   <!-- This HR user's own session (hr_session cookie) identifies them
        server-side - the templated engine script below already carries
        their real, permission-scoped data; nothing here asks "who am I"
-       via localStorage. READ-ONLY this round (PROGRESS_REPORT.md "Round
-       17") - no write-bridge script loaded yet, so none of the console's
-       own Save/Approve actions persist to the real server (they still
-       "work" against the demo's own in-memory/localStorage state only,
-       exactly like the raw, unbridged demo always did) - see
-       apConsoleBridgeService.js's own header for why this is
-       deliberately not yet wired into the live WI menu. (A setHod-clear/
-       setMgrAcc write-hook was built and reverted the same round,
-       2026-12 - Department HOD is being redesigned as auto-derived from
-       Employee Data instead, see PROGRESS_REPORT.md.) -->
+       via localStorage. Write-bridge progressively wired in, group by
+       group, per PROGRESS_REPORT.md's own "Console Phase 2 write-hook
+       status table" (Round 27+ - LEAVE/WFH/COMP-OFF + OUTDOOR done first;
+       see that table for exactly which groups are live). Loaded only
+       AFTER console-engine.js has already run once (s.onload below),
+       same ordering as attendx-demo.html's own employee-app bridge - see
+       apConsoleBridgeWrite.js's own header for why (server-first, never
+       touches an engine function body). -->
   <script>
     (function () {
       var s = document.createElement('script');
       s.src = '/api/attendance/console-engine.js';
       s.onerror = function () { document.body.innerHTML = '<div style="padding:24px;font-family:sans-serif">Could not load the Attendance & Payroll console - check your WI login/section access.</div>'; };
+      s.onload = function () {
+        var w = document.createElement('script');
+        w.src = '/api/attendance/console-bridge-write.js';
+        document.body.appendChild(w);
+      };
       document.body.appendChild(s);
     })();
   </script>

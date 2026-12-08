@@ -818,6 +818,19 @@ router.get('/console-preview', async (req, res) => {
   if (!access) return;
   res.sendFile(require('path').join(__dirname, 'views', 'attendance-payroll-console.html'));
 });
+// Console WRITE bridge (direct instruction, 2026-12 - "console = demo
+// copy, apConsoleBridgeService + apConsoleBridgeWrite", superseding the
+// Round 17 "preview only" note above). Static, generic logic (no
+// per-request templating needed - see apConsoleBridgeWrite.js's own
+// header) - gated the SAME way as console-engine.js (any active section-
+// access grant), mirroring attendxRoutes.js's own
+// `/bridge-write.js` -> `employeeAuthService.requireEmployeeAuth` pattern
+// for the employee app's write bridge.
+router.get('/console-bridge-write.js', async (req, res) => {
+  const access = await gateOrReject(req, res);
+  if (!access) return;
+  res.sendFile(require('path').join(__dirname, '..', 'public', 'attendx-demo', 'apConsoleBridgeWrite.js'));
+});
 router.get('/console-engine.js', async (req, res) => {
   const access = await gateOrReject(req, res);
   if (!access) return;
@@ -833,6 +846,41 @@ router.get('/console-engine.js', async (req, res) => {
   } catch (err) {
     res.status(500).set('Content-Type', 'application/javascript').send('console.error(' + JSON.stringify('Console bridge failed to load: ' + err.message) + ');');
   }
+});
+
+// Console write-hook "refetch after create" (direct instruction, 2026-12 -
+// structural fix for the local shadow-id mismatch found while building the
+// Outdoor Duty write-hooks): odrApprove/odaGrant/assignLeave's own ORIGINAL
+// demo-engine.js local mutation pushes a brand-new record with a throwaway
+// client-generated id (Date.now()/Date.now()+Math.random()) that has no
+// relationship to the real server id - a click on that exact new row (e.g.
+// "Revoke now" right after approving) before a real refetch replaces it
+// would send the server an id that was never real. apConsoleBridgeWrite.js
+// calls this route right after such a write succeeds, scoped to the SAME
+// empCodes already on the page, and swaps the named collection in wholesale
+// - reusing apBridgeService's own build*() functions (the SAME ones
+// apConsoleBridgeService already templates the page with) so there is only
+// ONE place that ever maps a raw service record into the demo's own
+// oda/ladj shape, never a second, drifting copy of that mapping in client JS.
+const apBridge = require('./attendancePayroll/apBridgeService');
+router.get('/console-refresh/:collection', async (req, res) => {
+  const collection = req.params.collection;
+  const empCodes = String(req.query.empCodes || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (collection === 'oda') {
+    const access = await gateView(req, res, 'apOutdoor');
+    if (!access) return;
+    const { oda } = await apBridge.buildOutdoor(empCodes);
+    res.set('Cache-Control', 'no-store');
+    return res.json({ ok: true, oda });
+  }
+  if (collection === 'ladj') {
+    const access = await gateView(req, res, 'apLeaveAssign');
+    if (!access) return;
+    const ladj = await apBridge.buildLadj(empCodes);
+    res.set('Cache-Control', 'no-store');
+    return res.json({ ok: true, ladj });
+  }
+  res.status(400).json({ ok: false, error: 'Unknown collection' });
 });
 
 module.exports = router;

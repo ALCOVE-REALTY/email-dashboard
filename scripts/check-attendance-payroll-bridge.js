@@ -333,6 +333,31 @@ async function main() {
       return /!knownLeaveIds\.has\(l\.id\)/.test(persistBody) && !/\bbefore\b/.test(persistBody) &&
         /!knownOdrIds\.has\(r\.id\)/.test(saveOdrBody) && !/\bbefore\b/.test(saveOdrBody);
     })());
+  // ROUND 28 FIX (same shadow-id class of bug as the WI console's own
+  // odrApprove/odaGrant/assignLeave): lvSubmit()'s own local LEAVES.push
+  // assigns a throwaway, locally-incrementing `++LID` id with no relation
+  // to the real server id - an immediate cancelReq/resubmit on this exact
+  // row (both called with THIS id) would otherwise send the server an id
+  // that was never real. Fixed by patching the row's `id` in place (`l` is
+  // the SAME object LEAVES already holds) once the real POST resolves, and
+  // keeping `knownLeaveIds` in sync (delete the old id, add the new one) -
+  // otherwise a LATER, unrelated persist() call would see the row's new
+  // real id as "never seen before" and re-POST it as a duplicate leave
+  // request. No real browser needed to prove this - it's a pure code-shape
+  // regression guard, matching this file's own existing convention (string/
+  // regex assertions against the bridge's real source, same as every check
+  // above); there is no Playwright harness for apBridgeWrite.js today (the
+  // console side has one, used for the equivalent live proof there).
+  check('wrapPersist patches the just-created LEAVES row\'s id to the real server id once the POST resolves, and keeps knownLeaveIds in sync (delete the old id, add the new one) so a later persist() call never mistakes the patched row for a brand-new one and double-POSTs it',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      const persistBody = codeOnly.slice(codeOnly.indexOf('function wrapPersist'), codeOnly.indexOf('function wrapSaveOdr'));
+      return /data\.record\.id\s*!=\s*null/.test(persistBody) &&
+        /knownLeaveIds\.delete\(l\.id\)/.test(persistBody) &&
+        /l\.id\s*=\s*data\.record\.id/.test(persistBody) &&
+        /knownLeaveIds\.add\(l\.id\)/.test(persistBody) &&
+        /\brender\(\)/.test(persistBody);
+    })());
 
   // The ONE other deliberate, approved exception to demo-engine.js's own
   // "byte-for-byte untouched" rule (alongside confirmPunch, see above): only the

@@ -28,7 +28,7 @@ async function checkAsync(label, fn) {
 // "Sales" precisely so a stray department-name-based scope check would
 // fail loudly instead of silently passing for the wrong reason).
 const FAKE_EMPLOYEES = [
-  { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance', status: 'ACTIVE', designation: 'Executive', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2022-04-11', reportingDoer: 'Priyanka Das', email: 'hod.finance@alcoverealty.in', hodEmpCode: '' },
+  { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance', status: 'ACTIVE', designation: 'Executive', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2022-04-11', reportingDoer: 'Priyanka Das', email: 'hod.finance@alcoverealty.in', hodEmpCode: '', contactNumber: '9830011223' },
   { employeeId: 'E2', name: 'Priyanka Das', department: 'Finance', status: 'ACTIVE', designation: 'Manager', companyLocation: 'The Curve', company: 'Alcove Developers', doj: '2020-01-01', reportingDoer: '', hodEmpCode: 'E1' },
   { employeeId: 'E3', name: 'Sales Person', department: 'Sales', status: 'ACTIVE', designation: 'Executive', companyLocation: 'Site A', company: 'Alcove Construction', doj: '2021-01-01', reportingDoer: '', hodEmpCode: '' }
 ];
@@ -106,6 +106,14 @@ async function main() {
       const emps = await apConsoleBridgeService.buildConsoleEmps([FAKE_EMPLOYEES[0]], false);
       return emps[0].gross === 0;
     });
+    await checkAsync('"odrNotify"/"Wish" write-hook (Round 27) - a real, freshly-normalized contact number lands in ph (E1\'s 10-digit "9830011223" -> "919830011223")', async () => {
+      const emps = await apConsoleBridgeService.buildConsoleEmps([FAKE_EMPLOYEES[0]], false);
+      return emps[0].ph === '919830011223';
+    });
+    await checkAsync('an employee with no contact number on file gets ph:\'\' (never a guessed/fallback value)', async () => {
+      const emps = await apConsoleBridgeService.buildConsoleEmps([FAKE_EMPLOYEES[1]], false);
+      return emps[0].ph === '';
+    });
 
     console.log('='.repeat(70));
     console.log('buildHrUsers - real section-access roster (HRUSERS), owner synthesized');
@@ -152,6 +160,18 @@ async function main() {
       new Function(t.script); // eslint-disable-line no-new-func
       return !t.script.includes('onclick="delDept(') && !t.script.includes('onclick="addDept()') &&
         t.script.split('Departments come from Employee Data.').length - 1 === 1;
+    });
+    await checkAsync('Console Phase 2 - "Wish/setWish lukano (deferred)": wishBtn never renders a real wish button in the console-bridged script', async () => {
+      fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
+      const t = await apConsoleBridgeService.buildTemplatedConsoleScript('owner@alcoverealty.in');
+      new Function(t.script); // eslint-disable-line no-new-func
+      return t.script.includes("function wishBtn(e,t){return ''}") && !t.script.includes('onclick="wish(');
+    });
+    await checkAsync('Console Phase 2 - "odrNotify (WhatsApp allowlist)": phoneOf never falls back to a guessed/synthetic number in the console-bridged script', async () => {
+      fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
+      const t = await apConsoleBridgeService.buildTemplatedConsoleScript('owner@alcoverealty.in');
+      new Function(t.script); // eslint-disable-line no-new-func
+      return t.script.includes("const phoneOf=e=>e.ph||'';") && !t.script.includes("'919830'+e.id.slice(3)");
     });
     await checkAsync('the SAME hide patch never touches the employee-app bridge (apBridgeService.js) - delDept/addDept stay reachable there, this is console-only', async () => {
       const apBridgeService = require('../src/attendancePayroll/apBridgeService');
@@ -220,6 +240,16 @@ async function main() {
       new Function(res._sent); // eslint-disable-line no-new-func
       return res.statusCode === 200 && res._headers['Content-Type'].includes('javascript') &&
         res._headers['Cache-Control'] === 'no-store' && res._sent.includes("const APP='console';");
+    });
+    await checkAsync('/console-bridge-write.js with no access -> 403, no file sent (Round 27)', async () => {
+      fakeAccess = { permission: null, active: false, isOwner: false, readOnly: false, allowedViews: [] };
+      const res = await callRoute('get', '/console-bridge-write.js', 'nobody@alcoverealty.in');
+      return res.statusCode === 403 && !res._sentFile;
+    });
+    await checkAsync('/console-bridge-write.js with active access -> 200-default, sends the real static write-bridge file', async () => {
+      fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
+      const res = await callRoute('get', '/console-bridge-write.js', 'owner@alcoverealty.in');
+      return res.statusCode === 200 && typeof res._sentFile === 'string' && res._sentFile.endsWith('apConsoleBridgeWrite.js');
     });
 
     console.log('\n' + pass + ' passed, ' + fail + ' failed');

@@ -276,8 +276,14 @@ async function createRequest({ empCode, type, session, from, to, reason, workPla
   return { ok: true, record };
 }
 
+// 'Review' (Console Phase 2 "act" write-hook, direct instruction) - HR
+// sends a request back to the employee for clarification, same meaning as
+// the demo's own act(k,id,'Review') ("forward"). Unlike Approved/Rejected
+// this is NOT a final decision - no balance check, and the employee can
+// bring it back to Pending via the EXISTING resubmit path below (widened
+// to accept 'Review' the same way it already accepts 'Rejected').
 async function decideRequest(id, decision, by) {
-  if (decision !== 'Approved' && decision !== 'Rejected') return { ok: false, error: 'Invalid decision.' };
+  if (decision !== 'Approved' && decision !== 'Rejected' && decision !== 'Review') return { ok: false, error: 'Invalid decision.' };
   const record = await getRecord(id);
   if (!record) return { ok: false, error: 'That request no longer exists.' };
   if (record.status !== 'Pending') return { ok: false, error: 'That request has already been decided.' };
@@ -322,7 +328,7 @@ async function cancelRequest(id, by) {
 async function resubmitRequest(id, by) {
   const record = await getRecord(id);
   if (!record) return { ok: false, error: 'That request no longer exists.' };
-  if (record.status !== 'Rejected') return { ok: false, error: 'Only a Rejected request can be resubmitted.' };
+  if (record.status !== 'Rejected' && record.status !== 'Review') return { ok: false, error: 'Only a Rejected or sent-back-for-review request can be resubmitted.' };
   if (anyDateInClosedCycle(record.from, record.to)) return { ok: false, error: 'This request\'s dates are now in a closed pay cycle and can no longer be resubmitted.' };
   const updated = Object.assign({}, record, {
     status: 'Pending',
