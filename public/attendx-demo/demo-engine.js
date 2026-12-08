@@ -56,7 +56,7 @@ const myDepts=(id=ME)=>DEPTS.filter(d=>d.hod===id&&d.mgr).map(d=>d.name);
 function myTeam(id=ME){const ds=myDepts(id);return EMPS.filter(e=>e.id!==id&&ds.includes(e.dept))}
 const inTeam=eid=>myTeam().some(e=>e.id===eid);
 function l1Of(id){const d=DEPTS.find(x=>x.name===emp(id).dept&&x.mgr&&x.hod&&x.hod!==id);return d?emp(d.hod):null}
-const l1Name=(id=ME)=>{const m=l1Of(id);return m?m.name:'HR (no HOD set)'};
+const l1Name=(id=ME)=>{const m=l1Of(id);return m?m.name:'HR'};
 let LADJ=[{id:1,emp:'ALC1113',type:'BL',days:4,remark:'Bereavement – father (event 04 Nov 2026)',by:'HR Admin',on:'2026-11-06'},{id:2,emp:'ALC1108',type:'ML',days:4,remark:'Own marriage on 13 Dec 2026 – one-time credit',by:'HR Admin',on:'2026-11-25'}];
 let HRUSERS=[{email:'subhodeep@alcoverealty.in',name:'Subhodeep',role:'Owner',active:true},{email:'moumita.roy@alcoverealty.in',name:'Moumita Roy',role:'Full access',active:true},{email:'payroll@alcoverealty.in',name:'Payroll Executive',role:'Payroll only',active:true},{email:'hr.desk@alcoverealty.in',name:'HR Desk Executive',role:'Approvals only',active:true},{email:'auditor@alcoverealty.in',name:'Internal Auditor',role:'View only',active:false}];
 const PERMS={'Owner':'Everything incl. Section Access','Full access':'Everything except Section Access','Approvals only':'Leave, WFH & Outdoor approvals + reports','Payroll only':'Payroll run + reports','View only':'Dashboards, reports & audit (read-only)'};
@@ -235,6 +235,15 @@ async function startCam(){const st=$('#camst');
  catch(e){camFail(e&&e.name==='NotAllowedError'?'Camera permission denied. Allow camera to mark attendance.':'Camera not available ('+(e&&e.name||'error')+').');$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn()}}
 /* DEMO ONLY: lets the sample be tried where the viewer blocks the camera or the engine. Remove in the live app. */
 function demoBtn(){return POLICY.demoMode&&FACES[ME]?`<button class="btn sm" style="opacity:.75" onclick="demoFace()">Demo only · simulate match</button>`:''}
+// D23b (2026-12, direct instruction) - the AttendX (ess) profile sheet's own
+// "Demo sign-in" button must never appear in production - gated on the SAME
+// POLICY.demoMode flag demoBtn() above already uses (apBridgeService.js sets
+// this false whenever NODE_ENV==='production', regardless of AP_LOCAL_STORE).
+// In production it becomes a real "Logout" that clears the real ap_emp_session
+// server-side (same endpoint/shape as public/js/attendx.js's own doLogout)
+// and returns to the login shell - never just a client-side state reset.
+function essProfileAuthBtn(){return POLICY.demoMode?`<button class="btn sm" onclick="signInSheet()">Demo sign-in</button>`:`<button class="btn sm" onclick="essLogout()">Logout</button>`}
+function essLogout(){fetch('/api/attendx/auth/logout',{method:'POST'}).catch(()=>{}).then(()=>{location.href='/attendx'})}
 function demoFace(){if(!CAM.pos){const s0=SITES[0];CAM.pos={lat:s0.lat,lng:s0.lng,acc:10,dist:0,inside:true,wfh:false,mode:'OFFICE',allowed:true,odaId:null,duty:null,site:s0.n+' (demo location)'};fStep('fs3','ok')}CAM.match={d:.32,score:fScore(.32),ms:640,demo:true};CAM.live.ok=true;fStep('fs1','ok');fStep('fs2','ok');tryAutoPunch()}
 function camFail(m){const st=$('#camst');if(st){st.textContent=m;st.className='camst bad'}}
 async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst');if(!CAM.loop||!v){return}
@@ -671,7 +680,7 @@ const isLocked=ds=>TODAY>cycleEnd(ds);
 
 /* ================= WORKFLOW ================= */
 const needsHR=(k,x)=>!l1Of(x.emp);
-const approverOf=empId=>{const h=l1Of(empId);return h?h.name+' (HOD)':'HR (no HOD set)'};
+const approverOf=empId=>{const h=l1Of(empId);return h?h.name+' (HOD)':'HR'};
 function lvLocked(l){for(let d=pd(l.from);d<=pd(l.to);d=addD(d,1))if(isLocked(ymd(d)))return true;return false}
 function lvShort(l){if(l.type==='WFH')return 0;if(l.type==='CO'){const L=coLedger(l.emp);return L.use.filter(u=>u.id===l.id).reduce((a,u)=>a+u.short,0)}const b=balances(l.emp)[l.type];return Math.max(0,r1(l.days-b.bal))}
 function coAct(key,st){const [eid,ds]=key.split('|');COAPP[key]={st,by:uname(),on:ymd(TODAY)};log(`Comp-off credit of ${emp(eid).name} for ${fd(ds)} ${st.toLowerCase()}`);toast(st==='Approved'?'Comp-off credit approved — added to balance':'Comp-off credit rejected');render()}
@@ -884,7 +893,7 @@ function moreSheet(){if(APP==='ess')return essMore();const items=NAV.filter(navO
 function essMore(){const e=emp(ME),a=asgOf(ME),w=wkShift(ME);const kv=(k,v)=>`<span>${k}</span><b>${v}</b>`;
  openM(`<div class="row" style="flex-wrap:nowrap;margin-bottom:12px"><div class="av lg">${ini(e.name)}</div><div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:12px">${e.desig}</div><div class="muted" style="font-size:11.5px">${roleLine()}</div></div></div>
  <div class="kv">${kv('Employee ID',e.id)}${kv('Department',e.dept)}${kv('Company',e.co)}${kv('Work location',e.site)}${kv('Shift',GRP[a.grp].name+' · '+w.code+' ('+w.s+'–'+w.e+')')}${kv('Approver',approverOf(ME))}${kv('Face attendance',FACES[ME]&&!FACES[ME].demo?'Registered · '+fdy(FACES[ME].on):FACES[ME]?'Demo sample — ask HR to register':'Not registered — ask HR')}${kv('Date of joining',fdy(e.doj))}</div>
- <div class="row mt" style="justify-content:space-between"><button class="btn sm" onclick="closeM();go('org')">Reporting line</button><button class="btn sm" onclick="signInSheet()">Demo sign-in</button></div>`)}
+ <div class="row mt" style="justify-content:space-between"><button class="btn sm" onclick="closeM();go('org')">Reporting line</button>${essProfileAuthBtn()}</div>`)}
 function mList(arr){return arr.map(r=>`<div class="rqc"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-size:13px">${r.label}</b>${reqChip(r.status)}</div><div class="muted" style="font-size:12px">${fd(r.date)}${r.to&&r.to!==r.date?' – '+fd(r.to):''} · ${r.days} day(s) · ${r.reason}</div>${trailH(r.trail)}${r.status==='Pending'?`<div class="row mt" style="margin-top:8px"><button class="btn sm no" onclick="cancelReq('${r.k}','${r.id}')">Cancel</button></div>`:r.status==='Review'?`<div class="row" style="margin-top:8px"><button class="btn sm" onclick="resubmit('${r.k}','${r.id}')">Resubmit</button></div>`:''}</div>`).join('')||'<div class="muted">No requests yet</div>'}
 function insights(days,s,e){const out=[];const I=(ic,bg,col,t,d)=>`<div class="ins"><div class="ic" style="background:${bg};color:${col}">${ic}</div><div><b>${t}</b><div class="muted" style="font-size:12px">${d}</div></div></div>`;
  const w=wkShift(e.id);const base=w.maxIn||w.s;const wl=[0,0,0,0,0,0,0];days.forEach(d=>{if(d.late||d.grace)wl[d.dow]++});const wd=wl.indexOf(Math.max(...wl));const most=wl[wd]?' Most late days: <b>'+DOWF[wd]+'</b>.':'';
