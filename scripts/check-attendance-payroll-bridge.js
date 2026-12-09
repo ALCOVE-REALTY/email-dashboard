@@ -247,6 +247,14 @@ async function main() {
       const r = await apBridgeService.buildTemplatedEngineScript('E1');
       return r.ladjCount > 0 && r.script.includes('test bereavement credit') && r.script.includes('"emp":"E1"') && !r.script.includes("emp:'ALC1113'");
     });
+    await checkAsync('PRIOR fallback {PL:2} bondho (direct instruction) - a real employee with no opening-balance import gets an explicit empty {} entry, never the demo\'s own ALC1042:{PL:3} fixture or its {PL:2} fallback', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      const priorMatch = r.script.match(/const PRIOR=(\{.*?\});/);
+      if (!priorMatch) throw new Error('PRIOR substitution not found in templated script');
+      const prior = JSON.parse(priorMatch[1]);
+      return prior.E1 && Object.keys(prior.E1).length === 0 &&
+        !r.script.includes('ALC1042:{PL:3}') && !('ALC1042' in prior);
+    });
     await checkAsync('POLICY is real where a real field exists (policyService) - faceTh/pfCeiling/esicLimit/wfhCap come from the real store, correctly scaled to the demo\'s own percentage-number shape', async () => {
       const policyService = require('../src/attendancePayroll/policyService');
       await policyService.updatePolicy({ faceThreshold: 0.42, pfCeiling: 18000, esicEeRate: 0.01, wfhMonthlyCap: 6 }, 'owner@test.local');

@@ -154,6 +154,16 @@ async function main() {
       return matches;
     });
 
+    check('PRIOR fallback {PL:2} bondho (direct instruction) - every real employee in the owner\'s roster gets an explicit empty {} entry, never the demo\'s own ALC1042:{PL:3} fixture', (() => {
+      const priorMatch = templated.script.match(/const PRIOR=(\{.*?\});/);
+      if (!priorMatch) return false;
+      const prior = JSON.parse(priorMatch[1]);
+      return prior.E1 && Object.keys(prior.E1).length === 0 &&
+        prior.E2 && Object.keys(prior.E2).length === 0 &&
+        prior.E3 && Object.keys(prior.E3).length === 0 &&
+        !('ALC1042' in prior) && !templated.script.includes('ALC1042:{PL:3}');
+    })());
+
     await checkAsync('Console Phase 2 - "delDept hide" + "Add department hide": neither button\'s onclick survives in the console-bridged script, and the replacement note is present exactly once', async () => {
       fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
       const t = await apConsoleBridgeService.buildTemplatedConsoleScript('owner@alcoverealty.in');

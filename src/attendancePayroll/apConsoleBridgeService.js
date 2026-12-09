@@ -130,6 +130,7 @@ async function buildTemplatedConsoleScript(hrEmail) {
 
   const punches = await apBridge.buildPunchesFor(empCodes).catch(() => []);
   const ladj = await apBridge.buildLadj(empCodes).catch(() => []);
+  const prior = apBridge.buildPrior(empCodes);
   const { oda, odr } = await apBridge.buildOutdoor(empCodes).catch(() => ({ oda: [], odr: [] }));
   const faces = await apBridge.buildFaces(empCodes).catch(() => ({}));
   // DEPTS (2026-12 employee-wise HOD redesign - see apBridgeService.js's
@@ -204,6 +205,10 @@ async function buildTemplatedConsoleScript(hrEmail) {
   src = src.replace(
     /let LADJ=\[\{id:1,emp:'ALC1113',type:'BL',days:4,remark:'Bereavement – father \(event 04 Nov 2026\)',by:'HR Admin',on:'2026-11-06'\},\{id:2,emp:'ALC1108',type:'ML',days:4,remark:'Own marriage on 13 Dec 2026 – one-time credit',by:'HR Admin',on:'2026-11-25'\}\];/,
     'let LADJ=' + jsLiteral(ladj) + ';'
+  );
+  src = src.replace(
+    /const PRIOR=\{ALC1042:\{PL:3\}\};/,
+    'const PRIOR=' + jsLiteral(prior) + ';'
   );
   // Console Phase 2 (2026-12, direct instruction) - "delDept hide" + "Add
   // department hide". A department NAME is never actually deletable here

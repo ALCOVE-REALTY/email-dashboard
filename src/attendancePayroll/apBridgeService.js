@@ -257,6 +257,21 @@ async function buildDepts(me, myHod, myReports) {
   return entries;
 }
 
+// PRIOR - real leave opening balances, keyed by employee code (direct
+// instruction, 2026-12, "PRIOR fallback {PL:2} bondho"). No opening-
+// balance import exists yet (handover item 7, still pending) - every
+// real employee gets an explicit empty {} entry so demo-engine.js's own
+// `PRIOR[empId]||{PL:2}` fallback (its single ALC1042:{PL:3} demo
+// fixture, never touched - see this file's own header) can NEVER fire
+// for a real employee code: an empty {} here is still truthy, so
+// balances()'s own `pr[t]||0` correctly reads every leave type as a real
+// 0 until item 7 lands and fills in a real per-employee value here.
+function buildPrior(empCodes) {
+  const prior = {};
+  empCodes.forEach((c) => { prior[c] = {}; });
+  return prior;
+}
+
 // LADJ - real HR-credited leave ledger adjustments (leaveService.js),
 // scoped to this employee's own bridged department window (same reasoning
 // as LEAVES/ODA/ODR above). Read-only here - LADJ.push() (HR crediting a
@@ -311,6 +326,7 @@ async function buildTemplatedEngineScript(empCode) {
   const faces = await buildFaces(empCodes).catch(() => ({}));
   const depts = await buildDepts(me, myHod, myReports).catch(() => []);
   const ladj = await buildLadj(empCodes).catch(() => []);
+  const prior = buildPrior(empCodes);
 
   // ME - the one real employee this whole page is for. Never read from
   // localStorage at all now (a cleaner, more robust substitute for the
@@ -398,6 +414,12 @@ async function buildTemplatedEngineScript(empCode) {
     /let LADJ=\[\{id:1,emp:'ALC1113',type:'BL',days:4,remark:'Bereavement – father \(event 04 Nov 2026\)',by:'HR Admin',on:'2026-11-06'\},\{id:2,emp:'ALC1108',type:'ML',days:4,remark:'Own marriage on 13 Dec 2026 – one-time credit',by:'HR Admin',on:'2026-11-25'\}\];/,
     'let LADJ=' + jsLiteral(ladj) + ';'
   );
+  // PRIOR - real leave opening balances (see buildPrior's own header for
+  // why every real employee gets an explicit empty {} entry here).
+  src = src.replace(
+    /const PRIOR=\{ALC1042:\{PL:3\}\};/,
+    'const PRIOR=' + jsLiteral(prior) + ';'
+  );
   // POLICY - your own direct instruction (C.8 + "remaining globals"):
   // demoMode is gated to AP_LOCAL_STORE as before (the demo's own "Demo
   // only · simulate match" button / random seed-based fake punch
@@ -454,6 +476,6 @@ async function buildTemplatedEngineScript(empCode) {
 }
 
 module.exports = {
-  buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor, buildDepts, buildLadj,
+  buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor, buildDepts, buildLadj, buildPrior,
   buildRv, buildSites, buildOutdoor, buildFaces, buildHolidays, jsLiteral, ENGINE_TEMPLATE_PATH
 };
