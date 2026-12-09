@@ -46,10 +46,16 @@ function requireSecret() {
   return secret;
 }
 
+// "Active data" source rule (2026-12, direct instruction) - the SAME
+// Employee Data status field every other AP picker already reads
+// (employees-lite, reportableEmployees, hodService's activeEmployees -
+// never a second/separate "active" concept of its own). A number still
+// on file for a no-longer-ACTIVE employee must never be able to request
+// a login OTP in the first place.
 async function findEmployeeByPhone(phone) {
   const normalized = whatsapp.normalizePhone(phone);
   const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
-  return (employees || []).find((e) => e.contactNumber && whatsapp.normalizePhone(e.contactNumber) === normalized) || null;
+  return (employees || []).find((e) => e.status === 'ACTIVE' && e.contactNumber && whatsapp.normalizePhone(e.contactNumber) === normalized) || null;
 }
 async function findEmployeeByCode(empCode) {
   const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
@@ -300,10 +306,22 @@ async function verifyOneTimeCode({ code, deviceId }) {
   return { ok: true, empCode: record.empCode, deviceId: deviceId || null };
 }
 
+// "Active data" source rule (2026-12, direct instruction) - an employee
+// who goes INACTIVE must lose AttendX access without HR having to
+// remember a manual revokeEmployeeSessions call, but never at the cost
+// of a live sheet read on every single request: this reads the SAME
+// employeeService.getEmployeeData() every other AP picker already uses,
+// which is already backed by its own shared, app-wide 2-minute cache
+// (src/employeeService.js's own CACHE_TTL_MS) - well inside a 10-minute
+// budget, and never a second/separate cache built just for this.
 async function requireEmployeeAuth(req, res, next) {
   if (!process.env.AP_EMP_SESSION_SECRET) return res.status(500).json({ error: 'Missing configuration: AP_EMP_SESSION_SECRET.' });
   const session = await readSession(req);
   if (!session) return res.status(401).json({ error: 'Not logged in' });
+  const emp = await findEmployeeByCode(session.empCode);
+  if (!emp || emp.status !== 'ACTIVE') {
+    return res.status(401).json({ error: 'Your access is inactive. Please contact HR.' });
+  }
   req.apEmployee = session;
   next();
 }

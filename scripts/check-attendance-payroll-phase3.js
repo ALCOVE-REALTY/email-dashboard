@@ -77,7 +77,14 @@ const FAKE_EMPLOYEES = [
   { employeeId: 'PC3', name: 'Part C Reset Binding Test', department: 'PartCDept', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'PC4', name: 'Part C Spoof Auto Block Test', department: 'PartCDept', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'PC5', name: 'Part C Same Device Test', department: 'PartCDept', status: 'ACTIVE', contactNumber: '9830000007' },
-  { employeeId: 'PC6', name: 'Part C Mismatched Device Test', department: 'PartCDept', status: 'ACTIVE', contactNumber: '9830000008' }
+  { employeeId: 'PC6', name: 'Part C Mismatched Device Test', department: 'PartCDept', status: 'ACTIVE', contactNumber: '9830000008' },
+  // "Active data" source rule (2026-12, direct instruction) - a dedicated
+  // department of its own (never 'Finance'/'Sales'/'PartCDept' - see the
+  // comment above PC1 for why those exact rosters are count-asserted
+  // elsewhere) so toggling this one fixture's own status between ACTIVE/
+  // INACTIVE mid-test can never silently change any other existing test's
+  // expected numbers.
+  { employeeId: 'E6', name: 'Active Gate Test Employee', department: 'ActiveGateTestDept', status: 'ACTIVE', contactNumber: '9830000009' }
 ];
 function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
 
@@ -177,6 +184,14 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('requestOtp blocks an employee with no mobile number on file', async () => (await employeeAuthService.requestOtp('')).ok === false);
     await checkAsync('requestOtp blocks a number not found in Employee Data', async () => (await employeeAuthService.requestOtp('9999999999')).ok === false);
+    await checkAsync('"Active data" source rule - requestOtp blocks a real number still on file once its employee is no longer ACTIVE (never reaches/sends an OTP)', async () => {
+      const e6 = FAKE_EMPLOYEES.find((e) => e.employeeId === 'E6');
+      e6.status = 'INACTIVE';
+      sentMessages.length = 0;
+      const r = await employeeAuthService.requestOtp('9830000009');
+      e6.status = 'ACTIVE';
+      return r.ok === false && sentMessages.length === 0;
+    });
     await checkAsync('requestOtp succeeds for a real employee\'s own number and actually sends a code', async () => {
       sentMessages.length = 0;
       const r = await employeeAuthService.requestOtp('9830000001');
@@ -781,6 +796,17 @@ async function main() {
       const req2 = { headers: { cookie } }; const res2 = fakeRes(); let nextCalled = false;
       await employeeAuthService.requireEmployeeAuth(req2, res2, () => { nextCalled = true; });
       return nextCalled === true && req2.apEmployee && req2.apEmployee.empCode === 'E1';
+    });
+    await checkAsync('"Active data" source rule - requireEmployeeAuth rejects an otherwise-valid, still-unexpired session the moment its employee is no longer ACTIVE, with the exact "contact HR" message, never a silent pass-through', async () => {
+      const req1 = { headers: {} }; const res1 = fakeRes();
+      await employeeAuthService.issueSession(req1, res1, { empCode: 'E6', deviceId: 'device-E6' });
+      const cookie = res1._headers['Set-Cookie'][0].split(';')[0];
+      const e6 = FAKE_EMPLOYEES.find((e) => e.employeeId === 'E6');
+      e6.status = 'INACTIVE';
+      const req2 = { headers: { cookie } }; const res2 = fakeRes(); let nextCalled = false;
+      await employeeAuthService.requireEmployeeAuth(req2, res2, () => { nextCalled = true; });
+      e6.status = 'ACTIVE';
+      return nextCalled === false && res2.statusCode === 401 && res2._json.error === 'Your access is inactive. Please contact HR.';
     });
 
     console.log('='.repeat(70));
