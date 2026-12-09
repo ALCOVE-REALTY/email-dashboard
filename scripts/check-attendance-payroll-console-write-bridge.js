@@ -110,8 +110,19 @@ async function main() {
   // (faceTh:0.5/faceLive:'ai'/spoofMode:'shadow'), so no extra fixture
   // seeding is needed beyond requiring the service for assertions below.
   const policyService = require('../src/attendancePayroll/policyService');
+  // A real, pre-seeded face registration for CW2 (faceDel's own target
+  // below) - seeded BEFORE the one page load so it shows up in the
+  // templated FACES, same convention as siteSeed above. Called directly
+  // (bypasses POST /faces's own AP_LOCAL_STORE structural-safety gate, by
+  // design - see faceTemplateService.registerFace's own comment, matching
+  // every other test fixture in this codebase that registers a face this
+  // way).
+  const faceTemplateService = require('../src/attendancePayroll/faceTemplateService');
+  const faceSeed = await faceTemplateService.registerFace({
+    empCode: 'CW2', descriptor: new Array(128).fill(0).map((_, i) => (i % 7) / 7), quality: 0.9, consent: true, registeredBy: OWNER_EMAIL
+  });
 
-  if (!pendingLeave.ok || !forwardLeave.ok || !odrApproveSeed.ok || !odrRejectSeed.ok || !odrNoPhoneSeed.ok || !odaForRevoke.ok || !siteSeed.ok) {
+  if (!pendingLeave.ok || !forwardLeave.ok || !odrApproveSeed.ok || !odrRejectSeed.ok || !odrNoPhoneSeed.ok || !odaForRevoke.ok || !siteSeed.ok || !faceSeed.ok) {
     console.log('[FAIL] seed fixture setup itself failed - aborting');
     process.exit(1);
   }
@@ -584,6 +595,38 @@ async function main() {
       });
       await page.waitForTimeout(500);
       return page.evaluate(() => SITES.length === 1 && SITES[0].n === 'Renamed HQ');
+    });
+
+    console.log('='.repeat(70));
+    console.log('Face Registration (C14 group 4) - fregSave/faceDel, real server-first');
+    console.log('='.repeat(70));
+    await checkAsync('fregSave() attempts the real route - correctly BLOCKED by the existing POST /faces structural-safety gate (face registration is only enabled against a local test store for now, AP_LOCAL_STORE=1, not set in this test run) - the clean 400 is toasted, no local FACES mutation ever happens, nothing is saved either side', async () => {
+      await page.evaluate(() => { go('faces'); faceReg('CW1'); });
+      await page.waitForSelector('#frc', { timeout: 5000 });
+      await page.click('#frc');
+      await page.evaluate(() => {
+        FREG.pending = { d: new Array(128).fill(0).map((_, i) => (i % 11) / 11), thumb: 'data:image/jpeg;base64,xx', q: 0.9 };
+      });
+      await page.evaluate(() => { fregSave(); });
+      await page.waitForTimeout(400);
+      const stillUnregisteredLocally = await page.evaluate(() => !FACES['CW1']);
+      const meta = await faceTemplateService.getMeta('CW1');
+      await page.evaluate(() => { closeM(); });
+      return stillUnregisteredLocally && !meta;
+    });
+    await checkAsync('clicking "Remove" on faceDel()\'s own confirm modal genuinely deletes the real, pre-seeded face registration (CW2) via the real DELETE route (no AP_LOCAL_STORE gate on delete) - local FACES mutation + toast happen only after the real server confirms it', async () => {
+      await page.evaluate(() => { go('faces'); faceDel('CW2'); });
+      // scoped to the modal container (#mc) - the Employees list behind it
+      // also has its own per-row "Remove" button for an already-registered
+      // employee (faceDel's own trigger), which would otherwise ambiguously
+      // match too.
+      const btn = page.locator('#mc').locator('button:has-text("Remove")');
+      await btn.waitFor({ state: 'visible', timeout: 5000 });
+      await btn.click();
+      await page.waitForTimeout(400);
+      const meta = await faceTemplateService.getMeta('CW2');
+      const clearedLocally = await page.evaluate(() => !FACES['CW2']);
+      return !meta && clearedLocally;
     });
 
     console.log('='.repeat(70));

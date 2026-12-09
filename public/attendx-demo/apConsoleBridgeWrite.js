@@ -643,7 +643,65 @@
     };
   }
 
-  // ---------------- FACE + MATCHING SETTINGS (C14 group 4) ----------------
+  // ---------------- FACE REGISTRATION (C14 group 4) ----------------
+  //
+  // fregSave(btn) - FREG.pending ({d: 128-float descriptor, thumb, q}) was
+  // already computed client-side by the ORIGINAL fregProcess (face-api.js,
+  // on-device, unchanged - this wrap starts only once a usable face is
+  // already found). The real route (POST /faces) is itself gated to a
+  // local test store only for now (AP_LOCAL_STORE=1, direct instruction,
+  // "ask before enabling it against real employee data") - a real HR
+  // console save against production data gets that exact 400 message
+  // surfaced via the normal showError() toast, never silently bypassed or
+  // special-cased here. No local-shadow-id refetch is needed (unlike
+  // ODA/LADJ/SITES) - FACES is keyed by empCode, already the real id, so
+  // origFregSave's own local mutation addresses the correct record as-is.
+  function wrapFregSave() {
+    if (typeof fregSave !== 'function') return;
+    var origFregSave = fregSave;
+    fregSave = function (btn) {
+      var args = arguments;
+      if (!FREG.pending) return;
+      if (!byId('frc').checked) { toast('Tick the consent box first'); return; }
+      var id = FREG.id;
+      runButtonAction(function () {
+        return postJson('/api/attendance/faces', { empCode: id, descriptor: FREG.pending.d, quality: FREG.pending.q, consent: true });
+      }).then(function () { origFregSave.apply(this, args); }).catch(function () {});
+    };
+  }
+
+  // faceDel(id) - deliberately does NOT call the original function at all
+  // (same class of deviation as pinHere above). The ORIGINAL faceDel only
+  // OPENS a confirm modal whose "Remove" button's own onclick is an
+  // INLINE string (`delete FACES['${id}'];saveFaces();...`) - there is no
+  // separate named function performing the actual deletion that a normal
+  // wrap could intercept. Fixed by having this wrap open an equivalent
+  // modal itself, with its own Remove button wired to a real server-first
+  // DELETE, performing the identical local mutation the original inline
+  // onclick would have done only once the server confirms success.
+  function wrapFaceDel() {
+    if (typeof faceDel !== 'function') return;
+    faceDel = function (id) {
+      var e = emp(id);
+      if (!e) return;
+      openM('<h3 style="margin:0 0 8px;color:var(--navy)">Remove face registration?</h3><div class="muted">' + e.name + ' will not be able to punch until the face is registered again.</div><div class="row mt" style="justify-content:flex-end"><button class="btn" onclick="closeM()">Cancel</button><button class="btn no" onclick="apConfirmFaceDel(\'' + id + '\')">Remove</button></div>');
+    };
+    window.apConfirmFaceDel = function (id) {
+      var e = emp(id);
+      runButtonAction(function () {
+        return fetch('/api/attendance/faces/' + encodeURIComponent(id), { method: 'DELETE' }).then(parseJsonOrThrow);
+      }).then(function () {
+        delete FACES[id];
+        saveFaces();
+        log('Face registration removed for ' + (e ? e.name : id) + ' (' + id + ')');
+        closeM();
+        toast('Face registration removed');
+        render();
+      }).catch(function () {});
+    };
+  }
+
+  // ---------------- MATCHING SETTINGS (C14 group 4) ----------------
   //
   // setPol(k,v,t) is ONE generic function shared by both the Matching
   // settings card (V.faces - faceTh/faceLive/spoofMode) AND the separate
@@ -747,6 +805,8 @@
   wrapAddSite();
   wrapDelSite();
   wrapPinHere();
+  wrapFregSave();
+  wrapFaceDel();
   wrapSetPol();
   wrapRestore();
   // One-time boot-time RV/HOL/SITES/matching-policy re-sync (see
