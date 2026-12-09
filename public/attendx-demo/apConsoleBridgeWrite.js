@@ -525,6 +525,124 @@
     };
   }
 
+  // ---------------- OFFICE LOCATIONS (C14 group 3) ----------------
+  //
+  // SITES is positionally indexed in the demo's own data shape (setSite/
+  // setRad/delSite/pinHere all take an array index `i`, never an id) -
+  // apBridgeService.buildSites() now rides a real `id` field alongside the
+  // demo's own n/lat/lng/r keys (never read by any demo function itself)
+  // specifically so these write-hooks can address the real server record.
+  //
+  // setUnit(i,u) is deliberately NOT wrapped - it only toggles the display
+  // unit (m/km) of the SAME already-saved radius, a pure client-side
+  // preference with no matching server field at all
+  // (officeLocationService.upsertLocation has no `ru`/unit concept).
+
+  function refreshSites() { return afterCreate('sites', function (data) { SITES = data.sites; }); }
+
+  function wrapSetSite() {
+    if (typeof setSite !== 'function') return;
+    var origSetSite = setSite;
+    setSite = function (i, k, v) {
+      var args = arguments;
+      var site = SITES[i];
+      if (!site) return;
+      var name = k === 'n' ? v : site.n;
+      var lat = k === 'lat' ? Number(v) : site.lat;
+      var lng = k === 'lng' ? Number(v) : site.lng;
+      runButtonAction(function () {
+        return postJson('/api/attendance/office-locations', { id: site.id, name: name, lat: lat, lng: lng, radiusM: site.r });
+      }).then(function () { origSetSite.apply(this, args); return refreshSites(); }).catch(function () {});
+    };
+  }
+
+  // setRad(i,v) - same unit-conversion + 20m-5km bound check the ORIGINAL
+  // function does (duplicated here exactly, same convention as every other
+  // write-hook's own validation copy), so an out-of-range value is never
+  // even sent to the server.
+  function wrapSetRad() {
+    if (typeof setRad !== 'function') return;
+    var origSetRad = setRad;
+    setRad = function (i, v) {
+      var args = arguments;
+      var site = SITES[i];
+      if (!site) return;
+      v = Number(v);
+      var m = site.ru === 'km' ? v * 1000 : v;
+      if (!(m >= 20 && m <= 5000)) { toast('Radius must be between 20 m and 5 km'); render(); return; }
+      var radiusM = Math.round(m);
+      runButtonAction(function () {
+        return postJson('/api/attendance/office-locations', { id: site.id, name: site.n, lat: site.lat, lng: site.lng, radiusM: radiusM });
+      }).then(function () { origSetRad.apply(this, args); return refreshSites(); }).catch(function () {});
+    };
+  }
+
+  function wrapAddSite() {
+    if (typeof addSite !== 'function') return;
+    var origAddSite = addSite;
+    addSite = function () {
+      var args = arguments;
+      runButtonAction(function () {
+        return postJson('/api/attendance/office-locations', { name: 'New office', lat: 22.5726, lng: 88.3639, radiusM: 150 });
+      }).then(function () {
+        origAddSite.apply(this, args);
+        // SITES local-shadow-id fix - origAddSite's own local push has no
+        // id at all (unlike ODA/LADJ's Date.now() shadow ids) until this
+        // refetch replaces it with the real server record.
+        return refreshSites();
+      }).catch(function () {});
+    };
+  }
+
+  function wrapDelSite() {
+    if (typeof delSite !== 'function') return;
+    var origDelSite = delSite;
+    delSite = function (i) {
+      var args = arguments;
+      var site = SITES[i];
+      if (!site) return;
+      runButtonAction(function () {
+        return fetch('/api/attendance/office-locations/' + encodeURIComponent(site.id), { method: 'DELETE' }).then(parseJsonOrThrow);
+      }).then(function () { origDelSite.apply(this, args); return refreshSites(); }).catch(function () {});
+    };
+  }
+
+  // pinHere(i) - deliberately does NOT call the original function at all,
+  // unlike every other wrap in this file. origPinHere's own body reads the
+  // device's live GPS position ITSELF via navigator.geolocation - calling
+  // it a second time (after this wrap's own server-first read) would
+  // re-query the GPS a second time, and two independent real sensor reads
+  // of the same physical spot are not byte-identical (GPS jitter), which
+  // could leave the locally-rendered pin subtly different from the one
+  // just confirmed saved on the server. Instead this reads the position
+  // ONCE, submits it server-first, and on success performs the IDENTICAL
+  // local mutation origPinHere's own success callback would have done
+  // (same server-first-then-original-mutation convention as every other
+  // write-hook here - just with "the original mutation" copied inline
+  // instead of re-invoked, since there's no reusable synchronous half to
+  // call separately).
+  function wrapPinHere() {
+    if (typeof pinHere !== 'function') return;
+    pinHere = function (i) {
+      var site = SITES[i];
+      if (!site) return;
+      if (!navigator.geolocation || !window.isSecureContext) { toast('Location is blocked in this viewer'); return; }
+      toast('Reading your location…');
+      navigator.geolocation.getCurrentPosition(function (p) {
+        var lat = +p.coords.latitude.toFixed(6), lng = +p.coords.longitude.toFixed(6);
+        runButtonAction(function () {
+          return postJson('/api/attendance/office-locations', { id: site.id, name: site.n, lat: lat, lng: lng, radiusM: site.r });
+        }).then(function () {
+          site.lat = lat; site.lng = lng;
+          saveSites();
+          log('Office pin captured on site: ' + site.n + ' (±' + Math.round(p.coords.accuracy) + ' m)');
+          toast('Pin set · ±' + Math.round(p.coords.accuracy) + ' m');
+          return refreshSites();
+        }).catch(function () {});
+      }, function (e) { toast('Could not read location: ' + e.message); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    };
+  }
+
   // restore() (C14 group 1/2, direct instruction) - its own unguarded
   // localStorage merge (`if(o.RV&&o.RV.length){RV=o.RV;syncRV()}`,
   // `if(o.HOL)HOL=o.HOL;if(o.HOLT)HOLT=o.HOLT;`) can silently clobber this
@@ -551,6 +669,7 @@
       origRestore.apply(this, args);
       refreshRv().catch(function () {});
       refreshHol().catch(function () {});
+      refreshSites().catch(function () {});
     };
   }
 
@@ -572,10 +691,16 @@
   wrapDelHol();
   wrapRenHol();
   wrapTypHol();
+  wrapSetSite();
+  wrapSetRad();
+  wrapAddSite();
+  wrapDelSite();
+  wrapPinHere();
   wrapRestore();
-  // One-time boot-time RV/HOL re-sync (see wrapRestore's own comment above) -
-  // undoes whatever the page's own unconditional restore() call already
-  // did to RV/HOL/HOLT before this file loaded.
+  // One-time boot-time RV/HOL/SITES re-sync (see wrapRestore's own comment
+  // above) - undoes whatever the page's own unconditional restore() call
+  // already did to RV/HOL/HOLT/SITES before this file loaded.
   refreshRv().catch(function () {});
   refreshHol().catch(function () {});
+  refreshSites().catch(function () {});
 })();

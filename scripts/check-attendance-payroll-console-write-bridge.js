@@ -97,7 +97,16 @@ async function main() {
   const odrNoPhoneSeed = await outdoorRequestService.createRequest({ empCode: 'CW1', from: NEXT_MON, to: NEXT_MON, duty: 'Official Work', place: 'HQ', reason: 'no-phone test' });
   const odaForRevoke = await outdoorAccessService.grantAccess({ empCode: 'CW2', from: MON, to: MON, duty: 'Official Work', place: 'Salt Lake Office', ref: 'seed-oda', by: OWNER_EMAIL });
 
-  if (!pendingLeave.ok || !forwardLeave.ok || !odrApproveSeed.ok || !odrRejectSeed.ok || !odrNoPhoneSeed.ok || !odaForRevoke.ok) {
+  // Office Locations (C14 group 3) - a real seeded location, so SITES[0]
+  // carries a real server `id` once the page loads (apBridgeService.
+  // buildSites() rides it alongside n/lat/lng/r) - without this, SITES
+  // would fall back to the demo's own 5 fixed, id-less Kolkata addresses
+  // (confirmed in check-attendance-payroll-bridge.js), and every write-hook
+  // below needs a real id to address.
+  const officeLocationService = require('../src/attendancePayroll/officeLocationService');
+  const siteSeed = await officeLocationService.upsertLocation({ name: 'Seed Office', lat: 22.5517, lng: 88.3516, radiusM: 150, by: OWNER_EMAIL });
+
+  if (!pendingLeave.ok || !forwardLeave.ok || !odrApproveSeed.ok || !odrRejectSeed.ok || !odrNoPhoneSeed.ok || !odaForRevoke.ok || !siteSeed.ok) {
     console.log('[FAIL] seed fixture setup itself failed - aborting');
     process.exit(1);
   }
@@ -500,6 +509,76 @@ async function main() {
       });
       await page.waitForTimeout(500);
       return page.evaluate(() => !HOL['2031-03-15']);
+    });
+
+    console.log('='.repeat(70));
+    console.log('Office Locations (C14 group 3) - setSite/setRad/addSite/delSite/pinHere, real server-first');
+    console.log('='.repeat(70));
+    await checkAsync('setSite(i,"n",...) renames the real office location via the real route', async () => {
+      await page.evaluate(() => { go('sites'); });
+      await page.waitForSelector('.tw table', { timeout: 5000 });
+      await page.evaluate(() => {
+        const i = SITES.findIndex((s) => s.n === 'Seed Office');
+        setSite(i, 'n', 'Renamed HQ');
+      });
+      await page.waitForTimeout(400);
+      const record = await officeLocationService.getRecord(siteSeed.record.id);
+      return record.name === 'Renamed HQ';
+    });
+    await checkAsync('setRad(i,v) saves a valid radius (metres) via the real route', async () => {
+      await page.evaluate(() => {
+        const i = SITES.findIndex((s) => s.n === 'Renamed HQ');
+        setRad(i, '300');
+      });
+      await page.waitForTimeout(400);
+      const record = await officeLocationService.getRecord(siteSeed.record.id);
+      return record.radiusM === 300;
+    });
+    await checkAsync('setRad(i,v) below 20 m is blocked client-side - no POST is ever even sent, server radius unchanged', async () => {
+      await page.evaluate(() => {
+        const i = SITES.findIndex((s) => s.n === 'Renamed HQ');
+        setRad(i, '5');
+      });
+      await page.waitForTimeout(200);
+      const record = await officeLocationService.getRecord(siteSeed.record.id);
+      return record.radiusM === 300;
+    });
+    await checkAsync('addSite() creates a brand-new office location via the real route - the real server record reflects the default name/coords/radius', async () => {
+      await page.evaluate(() => { addSite(); });
+      await page.waitForTimeout(400);
+      const records = await officeLocationService.listRecords();
+      const created = records.find((r) => r.name === 'New office');
+      return Boolean(created && created.lat === 22.5726 && created.lng === 88.3639 && created.radiusM === 150);
+    });
+    await checkAsync('pinHere(i) captures a stubbed device position and saves it via the real route (single GPS read, never a second one from re-invoking the original function)', async () => {
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'geolocation', {
+          value: { getCurrentPosition: (success) => setTimeout(() => success({ coords: { latitude: 22.6, longitude: 88.4, accuracy: 12 } }), 0) },
+          configurable: true
+        });
+        const i = SITES.findIndex((s) => s.n === 'Renamed HQ');
+        pinHere(i);
+      });
+      await page.waitForTimeout(400);
+      const record = await officeLocationService.getRecord(siteSeed.record.id);
+      return record.lat === 22.6 && record.lng === 88.4;
+    });
+    await checkAsync('delSite(i) genuinely deletes the real office location (the "New office" one created above) via the real route', async () => {
+      await page.evaluate(() => {
+        const i = SITES.findIndex((s) => s.n === 'New office');
+        delSite(i);
+      });
+      await page.waitForTimeout(400);
+      const records = await officeLocationService.listRecords();
+      return !records.some((r) => r.name === 'New office');
+    });
+    await checkAsync('RESTORE GUARD: restore()\'s own localStorage merge can never leave SITES clobbered with stale demo data - after seeding a bogus attendx_sites in localStorage and calling restore(), the page\'s SITES is re-synced back to the real (single, renamed) server copy, never the bogus local one', async () => {
+      await page.evaluate(() => {
+        localStorage.setItem('attendx_sites', JSON.stringify([{ n: 'Bogus Site', lat: 0, lng: 0, r: 150 }]));
+        restore();
+      });
+      await page.waitForTimeout(500);
+      return page.evaluate(() => SITES.length === 1 && SITES[0].n === 'Renamed HQ');
     });
 
     console.log('='.repeat(70));

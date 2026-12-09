@@ -166,7 +166,13 @@ async function buildHolidays() {
 async function buildSites() {
   const officeLocationService = require('./officeLocationService');
   const records = await officeLocationService.listRecords().catch(() => []);
-  return records.map((r) => ({ n: r.name, lat: r.lat, lng: r.lng, r: r.radiusM }));
+  // `id` rides alongside the demo's own n/lat/lng/r fields - never read by
+  // any demo function (setSite/setRad/addSite/delSite/pinHere/nearestSite
+  // all confirmed to only touch n/lat/lng/r/ru), but needed by the C14
+  // group 3 console write-hooks to address a real server record (SITES is
+  // positionally indexed in the demo's own data shape, with no id of its
+  // own otherwise).
+  return records.map((r) => ({ id: r.id, n: r.name, lat: r.lat, lng: r.lng, r: r.radiusM }));
 }
 
 // ODA (approved outdoor-duty access) / ODR (outdoor-duty requests) - real

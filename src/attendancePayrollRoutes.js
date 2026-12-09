@@ -906,6 +906,17 @@ router.get('/console-refresh/:collection', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     return res.json({ ok: true, hol, holt });
   }
+  // sites (C14 group 3) - the real office locations (officeLocationService),
+  // same apBridge.buildSites() the employee app's own templating already
+  // uses - this group's own "afterWrite scoped refetch" for addSite/
+  // delSite/setSite/setRad/pinHere, and part of the restore()-clobber guard.
+  if (collection === 'sites') {
+    const access = await gateView(req, res, 'apLocations');
+    if (!access) return;
+    const sites = await apBridge.buildSites();
+    res.set('Cache-Control', 'no-store');
+    return res.json({ ok: true, sites });
+  }
   res.status(400).json({ ok: false, error: 'Unknown collection' });
 });
 
