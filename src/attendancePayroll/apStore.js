@@ -86,8 +86,24 @@ function makeLocalClient() {
   const data = loadLocalData(file);
   const values = data.values || {}; // key -> { v: string, exp: epochMs|null }
   const sets = data.sets || {};     // key -> string[]
-  function persist() { saveLocalData(file, { values, sets }); }
   function isExpired(entry) { return Boolean(entry && entry.exp && Date.now() > entry.exp); }
+  // Active expiry sweep (2026-12, direct instruction) - the local file
+  // store has no background TTL eviction the way real Redis does (the
+  // real @upstash/redis client expires a key server-side on its own,
+  // whether or not anything ever reads it again); this file's own
+  // isExpired() check above only ever fires lazily, on a .get() of that
+  // EXACT key - an ap-otp:*/ap-onetime-code:* entry nobody ever reads
+  // again (an unredeemed OTP, a one-time code that was never used)
+  // would otherwise sit on disk forever. Swept on every write (cheap -
+  // just a filter over whatever's already in memory), so the local
+  // store never accumulates stale expired entries the way manual
+  // testing already left behind once (see scripts/dev/ap-local-cleanup.js's
+  // one-time fix for that backlog). No-op for the real Redis client -
+  // this function only exists inside the local file-store client.
+  function sweepExpired() {
+    for (const k of Object.keys(values)) { if (isExpired(values[k])) delete values[k]; }
+  }
+  function persist() { sweepExpired(); saveLocalData(file, { values, sets }); }
 
   return {
     async get(key) {

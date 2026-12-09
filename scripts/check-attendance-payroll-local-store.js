@@ -125,6 +125,23 @@ async function main() {
 
   check('local store writes to this suite\'s own throwaway file on disk, never the real store.json', fs.existsSync(TEST_STORE_PATH));
 
+  // ---- 2b. Active expiry sweep (2026-12) - an expired key is removed from
+  // the ON-DISK file by the NEXT write, even if nothing ever reads that
+  // specific key again (the real gap that left stale otp/onetime-code
+  // entries behind before scripts/dev/ap-local-cleanup.js's one-time fix) ----
+  await checkAsync('local store: an expired key with no further get() on it is still swept from disk by the next unrelated write', async () => {
+    await local.set('stale-otp-like-key', 'v', { ex: -1 }); // expired already, never read again below
+    await local.set('unrelated-key', 'triggers-a-persist'); // any other write should sweep it
+    const raw = JSON.parse(fs.readFileSync(TEST_STORE_PATH, 'utf8'));
+    return !Object.prototype.hasOwnProperty.call(raw.values, 'stale-otp-like-key');
+  });
+  await checkAsync('local store: a NOT-YET-expired key survives the same sweep', async () => {
+    await local.set('still-valid-key', 'v', { ex: 3600 });
+    await local.set('another-unrelated-key', 'triggers-a-persist-2');
+    const raw = JSON.parse(fs.readFileSync(TEST_STORE_PATH, 'utf8'));
+    return Object.prototype.hasOwnProperty.call(raw.values, 'still-valid-key');
+  });
+
   // ---- 3. Persistence across a fresh module instance (simulated restart) ----
   await local.set('persisted-key', 'still-here');
   delete require.cache[require.resolve('../src/attendancePayroll/apStore')];

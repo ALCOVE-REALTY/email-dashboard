@@ -622,7 +622,7 @@ clean standalone re-run (1083/1083). Not touched by the attendance-payroll C14
 group 3 work this gate run (3/3) was for. Removed per this file's own rule above.)
 
 ## check-integrations-ui.js
-Flaked on 2026-12-09T09:20:47.420Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-09T11:13:02.964Z - failed once, passed on a lone solo retry.
 ```
 [ok] Detail sheet has a collapsed "Technical details" section (HTTP status, sample payload, mapping) - present but not on the main view
 [ok] Detail sheet fits the screen width at 384px (no text cut off on the right)
@@ -795,4 +795,48 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 Failed checks:
  - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
  - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(238, 240, 255)"}
+```
+
+## check-attendance-payroll-console-write-bridge.js
+Flaked on 2026-12-09T11:13:45.406Z - failed once, passed on a lone solo retry.
+```
+======================================================================
+[ok] setSite(i,"n",...) renames the real office location via the real route
+[ok] setRad(i,v) saves a valid radius (metres) via the real route
+[ok] setRad(i,v) below 20 m is blocked client-side - no POST is ever even sent, server radius unchanged
+[ok] addSite() creates a brand-new office location via the real route - the real server record reflects the default name/coords/radius
+[ok] pinHere(i) captures a stubbed device position and saves it via the real route (single GPS read, never a second one from re-invoking the original function)
+[ok] delSite(i) genuinely deletes the real office location (the "New office" one created above) via the real route
+[ok] RESTORE GUARD: restore()'s own localStorage merge can never leave SITES clobbered with stale demo data - after seeding a bogus attendx_sites in localStorage and calling restore(), the page's SITES is re-synced back to the real (single, renamed) server copy, never the bogus local one
+======================================================================
+Face Registration (C14 group 4) - fregSave/faceDel, real server-first
+======================================================================
+[ok] fregSave() attempts the real route - correctly BLOCKED by the existing POST /faces structural-safety gate (face registration is only enabled against a local test store for now, AP_LOCAL_STORE=1, not set in this test run) - the clean 400 is toasted, no local FACES mutation ever happens, nothing is saved either side
+[ok] clicking "Remove" on faceDel()'s own confirm modal genuinely deletes the real, pre-seeded face registration (CW2) via the real DELETE route (no AP_LOCAL_STORE gate on delete) - local FACES mutation + toast happen only after the real server confirms it
+======================================================================
+Face + Matching settings (C14 group 4) - setPol(faceTh/faceLive/spoofMode), real server-first via POST /policy/matching
+======================================================================
+[ok] setPol("faceTh",...) saves Strict (0.45) via the real route, other 2 fields unaffected
+[FAIL] setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default
+[ok] setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were
+[ok] RESTORE GUARD: restore()'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones
+[ok] cleanup: restore policy defaults for any later suite run against this same store
+======================================================================
+Audit Trail (C15 REAL DATA ONLY, 2026-12) - real server feed, no demo seed, filters, employee name resolution
+======================================================================
+[ok] go('audit') shows no demo seed names inside the Audit Trail card itself (#view) - scoped to #view since this minimal test server never serves demo.css, so the pre-existing, CSS-hidden "body.wi .top{display:none!important}" legacy .chipu/#uname chip - a real but genuinely invisible identity widget in the real served page - would otherwise be a false positive here, unrelated to anything this suite changed
+[ok] go('audit') re-fetches the real combined feed (wrapGo) - AUDIT is non-empty
+[ok] every audit entry is real - at least one real face-template action (CW2) and one real policy action are present
+[ok] filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")
+[ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
+[ok] clearAuditFilter() resets every filter field and restores the full unfiltered feed
+======================================================================
+coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own NAV_C today (same structural gap - these views only exist in NAV_E, the employee/manager self-service nav, not the HR console's own NAV_C)
+======================================================================
+[ok] coAct is defensively wrapped anyway (same convention as apBridgeWrite.js wrapping saveOda/saveSites before they were reachable) - flagged in PROGRESS_REPORT.md for a real reachability decision, not a behavioral test this round
+[ok] cancelReq/resubmit/photoM id-quoting fix is present in the shared engine (even though unreachable from the console's own nav)
+
+53 passed, 1 failed
+Failures:
+ - setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default
 ```
