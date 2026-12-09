@@ -1144,3 +1144,56 @@ kora hoyni.
 `scripts/check-attendance-payroll-console-write-bridge.js`. Local commit, push/deploy na.
 C14 group 2 (Holidays) DONE — porer group: **C14 group 3** (Office locations —
 addSite/delSite/setSite/setRad/setUnit/pinHere).
+
+## C14 group 3 — Office Locations console write-hooks, 2026-12-09
+
+Server-side route (`/api/attendance/office-locations`, `officeLocationService` — id-SET
+CRUD, 20m–5km radius validation) age theke chhilo — real kaj chhilo demo-copy page-ta real
+route-er shathe wire kora.
+
+Problem: demo-er SITES array positionally indexed (`setSite(i,...)`, `delSite(i)` — array
+index, kono real id na), kintu real server record-er nijer `id` ache. Fix:
+`apBridgeService.buildSites()`-e ekta `id` field add kora holo (n/lat/lng/r-er pashe, demo-er
+kono function-e never read hoy) — eita diye array index-ke real server id-te map kora gelo.
+
+5-ta write-hook add kora holo: `setSite`, `setRad`, `addSite`, `delSite`, `pinHere`.
+`setRad`-er nijer 20m–5km bound-check duplicate kora holo (established convention).
+`pinHere`-er jonno EKTA deliberate deviation: original function nijei geolocation call
+kore — oi function-ke abar call korle DUBAR GPS read hoye jeto (jitter mismatch risk server-
+saved value ar locally-rendered value-er majhe), tai wrap-ta nijei ekbar position pore,
+server-first submit kore, tarpor original function-er success-callback-er IDENTICAL local
+mutation directly kore (never origPinHere abar call kora). `setUnit` (m/km display toggle)
+deliberately unwrapped thakche — eita pure client preference, server-e kono matching field-i
+nei.
+
+**`restore()` fix SITES-eo extend kora holo** (RV/HOL-er moto same pattern).
+
+### Test
+`check-attendance-payroll-console-write-bridge.js`-e 7-ta notun real test: setSite rename,
+setRad valid save, setRad out-of-range blocked (no POST), addSite create, pinHere (stubbed
+geolocation), delSite real delete, restore()-er SITES-clobber guard. Suite total 41/41.
+Full gate: 78/78 — 3 CONSECUTIVE clean run. Kichu unrelated flake (`check-whatsapp-poll-
+scheduler.js`, `check-subh-panel-ui.js`, `check-integrations-ui.js` ×2, `check-whatsapp-
+engine.js`) — shob-i CPU-contention, pre-existing unrelated subsystem (TogetherWeCan/Letter
+settings/poll scheduler), standalone re-run-e clean, `flaky-tests.md`-e dismiss kora holo
+(user-directed 15-min cap, kono unrelated code fix kora hoyni).
+
+**Preview URL** (localhost:3000, WI login-er por): `/api/attendance/console-preview` — C21
+(WI menu mount) ekhono baki, roadmap onujayi.
+
+**Ekhon asol server-e ki save hoy (cumulative, C14 group 1-3 + age-er round):** `act`
+(leave/WFH decide), `coAct` (comp-off decide), `assignLeave` (leave credit), `odrApprove`/
+`odrReject` (outdoor request decide), `odaGrant`/`odaRevoke` (outdoor access),
+`saveShift`/`delShift`/`saveGrp`/`delGrp`/`setAssign`/`bulkShift` (Shift Rules),
+`addHol`/`delHol`/`renHol`/`typHol` (Holidays), `setSite`/`setRad`/`addSite`/`delSite`/
+`pinHere` (Office Locations) — shob real. `odrNotify` (client-only wa.me link), `setUnit`
+(client-only display) — by design server-e kichu save hoy na. `cancelReq`/`resubmit`/
+`photoM` — console-er NAV_C theke reachable-i na (employee-side only), unwired thakche.
+Baki shob (Face+Matching/Access/Policy/Payroll) ekhono demo-local.
+
+### Commit
+`0a9d94d` — `src/attendancePayroll/apBridgeService.js`, `src/attendancePayrollRoutes.js`
+(notun `'sites'` console-refresh collection), `public/attendx-demo/apConsoleBridgeWrite.js`,
+`scripts/check-attendance-payroll-console-write-bridge.js`. Local commit, push/deploy na.
+C14 group 3 (Office Locations) DONE — porer group: **C14 group 4** (Face + Matching
+settings — fregSave/faceDel + faceTh/livenessMode/spoofMode).
