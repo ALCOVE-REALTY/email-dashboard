@@ -106,4 +106,22 @@ shudhu Subhodeep DB details dile shuru, nijer theke na):
     actually SQL-e switch kora) ekhono likha hoyni; eta notun, alada, explicitly-approved
     step hisebe hobe.
 
+Tech rules (PERMANENT, direct instruction, 2026-12) — ei project-e je kono notun
+library/model/service/dependency add korar age:
+  - FREE + commercial use allowed (MIT/Apache 2.0/BSD-class license) + nijer
+    server-e (self-hosted) chole — eta chara kichu add kora jabe na.
+  - Kono paid API, SaaS, per-call charge, subscription, trial, ba
+    "non-commercial/research only" / "research use only" license — EKHONO,
+    KONODIN na.
+  - Add korar AGE: license + cost (free/paid, per-call/flat/subscription)
+    explicit confirm kore Subhodeep-ke bolte hobe — tarpor-i add kora hobe,
+    nijer theke na.
+  - Example (2026-12 face-match benchmark-e eije niyom follow kora hoyeche):
+    InsightFace-er pretrained weight (buffalo_l/s, ArcFace-R100, AdaFace)
+    non-commercial research-use only bole BAD — SFace+YuNet (OpenCV Zoo,
+    dual Apache 2.0 code+weight) ar AuraFace (Apache 2.0 weight, kintu
+    bundled detector-ta non-commercial bole shei detector-ta shudhu YuNet
+    diye swap kore use kora) — eider moto license-e explicit confirm kore-i
+    ragbe.
+
 Niyom: prottek commit-e related suite + full gate 1x; prottek group shesh-e full gate 3x. Port 3000 server stop/restart korbe na (lagle amake bolo); test-e alada port + temp store/temp CSV. Push/deploy na. Prottek group shesh-e chhoto report.
