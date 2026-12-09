@@ -95,19 +95,35 @@ async function reportableEmployees(scope) {
 // records NEVER enter this via allReq()'s own approval/pending list (ODR
 // is decided on the HR Desk's own outdoor-requests route, not here) -
 // this is purely a read-only report merge.
+// Current real status for a request row's own empCode (2026-12, direct
+// instruction - "Active data" source rule, point 4: an exited employee's
+// own past requests stay in the report, never deleted, tagged with their
+// CURRENT real status - never a status snapshot taken at request time).
+// Blank/unresolvable (employee no longer in Employee Data at all) reads
+// as 'INACTIVE' too - never silently blank, since that would read as
+// "currently active" by omission.
+function buildEmpStatusMap(employees) {
+  const map = new Map();
+  (employees || []).forEach((e) => map.set(e.employeeId, e.status || 'INACTIVE'));
+  return map;
+}
+
 async function buildRequestRows() {
-  const [leaveRecords, odrRecords, leaveTypes] = await Promise.all([
+  const [leaveRecords, odrRecords, leaveTypes, employeeData] = await Promise.all([
     leaveRequestService.listRecords(),
     outdoorRequestService.listRecords(),
-    leaveService.listLeaveTypes()
+    leaveService.listLeaveTypes(),
+    employeeService.getEmployeeData().catch(() => ({ employees: [] }))
   ]);
   const ltName = {};
   (leaveTypes || []).forEach((t) => { ltName[t.code] = t.name; });
+  const empStatus = buildEmpStatusMap(employeeData.employees);
+  const statusOf = (empCode) => empStatus.get(empCode) || 'INACTIVE';
 
   const leaveRows = leaveRecords.map((l) => ({
     type: l.type === 'WFH' ? 'WFHApply' : 'LeaveApply',
     label: (ltName[l.type] || l.type) + (l.session && l.session !== 'full' ? ' (½ day)' : ''),
-    empCode: l.empCode, empName: l.empName, from: l.from, to: l.to, days: l.days,
+    empCode: l.empCode, empName: l.empName, empStatus: statusOf(l.empCode), from: l.from, to: l.to, days: l.days,
     status: l.status, reason: l.reason || '', appliedOn: l.appliedAt,
     trail: (l.trail || []).map((t) => ({ s: t.s, at: t.at, by: t.by }))
   }));
@@ -121,7 +137,7 @@ async function buildRequestRows() {
     if (r.by) trail.push({ s: r.status, at: r.on, by: r.by });
     return {
       type: 'ODApply', label: 'Outdoor Duty · ' + (r.duty || ''),
-      empCode: r.empCode, empName: r.empName, from: r.from, to: r.to, days: null,
+      empCode: r.empCode, empName: r.empName, empStatus: statusOf(r.empCode), from: r.from, to: r.to, days: null,
       status: r.status, reason, appliedOn: r.reqOn, trail
     };
   });
@@ -161,9 +177,9 @@ async function listRequestReport(filters, scope) {
 }
 
 function requestReportCsv(rows) {
-  const headers = ['Type', 'Employee Code', 'Employee Name', 'From', 'To', 'Days', 'Status', 'Reason', 'Applied On'];
+  const headers = ['Type', 'Employee Code', 'Employee Name', 'Employee Status', 'From', 'To', 'Days', 'Status', 'Reason', 'Applied On'];
   const body = rows.map((r) => [
-    REQUEST_TYPE_LABELS[r.type] || r.type, r.empCode, r.empName, r.from, r.to,
+    REQUEST_TYPE_LABELS[r.type] || r.type, r.empCode, r.empName, r.empStatus || '', r.from, r.to,
     r.days == null ? '' : r.days, r.status, r.reason, r.appliedOn ? new Date(r.appliedOn).toISOString() : ''
   ]);
   return toCsv(headers, body);

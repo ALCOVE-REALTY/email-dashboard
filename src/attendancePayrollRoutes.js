@@ -140,7 +140,13 @@ router.get('/employees-lite', async (req, res) => {
   const access = await gateOrReject(req, res);
   if (!access) return;
   const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
-  res.json({ ok: true, items: (employees || []).map((e) => ({ employeeId: e.employeeId, name: e.name, department: e.department })) });
+  // "Active data" source rule (2026-12, direct instruction) - a picker
+  // across AP (HOD select, Leave ledger, Shift assignment, Face
+  // Registration) only ever offers a currently-ACTIVE employee; an exited/
+  // inactive employee's OWN past records still show elsewhere (reports),
+  // never here, where picking them would imply a new action on their behalf.
+  const active = (employees || []).filter((e) => e.status === 'ACTIVE');
+  res.json({ ok: true, items: active.map((e) => ({ employeeId: e.employeeId, name: e.name, department: e.department })) });
 });
 
 // ---------------- Department HODs (apHods) ----------------

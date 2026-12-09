@@ -48,7 +48,11 @@ const FAKE_EMPLOYEES = [
   // in a different department anyway, kept that way so a stray department-
   // name-based scope check would fail loudly instead of silently passing).
   ...RP_TEAM_IDS.map((id, i) => ({ employeeId: id, name: 'Reports Team Member ' + (i + 1), department: RP_DEPT, status: 'ACTIVE', email: '', emailPersonal: '', hodEmpCode: 'RPHOD' })),
-  { employeeId: 'RPX', name: 'Reports Outsider', department: RP_OTHER_DEPT, status: 'ACTIVE', email: '', emailPersonal: '', hodEmpCode: '' }
+  { employeeId: 'RPX', name: 'Reports Outsider', department: RP_OTHER_DEPT, status: 'ACTIVE', email: '', emailPersonal: '', hodEmpCode: '' },
+  // "Active data" source rule (2026-12, direct instruction) - an exited
+  // employee whose OWN past request must still show in the report (tagged
+  // Inactive, never deleted) but must NEVER appear in any picker.
+  { employeeId: 'RPINACTIVE', name: 'Reports Exited Tester', department: RP_OTHER_DEPT, status: 'INACTIVE', email: '', emailPersonal: '', hodEmpCode: '' }
 ];
 function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
 
@@ -167,6 +171,13 @@ async function main() {
     if (!rp5Req.ok) throw new Error('fixture setup failed (RP5 od): ' + rp5Req.error);
     const rpxReq = await leaveRequestService.createRequest({ empCode: 'RPX', type: 'PL', from: EFF, to: EFF, reason: 'RPX leave (outsider)' });
     if (!rpxReq.ok) throw new Error('fixture setup failed (RPX leave): ' + rpxReq.error);
+    // RPINACTIVE's request was made while they were still active - the
+    // record itself never changes, only their CURRENT status (read fresh
+    // from Employee Data at report time) should ever show as Inactive.
+    await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'RPINACTIVE', policyCode: 'HO', by: 'owner@test.local' });
+    await leaveService.creditLedger({ empCode: 'RPINACTIVE', type: 'PL', days: 5, by: 'owner@test.local' });
+    const rpInactiveReq = await leaveRequestService.createRequest({ empCode: 'RPINACTIVE', type: 'PL', from: EFF, to: EFF, reason: 'RPINACTIVE leave (now exited)' });
+    if (!rpInactiveReq.ok) throw new Error('fixture setup failed (RPINACTIVE leave): ' + rpInactiveReq.error);
     await sectionAccessService.upsertAccess({ email: 'rphod@ap-phase5-test.local', permission: 'Approvals only', active: true, by: 'owner@test.local' });
     await sectionAccessService.upsertAccess({ email: 'repfull-p5@test.local', permission: 'Full access', active: true, by: 'owner@test.local' });
 
@@ -188,7 +199,26 @@ async function main() {
       const rows = await reportsService.listRequestReport({ type: 'All', status: 'All', empCodes: RP_TEAM_IDS }, { fullAccess: true });
       const csv = reportsService.requestReportCsv(rows);
       const lines = csv.split('\n');
-      return jsonRes.body.items.length === 5 && lines.length === 5 + 1 && lines[0] === 'Type,Employee Code,Employee Name,From,To,Days,Status,Reason,Applied On';
+      return jsonRes.body.items.length === 5 && lines.length === 5 + 1 && lines[0] === 'Type,Employee Code,Employee Name,Employee Status,From,To,Days,Status,Reason,Applied On';
+    });
+    await checkAsync('GET /reports/requests - RPINACTIVE\'s own past request still appears (never deleted), tagged empStatus=INACTIVE (their CURRENT real status, not a snapshot)', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests', { email: 'repfull-p5@test.local', query: { type: 'All', status: 'All', empCodes: 'RPINACTIVE' } });
+      return res.body.ok && res.body.items.length === 1 && res.body.items[0].empCode === 'RPINACTIVE' && res.body.items[0].empStatus === 'INACTIVE';
+    });
+    await checkAsync('requestReportCsv includes the Employee Status column value for RPINACTIVE\'s row', async () => {
+      const rows = await reportsService.listRequestReport({ type: 'All', status: 'All', empCodes: ['RPINACTIVE'] }, { fullAccess: true });
+      const csv = reportsService.requestReportCsv(rows);
+      return csv.split('\n')[1].includes(',INACTIVE,');
+    });
+    await checkAsync('"Active data" source rule - GET /employees-lite never includes an INACTIVE employee (RPINACTIVE excluded from every AP picker)', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/employees-lite', { email: 'repfull-p5@test.local' });
+      const ids = res.body.items.map((e) => e.employeeId);
+      return res.body.ok && !ids.includes('RPINACTIVE') && ids.includes('RPHOD');
+    });
+    await checkAsync('"Active data" source rule - GET /reports/requests/employees (the Reports page\'s own picker) also never includes RPINACTIVE', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests/employees', { email: 'repfull-p5@test.local' });
+      const ids = res.body.employees.map((e) => e.employeeId);
+      return res.body.ok && !ids.includes('RPINACTIVE');
     });
     await checkAsync('GET /reports/requests - a HOD (Approvals only, resolves via hodService - employee-wise HOD-1 ID) sees ONLY their own team\'s records, never the outsider RPX\'s, even when RPX is explicitly included in empCodes', async () => {
       const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests', { email: 'rphod@ap-phase5-test.local', query: { type: 'All', status: 'All', empCodes: RP_TEAM_IDS.concat(['RPX']).join(',') } });

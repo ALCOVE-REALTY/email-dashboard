@@ -1483,7 +1483,15 @@
   }
   function apReqRepRowHtml(r) {
     const trail = (r.trail || []).map((t) => escapeHtml(t.s) + ' · ' + escapeHtml(t.by || '') + ' · ' + new Date(t.at).toLocaleDateString()).join(' → ');
-    return '<tr><td><b>' + escapeHtml(r.empName) + '</b><div class="ap-row-sub">' + escapeHtml(r.empCode) + '</div></td>' +
+    // "Active data" source rule (2026-12, direct instruction) - an exited
+    // employee's own past request stays in the report (never deleted),
+    // tagged with their CURRENT real status via the same wf-status-chip
+    // convention Employee Data already uses - never shown for a currently
+    // ACTIVE employee (no redundant "Active" chip clutter).
+    const empStatusChip = r.empStatus && r.empStatus !== 'ACTIVE'
+      ? ' <span class="wf-status-chip ' + statusChipClass(r.empStatus) + '">' + escapeHtml(titleCase(r.empStatus)) + '</span>'
+      : '';
+    return '<tr><td><b>' + escapeHtml(r.empName) + '</b>' + empStatusChip + '<div class="ap-row-sub">' + escapeHtml(r.empCode) + '</div></td>' +
       '<td>' + escapeHtml(r.label) + '</td><td>' + escapeHtml(r.from) + '</td><td>' + escapeHtml(r.to) + '</td>' +
       '<td>' + (r.days == null ? '' : r.days) + '</td>' +
       '<td>' + escapeHtml(r.reason) + (trail ? '<div class="ap-req-trail">' + trail + '</div>' : '') + '</td>' +
