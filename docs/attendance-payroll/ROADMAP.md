@@ -54,6 +54,7 @@ Go-live checklist (direct instruction, 2026-12) — C21 mount-er AGE, real produ
   3. Local dev store-er jonno ekta notun script: scripts/ap-reset-transactional.js — age ekta full backup (store.backup-<datetime>.json) banabe, tarpor shudhu #1-er list clear korbe, #2 (config) untouched thakbe; --dry-run flag dile shudhu "ki muchbe" list dekhabe, kichu muchbe na. Production Redis-e ei script KOKHONO chalano jabe na — AP_LOCAL_STORE=1 na thakle refuse kore. Production go-live-er jonno eta diye na — production-er jonno ALADA checklist + amar explicit OK + alada real backup lagbe, ei script shudhu local dev store-er jonno.
   4. Ami explicit bolle-i local-e eta chalabe — chalanor AGE --dry-run-er output amake dekhate hobe, amar OK na pawa porjonto real run na.
   5. Go-live-er age console-e ekta notun "Setup status" card (HR-er nijer checklist dashboard, apFaces/apLocations/apShifts-er moto nijer own view): office location (≥1 ache kina), face registered count / total employee, leave opening balance upload hoyeche kina (Excel import — ekhono na thakle eta notun kore banao: columns emp code, PL, SL, CL ityadi; Payroll/Owner only access, settingsAuditLog-e audit), shift assign coverage (koto % employee-r real shift assignment ache).
+  6. MySQL (2026-12, direct instruction) — live-er AGE `docs/attendance-payroll/sql/000_drop_test_ap_tables.sql` diye shob `test_ap_*` table drop korte hobe (alcove_attendance production database-e local/test kaj-er jonno banano, go-live-e r dorkar nei). Real `ap_*` table-e production data migration/load shudhu amar explicit OK + ekta real backup soho - kokhono nijer theke na.
 
 C21 — WI menu "Attendance & Payroll" → demo-copy console mount-er exact diff (file, line) AMAKE DEKHABE — anumoti chara mount na. Tarpor hand-built console unused (delete na).
 
@@ -75,7 +76,34 @@ shudhu Subhodeep DB details dile shuru, nijer theke na):
   - Eta additive migration rule (CLAUDE.md "Owner data safety") mene hobe: SQL-e copy
     + verify, tarpor-i Upstash key(s) delete (immediate delete na, ager moto 30-din TTL
     rakha safe).
-  - Ei section shudhu documentation — SQL driver-er kono code ekhon likha hoyni; DB
-    details pele notun group hisebe shuru hobe.
+  - MySQL connect + schema DONE (2026-12, direct instruction): `alcove_attendance`
+    (IT-confirmed PRODUCTION database, Subhodeep's own user, scoped to this one database
+    only) - full 34-table schema (18 `ap_*Service` store + `ap_audit`) created under the
+    real `ap_` prefix, AND a byte-identical `test_ap_` prefixed copy in the SAME database
+    (IT confirmed no separate test database will be provisioned) - see
+    `docs/attendance-payroll/sql/` (001_schema.sql / 001_schema_test.sql + matching
+    000/002/999 pairs). Production `ap_*` tables are intentionally EMPTY (schema only, 0
+    rows) - no production data loaded yet. `test_ap_*` tables hold Subhodeep's own real
+    check data (never demo/fabricated), tagged `check_source='local-test'`.
+  - `src/attendancePayroll/sql/apSqlClient.js` - the driver module itself, NOT wired into
+    any `ap_*Service.js` yet (that switch is a separate, later, explicitly-approved step).
+    Reads `AP_DB_TABLE_PREFIX` from env (`test_ap_` for local/test, `ap_` for production)
+    and structurally REFUSES to resolve a mismatched prefix for the running context
+    (`AP_LOCAL_STORE=1` + `ap_` prefix = refuse; not-local-store + `test_ap_` prefix =
+    refuse) - same "structural safety over prompts" convention as the rest of this app,
+    never just a comment/trust-based rule.
+  - Local audit no-op, FOUND this round: `settingsAuditLog.js` always targets the REAL
+    production Upstash (`KV_REST_API_URL`/`KV_REST_API_TOKEN`), independent of
+    `AP_LOCAL_STORE` - this local checkout's `.env` has neither configured, so every AP
+    audit call (all 18 groups) has been silently no-op'ing locally (confirmed by querying
+    3 real groups - all empty). Once the SQL migration below actually happens,
+    `settingsAuditLog`'s AP groups move to `test_ap_audit`/`ap_audit` (plain SQL rows, no
+    external REST credentials needed) - audit will then work locally too, for free.
+  - Production go-live will need a SEPARATE, least-privilege app DB user (e.g.
+    `attendx_app`) requested from IT - the real app should run under a scoped service
+    account, never Subhodeep's own personal admin-level MySQL user this round's work used.
+  - Ei section shudhu documentation — baki SQL driver-er kaj (ap_*Service.js file-gulo
+    actually SQL-e switch kora) ekhono likha hoyni; eta notun, alada, explicitly-approved
+    step hisebe hobe.
 
 Niyom: prottek commit-e related suite + full gate 1x; prottek group shesh-e full gate 3x. Port 3000 server stop/restart korbe na (lagle amake bolo); test-e alada port + temp store/temp CSV. Push/deploy na. Prottek group shesh-e chhoto report.
