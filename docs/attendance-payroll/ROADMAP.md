@@ -20,6 +20,13 @@ C14 — Console write-hooks (apConsoleBridgeWrite.js, demo-copy console; existin
   7. Payroll: doStep (run/lock) + exports (CSV, Payroll/Owner only, audit)
   (Done already: act, assignLeave, coAct, odrApprove/Reject/Notify, odaGrant/Revoke, cancel/resubmit, Add/Delete dept hidden, wish hidden.)
 
+C15 — REAL DATA ONLY (direct instruction, 2026-12) — Console + AttendX kokhono demo/sample data production-e dekhabe na:
+  1. Sob data asol source theke: employee list/naam/code/designation/dept/company/location/DOJ = Employee Data (Google Sheet, read-only); HOD = HOD-1 ID; leave/WFH/outdoor/comp-off/punch/holiday/shift/office location/face = server store. Count/KPI/badge sob ei asol data theke hisab, kono hardcoded/demo number na.
+  2. Demo-r nijer seed (sample employee ALC10xx, Priyanka Das/Arindam Saha ityadi, genSes/random punch generator, sample LEAVES/ODR/ODA/COAPP/HOL/SITES/GROSS, demo payroll number) production-e KOKHONO load/dekhabe na — bridge (apBridgeService.js/apConsoleBridgeService.js)-e demo-r global seed shob replace kora ache kina recheck, kono leftover thakle soriye dao. Fixture/demo data shudhu automated test-e (temp store), kokhono real store-e na.
+  3. Local dev store (.local-store/attendance-test/store.json)-e jodi purono demo/test record thake: age ekta backup copy (store.backup-<date>.json) banao, tarpor list dekhao kon-gulo demo/test mone hochhe — amar explicit OK-er por-i soriye dao, nijer theke delete na. Amar nijer hand-e kora real test record (AR000356-er punch, face registration, amar banano holiday/office location) untouched thakbe.
+  4. Asol data na thakle (jemon kono leave application nei) demo/sample data dekhiye fill kora jabe na — porishkar faka state dekhao: "No leave applications yet." ityadi, prottek list/table-er nijer moto.
+  5. Check koro: console-preview ar AttendX-e kono demo naam/code/sample number ekhono dekhacche kina — screenshot + grep diye confirm koro (apBridgeService.js/apConsoleBridgeService.js-er templated output-e kono demo literal thakle), report-e list kore dao.
+
 C16 — Demo-copy console-e approved patch (demo design-e): Salary Master upload/edit (Payroll/Owner only), Device card (View/Reset), Flagged punches (Clear/Block/Unblock, cooldown + suspected soho).
 
 D24 — AttendX spinner (local helper + demo .spin): Send code, Verify, Apply (leave/WFH), Submit, Cancel, Resubmit, Outdoor request — disable + spinner, error-e enable + message.
