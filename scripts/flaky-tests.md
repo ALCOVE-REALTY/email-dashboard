@@ -664,3 +664,135 @@ Failed checks:
  - Sync Now button returns to its normal state after a failure (never stuck busy)
 Real API calls: 0 · cost $0.0000
 ```
+
+## check-whatsapp-document-send.js
+Flaked on 2026-12-09T10:31:02.582Z - failed once, passed on a lone solo retry.
+```
+[wa-doc-test] job mxfzf1h390c2y8 started, to=919876543210
+[wa-doc-test] job mxfzf1h390c2y8 PDF ready (cached=true) at +0ms, 1803 bytes
+[wa-doc-test] job mxfzf1h390c2y8 gateway call starting
+[wa-doc-test] job mxfzf1h390c2y8 gateway call finished in 1ms, ok=true
+[wa-doc-test] job mxfzf1h390c2y8 status confirm: {"status":"queued","confirmed":false} (+6034ms)
+[wa-doc-test] job mxfzf1h390c2y8 total 6110ms
+[ok] new gateway: if "sent" never arrives, the wait is still bounded (never forever) - the job still completes as done with whatever status it last saw
+[wa-doc-test] job mxfzf6bsho9wrk started, to=919876543210
+[wa-doc-test] job mxfzf6bsho9wrk PDF ready (cached=true) at +13ms, 1803 bytes
+[wa-doc-test] job mxfzf6bsho9wrk gateway call starting
+[wa-doc-test] job mxfzf6bsho9wrk gateway call finished in 9ms, ok=true
+[wa-doc-test] job mxfzf6bsho9wrk status confirm: {"status":null,"confirmed":false} (+0ms)
+[wa-doc-test] job mxfzf6bsho9wrk total 146ms
+[ok] old gateway (unchanged): never waits on any status at all - deliveryStatus/statusConfirmed are simply absent/false, no added latency
+======================================================================
+Owner-only route: /hr-assistant/whatsapp-resend - the Resend button behind a "Not delivered" bubble
+======================================================================
+[ok] blocked for a non-owner
+[ok] 400 when chatId or text is missing
+[ok] a successful resend logs a fresh "sent" inbox entry and returns ok:true
+[ok] a failed resend logs not_delivered and returns ok:false with the gateway's own error
+======================================================================
+Delivery log routes (Pass 2) - owner gating, bad-input handling, and export content-type/filename
+======================================================================
+[ok] GET /hr-assistant/delivery-log blocked for a non-owner
+[ok] GET /hr-assistant/delivery-log/badge never errors for a non-owner, just reports 0
+[ok] GET /hr-assistant/delivery-log (owner) returns the real shape: items, hasMore, stats
+[ok] POST /hr-assistant/delivery-log/export blocked for a non-owner
+[ok] POST /hr-assistant/delivery-log/export (owner): bad dates/format are rejected with 400, never a 500
+[ok] POST /hr-assistant/delivery-log/export (owner, CSV): real content-type and a sensible filename, body starts with the exact header row
+======================================================================
+Manager-reminder silent-failure fix - a failed single-item nudge now alerts the owner instead of vanishing with zero trace
+======================================================================
+[ok] sendHrConfirmationMessageToManagerCombined's single-item-reminder branch now checks sendWhatsAppChunked's result and alerts the owner on failure, instead of discarding it - source-level, since constructing a full valid pending-confirmation fixture is covered by check-whatsapp-engine.js's own HR-confirmation tests, not this file
+======================================================================
+32/33 passed
+Failed checks:
+ - new gateway: once the gateway reports message.status "sent" for the real waKey, the job result reflects it + the full tap-to-sent timing breakdown, well under the 15s button ceiling
+======================================================================
+```
+
+## check-whatsapp-poll-scheduler.js
+Flaked on 2026-12-09T10:31:22.481Z - failed once, passed on a lone solo retry.
+```
+[ok] the backgrounded job still records a normal heartbeat once it finishes
+[ok] a second firing of the SAME job while the first is still in flight is skipped outright - never double-started
+[ok] once the first run finishes, its own onResult still fires exactly once
+[ok] after the in-flight run finishes, the same job name can run again normally (never permanently locked out)
+[ok] recordProcessStart returns the incremented today-count
+[ok] getProcessStartInfo reflects the same start just recorded (commit id, same count)
+[ok] a shutdown reason recorded before this start surfaces as previousShutdownReason
+[ok] restarts-today keeps incrementing across multiple starts in the same IST day
+[ok] a later start with no NEW shutdown reason recorded shows previousShutdownReason: null - the earlier one was consumed, never repeated
+[ok] recordProcessStart surfaces the last activity breadcrumb recorded before an uncatchable death, with a real elapsed time
+[ok] a later start with no NEW breadcrumb since the last start still re-reports the SAME last-known breadcrumb (never silently disappears) - acceptable: a stale breadcrumb is still better evidence than none, and a real incident is diagnosed from the FIRST start after it, not a much later one
+======================================================================
+CRASH LOOP (2026-11-23) fix - richer shutdown evidence + unhandledRejection no longer kills the process
+======================================================================
+[ok] installProcessExitDiagnostics actually attached a NEW unhandledRejection listener
+[ok] an unhandled rejection does NOT call process.exit - the live reply pipeline must keep running
+[ok] the rejection is still recorded as non-fatal crash evidence, tagged kind:rejection, with uptime/memory captured
+[ok] an uncaughtException still exits the process (unchanged - continuing after one risks acting on corrupted state)
+[ok] the exception is recorded with its own stack captured, tagged kind:exception
+[ok] a SIGTERM still exits cleanly (code 0, unchanged)
+[ok] a SIGTERM is recorded with kind:signal and NO stack - the card's own cue that this was not an application error, likely a host-initiated stop
+[ok] listRecentShutdowns is capped (never grows unbounded) - at most 5 entries after many more than 5 were recorded
+======================================================================
+HARDENING (2026-11-24, direct instruction) - single-instance KV lease (point 4) + graceful shutdown draining (point 3)
+======================================================================
+[ok] with no existing lease, a fresh instance acquires it and its real tick work (pollOnce) proceeds normally
+[ok] the lease key in Redis now holds a real instance id (not empty/null) after acquisition
+[ok] LIVE CONCERN (direct instruction, point 4) - while ANOTHER instance holds the lease, this one never calls pollOnce (stays in standby) - protects against a duplicate app instance double-processing messages
+[ok] the OTHER instance's lease is left completely untouched (never stolen/overwritten) by the standby instance
+[ok] setup: this instance holds the lease and its tick is running before shutdown is simulated
+[ok] setup: the lease key holds THIS instance's own id before shutdown
+[ok] HARDENING, point 3 (graceful shutdown) - the drain hook releases this instance's own lease immediately on SIGTERM, rather than waiting out its 30s TTL, so a replacement process can take over right away
+[ok] after the drain hook runs, this instance never schedules/accepts further tick work (shuttingDown stops the recursive chain)
+======================================================================
+48/50 passed
+Failed checks:
+ - pollOnce() was actually called (the tick ran) -- calls: 0
+ - pollEvents() (new-gateway backup polling) is actually called by the scheduler's fast tick - was NEVER wired in before this fix -- calls: 0
+======================================================================
+```
+
+## check-subh-panel-ui.js
+Flaked on 2026-12-09T10:33:06.916Z - failed once, passed on a lone solo retry.
+```
+[ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
+[ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
+[ok] Settings history: its own top-level view (#settingsHistoryView) is visible
+[ok] Settings history: its own page-head title reads "Settings history"
+[ok] Settings history: its back button is fixed to SUBH Settings, not the generic [data-back]
+[ok] Settings history: no icon bubble between the back button and the heading
+[ok] ISSUE 3(b): the filter chips are GONE from this page
+[ok] Settings history: ALL 3 fake history entries render as ONE single list (no filtering)
+[ok] ISSUE 3(b): the list starts a little below the page heading, not touching it (same spacing as other settings pages)
+[ok] Settings history: a restorable entry (company details) shows a Restore button; a non-restorable one (letter logo - image bytes never kept in history) does not
+[ok] ISSUE 3(a): the system-correction entry is clearly labelled as such, with its plain-language reason shown
+[ok] ISSUE 3(a): the system-correction entry never offers a Restore button
+[ok] Settings history: tapping Restore opens the preview sheet showing the change
+[ok] Settings history: the preview sheet names the group and the before/after change
+[ok] Settings history: "Confirm restore" posts the EXACT history entry (group + before/after), not a re-derived guess
+[ok] Settings history: shows the real restored confirmation once done
+[ok] Settings history: no JS error was thrown through opening, filtering, previewing or confirming a restore
+[ok] ISSUE 4: AI usage renders instantly from the hub-level prefetch - no skeleton ever shown, not even a flash
+[ok] ISSUE 4: Data & backups renders instantly from the hub-level prefetch - no skeleton ever shown
+[ok] ISSUE 4: Settings history renders instantly from the hub-level prefetch - no skeleton ever shown
+[ok] ISSUE 4: no JS error was thrown prefetching or opening any of the 3 previously-cold pages
+======================================================================
+item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. an ordinary panel page, which must be completely unaffected)
+======================================================================
+[ok] Letter settings: <body> is NOT position:fixed while this page is open (the real document can grow/scroll)
+[ok] Letter settings: #hrAssistantPanel is genuinely CLOSED (hidden), not just "joined normal document flow"
+[ok] Letter settings: the custom pull-to-refresh indicator was never attached to this page
+[ok] Letter settings: the real document is now actually taller than the viewport (something real to scroll)
+[ok] Letter settings: a normal scroll in the middle of the page actually moves the real document (nothing is blocking it)
+[ok] Fresh panel open (Home): <body> is position:fixed again - the pre-existing overlay/keyboard-nudge protection is restored, never left permanently unlocked
+[ok] Fresh panel open (Home): #hrAssistantPanel is position:fixed again too
+[ok] Reminders (an ordinary page): <body> is STILL position:fixed - this fix never touches any page outside the 7 settings sub-pages
+[ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
+[ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
+[info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
+318/320 passed, 2 FAILED
+Failed checks:
+ - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
+ - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(238, 240, 255)"}
+```

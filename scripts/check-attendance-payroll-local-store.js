@@ -16,6 +16,15 @@
 //      apStore.js at all - AP_LOCAL_STORE has zero effect on them.
 //   5. The console banner prints once at module load when enabled, never
 //      when disabled.
+//   6. AP_LOCAL_STORE_PATH (2026-12, direct instruction - live grep via
+//      the dev-login cookie technique found this suite's own CRUD writes
+//      had left test fixtures in the REAL .local-store/attendance-test/
+//      store.json file the live dev server also reads) - every CRUD
+//      check in this suite now runs against its OWN throwaway file via
+//      this override, never the real one; the real default path is only
+//      ever read (never written) via a separate, clean child process,
+//      and the real store.json's own mtime is proven unchanged by this
+//      run at the very end.
 // Fully deterministic, zero real Sheets/Drive/WhatsApp calls. Run with
 // `node scripts/check-attendance-payroll-local-store.js`.
 require('dotenv').config({ path: '.env.local' });
@@ -23,6 +32,7 @@ require('dotenv').config();
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { execFileSync } = require('child_process');
 const { Redis } = require('@upstash/redis');
 
@@ -38,23 +48,25 @@ async function checkAsync(label, fn) {
 }
 
 const REPO_ROOT = path.join(__dirname, '..');
+// The REAL file the live dev server reads - this suite never writes to
+// it any more (see TEST_STORE_PATH below); only read, to prove the
+// default-path resolution still points here AND that its mtime never
+// moves across this entire run.
 const STORE_FILE = path.join(REPO_ROOT, '.local-store', 'attendance-test', 'store.json');
+const realStoreExistedBefore = fs.existsSync(STORE_FILE);
+const realStoreMtimeBefore = realStoreExistedBefore ? fs.statSync(STORE_FILE).mtimeMs : null;
 
-// Don't clobber any real manual-testing data the user may have in the
-// local store file - snapshot it, restore it when this suite exits.
-const hadExistingStoreFile = fs.existsSync(STORE_FILE);
-const existingStoreContent = hadExistingStoreFile ? fs.readFileSync(STORE_FILE, 'utf8') : null;
-function restoreStoreFile() {
-  try {
-    if (hadExistingStoreFile) fs.writeFileSync(STORE_FILE, existingStoreContent, 'utf8');
-    else if (fs.existsSync(STORE_FILE)) fs.unlinkSync(STORE_FILE);
-  } catch (err) { /* best-effort cleanup */ }
+// This suite's OWN throwaway file - every actual CRUD check below runs
+// against this, via AP_LOCAL_STORE_PATH, never the real STORE_FILE.
+const TEST_STORE_PATH = path.join(os.tmpdir(), 'ap-local-store-test-own-' + process.pid + '-' + Date.now() + '.json');
+function cleanupTestStoreFile() {
+  try { if (fs.existsSync(TEST_STORE_PATH)) fs.unlinkSync(TEST_STORE_PATH); } catch (err) { /* best-effort cleanup */ }
 }
-// Start each run from a clean slate so assertions are deterministic.
-try { if (fs.existsSync(STORE_FILE)) fs.unlinkSync(STORE_FILE); } catch (err) {}
 
 const ORIGINAL_ENV = {
   AP_LOCAL_STORE: process.env.AP_LOCAL_STORE,
+  AP_LOCAL_STORE_PATH: process.env.AP_LOCAL_STORE_PATH,
+  AP_LOCAL_STORE_TEST_GUARD: process.env.AP_LOCAL_STORE_TEST_GUARD,
   KV_REST_API_URL: process.env.KV_REST_API_URL,
   KV_REST_API_TOKEN: process.env.KV_REST_API_TOKEN,
   UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
@@ -87,8 +99,14 @@ async function main() {
   delete process.env.KV_REST_API_TOKEN;
 
   // ---- 2. AP_LOCAL_STORE=1 -> file-backed client, full CRUD surface ----
+  // AP_LOCAL_STORE_PATH + AP_LOCAL_STORE_TEST_GUARD redirect every write
+  // below to TEST_STORE_PATH - the real STORE_FILE is never touched by
+  // any of this (see the "default path" / mtime proof, part 8, below).
   process.env.AP_LOCAL_STORE = '1';
+  process.env.AP_LOCAL_STORE_PATH = TEST_STORE_PATH;
+  process.env.AP_LOCAL_STORE_TEST_GUARD = '1';
   check('isLocalStoreEnabled() is true when AP_LOCAL_STORE=1', apStore.isLocalStoreEnabled() === true);
+  check('getLocalStorePath() resolves to this suite\'s own throwaway file when AP_LOCAL_STORE_PATH is set, never the real STORE_FILE', apStore.getLocalStorePath() === TEST_STORE_PATH);
   const local = apStore.getClient();
   check('AP_LOCAL_STORE=1 -> getClient() does NOT return a real Redis client', !(local instanceof Redis));
 
@@ -105,7 +123,7 @@ async function main() {
     return (await local.get('short-lived')) === null;
   });
 
-  check('local store writes to the gitignored .local-store/attendance-test/store.json file on disk', fs.existsSync(STORE_FILE));
+  check('local store writes to this suite\'s own throwaway file on disk, never the real store.json', fs.existsSync(TEST_STORE_PATH));
 
   // ---- 3. Persistence across a fresh module instance (simulated restart) ----
   await local.set('persisted-key', 'still-here');
@@ -140,9 +158,26 @@ async function main() {
   const settingsAuditSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'aiAssistant', 'settingsAuditLog.js'), 'utf8');
   check('src/aiAssistant/settingsAuditLog.js (shared audit helper) does not import apStore.js - audit trail intentionally stays on the real store even under AP_LOCAL_STORE=1', !settingsAuditSrc.includes('apStore'));
 
+  // ---- 6. AP_LOCAL_STORE_TEST_GUARD refuses a test run with AP_LOCAL_STORE=1
+  // but no path override, rather than silently falling back to the real
+  // STORE_FILE - this is the structural guard itself, tested directly ----
+  delete require.cache[require.resolve('../src/attendancePayroll/apStore')];
+  process.env.AP_LOCAL_STORE = '1';
+  process.env.AP_LOCAL_STORE_TEST_GUARD = '1';
+  delete process.env.AP_LOCAL_STORE_PATH;
+  const apStoreNoOverride = require('../src/attendancePayroll/apStore');
+  check(
+    'AP_LOCAL_STORE_TEST_GUARD=1 + no AP_LOCAL_STORE_PATH -> getClient() throws rather than falling back to the real store.json',
+    (() => {
+      try { apStoreNoOverride.getClient(); return false; }
+      catch (err) { return /refusing to use the real/.test(err.message); }
+    })()
+  );
+  check('the real store.json is untouched by the refused attempt above', !fs.existsSync(STORE_FILE) || fs.statSync(STORE_FILE).mtimeMs === realStoreMtimeBefore);
   restoreEnv();
+  delete require.cache[require.resolve('../src/attendancePayroll/apStore')];
 
-  // ---- 6. Console banner: printed once when enabled, never when disabled ----
+  // ---- 7. Console banner: printed once when enabled, never when disabled ----
   // Build each child's env explicitly rather than inheriting process.env -
   // the developer's own .env may permanently set AP_LOCAL_STORE=1 for
   // manual testing, and that must not leak into the "disabled" case here.
@@ -156,10 +191,32 @@ async function main() {
   const disabledOut = execFileSync(process.execPath, ['-e', "require('./src/attendancePayroll/apStore');"], { cwd: REPO_ROOT, encoding: 'utf8', env: disabledEnv });
   check('console banner never prints when AP_LOCAL_STORE is unset', !disabledOut.includes('LOCAL TEST STORE in use'));
 
+  // ---- 8. The live dev server's own default path is unchanged by this fix,
+  // and the real store.json was never written by this entire run - proven
+  // via a clean child process (never this process's own apStore module,
+  // which already has TEST_STORE_PATH burned into closures from section 2
+  // above) with NEITHER override var set, exactly like a real `.env` with
+  // only AP_LOCAL_STORE=1 (manual dev testing) would look ----
+  const realPathEnv = Object.assign({}, process.env, { AP_LOCAL_STORE: '1' });
+  delete realPathEnv.AP_LOCAL_STORE_PATH;
+  delete realPathEnv.AP_LOCAL_STORE_TEST_GUARD;
+  const realPathOut = execFileSync(
+    process.execPath,
+    ['-e', "console.log(require('./src/attendancePayroll/apStore').getLocalStorePath());"],
+    { cwd: REPO_ROOT, encoding: 'utf8', env: realPathEnv }
+  ).trim();
+  check('with no override set (the real dev-server\'s own .env shape), getLocalStorePath() still resolves to the real .local-store/attendance-test/store.json - this fix changes nothing for the live server', realPathOut.endsWith(path.join('.local-store', 'attendance-test', 'store.json')));
+  const realStoreExistsAfter = fs.existsSync(STORE_FILE);
+  check(
+    'the real store.json file is untouched by this entire suite run - same existence state and mtime before and after',
+    realStoreExistsAfter === realStoreExistedBefore &&
+    (!realStoreExistedBefore || fs.statSync(STORE_FILE).mtimeMs === realStoreMtimeBefore)
+  );
+
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   if (failures.length) { console.log('Failures:\n - ' + failures.join('\n - ')); }
 }
 
 main()
   .catch((err) => { console.error('Suite crashed:', err); fail++; failures.push('suite crashed: ' + err.message); })
-  .finally(() => { restoreEnv(); restoreStoreFile(); process.exit(fail ? 1 : 0); });
+  .finally(() => { restoreEnv(); cleanupTestStoreFile(); process.exit(fail ? 1 : 0); });

@@ -223,6 +223,21 @@ async function setupTestEnvironment() {
     require('os').tmpdir(),
     'ap-calibration-test-' + process.pid + '-' + Date.now() + '.csv'
   );
+  // Local-store path guard (2026-12, direct instruction after confirming
+  // live, via a dev-login-cookie fetch of the real console bridge, that
+  // the real .local-store/attendance-test/store.json file had test
+  // fixtures in it) - see apStore.js's own getLocalStorePath() comment.
+  // AP_LOCAL_STORE itself is already force-cleared above for every suite
+  // that goes through this file, so these two never actually matter for
+  // THEM - they exist so a suite that re-enables AP_LOCAL_STORE=1 for its
+  // own purposes (today: only check-attendance-payroll-local-store.js)
+  // is structurally refused, not just trusted, to redirect its writes
+  // away from the real file.
+  process.env.AP_LOCAL_STORE_PATH = require('path').join(
+    require('os').tmpdir(),
+    'ap-local-store-test-' + process.pid + '-' + Date.now() + '.json'
+  );
+  process.env.AP_LOCAL_STORE_TEST_GUARD = '1';
   // AI usage log (2026-11, direct instruction) - marks every real call
   // ANY test script makes (including check-whatsapp-scenarios.js's real-
   // model runs, and an ALLOW_LIVE=1 diagnostic against the real store) as

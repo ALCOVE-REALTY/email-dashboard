@@ -29,6 +29,36 @@ function isLocalStoreEnabled() {
   return process.env.AP_LOCAL_STORE === '1';
 }
 
+// AP_LOCAL_STORE_PATH override (2026-12, direct instruction - same
+// convention as punchService.js's own AP_CALIBRATION_CSV_PATH) - a
+// developer's real manual-testing data lives in LOCAL_STORE_FILE, on
+// disk, forever (there's no process-isolation the way testBootstrap's
+// fake-Upstash HTTP server gives every OTHER ap_* store). An automated
+// suite that genuinely needs to exercise AP_LOCAL_STORE=1 for real
+// (check-attendance-payroll-local-store.js - everything else only ever
+// monkeypatches apStore.isLocalStoreEnabled() itself, never touching
+// this file at all, see that suite's own header) must redirect to its
+// own throwaway file instead, every time, never the shared real one.
+// AP_LOCAL_STORE_TEST_GUARD=1 (set alongside AP_LOCAL_STORE_PATH by
+// testBootstrap.js, and by check-attendance-payroll-local-store.js
+// itself) is the structural safety net for this: a context that
+// declares itself a test run but somehow has NO path override refuses
+// outright rather than silently falling back to the real file - this
+// can only ever fire for a future suite that forgets to carry the
+// override through (a child process, a new direct-dotenv script), not
+// for the live dev server, which never sets either of these two vars.
+function getLocalStorePath() {
+  if (process.env.AP_LOCAL_STORE_PATH) return process.env.AP_LOCAL_STORE_PATH;
+  if (process.env.AP_LOCAL_STORE_TEST_GUARD === '1') {
+    throw new Error(
+      'apStore: refusing to use the real .local-store/attendance-test/store.json ' +
+      'file - AP_LOCAL_STORE_TEST_GUARD=1 is set but AP_LOCAL_STORE_PATH is not. ' +
+      'Set AP_LOCAL_STORE_PATH to a throwaway file before enabling AP_LOCAL_STORE in a test run.'
+    );
+  }
+  return LOCAL_STORE_FILE;
+}
+
 if (isLocalStoreEnabled()) {
   // Printed once at module load (required transitively by every ap_*
   // service as soon as server.js mounts attendancePayrollRoutes.js /
@@ -36,24 +66,27 @@ if (isLocalStoreEnabled()) {
   console.log('Attendance & Payroll: LOCAL TEST STORE in use');
 }
 
-function loadLocalData() {
+function loadLocalData(file) {
   try {
-    return JSON.parse(fs.readFileSync(LOCAL_STORE_FILE, 'utf8'));
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (err) {
     return { values: {}, sets: {} };
   }
 }
-function saveLocalData(data) {
-  fs.mkdirSync(LOCAL_STORE_DIR, { recursive: true });
-  fs.writeFileSync(LOCAL_STORE_FILE, JSON.stringify(data), 'utf8');
+function saveLocalData(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(data), 'utf8');
 }
 
 let localClientSingleton = null;
 function makeLocalClient() {
-  const data = loadLocalData();
+  // Resolved ONCE, outside loadLocalData's own try/catch, so the guard's
+  // thrown error (above) is never silently swallowed as "no file yet".
+  const file = getLocalStorePath();
+  const data = loadLocalData(file);
   const values = data.values || {}; // key -> { v: string, exp: epochMs|null }
   const sets = data.sets || {};     // key -> string[]
-  function persist() { saveLocalData({ values, sets }); }
+  function persist() { saveLocalData(file, { values, sets }); }
   function isExpired(entry) { return Boolean(entry && entry.exp && Date.now() > entry.exp); }
 
   return {
@@ -128,4 +161,4 @@ function getClient() {
   return getRealClient();
 }
 
-module.exports = { getClient, isLocalStoreEnabled };
+module.exports = { getClient, isLocalStoreEnabled, getLocalStorePath, DEFAULT_LOCAL_STORE_FILE: LOCAL_STORE_FILE };
