@@ -272,6 +272,22 @@ async function main() {
     await checkAsync('removeFace fails cleanly for someone never registered', async () => (await faceTemplateService.removeFace('E3', 'owner@test.local')).ok === false);
 
     console.log('='.repeat(70));
+    console.log('Face match incident forensics - templateForensics (2026-12, live incident AR000356)');
+    console.log('='.repeat(70));
+    await checkAsync('registerFace for E1 again (same employee, a slightly different frame) ADDS a second template rather than replacing the first', async () => {
+      const r = await faceTemplateService.registerFace({ empCode: 'E1', descriptor: DESC_A_NEAR, consent: true, registeredBy: 'owner@test.local' });
+      return r.ok === true && r.record.templateCount === 2;
+    });
+    await checkAsync('templateForensics returns both templates with addedAt/source/quality and a real pairwise distance between them, never a raw descriptor or the encrypted ciphertext anywhere in the result', async () => {
+      const r = await faceTemplateService.templateForensics('E1');
+      return r.ok === true && r.templateCount === 2 && r.templates.length === 2
+        && r.templates.every((t) => typeof t.addedAt === 'number' && typeof t.source === 'string' && !t.templateEncrypted && !Array.isArray(t.descriptor))
+        && r.pairwiseDistances.length === 1
+        && typeof r.pairwiseDistances[0].distance === 'number' && r.pairwiseDistances[0].distance > 0 && r.pairwiseDistances[0].distance < 0.1;
+    });
+    await checkAsync('templateForensics fails cleanly for someone never registered', async () => (await faceTemplateService.templateForensics('E3')).ok === false);
+
+    console.log('='.repeat(70));
     console.log('Shift Rules engine - seed data, validation (handover §6c shiftForm/saveShift, grpForm/saveGrp)');
     console.log('='.repeat(70));
     await checkAsync('listVersions seeds exactly one version on first call, with the HO/SALES/SITE seed shifts+policies', async () => {
@@ -352,6 +368,11 @@ async function main() {
       return (await callRoute(attendancePayrollRoutes, 'get', '/shift-rules', { email: 'payrollonly@test.local' })).status === 403;
     });
     await checkAsync('GET /faces - Full access reaches it (apFaces is not restricted to any narrower role)', async () => (await callRoute(attendancePayrollRoutes, 'get', '/faces', { email: 'full@test.local' })).status !== 403);
+    await checkAsync('GET /faces/:empCode/debug - Full access gets 403 (Owner-only, stricter than the normal apFaces view gate)', async () => (await callRoute(attendancePayrollRoutes, 'get', '/faces/:empCode/debug', { email: 'full@test.local', params: { empCode: 'E1' } })).status === 403);
+    await checkAsync('GET /faces/:empCode/debug - the real Owner reaches it and gets the real pairwise-distance forensics for E1 (2 templates)', async () => {
+      const r = await callRoute(attendancePayrollRoutes, 'get', '/faces/:empCode/debug', { email: process.env.AP_OWNER_EMAIL, params: { empCode: 'E1' } });
+      return r.status !== 403 && r.body.ok === true && r.body.templateCount === 2 && r.body.pairwiseDistances.length === 1;
+    });
 
     // LIVE BUG FIX (2026-12, direct instruction): "Face Registration" never
     // opened at all in the real WI console - HUB_TILES (public/js/

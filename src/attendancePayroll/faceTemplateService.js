@@ -267,8 +267,35 @@ async function verifyMatchBestOfN(empCode, liveDescriptors, threshold) {
   return { ok: true, matched, frames, bestDistance };
 }
 
+// FACE MATCH INCIDENT FORENSICS (2026-12, direct instruction, live incident -
+// AR000356) - Owner-only, read-only. Every stored template's own metadata
+// (addedAt/source/quality - there is no per-template "registered by", only
+// the record-level registeredBy/registeredAt reflecting the MOST RECENT
+// registration event, unchanged by this addition) plus the real pairwise
+// distance between every pair of this one employee's own templates - never
+// a raw descriptor anywhere in the result, only computed numbers, so this
+// can never leak biometric data through a log/response the way the
+// descriptor itself would.
+async function templateForensics(empCode) {
+  const meta = normalizeMeta(await getMeta(empCode));
+  if (!meta || !meta.templates.length) return { ok: false, error: 'No face registration found for that employee.' };
+  const descriptors = meta.templates.map((t) => decryptDescriptor(t.templateEncrypted));
+  const templates = meta.templates.map((t) => ({ id: t.id, addedAt: t.addedAt, source: t.source, quality: t.quality }));
+  const pairwiseDistances = [];
+  for (let i = 0; i < descriptors.length; i++) {
+    for (let j = i + 1; j < descriptors.length; j++) {
+      pairwiseDistances.push({ a: meta.templates[i].id, b: meta.templates[j].id, distance: Number(descriptorDistance(descriptors[i], descriptors[j]).toFixed(4)) });
+    }
+  }
+  return {
+    ok: true, empCode, registeredAt: meta.registeredAt, registeredBy: meta.registeredBy,
+    templateCount: meta.templates.length, templates, pairwiseDistances
+  };
+}
+
 module.exports = {
   DUPLICATE_DISTANCE_THRESHOLD, DESCRIPTOR_LENGTH, MAX_TEMPLATES_PER_EMPLOYEE,
   descriptorDistance, validateDescriptor, normalizeMeta,
-  listMeta, getMeta, registerFace, removeFace, findNearestOther, verifyMatch, verifyMatchBestOfN
+  listMeta, getMeta, registerFace, removeFace, findNearestOther, verifyMatch, verifyMatchBestOfN,
+  templateForensics
 };

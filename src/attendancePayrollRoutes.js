@@ -406,6 +406,20 @@ router.delete('/faces/:empCode', async (req, res) => {
   res.json(result);
 });
 
+// Face match incident forensics (2026-12, direct instruction, live incident -
+// AR000356) - Owner-only (stricter than the normal apFaces view gate above),
+// read-only. Never the live/sanctioned way to inspect this is a side script
+// against the store directly - this route exists so that never needs to
+// happen again.
+router.get('/faces/:empCode/debug', async (req, res) => {
+  const access = await gateOrReject(req, res);
+  if (!access) return;
+  if (!access.isOwner) return res.status(403).json({ error: 'Owner only' });
+  const result = await faceTemplateService.templateForensics(req.params.empCode);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
 // ---------------- Matching settings (apFaces page, 2026-12 direct
 // instruction) - a global (not yet per-site) bridge onto policyService's
 // own faceThreshold/livenessMode, so HR can actually reach the opt-in
