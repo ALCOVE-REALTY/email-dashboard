@@ -614,3 +614,9 @@ Now" TogetherWeCan timing check documented flaking repeatedly above; passed on
 its own lone solo retry, confirmed via a clean standalone re-run (63/63,
 user-directed quick check). Not touched by the attendance-payroll C14 group 3
 work this gate run (2/3) was for. Removed per this file's own rule above.)
+
+(check-whatsapp-engine.js flaked on 2026-12-09T05:56:55.095Z on "own Aadhaar
+(banglish) from the registered number -> sent DIRECTLY" - an unrelated, pre-existing
+check in a 1083-check suite; passed on its own lone solo retry, confirmed via a
+clean standalone re-run (1083/1083). Not touched by the attendance-payroll C14
+group 3 work this gate run (3/3) was for. Removed per this file's own rule above.)
