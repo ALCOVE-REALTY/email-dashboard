@@ -1197,3 +1197,99 @@ Baki shob (Face+Matching/Access/Policy/Payroll) ekhono demo-local.
 `scripts/check-attendance-payroll-console-write-bridge.js`. Local commit, push/deploy na.
 C14 group 3 (Office Locations) DONE — porer group: **C14 group 4** (Face + Matching
 settings — fregSave/faceDel + faceTh/livenessMode/spoofMode).
+
+## C14 group 4 — Face + Matching settings console write-hooks, 2026-12-09
+
+Investigation-e ekta genuine pre-existing bug pawa gelo: demo-r Matching-settings
+dropdown `faceLive` field-er value `'auto'`/`'blink'` dicchilo, kintu real server
+(`policyService.js`)-er `livenessMode` enum shudhu `'ai'`/`'ai_strict'` accept kore —
+mane bridged real policy value kokhono dropdown-er kono option-er shathe match hoy
+na. Fix kora holo source-e-i: `demo-engine.js`-er `faceLive` canonical value ekhon
+shob jaygay `'ai'`/`'ai_strict'` (dropdown options, KPI tile, `restore()`-er legacy-
+value migration, dutoi bridge service-er POLICY templating regex). ROADMAP onujayi
+notun `spoofMode` control-o add kora holo (shudhu `shadow`/`enforce`, "Off" kokhono
+na), `policyService.spoofMode`-er shathe backed.
+
+`POST /policy/matching`-e optional `spoofMode` field add kora holo (strict validate),
+kintu already-shipped real WI "Matching settings" Save button
+(`public/js/attendance-payroll.js`, shudhu `{faceThreshold, livenessMode}` pathay)
+byte-for-byte unaffected thakar jonno field-ta fully optional rakha holo. `GET` route-o
+`spoofMode` return kore ekhon.
+
+`apConsoleBridgeWrite.js`-e `wrapSetPol()` — demo-r EKTA generic `setPol(k,v,t)`
+function (Matching settings AR Policy page dutoi eta share kore) — eita round-e shudhu
+`faceTh`/`faceLive`/`spoofMode` intercept kore, baki shob key ekhono original (demo-
+local) function-e fall through kore (C14 group 6-e wire hobe). Prottek onchange-e full
+current triple abar pathano hoy (server-er own all-3-required validation respect kore,
+kono route change na kore).
+
+`fregSave`/`faceDel` (face registration) — `fregSave` real `POST /faces`-e submit kore
+(real route-ta AP_LOCAL_STORE=1 structural-safety gate-e ache, "ask before enabling
+against real employee data" — eita touch kora hoyni, as-is thakche). `faceDel`
+deliberately original function call korena — original function-ta shudhu modal open
+kore, actual delete inline onclick string-e (`delete FACES[...]`)-e hoy, kono separate
+named function nei wrap korar jonno. Tai ekta equivalent modal নিজেই banano holo,
+real server-first `DELETE /faces/:empCode` (no AP_LOCAL_STORE gate) diye.
+
+`refreshMatchingPolicy()` — `restore()`-er own unguarded localStorage merge-er por
+`POLICY.faceTh/faceLive/spoofMode` re-sync kore (RV/HOL/SITES-er moto same clobber-
+guard pattern).
+
+### Test
+`check-attendance-payroll-demo-sync.js`-e 4-ta notun patch (POLICY literal, restore()
+migration, KPI tile, Matching-settings card) — byte-for-byte verified. `check-
+attendance-payroll-phase3.js`-e spoofMode route validation + backward-compat test (2-
+field-only caller still works). `check-attendance-payroll-console-write-bridge.js`-e:
+fregSave real AP_LOCAL_STORE gate-e blocked hocche (no local mutation) eita proven,
+faceDel real click diye real DELETE-e genuinely delete korche eita proven, setPol-er
+3-ta field + restore-guard. Suite total 48/48. Full gate: 78/78 — **3 CONSECUTIVE
+clean run** (418s/381s/410s).
+
+**Preview URL** (localhost:3000, WI login-er por): `/api/attendance/console-preview` —
+C21 (WI menu mount) ekhono baki, roadmap onujayi.
+
+**Ekhon asol server-e ki save hoy (cumulative, C14 group 1-4 + age-er round):**
+
+| Function | Real server save? |
+|---|---|
+| `act` (leave/WFH approve/reject/forward) | ✅ real |
+| `coAct` (comp-off decide) | ✅ real |
+| `assignLeave` (leave credit) | ✅ real |
+| `odrApprove`/`odrReject` (outdoor request decide) | ✅ real |
+| `odaGrant`/`odaRevoke` (outdoor access) | ✅ real |
+| `saveShift`/`delShift`/`saveGrp`/`delGrp`/`setAssign`/`bulkShift` (Shift Rules) | ✅ real |
+| `addHol`/`delHol`/`renHol`/`typHol` (Holidays) | ✅ real |
+| `setSite`/`setRad`/`addSite`/`delSite`/`pinHere` (Office Locations) | ✅ real |
+| `fregSave` (face registration) | ✅ real route wired, but currently BLOCKED by the AP_LOCAL_STORE structural-safety gate (production data not yet enabled — by design) |
+| `faceDel` (remove face registration) | ✅ real |
+| `setPol('faceTh'/'faceLive'/'spoofMode')` (Matching settings) | ✅ real |
+| `odrNotify` (wa.me deep-link) | ⛔ client-only by design, no server field exists |
+| `setUnit` (m/km display toggle) | ⛔ client-only by design, no server field exists |
+| `setPol` — every OTHER key (wfhCap/plAnnual/pfCeiling/pfRate/esicLimit/esicEE/esicER/otMult/hrWa/cutoff/geoRadius/mpLop) | ❌ still demo-local, C14 group 6 |
+| `cancelReq`/`resubmit`/`photoM` | ⛔ not reachable from console's NAV_C at all (employee-side only) |
+| Access (addHr/setHrRole/toggleHr) | ❌ still demo-local, C14 group 5 |
+| Payroll (doStep run/lock + exports) | ❌ still demo-local, C14 group 7 |
+
+### Commit
+`76133f7` — `demo-engine.js`, `check-attendance-payroll-demo-sync.js`, both bridge
+services (POLICY regex), `attendancePayrollRoutes.js`, `apConsoleBridgeWrite.js`
+(faceTh/faceLive/spoofMode write-hook). `ebfa9c4` — `apConsoleBridgeWrite.js`,
+`check-attendance-payroll-console-write-bridge.js` (fregSave/faceDel write-hooks).
+Local commits, push/deploy na. C14 group 4 (Face + Matching settings) DONE.
+
+Mid-group, tumi 3-ta notun standing rule dao (ROADMAP.md-e likhe commit kora holo,
+alada docs commit-e): **C19/C20 pakka niyom** (`85c449b`) — A&P section-er text size/
+font/color/button/input/card/table/chip/spacing/desktop width WI-r baki section-er
+EXACT shathe match hote hobe, demo-r nijer style/value kokhono na; C20-e screenshot
+compare-e kono property na mile FAIL. **C15 REAL DATA ONLY** (`bef6842`) — console/
+AttendX-e kono demo/sample data (ALC10xx, Priyanka Das etc.) production-e kokhono
+dekhabe na, asol data na thakle demo diye fill na kore faka state dekhabe; local dev
+store-er leftover demo/test record age backup + list + explicit OK chara delete na.
+**Go-live checklist** (`d1c0605`) — C21 mount-er age transactional data (punches/
+leave/outdoor/comp-off/face/device/calibration) faka thakbe, config data (shift rules/
+holiday/policy/section access) thakbe, notun `scripts/ap-reset-transactional.js` (local
+dev store only, backup-first, dry-run default) + console-e notun "Setup status" card.
+
+Porer: **C15 REAL DATA ONLY audit** (user-er own scheduling decision — group 4 shesh
+hoyeche, ei audit-ta EKHON shuru kora hobe, C14 group 5 shuru korar AGE, jate demo-seed
+leakage ekbar-i catch kora jay baki shob group-er age baar baar recheck na kore).
