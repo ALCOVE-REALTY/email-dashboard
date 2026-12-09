@@ -965,6 +965,36 @@ async function main() {
       const r = await deviceBindingService.checkDeviceAndMaybeBind('PC-OTHER-EMP', 'device-R');
       return r.ok === true && r.firstBind === true;
     });
+    await checkAsync('AP_ALLOW_SHARED_DEVICE_TEST alone (without local-store mode) has NO effect - the real one-device-one-employee rule still blocks', async () => {
+      const prevFlag = process.env.AP_ALLOW_SHARED_DEVICE_TEST;
+      process.env.AP_ALLOW_SHARED_DEVICE_TEST = '1';
+      try {
+        await deviceBindingService.checkDeviceAndMaybeBind('PC-SHARED-A', 'device-SHARED-X');
+        const r = await deviceBindingService.checkDeviceAndMaybeBind('PC-SHARED-B', 'device-SHARED-X');
+        return r.ok === false && /already linked to another employee/i.test(r.error);
+      } finally {
+        if (prevFlag === undefined) delete process.env.AP_ALLOW_SHARED_DEVICE_TEST; else process.env.AP_ALLOW_SHARED_DEVICE_TEST = prevFlag;
+      }
+    });
+    await checkAsync('AP_ALLOW_SHARED_DEVICE_TEST, genuinely in local-store mode (simulated via a stub, never the real on-disk store/env var), lets a SECOND employee share the same test device', async () => {
+      const apStore = require('../src/attendancePayroll/apStore');
+      const prevFlag = process.env.AP_ALLOW_SHARED_DEVICE_TEST;
+      const realIsLocalStoreEnabled = apStore.isLocalStoreEnabled;
+      process.env.AP_ALLOW_SHARED_DEVICE_TEST = '1';
+      // Stubs only the GATE check deviceBindingService reads via apStore's
+      // exported reference - getClient() (used for every real read/write
+      // below) is untouched and still uses this suite's safe fake Redis,
+      // never the real on-disk .local-store file or the real env var.
+      apStore.isLocalStoreEnabled = () => true;
+      try {
+        const r1 = await deviceBindingService.checkDeviceAndMaybeBind('PC-SHARED-C', 'device-SHARED-Y');
+        const r2 = await deviceBindingService.checkDeviceAndMaybeBind('PC-SHARED-D', 'device-SHARED-Y');
+        return r1.ok === true && r1.sharedDeviceTest === true && r2.ok === true && r2.sharedDeviceTest === true;
+      } finally {
+        if (prevFlag === undefined) delete process.env.AP_ALLOW_SHARED_DEVICE_TEST; else process.env.AP_ALLOW_SHARED_DEVICE_TEST = prevFlag;
+        apStore.isLocalStoreEnabled = realIsLocalStoreEnabled;
+      }
+    });
 
     console.log('='.repeat(70));
     console.log('Part C - punchFlagService: manual block/unblock, and the block check runs BEFORE any face work');

@@ -41,6 +41,17 @@ function getClient() {
   return apStore.getClient();
 }
 
+// Local-only test escape hatch (your own direct instruction, 2026-12) - lets
+// ONE physical test device log in as several different employees without
+// the one-device-one-employee rule blocking it, so a single phone/browser
+// can be used to manually test multiple employee accounts. Gated on
+// apStore.isLocalStoreEnabled() (never true in production - AP_LOCAL_STORE
+// is never set there) AND an explicit second opt-in flag, so merely running
+// locally never silently disables the real rule.
+function sharedDeviceTestModeEnabled() {
+  return apStore.isLocalStoreEnabled() && process.env.AP_ALLOW_SHARED_DEVICE_TEST === '1';
+}
+
 async function getBinding(empCode) {
   const redis = getClient();
   if (!redis) return null;
@@ -93,6 +104,13 @@ async function resetBinding(empCode, by) {
 async function checkDeviceAndMaybeBind(empCode, deviceId) {
   const normalizedDeviceId = String(deviceId || '').trim();
   if (!normalizedDeviceId) return { ok: true, bound: true }; // no deviceId sent at all - nothing to bind against, fail open (never block a login over a missing client-side value)
+  if (sharedDeviceTestModeEnabled()) {
+    // Test mode: record this employee's own binding (so getBinding/Reset
+    // still behave sensibly) but never block or enforce the reverse
+    // device-owner index - this is the whole point of the flag.
+    await saveBinding(empCode, normalizedDeviceId, 'shared-device-test');
+    return { ok: true, bound: true, sharedDeviceTest: true };
+  }
   const existing = await getBinding(empCode);
   if (!existing) {
     // Rule: the same device can't be bound to a DIFFERENT employee either -
@@ -124,5 +142,6 @@ async function listBlockedLoginAttempts(limit) {
 }
 
 module.exports = {
-  getBinding, saveBinding, resetBinding, checkDeviceAndMaybeBind, listBlockedLoginAttempts
+  getBinding, saveBinding, resetBinding, checkDeviceAndMaybeBind, listBlockedLoginAttempts,
+  sharedDeviceTestModeEnabled
 };
