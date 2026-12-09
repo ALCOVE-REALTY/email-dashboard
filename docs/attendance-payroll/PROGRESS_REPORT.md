@@ -1099,3 +1099,48 @@ established convention onujayi.
 (notun `'rv'` console-refresh collection), `scripts/check-attendance-payroll-console-write-bridge.js`,
 `scripts/flaky-tests.md`. Local commit, push/deploy na. C14 group 1 (Shift Rules) DONE —
 porer group: **C14 group 2** (Holidays — addHol/delHol/renHol/typHol).
+
+## C14 group 2 — Holidays console write-hooks, 2026-12-09
+
+Shift Rules group-er moto, server-side route (`/api/attendance/holidays`, `apHolidaysService`)
+age theke chhilo — ei group-eo real kaj chhilo demo-copy page-ta (`apConsoleBridgeWrite.js`)
+real route-gulor shathe wire kora, same server-first convention-e.
+
+4-ta write-hook add kora holo: `addHol`, `delHol`, `renHol`, `typHol` — protyekta original demo
+function-er exact validation duplicate kore (`addHol`-er required-fields + `isLocked(d)` +
+already-exists check; `delHol`-er `isLocked(d)` check; `renHol`/`typHol`-er `!v||isLocked(d)`
+check, nijer `render();return` fallback soho). `renHol`/`typHol` dutoi SHOB SOMOY name+type dutoi
+field server-e pathay (ekta pathay change hocche, onnota local `HOL`/`HOLT` theke read kora) —
+karon server-side `upsertHoliday` ekta genuine upsert, partial-patch support nei.
+
+Server-side: `apBridgeService.js`-e notun `buildHolidays()` function extract kora holo
+(`buildTemplatedEngineScript`-er age-er inline duplicate logic-ta reuse kore), ar notun `'hol'`
+console-refresh collection add kora holo (`GET /console-refresh/hol`, same `gateView`-gated
+pattern onno shob collection-er moto).
+
+**Shift Rules group-er `restore()` fix extend kora holo** — HOL/HOLT-o ekhon RV-er moto
+protected: boot-time ekbar immediate refetch + `wrapRestore()`-er por protyek future call-eo
+re-sync. Baki field (LEAVES/POLICY/DEPTS/COAPP/LADJ/HRUSERS/WISH/AUDIT) ekhono scope-er baire —
+nijer-nijer C14 group ashle ekta-ekta kore fix hobe.
+
+### Test
+`check-attendance-payroll-console-write-bridge.js`-e 6-ta notun real click/call-driven test:
+addHol create (real server record verify), already-a-holiday client-side block (no POST sent),
+renHol rename, typHol type-change, delHol real delete, ar restore()-er HOL/HOLT-clobber guard
+(bogus localStorage seed kore proven discard hoy). Suite total 34/34.
+`check-attendance-payroll-bridge.js`: 42/42 (apBridgeService.js refactor-er safety confirm).
+Full gate: 78/78 + headless UI — 3 CONSECUTIVE clean run.
+
+Ekta boro batch-er accumulated flaky-tests.md entry (6-ta unrelated suite, kono-ta-i
+attendance-payroll-er na — Integrations/TogetherWeCan/mail-compose/poll-scheduler/dev-otp/
+workflow-v2-phase4, shob CPU-contention timing artifact, standalone re-run-e shob clean)
+ekshathe dismiss kora holo ei group-er shesh-e, `flaky-tests.md`-er nijer established
+convention onujayi — alada commit-e (`e6edfc4`), ei group-er real code change-er shathe mix
+kora hoyni.
+
+### Commit
+`2092176` — `src/attendancePayroll/apBridgeService.js`, `src/attendancePayrollRoutes.js`
+(notun `'hol'` console-refresh collection), `public/attendx-demo/apConsoleBridgeWrite.js`,
+`scripts/check-attendance-payroll-console-write-bridge.js`. Local commit, push/deploy na.
+C14 group 2 (Holidays) DONE — porer group: **C14 group 3** (Office locations —
+addSite/delSite/setSite/setRad/setUnit/pinHere).
