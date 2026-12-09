@@ -586,3 +586,25 @@ attendancePayrollRoutes.js/apConsoleBridgeWrite.js/the console-write-bridge test
 script). Passed on its own lone solo retry, confirmed via a clean standalone
 re-run (63/63). Removed per this file's own rule above - the same recurring
 CPU-contention timing artifact documented repeatedly above for this exact check.)
+
+(check-whatsapp-poll-scheduler.js flaked on 2026-12-09T05:30:13.723Z - the lease/
+hang-recovery tick-call-count checks again, same recurring pattern already
+documented above; passed on its own lone solo retry, confirmed via a clean
+standalone re-run (50/50, user-directed quick check). Not touched by the
+attendance-payroll C14 group 3 work this gate run was for. Removed per this
+file's own rule above.)
+
+(check-subh-panel-ui.js flaked on 2026-12-09T05:32:00.142Z on the SAME "Letter
+settings: Send test to me" loading-state/success-tick timing checks documented
+flaking repeatedly elsewhere in this file; passed on its own lone solo retry,
+confirmed via a clean standalone re-run (320/320, user-directed quick check). Not
+touched by the attendance-payroll C14 group 3 work this gate run was for. Removed
+per this file's own rule above.)
+
+(check-integrations-ui.js flaked on 2026-12-09T05:32:29.846Z on the SAME "Sync Now"
+TogetherWeCan timing checks documented flaking repeatedly above (plus one more,
+"A persistent Action-needed banner appears", in the same failing run); passed on
+its own lone solo retry, confirmed via a clean standalone re-run (63/63,
+user-directed quick check - 15 min budget, no unrelated code touched per direct
+instruction). Not touched by the attendance-payroll C14 group 3 work this gate run
+was for. Removed per this file's own rule above.)
