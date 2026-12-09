@@ -385,7 +385,8 @@ async function buildTemplatedEngineScript(empCode) {
     /let FACES=\{\};try\{FACES=JSON\.parse\(localStorage\.getItem\('attendx_faces'\)\|\|'\{\}'\)\}catch\(_\)\{FACES=\{\}\}/,
     'let FACES=' + jsLiteral(faces) + ';'
   );
-  // DEPTS - real department/HOD/manager-access (departmentService.js).
+  // DEPTS - real department/HOD/manager-access, 100% Employee-Data-derived
+  // via hodService.js (never the old, unused departmentService.js overlay).
   // Always real, like EMPS/LEAVES/PUNCHES above - see buildDepts's own header.
   src = src.replace(
     /let DEPTS=\[\{name:'Finance',hod:'ALC1001',mgr:true\},\{name:'Projects',hod:'ALC1001',mgr:true\},\{name:'Design',hod:'ALC1001',mgr:true\},\{name:'Sales & CRM',hod:'ALC1096',mgr:true\},\{name:'HR',hod:'',mgr:false\}\];/,
