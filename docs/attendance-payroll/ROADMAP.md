@@ -26,7 +26,20 @@ D24 — AttendX spinner (local helper + demo .spin): Send code, Verify, Apply (l
 
 C19 — Attendance & Payroll section-er LOOK = WI software-er baki menu-r moto: scoped theme layer (.ap-section) — font family/size, text color, card, button, input/dropdown, table, chip, spacing WI token-e. Demo HTML/JS/structure/content bodlabe na. WI-r baki page-e effect na.
 
-C20 — Acceptance: (a) feature/content parity — prottek view-e demo-r sob field/button/column/label/filter ache, click-flow result same (leave approve, WFH approve, leave assign, shift edit + effective-from, holiday add, office location add, face register, section access, payroll run, reports export, outdoor approve); (b) style-check screenshot — prottek view WI-r 2-ta existing page-er pashe, 390px + 1440px, docs/attendance-payroll/screenshots/style-check/. PROGRESS_REPORT-e table.
+PAKKA NIYOM (direct instruction, 2026-12) — C19-e NICHER PROPERTY-GULO Attendance & Payroll section-e WI software-er baki section-er (jemon Employee Data, Mediclaim) SOB-THEKE EXACT same hote hobe, WI-r nijer CSS/token reuse kore (notun value banano na):
+  - Text size: heading/body/label/small — shob size WI-r nijer scale theke (ekta notun size introduce kora na)
+  - Font family + font-weight
+  - Text color (shob shade — heading, body, muted/label, link, danger/warning)
+  - Button: height, border-radius, padding (primary/secondary/sm/danger shob variant)
+  - Input/dropdown: height, border-radius, padding, border color, focus state
+  - Card: padding, border-radius, border/shadow
+  - Table: row height, cell padding, header style
+  - Chip/badge: size, padding, radius
+  - Spacing: gap/margin scale (section-to-section, card-to-card, field-to-field)
+  - Desktop width: max content width/container same as WI-r baki page
+  Demo-r (Alcove_AttendX_Employee_App.html / WI_Attendance_Payroll_Console.html) nijer kono size/style/spacing VALUE eije section-e reuse hobe na — shudhu CONTENT/FEATURE/FLOW (field, button, column, label, filter, click-flow) demo theke copy hobe, LOOK na. Kono notun CSS value/size hand-likha jabe na — shob WI-r existing token/class theke.
+
+C20 — Acceptance: (a) feature/content parity — prottek view-e demo-r sob field/button/column/label/filter ache, click-flow result same (leave approve, WFH approve, leave assign, shift edit + effective-from, holiday add, office location add, face register, section access, payroll run, reports export, outdoor approve); (b) style-check screenshot — prottek view-er screenshot WI-r EKTA EXISTING PAGE-ER (Employee Data/Mediclaim) PASHE rekhe size milie dekhano — text size/font/color/button/input/card/table/chip/spacing/desktop width milte hobe (C19-er pakka niyom-er prottek property); 390px + 1440px, dutoi, docs/attendance-payroll/screenshots/style-check/. Kono ekta property na mile sheta FAIL — ager moto "close enough" accept na, EXACT match na hole fix kore abar screenshot. PROGRESS_REPORT-e table (view, property, match/FAIL, screenshot path).
 
 C21 — WI menu "Attendance & Payroll" → demo-copy console mount-er exact diff (file, line) AMAKE DEKHABE — anumoti chara mount na. Tarpor hand-built console unused (delete na).
 
