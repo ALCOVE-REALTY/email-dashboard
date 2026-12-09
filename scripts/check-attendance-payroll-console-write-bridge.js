@@ -666,6 +666,46 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('Audit Trail (C15 REAL DATA ONLY, 2026-12) - real server feed, no demo seed, filters, employee name resolution');
+    console.log('='.repeat(70));
+    await checkAsync('go(\'audit\') shows no demo seed names inside the Audit Trail card itself (#view) - scoped to #view since this minimal test server never serves demo.css, so the pre-existing, CSS-hidden "body.wi .top{display:none!important}" legacy .chipu/#uname chip - a real but genuinely invisible identity widget in the real served page - would otherwise be a false positive here, unrelated to anything this suite changed', async () => {
+      await page.evaluate(() => { go('audit'); });
+      await page.waitForSelector('text=Audit trail', { timeout: 5000 });
+      await page.waitForTimeout(500);
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      return !/Priyanka Das|Rajarshi Basu|Arindam Saha/.test(viewText);
+    });
+    await checkAsync('go(\'audit\') re-fetches the real combined feed (wrapGo) - AUDIT is non-empty', async () => {
+      await page.waitForFunction(() => AUDIT.length > 0, { timeout: 5000 });
+      return page.evaluate(() => AUDIT.length > 0);
+    });
+    await checkAsync('every audit entry is real - at least one real face-template action (CW2) and one real policy action are present', async () => {
+      const entries = await page.evaluate(() => AUDIT.slice());
+      return entries.some((e) => e.group === 'attendance-payroll-face-templates' && e.empCode === 'CW2')
+        && entries.some((e) => e.group === 'attendance-payroll-policy');
+    });
+    await checkAsync('filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")', async () => {
+      await page.evaluate(() => { S.af.empCode = 'CW2'; applyAuditFilter(); });
+      await page.waitForTimeout(500);
+      const entries = await page.evaluate(() => AUDIT.slice());
+      return entries.length > 0 && entries.every((e) => e.empCode === 'CW2') && entries.some((e) => e.empName === 'Outdoor Tester');
+    });
+    await checkAsync('filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries', async () => {
+      await page.evaluate(() => { S.af.empCode = ''; S.af.action = 'removed'; applyAuditFilter(); });
+      await page.waitForTimeout(500);
+      const entries = await page.evaluate(() => AUDIT.slice());
+      return entries.length > 0 && entries.every((e) => /removed/i.test(e.a));
+    });
+    await checkAsync('clearAuditFilter() resets every filter field and restores the full unfiltered feed', async () => {
+      const before = await page.evaluate(() => AUDIT.length);
+      await page.evaluate(() => { clearAuditFilter(); });
+      await page.waitForTimeout(500);
+      const afterLen = await page.evaluate(() => AUDIT.length);
+      const af = await page.evaluate(() => Object.assign({}, S.af));
+      return afterLen > before && !af.from && !af.to && !af.user && !af.action && !af.empCode;
+    });
+
+    console.log('='.repeat(70));
     console.log('coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console\'s own NAV_C today (same structural gap - these views only exist in NAV_E, the employee/manager self-service nav, not the HR console\'s own NAV_C)');
     console.log('='.repeat(70));
     check('coAct is defensively wrapped anyway (same convention as apBridgeWrite.js wrapping saveOda/saveSites before they were reachable) - flagged in PROGRESS_REPORT.md for a real reachability decision, not a behavioral test this round',

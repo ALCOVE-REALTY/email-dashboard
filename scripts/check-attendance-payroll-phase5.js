@@ -141,7 +141,7 @@ async function main() {
       const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance', { email: 'viewonly-p5@test.local', query: {} });
       return res.status === 400;
     });
-    await checkAsync('GET /audit - View only (has apAudit) gets through', async () => (await callRoute(attendancePayrollRoutes, 'get', '/audit', { email: 'viewonly-p5@test.local' })).status !== 403);
+    await checkAsync('GET /audit - View only (apAudit removed, 2026-12, Owner/Full only now) gets 403', async () => (await callRoute(attendancePayrollRoutes, 'get', '/audit', { email: 'viewonly-p5@test.local' })).status === 403);
     await checkAsync('GET /audit - Approvals only (no apAudit in its list) gets 403', async () => (await callRoute(attendancePayrollRoutes, 'get', '/audit', { email: 'approvals-p5@test.local' })).status === 403);
 
     console.log('='.repeat(70));

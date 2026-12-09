@@ -75,7 +75,7 @@ async function main() {
   check("Full access can reach every view EXCEPT apSectionAccess", sectionAccessService.isViewAllowed('Full access', 'apSectionAccess') === false && sectionAccessService.isViewAllowed('Full access', 'apPayroll') === true);
   check("Approvals only sees exactly Overview/Leave/WFH/Outdoor/Reports/Org, not Payroll", sectionAccessService.isViewAllowed('Approvals only', 'apPayroll') === false && sectionAccessService.isViewAllowed('Approvals only', 'apLeave') === true);
   check("Payroll only sees Payroll but not Leave", sectionAccessService.isViewAllowed('Payroll only', 'apPayroll') === true && sectionAccessService.isViewAllowed('Payroll only', 'apLeave') === false);
-  check("View only sees Reports/Audit but not Shifts (read-only role, no setup access)", sectionAccessService.isViewAllowed('View only', 'apAudit') === true && sectionAccessService.isViewAllowed('View only', 'apShifts') === false);
+  check("View only sees Reports but not Audit/Shifts (read-only role, no setup or audit access, 2026-12)", sectionAccessService.isViewAllowed('View only', 'apReports') === true && sectionAccessService.isViewAllowed('View only', 'apAudit') === false && sectionAccessService.isViewAllowed('View only', 'apShifts') === false);
   check('GRANTABLE_PERMISSIONS excludes Owner (never assignable through the admin page)', !sectionAccessService.GRANTABLE_PERMISSIONS.includes('Owner'));
 
   console.log('='.repeat(70));

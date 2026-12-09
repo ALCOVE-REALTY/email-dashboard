@@ -59,4 +59,23 @@ C21 — WI menu "Attendance & Payroll" → demo-copy console mount-er exact diff
 
 A8 — Shadow mode: DONE (Round 29). Pilot-er por 1-2 soptaho-r data diye final threshold report.
 
+SQL driver — IT-er company SQL database connect howar por (2026-12, direct instruction,
+shudhu Subhodeep DB details dile shuru, nijer theke na):
+  - 18-ta `ap_*Service` writer (shift-rules, holidays, office-locations, face-templates,
+    departments, leave-requests, leave-ledger, outdoor-requests, outdoor-access,
+    co-approval, device-binding, employee-auth, policy, payroll-runs, salary,
+    punch-rejections, punch-flags, section-access) ekhon `settingsAuditLog.js`
+    (Upstash-backed, shared capped-list helper) diye audit likhche — eta SQL migration-er
+    AGE porjonto UNCHANGED thakbe, migrate kora hoyni ei round-e.
+  - DB migration-er somoy: AP audit group-gulo (`attendance-payroll-*` prefix,
+    `settingsAuditLog.js`) SQL-e sorate hobe — notun `ap_audit` SQL table, NO CAP (ekhon
+    Upstash-e 10,000-entry cap ache, SQL-e shei cap thakbe na, poorna history rakha
+    jabe). Migration-er por Upstash-e r kono AP data thakbe na — AP-r SOB store (audit
+    soho) SQL-e thakbe.
+  - Eta additive migration rule (CLAUDE.md "Owner data safety") mene hobe: SQL-e copy
+    + verify, tarpor-i Upstash key(s) delete (immediate delete na, ager moto 30-din TTL
+    rakha safe).
+  - Ei section shudhu documentation — SQL driver-er kono code ekhon likha hoyni; DB
+    details pele notun group hisebe shuru hobe.
+
 Niyom: prottek commit-e related suite + full gate 1x; prottek group shesh-e full gate 3x. Port 3000 server stop/restart korbe na (lagle amake bolo); test-e alada port + temp store/temp CSV. Push/deploy na. Prottek group shesh-e chhoto report.

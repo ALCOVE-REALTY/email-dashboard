@@ -746,6 +746,58 @@
     };
   }
 
+  // ---------------- AUDIT TRAIL (C15 REAL DATA ONLY, 2026-12) ----------------
+  //
+  // AUDIT is a pure READ view (no write-hook to wrap) - demo-engine.js's
+  // own 6 hardcoded demo seed entries were removed (AUDIT starts empty)
+  // and the view now fetches the real combined feed from the server
+  // (auditTrailService.listCombinedAudit via GET /api/attendance/audit),
+  // same "replace the module-level array, then render()" pattern as
+  // refreshRv/refreshHol/refreshSites above - just with real filters
+  // (from/to/user/action/empCode) built from the view's own S.af state
+  // instead of a fixed collection name.
+  function refreshAudit(filters) {
+    var f = filters || {};
+    var params = [];
+    if (f.from) params.push('from=' + encodeURIComponent(f.from));
+    if (f.to) params.push('to=' + encodeURIComponent(f.to));
+    if (f.user) params.push('user=' + encodeURIComponent(f.user));
+    if (f.action) params.push('action=' + encodeURIComponent(f.action));
+    if (f.empCode) params.push('empCode=' + encodeURIComponent(f.empCode));
+    var qs = params.length ? '?' + params.join('&') : '';
+    return fetch('/api/attendance/audit' + qs).then(parseJsonOrThrow).then(function (data) {
+      AUDIT.length = 0;
+      (data.items || []).forEach(function (it) { AUDIT.push(it); });
+    });
+  }
+  function applyAuditFilter() {
+    withViewBusy(function () { return refreshAudit(S.af).then(function () { render(); }).catch(function () {}); });
+  }
+  function clearAuditFilter() {
+    S.af = { from: '', to: '', user: '', action: '', empCode: '' };
+    applyAuditFilter();
+  }
+  window.applyAuditFilter = applyAuditFilter;
+  window.clearAuditFilter = clearAuditFilter;
+
+  // go(v) is the demo's own generic nav function (S.view=v;render()) - it
+  // doesn't refetch anything for any other view either (RV/HOL/SITES/POLICY
+  // are only ever refreshed via a write-hook's own afterCreate or restore(),
+  // never on plain navigation), but Audit has no write hook to piggyback a
+  // refresh onto at all, so every real audit action taken elsewhere in the
+  // same session (e.g. another admin's recent change) would otherwise never
+  // show up until the next full page reload. Wrapped narrowly - only the
+  // 'audit' target re-fetches; every other view navigates exactly as before.
+  function wrapGo() {
+    if (typeof go !== 'function') return;
+    var origGo = go;
+    go = function (v) {
+      var args = arguments;
+      origGo.apply(this, args);
+      if (v === 'audit') refreshAudit(S.af).then(function () { render(); }).catch(function () {});
+    };
+  }
+
   // restore() (C14 group 1/2, direct instruction) - its own unguarded
   // localStorage merge (`if(o.RV&&o.RV.length){RV=o.RV;syncRV()}`,
   // `if(o.HOL)HOL=o.HOL;if(o.HOLT)HOLT=o.HOLT;`) can silently clobber this
@@ -779,6 +831,7 @@
       refreshHol().catch(function () {});
       refreshSites().catch(function () {});
       refreshMatchingPolicy().catch(function () {});
+      refreshAudit(S.af).catch(function () {});
     };
   }
 
@@ -808,6 +861,7 @@
   wrapFregSave();
   wrapFaceDel();
   wrapSetPol();
+  wrapGo();
   wrapRestore();
   // One-time boot-time RV/HOL/SITES/matching-policy re-sync (see
   // wrapRestore's own comment above) - undoes whatever the page's own
@@ -817,4 +871,5 @@
   refreshHol().catch(function () {});
   refreshSites().catch(function () {});
   refreshMatchingPolicy().catch(function () {});
+  refreshAudit(S.af).catch(function () {});
 })();

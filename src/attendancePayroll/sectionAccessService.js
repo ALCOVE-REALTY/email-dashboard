@@ -46,7 +46,11 @@ const PERMISSION_VIEWS = {
   // report, or API - enforced here (the single source every gate below
   // reads) and re-checked server-side per route, never only in the UI.
   'Payroll only': ['apOverview', 'apSalary', 'apPayroll', 'apReports', 'apOrg'],
-  'View only': ['apOverview', 'apReports', 'apAudit', 'apOrg']
+  // apAudit deliberately removed from View only (2026-12, direct
+  // instruction) - the Audit Trail is Owner/Full access only now; View
+  // only never sees it, in any screen or API (same enforcement posture
+  // as the apSalary comment above).
+  'View only': ['apOverview', 'apReports', 'apOrg']
 };
 const READ_ONLY_PERMISSIONS = new Set(['View only']);
 

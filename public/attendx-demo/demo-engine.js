@@ -60,7 +60,7 @@ const l1Name=(id=ME)=>{const m=l1Of(id);return m?m.name:'HR'};
 let LADJ=[{id:1,emp:'ALC1113',type:'BL',days:4,remark:'Bereavement – father (event 04 Nov 2026)',by:'HR Admin',on:'2026-11-06'},{id:2,emp:'ALC1108',type:'ML',days:4,remark:'Own marriage on 13 Dec 2026 – one-time credit',by:'HR Admin',on:'2026-11-25'}];
 let HRUSERS=[{email:'subhodeep@alcoverealty.in',name:'Subhodeep',role:'Owner',active:true},{email:'moumita.roy@alcoverealty.in',name:'Moumita Roy',role:'Full access',active:true},{email:'payroll@alcoverealty.in',name:'Payroll Executive',role:'Payroll only',active:true},{email:'hr.desk@alcoverealty.in',name:'HR Desk Executive',role:'Approvals only',active:true},{email:'auditor@alcoverealty.in',name:'Internal Auditor',role:'View only',active:false}];
 const PERMS={'Owner':'Everything incl. Section Access','Full access':'Everything except Section Access','Approvals only':'Leave, WFH & Outdoor approvals + reports','Payroll only':'Payroll run + reports','View only':'Dashboards, reports & audit (read-only)'};
-const PERM_VIEWS={'Approvals only':['hrdash','hrleave','hrwfh','access','reports','org'],'Payroll only':['hrdash','payroll','reports','org'],'View only':['hrdash','reports','audit','org','blueprint','holidays']};
+const PERM_VIEWS={'Approvals only':['hrdash','hrleave','hrwfh','access','reports','org'],'Payroll only':['hrdash','payroll','reports','org'],'View only':['hrdash','reports','org','blueprint','holidays']};
 const hrUser=()=>HRUSERS.find(u=>u.email===S.hrEmail);
 function canSee(id){const u=hrUser();if(!u||!u.active)return false;if(u.role==='Owner')return true;if(u.role==='Full access')return id!=='sectionaccess';return (PERM_VIEWS[u.role]||[]).includes(id)}
 const ini=n=>n.split(' ').map(x=>x[0]).join('').slice(0,2).toUpperCase();
@@ -91,7 +91,7 @@ let LEAVES=[
  {id:16,emp:'ALC1057',type:'WFH',ses:'h1',from:'2026-12-09',to:'2026-12-09',days:0.5,reason:'Child\'s school PTM in the morning',plan:'Customer follow-up calls (12 leads)',status:'Pending',applied:'2026-12-03',trail:[tr('Applied','Priyanka Das','03 Dec')]},
  {id:12,emp:'ALC1113',type:'BL',ses:'full',from:'2026-11-04',to:'2026-11-05',days:2,reason:'Father passed away',status:'Approved',applied:'2026-11-06',trail:[tr('Applied','Rakesh Shaw','06 Nov'),tr('Approved','Rajarshi Basu','06 Nov')]}];
 let REGS=[];
-let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'subhodeep@alcoverealty.in'}catch(_){return 'subhodeep@alcoverealty.in'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24'}};
+let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'subhodeep@alcoverealty.in'}catch(_){return 'subhodeep@alcoverealty.in'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24'},af:{from:'',to:'',user:'',action:'',empCode:''}};
 const nowT=()=>{const d=new Date();return '02 Dec 2026 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
 const UNAME={emp:'Arindam Saha',mgr:'Rajarshi Basu',hr:'HR Admin'};
 /* ---------- LIVE PUNCH ENGINE (tamper-proof) ---------- */
@@ -455,13 +455,7 @@ function wish(id,t){const k=wKey(id,t);if(WISHED[k])return;const e=emp(id);
  WISHED[k]=fdy(TODAY)+' '+nowT().slice(-5);try{localStorage.setItem('attendx_wished',JSON.stringify(WISHED))}catch(_){}
  log(`WhatsApp ${t==='bday'?'birthday':'work-anniversary'} wish sent to ${e.name} (+${phoneOf(e)})`);toast('WhatsApp opened with the '+(t==='bday'?'birthday':'anniversary')+' message for '+e.name.split(' ')[0]);render()}
 function setWish(t,v){WISH[t]=v;log('Greeting template updated: '+(t==='bday'?'Birthday':'Work anniversary'));toast('Template saved');render()}
-let AUDIT=[
- {t:'02 Dec 2026 10:42',by:'Priyanka Das',a:'Applied PL (second half) for 04 Dec'},
- {t:'02 Dec 2026 09:52',by:'Face Device · The Curve',a:'Punch-in ALC1042 · 09:52 · Face match 98.6% · Geo OK (38 m)'},
- {t:'01 Dec 2026 18:10',by:'Arindam Saha',a:'Applied PL 21–24 Dec (4 days) → Rajarshi Basu (HOD)'},
- {t:'27 Nov 2026 12:02',by:'Rajarshi Basu',a:'Comp-off credit of Rohit Mondal for 22 Nov approved (Sunday duty)'},
- {t:'25 Nov 2026 00:00',by:'System',a:'Dec 2026 cycle opened (25 Nov – 24 Dec)'},
- {t:'24 Nov 2026 23:59',by:'System',a:'Nov 2026 cycle hard-locked at 23:59:59 — leave for those dates can no longer be applied or approved'}];
+let AUDIT=[];
 function uname(){return S.role==='hr'?((hrUser()||{name:'HR'}).name):emp(ME).name}
 function log(a,by){AUDIT.unshift({t:nowT(),by:by||uname(),a});persist()}
 const cyc=k=>CYCLES.find(c=>c.key===(k||S.cycle));
@@ -1362,8 +1356,16 @@ function setHrRole(i,r){HRUSERS[i].role=r;log(`Section access: ${HRUSERS[i].name
 function toggleHr(i){HRUSERS[i].active=!HRUSERS[i].active;log(`Section access ${HRUSERS[i].active?'enabled':'disabled'} for ${HRUSERS[i].name}`);toast('Access '+(HRUSERS[i].active?'enabled':'disabled'));render()}
 function addHr(){const n=$('#hn').value.trim(),e=$('#he').value.trim().toLowerCase();if(!n||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){toast('Valid name and email required');return}if(HRUSERS.some(u=>u.email===e)){toast('Already has access');return}HRUSERS.push({email:e,name:n,role:$('#hp').value,active:true});log(`Section access given to ${n} (${e}) · ${$('#hp').value}`);toast('Access given to '+n);render()}
 V.noaccess=()=>`<div class="card" style="max-width:520px;margin:40px auto;text-align:center"><div style="font-size:44px">🔒</div><h3>No access to Attendance & Payroll</h3><div class="sub">${(hrUser()||{email:S.hrEmail}).email} is not enabled for this section. Ask the section owner to give access from Section Access.</div></div>`;
-V.audit=()=>`<div class="card"><div class="hd"><div><h3>Audit trail</h3><div class="sub">Immutable log of punches, requests, approvals, policy & payroll actions</div></div><button class="btn sm" onclick="dl('Audit_Trail.csv',[['Time','By','Action'],...AUDIT.map(a=>[a.t,a.by,a.a])])">Export CSV</button></div>
- <div class="tw"><table><thead><tr><th>Timestamp</th><th>Actor</th><th>Action</th></tr></thead><tbody>${AUDIT.map(a=>`<tr><td class="muted">${a.t}</td><td><b>${a.by}</b></td><td style="white-space:normal">${a.a}</td></tr>`).join('')}</tbody></table></div></div>`;
+V.audit=()=>{const F=S.af;return `<div class="card"><div class="hd"><div><h3>Audit trail</h3><div class="sub">Real server log of punches, requests, approvals, policy & payroll actions (Owner/Full access only)</div></div><button class="btn sm" onclick="dl('Audit_Trail.csv',[['Time','By','Employee','Action'],...AUDIT.map(a=>[a.t,a.by,a.empName||'',a.a])])">Export CSV</button></div>
+ <div class="row mt" style="flex-wrap:wrap;gap:6px">
+  <div><label class="muted" style="font-size:12px">From</label><input type="date" class="inp" value="${F.from}" onchange="S.af.from=this.value"></div>
+  <div><label class="muted" style="font-size:12px">To</label><input type="date" class="inp" value="${F.to}" onchange="S.af.to=this.value"></div>
+  <div><label class="muted" style="font-size:12px">User (email)</label><input type="text" class="inp" value="${F.user}" placeholder="name@..." onchange="S.af.user=this.value"></div>
+  <div><label class="muted" style="font-size:12px">Action contains</label><input type="text" class="inp" value="${F.action}" placeholder="e.g. approved" onchange="S.af.action=this.value"></div>
+  <div><label class="muted" style="font-size:12px">Employee code</label><input type="text" class="inp" value="${F.empCode}" placeholder="e.g. AR000356" onchange="S.af.empCode=this.value"></div>
+  <div style="align-self:flex-end"><button class="btn sm p" onclick="applyAuditFilter()">Apply</button> <button class="btn sm" onclick="clearAuditFilter()">Clear</button></div>
+ </div>
+ <div class="tw"><table><thead><tr><th>Timestamp</th><th>Actor</th><th>Employee</th><th>Action</th></tr></thead><tbody>${AUDIT.length?AUDIT.map(a=>`<tr><td class="muted">${a.t?new Date(a.t).toLocaleString():''}</td><td><b>${a.by}</b></td><td>${a.empName?a.empName+' ('+a.empCode+')':(a.empCode||'—')}</td><td style="white-space:normal">${a.a}</td></tr>`).join(''):`<tr><td colspan="4" class="muted" style="text-align:center;padding:16px">No audit entries match this filter.</td></tr>`}</tbody></table></div></div>`};
 
 /* ================= SHELL ================= */
 const ALL=['emp','mgr'];

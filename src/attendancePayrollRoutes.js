@@ -719,7 +719,18 @@ router.get('/reports/requests/export', async (req, res) => {
 router.get('/audit', async (req, res) => {
   const access = await gateView(req, res, 'apAudit');
   if (!access) return;
-  res.json({ ok: true, items: await auditTrailService.listCombinedAudit({ group: req.query.group, limit: 200 }) });
+  res.json({
+    ok: true,
+    items: await auditTrailService.listCombinedAudit({
+      group: req.query.group,
+      from: req.query.from,
+      to: req.query.to,
+      user: req.query.user,
+      action: req.query.action,
+      empCode: req.query.empCode,
+      limit: req.query.limit || 200
+    })
+  });
 });
 router.get('/audit-groups', async (req, res) => {
   const access = await gateView(req, res, 'apAudit');
