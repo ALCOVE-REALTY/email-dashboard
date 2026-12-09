@@ -89,6 +89,12 @@ async function main() {
   await page.route('**/api/attendance/reports/requests/employees', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, fullAccess: true, employees: FAKE_EMPLOYEES }) });
   });
+  await page.route('**/api/attendance/employees-lite', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, items: [{ employeeId: 'E1', name: 'Employee With A Genuinely Long Full Name Number 1', department: 'Operations' }] }) });
+  });
+  await page.route('**/api/attendance/reports/attendance*', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, report: { summary: { payable: 0, total: 0, lop: 0, P: 0, HD: 0, A: 0, co: 0, punct: 0 }, days: [] } }) });
+  });
 
   await page.goto(base + '/workforce.html', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(400);
@@ -153,6 +159,17 @@ async function main() {
   await page.click('#apRepEmpCancelBtn');
   await page.waitForTimeout(150);
   check('Cancel closes the picker without applying any selection (still "All")', (await page.$eval('#apRepEmpOverlay', (el) => el.hidden)) === true && (await page.$eval('#apReqRepEmpLabel', (el) => el.textContent)) === 'All');
+
+  // C15 item 4 (empty-state audit, 2026-12) - Run report returning a
+  // date range with no days at all must show "No days in this range.",
+  // never a silently blank days list.
+  await page.selectOption('#apReportEmpSelect', 'E1');
+  await page.fill('#apReportFromInput', '2026-12-01');
+  await page.fill('#apReportToInput', '2026-12-01');
+  await page.click('#apReportRunBtn');
+  await page.waitForTimeout(900);
+  const reportEmptyMsg = await page.$eval('#apReportDaysList .wf-rem-empty', (el) => el.textContent).catch(() => '');
+  check('Run report with zero days in range shows "No days in this range." instead of a blank list', reportEmptyMsg.includes('No days in this range.'));
 
   // A bare static-server harness (no /vendor/chart.js - unrelated to this
   // feature, the Dashboard's own chart library) always 404s once on load -

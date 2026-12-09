@@ -71,7 +71,10 @@ async function main() {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, isOwner: true, active: true, permission: 'Owner', allowedViews: ALL_VIEWS_ALLOWED }) });
   });
   await page.route('**/api/attendance/employees-lite', (route) => {
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, items: [{ employeeId: 'E1', name: 'Arindam Saha', department: 'Finance' }] }) });
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, items: [
+      { employeeId: 'E1', name: 'Arindam Saha', department: 'Finance' },
+      { employeeId: 'E2', name: 'Priya Nair', department: 'Finance' }
+    ] }) });
   });
   await page.route('**/api/attendance/leave-balances/E1', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, balances: { PL: 5, ML: 2, BL: 1 } }) });
@@ -133,6 +136,16 @@ async function main() {
   const realErrors = allErrors.filter((e) => !/Failed to load resource.*404/.test(e));
   check('no new JS/page error from opening the page or clicking Approve', realErrors.length === 0);
   if (realErrors.length) console.log('Page errors seen:', JSON.stringify(realErrors));
+
+  // C15 item 4 (empty-state audit, 2026-12) - an employee with no comp-off
+  // credits at all (falls to the generic catch-all route's credits: [])
+  // must show a "No comp-off credits yet." message, never a silently
+  // blank list area.
+  await page.selectOption('#apLeaveLedgerEmpSelect', 'E2');
+  await page.waitForTimeout(300);
+  const emptyListHasMsg = await page.$eval('#apCompOffList .wf-rem-empty', (el) => el.textContent).catch(() => '');
+  check('an employee with no comp-off credits shows "No comp-off credits yet." instead of a blank list', emptyListHasMsg.includes('No comp-off credits yet.'));
+  check('no leftover Approve/Reject buttons for the empty employee', (await page.$$('#apCompOffList [data-ap-decide-co]')).length === 0);
 
   await browser.close();
   server.close();

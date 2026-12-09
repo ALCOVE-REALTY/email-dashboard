@@ -492,7 +492,7 @@
   function renderCompOffCreditsList(credits, empCode) {
     const listEl = document.getElementById('apCompOffList');
     if (!listEl) return;
-    if (!credits.length) { listEl.innerHTML = ''; return; }
+    if (!credits.length) { listEl.innerHTML = '<div class="wf-rem-empty">No comp-off credits yet.</div>'; return; }
     listEl.innerHTML = credits.slice().sort((a, b) => b.date.localeCompare(a.date)).map((c) => {
       const approval = c.st === 'Approved'
         ? 'Approved' + (c.by ? ' · ' + escapeHtml(c.by) : '') + (c.on ? ' · ' + escapeHtml(fmtApDate(c.on)) : '')
@@ -1424,7 +1424,7 @@
       document.getElementById('apReportSummaryLine').textContent =
         'Payable: ' + s.payable + ' / ' + s.total + ' · LOP: ' + s.lop + ' · Present: ' + s.P + ' · Half Day: ' + s.HD + ' · Absent: ' + s.A + ' · Comp-off earned: ' + s.co + ' · Punctuality: ' + s.punct + '%';
       const listEl = document.getElementById('apReportDaysList');
-      listEl.innerHTML = data.report.days.map(reportDayRowHtml).join('');
+      listEl.innerHTML = data.report.days.length ? data.report.days.map(reportDayRowHtml).join('') : '<div class="wf-rem-empty">No days in this range.</div>';
     }, { toastFn: errElToast(errEl), resetAfterSuccess: true });
   });
   function punchAuditRowHtml(p) {
@@ -1732,7 +1732,7 @@
       apSalaryPreviewFileName = data.fileName;
       document.getElementById('apSalaryPreviewSummary').textContent =
         data.summary.newCount + ' new, ' + data.summary.changedCount + ' changed, ' + data.summary.warningCount + ' warning(s), ' + data.summary.errorCount + ' error(s).';
-      document.getElementById('apSalaryPreviewList').innerHTML = data.rows.map(salaryPreviewRowHtml).join('');
+      document.getElementById('apSalaryPreviewList').innerHTML = data.rows.length ? data.rows.map(salaryPreviewRowHtml).join('') : '<div class="wf-rem-empty">No rows found in that file.</div>';
       document.getElementById('apSalaryPreviewWrap').hidden = false;
     } catch (err) { errEl.textContent = 'Could not read that file.'; errEl.hidden = false; }
   });
