@@ -121,8 +121,16 @@ async function main() {
   const faceSeed = await faceTemplateService.registerFace({
     empCode: 'CW2', descriptor: new Array(128).fill(0).map((_, i) => (i % 7) / 7), quality: 0.9, consent: true, registeredBy: OWNER_EMAIL
   });
+  // Access (C14 group 5) - a real, pre-seeded non-owner section-access
+  // record, so HRUSERS[1] (HRUSERS[0] is always the owner - see
+  // apConsoleBridgeService.buildHrUsers) addresses a real row once the
+  // templated page loads, same convention as siteSeed/faceSeed above.
+  const sectionAccessService = require('../src/attendancePayroll/sectionAccessService');
+  const accessSeed = await sectionAccessService.upsertAccess({
+    email: 'cw.access@test.com', name: 'CW Access Tester', permission: 'Approvals only', active: true, by: OWNER_EMAIL
+  });
 
-  if (!pendingLeave.ok || !forwardLeave.ok || !odrApproveSeed.ok || !odrRejectSeed.ok || !odrNoPhoneSeed.ok || !odaForRevoke.ok || !siteSeed.ok || !faceSeed.ok) {
+  if (!pendingLeave.ok || !forwardLeave.ok || !odrApproveSeed.ok || !odrRejectSeed.ok || !odrNoPhoneSeed.ok || !odaForRevoke.ok || !siteSeed.ok || !faceSeed.ok || !accessSeed.ok) {
     console.log('[FAIL] seed fixture setup itself failed - aborting');
     process.exit(1);
   }
@@ -663,6 +671,36 @@ async function main() {
     await checkAsync('cleanup: restore policy defaults for any later suite run against this same store', async () => {
       await policyService.updatePolicy({ faceThreshold: 0.5, livenessMode: 'ai', spoofMode: 'shadow' }, OWNER_EMAIL);
       return true;
+    });
+
+    console.log('='.repeat(70));
+    console.log('Access (C14 group 5) - setHrRole/toggleHr/addHr, real server-first via POST /api/attendance/section-access');
+    console.log('='.repeat(70));
+    await checkAsync('setHrRole() saves the real, pre-seeded non-owner HRUSERS[1] (cw.access@test.com) via the real route, resending its unchanged name/active alongside the new permission (full-triple convention)', async () => {
+      await page.evaluate(() => { go('sectionaccess'); });
+      await page.waitForSelector('text=HR team access', { timeout: 5000 });
+      await page.evaluate(() => { setHrRole(1, 'Full access'); });
+      await page.waitForTimeout(400);
+      const record = await sectionAccessService.getAccessRecord('cw.access@test.com');
+      return record && record.permission === 'Full access' && record.name === 'CW Access Tester' && record.active === true;
+    });
+    await checkAsync('toggleHr() disables the same real record via the real route, resending its just-changed permission unchanged rather than resetting it back to the seeded default', async () => {
+      await page.evaluate(() => { toggleHr(1); });
+      await page.waitForTimeout(400);
+      const record = await sectionAccessService.getAccessRecord('cw.access@test.com');
+      return record && record.active === false && record.permission === 'Full access';
+    });
+    await checkAsync('addHr() creates a brand-new real section-access record via the real route once its own built-in validation passes, and the original (now-wrapped) demo function still pushes it into the real browser\'s own local HRUSERS afterward', async () => {
+      await page.evaluate(() => {
+        document.getElementById('hn').value = 'New Grantee';
+        document.getElementById('he').value = 'new.grantee@test.com';
+        document.getElementById('hp').value = 'View only';
+        addHr();
+      });
+      await page.waitForTimeout(400);
+      const record = await sectionAccessService.getAccessRecord('new.grantee@test.com');
+      const localCount = await page.evaluate(() => HRUSERS.filter((u) => u.email === 'new.grantee@test.com').length);
+      return record && record.permission === 'View only' && record.name === 'New Grantee' && record.active === true && localCount === 1;
     });
 
     console.log('='.repeat(70));

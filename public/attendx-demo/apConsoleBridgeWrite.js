@@ -746,6 +746,61 @@
     };
   }
 
+  // ---------------- ACCESS (C14 group 5) ----------------
+  //
+  // addHr/setHrRole/toggleHr all ultimately go through the same real
+  // POST /api/attendance/section-access route (sectionAccessService.
+  // upsertAccess) - there is no partial-PATCH shape, it always requires
+  // the full {email, name, permission, active} quad, so setHrRole/toggleHr
+  // each resend the OTHER 2 unchanged fields straight off the live
+  // HRUSERS[i] record, same "full current state every call" convention as
+  // group 4's setPol above. No delHr/remove-access function exists in the
+  // demo UI at all (confirmed - the render only ever shows a role <select>
+  // + an Enable/Disable toggle per row, never a delete button), so the
+  // real DELETE /section-access/:email route has nothing to wrap here.
+  function wrapSetHrRole() {
+    if (typeof setHrRole !== 'function') return;
+    var origSetHrRole = setHrRole;
+    setHrRole = function (i, r) {
+      var u = HRUSERS[i];
+      if (!u) return;
+      runButtonAction(function () {
+        return postJson('/api/attendance/section-access', { email: u.email, name: u.name, permission: r, active: u.active });
+      }).then(function () { origSetHrRole(i, r); }).catch(function () {});
+    };
+  }
+  function wrapToggleHr() {
+    if (typeof toggleHr !== 'function') return;
+    var origToggleHr = toggleHr;
+    toggleHr = function (i) {
+      var u = HRUSERS[i];
+      if (!u) return;
+      var nextActive = !u.active;
+      runButtonAction(function () {
+        return postJson('/api/attendance/section-access', { email: u.email, name: u.name, permission: u.role, active: nextActive });
+      }).then(function () { origToggleHr(i); }).catch(function () {});
+    };
+  }
+  function wrapAddHr() {
+    if (typeof addHr !== 'function') return;
+    var origAddHr = addHr;
+    addHr = function () {
+      // The exact same validation the original function does, BEFORE ever
+      // touching the server - this is the one write-hook here that reads
+      // its own input straight from the DOM rather than from args, so the
+      // "server-first" rule only ever applies once these checks (identical
+      // wording/behavior to the untouched original) already pass.
+      var n = byId('hn').value.trim();
+      var e = byId('he').value.trim().toLowerCase();
+      if (!n || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { if (typeof toast === 'function') toast('Valid name and email required'); return; }
+      if (HRUSERS.some(function (u) { return u.email === e; })) { if (typeof toast === 'function') toast('Already has access'); return; }
+      var permission = byId('hp').value;
+      runButtonAction(function () {
+        return postJson('/api/attendance/section-access', { email: e, name: n, permission: permission, active: true });
+      }).then(function () { origAddHr(); }).catch(function () {});
+    };
+  }
+
   // ---------------- AUDIT TRAIL (C15 REAL DATA ONLY, 2026-12) ----------------
   //
   // AUDIT is a pure READ view (no write-hook to wrap) - demo-engine.js's
@@ -861,6 +916,9 @@
   wrapFregSave();
   wrapFaceDel();
   wrapSetPol();
+  wrapSetHrRole();
+  wrapToggleHr();
+  wrapAddHr();
   wrapGo();
   wrapRestore();
   // One-time boot-time RV/HOL/SITES/matching-policy re-sync (see
