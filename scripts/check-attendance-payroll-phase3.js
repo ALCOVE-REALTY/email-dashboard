@@ -839,6 +839,32 @@ async function main() {
       await policyService.updatePolicy({ faceThreshold: 0.5, livenessMode: 'ai' }, 'owner@test.local');
       return matches;
     });
+    // spoofMode (C14 group 4, 2026-12, direct instruction) - optional on
+    // this SAME route, never a new one (the Matching settings card's own
+    // 3rd field). Must stay fully backward compatible with the
+    // already-shipped real WI "Matching settings" Save button
+    // (public/js/attendance-payroll.js), which posts only
+    // {faceThreshold, livenessMode} and never sends spoofMode at all.
+    await checkAsync('GET /policy/matching - now also returns spoofMode (default "shadow")', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'get', '/policy/matching', { email: 'full-p3@test.local' });
+      return res.body.ok === true && res.body.spoofMode === 'shadow';
+    });
+    await checkAsync('POST /policy/matching - omitting spoofMode entirely (the pre-existing real WI Save button\'s exact request shape) still succeeds and leaves spoofMode untouched', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy/matching', { email: 'full-p3@test.local', body: { faceThreshold: 0.5, livenessMode: 'ai' } });
+      return res.status !== 403 && res.body.ok === true && res.body.spoofMode === 'shadow';
+    });
+    await checkAsync('POST /policy/matching - rejects an invalid spoofMode ("off" is never valid per ROADMAP)', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy/matching', { email: 'full-p3@test.local', body: { faceThreshold: 0.5, livenessMode: 'ai', spoofMode: 'off' } });
+      return res.status === 400 && res.body.ok === false;
+    });
+    await checkAsync('POST /policy/matching - Full access saves spoofMode "enforce", GET reflects it back, then restore "shadow" for every test above this point', async () => {
+      const saveRes = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy/matching', { email: 'full-p3@test.local', body: { faceThreshold: 0.5, livenessMode: 'ai', spoofMode: 'enforce' } });
+      if (saveRes.status === 403 || !saveRes.body.ok || saveRes.body.spoofMode !== 'enforce') return false;
+      const getRes = await callAttendanceRoute(attendancePayrollRoutes, 'get', '/policy/matching', { email: 'full-p3@test.local' });
+      const matches = getRes.body.ok === true && getRes.body.spoofMode === 'enforce';
+      await policyService.updatePolicy({ faceThreshold: 0.5, livenessMode: 'ai', spoofMode: 'shadow' }, 'owner@test.local');
+      return matches;
+    });
 
     console.log('='.repeat(70));
     console.log('Routes - POST /policy (demo\'s own V.policy page, every other setPol() key) - Console Phase 2 write-hooks, STRICT whitelist');

@@ -161,7 +161,31 @@ function main() {
       ["function demoBtn(){return POLICY.demoMode&&FACES[ME]?`<button class=\"btn sm\" style=\"opacity:.75\" onclick=\"demoFace()\">Demo only · simulate match</button>`:''}",
         "function demoBtn(){return POLICY.demoMode&&FACES[ME]?`<button class=\"btn sm\" style=\"opacity:.75\" onclick=\"demoFace()\">Demo only · simulate match</button>`:''}\n// D23b (2026-12, direct instruction) - the AttendX (ess) profile sheet's own\n// \"Demo sign-in\" button must never appear in production - gated on the SAME\n// POLICY.demoMode flag demoBtn() above already uses (apBridgeService.js sets\n// this false whenever NODE_ENV==='production', regardless of AP_LOCAL_STORE).\n// In production it becomes a real \"Logout\" that clears the real ap_emp_session\n// server-side (same endpoint/shape as public/js/attendx.js's own doLogout)\n// and returns to the login shell - never just a client-side state reset.\nfunction essProfileAuthBtn(){return POLICY.demoMode?`<button class=\"btn sm\" onclick=\"signInSheet()\">Demo sign-in</button>`:`<button class=\"btn sm\" onclick=\"essLogout()\">Logout</button>`}\nfunction essLogout(){fetch('/api/attendx/auth/logout',{method:'POST'}).catch(()=>{}).then(()=>{location.href='/attendx'})}"],
       [" <div class=\"row mt\" style=\"justify-content:space-between\"><button class=\"btn sm\" onclick=\"closeM();go('org')\">Reporting line</button><button class=\"btn sm\" onclick=\"signInSheet()\">Demo sign-in</button></div>`)}",
-        " <div class=\"row mt\" style=\"justify-content:space-between\"><button class=\"btn sm\" onclick=\"closeM();go('org')\">Reporting line</button>${essProfileAuthBtn()}</div>`)}"]
+        " <div class=\"row mt\" style=\"justify-content:space-between\"><button class=\"btn sm\" onclick=\"closeM();go('org')\">Reporting line</button>${essProfileAuthBtn()}</div>`)}"],
+      // C14 group 4 (Face + Matching settings, 2026-12, direct instruction) -
+      // the demo's own faceLive dropdown values ('auto'/'blink') never
+      // matched the real server's livenessMode enum ('ai'/'ai_strict' only -
+      // see policyService.js), so a real bridged policy value could never
+      // select either option. Fixed at the source: faceLive's canonical
+      // values are now 'ai'/'ai_strict' everywhere, and a new spoofMode
+      // control (ROADMAP: shadow/enforce only, "Off" nei) was added to the
+      // same Matching settings card, backed by POLICY.spoofMode (default
+      // 'shadow', matching policyService.DEFAULT_POLICY.spoofMode exactly).
+      ["let POLICY={faceTh:0.5,faceLive:'auto',demoMode:true,debugPunch:false,plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0};",
+        "let POLICY={faceTh:0.5,faceLive:'ai',demoMode:true,debugPunch:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0};"],
+      // restore()'s own legacy-value migration (used to one-shot-reset a
+      // stored 'auto'/'blink' to 'auto' via a faceLiveV2 flag) now instead
+      // unconditionally normalizes ANY non-canonical stored faceLive value
+      // to 'ai' on every restore() call - simpler and correct for a
+      // returning demo user's stale localStorage from before this change,
+      // and harmless (a no-op) once a browser's own stored value is already
+      // 'ai'/'ai_strict'.
+      ["if(o.POLICY){Object.assign(POLICY,o.POLICY);if(!o.POLICY.faceLiveV2){POLICY.faceLive='auto';POLICY.faceLiveV2=1}}",
+        "if(o.POLICY){Object.assign(POLICY,o.POLICY);if(POLICY.faceLive!=='ai'&&POLICY.faceLive!=='ai_strict'){POLICY.faceLive='ai'}POLICY.faceLiveV2=1}"],
+      ["['Liveness check',POLICY.faceLive==='blink'?'AI + challenge (strict)':'AI liveness','blue']",
+        "['Liveness check',POLICY.faceLive==='ai_strict'?'AI + challenge (strict)':'AI liveness','blue']"],
+      ["<div><span>Liveness (anti-photo) check</span><select class=\"inp\" style=\"width:170px\" onchange=\"setPol('faceLive',this.value,'text')\"><option value=\"auto\" ${POLICY.faceLive!=='blink'?'selected':''}>AI liveness — no action needed (recommended)</option><option value=\"blink\" ${POLICY.faceLive==='blink'?'selected':''}>AI + head-turn challenge (strict)</option></select></div></div></div>",
+        "<div><span>Liveness (anti-photo) check</span><select class=\"inp\" style=\"width:170px\" onchange=\"setPol('faceLive',this.value,'text')\"><option value=\"ai\" ${POLICY.faceLive!=='ai_strict'?'selected':''}>AI liveness — no action needed (recommended)</option><option value=\"ai_strict\" ${POLICY.faceLive==='ai_strict'?'selected':''}>AI + head-turn challenge (strict)</option></select></div><div><span>Anti-spoof enforcement</span><select class=\"inp\" style=\"width:170px\" onchange=\"setPol('spoofMode',this.value,'text')\"><option value=\"shadow\" ${POLICY.spoofMode!=='enforce'?'selected':''}>Shadow — log only (recommended)</option><option value=\"enforce\" ${POLICY.spoofMode==='enforce'?'selected':''}>Enforce — block suspected spoofs</option></select></div></div></div>"]
     ];
 
     patches.forEach(([from, to], i) => {

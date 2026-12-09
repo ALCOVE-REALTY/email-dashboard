@@ -412,18 +412,30 @@ router.get('/policy/matching', async (req, res) => {
   const access = await gateView(req, res, 'apFaces');
   if (!access) return;
   const policy = await policyService.getPolicy();
-  res.json({ ok: true, faceThreshold: policy.faceThreshold, livenessMode: policy.livenessMode });
+  res.json({ ok: true, faceThreshold: policy.faceThreshold, livenessMode: policy.livenessMode, spoofMode: policy.spoofMode });
 });
 router.post('/policy/matching', async (req, res) => {
   const access = await gateView(req, res, 'apFaces', { write: true });
   if (!access) return;
-  const { faceThreshold, livenessMode } = req.body || {};
+  const { faceThreshold, livenessMode, spoofMode } = req.body || {};
   if (livenessMode !== 'ai' && livenessMode !== 'ai_strict') return res.status(400).json({ ok: false, error: 'livenessMode must be "ai" or "ai_strict".' });
   const th = Number(faceThreshold);
   if (!Number.isFinite(th) || th < 0.3 || th > 0.6) return res.status(400).json({ ok: false, error: 'faceThreshold must be a number between 0.30 and 0.60.' });
-  const result = await policyService.updatePolicy({ faceThreshold: th, livenessMode }, req.hrUser.email);
+  const patch = { faceThreshold: th, livenessMode };
+  // spoofMode is optional here (2026-12, C14 group 4, direct instruction) -
+  // the already-shipped real WI "Matching settings" Save button
+  // (public/js/attendance-payroll.js) posts only {faceThreshold,
+  // livenessMode} and must keep working byte-for-byte unchanged; the
+  // demo console's own per-field setPol() write-hook is the first caller
+  // to ever send spoofMode. "Off" is never a valid value (ROADMAP) -
+  // validated the same strict way as livenessMode above.
+  if (spoofMode !== undefined) {
+    if (spoofMode !== 'shadow' && spoofMode !== 'enforce') return res.status(400).json({ ok: false, error: 'spoofMode must be "shadow" or "enforce".' });
+    patch.spoofMode = spoofMode;
+  }
+  const result = await policyService.updatePolicy(patch, req.hrUser.email);
   if (!result.ok) return res.status(400).json(result);
-  res.json({ ok: true, faceThreshold: result.policy.faceThreshold, livenessMode: result.policy.livenessMode });
+  res.json({ ok: true, faceThreshold: result.policy.faceThreshold, livenessMode: result.policy.livenessMode, spoofMode: result.policy.spoofMode });
 });
 
 // ---------------- Misc policy (demo's own V.policy page, every other

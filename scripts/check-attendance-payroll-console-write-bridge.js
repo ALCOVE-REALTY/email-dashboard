@@ -105,6 +105,11 @@ async function main() {
   // below needs a real id to address.
   const officeLocationService = require('../src/attendancePayroll/officeLocationService');
   const siteSeed = await officeLocationService.upsertLocation({ name: 'Seed Office', lat: 22.5517, lng: 88.3516, radiusM: 150, by: OWNER_EMAIL });
+  // Face + Matching settings (C14 group 4) - policyService.DEFAULT_POLICY
+  // already matches demo-engine.js's own POLICY defaults byte-for-byte
+  // (faceTh:0.5/faceLive:'ai'/spoofMode:'shadow'), so no extra fixture
+  // seeding is needed beyond requiring the service for assertions below.
+  const policyService = require('../src/attendancePayroll/policyService');
 
   if (!pendingLeave.ok || !forwardLeave.ok || !odrApproveSeed.ok || !odrRejectSeed.ok || !odrNoPhoneSeed.ok || !odaForRevoke.ok || !siteSeed.ok) {
     console.log('[FAIL] seed fixture setup itself failed - aborting');
@@ -579,6 +584,42 @@ async function main() {
       });
       await page.waitForTimeout(500);
       return page.evaluate(() => SITES.length === 1 && SITES[0].n === 'Renamed HQ');
+    });
+
+    console.log('='.repeat(70));
+    console.log('Face + Matching settings (C14 group 4) - setPol(faceTh/faceLive/spoofMode), real server-first via POST /policy/matching');
+    console.log('='.repeat(70));
+    await checkAsync('setPol("faceTh",...) saves Strict (0.45) via the real route, other 2 fields unaffected', async () => {
+      await page.evaluate(() => { go('faces'); });
+      await page.waitForSelector('text=Matching settings', { timeout: 5000 });
+      await page.evaluate(() => { setPol('faceTh', '0.45', 'number'); });
+      await page.waitForTimeout(400);
+      const policy = await policyService.getPolicy();
+      return policy.faceThreshold === 0.45 && policy.livenessMode === 'ai' && policy.spoofMode === 'shadow';
+    });
+    await checkAsync('setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default', async () => {
+      await page.evaluate(() => { setPol('faceLive', 'ai_strict', 'text'); });
+      await page.waitForTimeout(400);
+      const policy = await policyService.getPolicy();
+      return policy.faceThreshold === 0.45 && policy.livenessMode === 'ai_strict' && policy.spoofMode === 'shadow';
+    });
+    await checkAsync('setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were', async () => {
+      await page.evaluate(() => { setPol('spoofMode', 'enforce', 'text'); });
+      await page.waitForTimeout(400);
+      const policy = await policyService.getPolicy();
+      return policy.faceThreshold === 0.45 && policy.livenessMode === 'ai_strict' && policy.spoofMode === 'enforce';
+    });
+    await checkAsync('RESTORE GUARD: restore()\'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones', async () => {
+      await page.evaluate(() => {
+        localStorage.setItem('attendx_core4', JSON.stringify({ POLICY: { faceTh: 0.5, faceLive: 'auto', demoMode: true } }));
+        restore();
+      });
+      await page.waitForTimeout(500);
+      return page.evaluate(() => POLICY.faceTh === 0.45 && POLICY.faceLive === 'ai_strict' && POLICY.spoofMode === 'enforce');
+    });
+    await checkAsync('cleanup: restore policy defaults for any later suite run against this same store', async () => {
+      await policyService.updatePolicy({ faceThreshold: 0.5, livenessMode: 'ai', spoofMode: 'shadow' }, OWNER_EMAIL);
+      return true;
     });
 
     console.log('='.repeat(70));

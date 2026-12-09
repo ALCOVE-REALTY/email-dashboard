@@ -643,6 +643,51 @@
     };
   }
 
+  // ---------------- FACE + MATCHING SETTINGS (C14 group 4) ----------------
+  //
+  // setPol(k,v,t) is ONE generic function shared by both the Matching
+  // settings card (V.faces - faceTh/faceLive/spoofMode) AND the separate
+  // Policy page (V.policy - wfhCap/plAnnual/pfCeiling/pfRate/esicLimit/
+  // esicEE/esicER/otMult/hrWa, plus cutoff/geoRadius/mpLop which have no
+  // working onchange at all - see apBridgeService.js's own comment). This
+  // group only wires the 3 Matching-settings keys through to the real
+  // POST /policy/matching route (already extended with an optional
+  // spoofMode field, 2026-12) - every other setPol() key still falls
+  // through to the ORIGINAL function unchanged (demo-local only, exactly
+  // as before this group), until C14 group 6 (Policy) wires the rest.
+  //
+  // Each of the 3 fields fires its own onchange independently (a <select>,
+  // never a <button> - triggeringButton()'s documented no-spinner fallback
+  // applies, same as renHol/typHol above) - rather than inventing a
+  // partial-PATCH shape on the server, every call simply resends the
+  // FULL current triple (reading whichever 2 fields aren't changing
+  // straight off the live POLICY object), matching the server's own
+  // all-3-required validation with zero route changes needed for the 2
+  // pre-existing fields.
+  var MATCHING_SETPOL_KEYS = { faceTh: 1, faceLive: 1, spoofMode: 1 };
+  function refreshMatchingPolicy() {
+    return fetch('/api/attendance/policy/matching').then(parseJsonOrThrow).then(function (data) {
+      POLICY.faceTh = data.faceThreshold;
+      POLICY.faceLive = data.livenessMode;
+      POLICY.spoofMode = data.spoofMode;
+    });
+  }
+  function wrapSetPol() {
+    if (typeof setPol !== 'function') return;
+    var origSetPol = setPol;
+    setPol = function (k, v, t) {
+      var args = arguments;
+      if (!MATCHING_SETPOL_KEYS[k]) { return origSetPol.apply(this, args); }
+      var value = t === 'number' ? Number(v) : v;
+      var faceThreshold = k === 'faceTh' ? value : Number(POLICY.faceTh);
+      var livenessMode = k === 'faceLive' ? value : POLICY.faceLive;
+      var spoofMode = k === 'spoofMode' ? value : POLICY.spoofMode;
+      runButtonAction(function () {
+        return postJson('/api/attendance/policy/matching', { faceThreshold: faceThreshold, livenessMode: livenessMode, spoofMode: spoofMode });
+      }).then(function () { origSetPol.apply(this, args); }).catch(function () {});
+    };
+  }
+
   // restore() (C14 group 1/2, direct instruction) - its own unguarded
   // localStorage merge (`if(o.RV&&o.RV.length){RV=o.RV;syncRV()}`,
   // `if(o.HOL)HOL=o.HOL;if(o.HOLT)HOLT=o.HOLT;`) can silently clobber this
@@ -657,10 +702,15 @@
   // already did, before the user has had a chance to see or act on a
   // clobbered screen; (2) wrapping restore() so every FUTURE call (Refresh
   // button, storage event) re-syncs from the server immediately afterward
-  // too. Every OTHER field restore() touches (LEAVES/POLICY/DEPTS/COAPP/
-  // LADJ/HRUSERS/WISH/AUDIT) is deliberately left as-is here - out of scope
-  // for these two groups, addressed by each field's own C14 group as it's
-  // built.
+  // too. Every OTHER field restore() touches (LEAVES/DEPTS/COAPP/LADJ/
+  // HRUSERS/WISH/AUDIT) is deliberately left as-is here - out of scope for
+  // these groups, addressed by each field's own C14 group as it's built.
+  // POLICY is now PARTIALLY in scope (C14 group 4) - refreshMatchingPolicy()
+  // re-syncs only faceTh/faceLive/spoofMode after restore()'s own unguarded
+  // `Object.assign(POLICY,o.POLICY)` merge, which could otherwise clobber
+  // these 3 real, server-bridged fields with stale demo localStorage data;
+  // every other POLICY key restore() touches stays demo-local until C14
+  // group 6.
   function wrapRestore() {
     if (typeof restore !== 'function') return;
     var origRestore = restore;
@@ -670,6 +720,7 @@
       refreshRv().catch(function () {});
       refreshHol().catch(function () {});
       refreshSites().catch(function () {});
+      refreshMatchingPolicy().catch(function () {});
     };
   }
 
@@ -696,11 +747,14 @@
   wrapAddSite();
   wrapDelSite();
   wrapPinHere();
+  wrapSetPol();
   wrapRestore();
-  // One-time boot-time RV/HOL/SITES re-sync (see wrapRestore's own comment
-  // above) - undoes whatever the page's own unconditional restore() call
-  // already did to RV/HOL/HOLT/SITES before this file loaded.
+  // One-time boot-time RV/HOL/SITES/matching-policy re-sync (see
+  // wrapRestore's own comment above) - undoes whatever the page's own
+  // unconditional restore() call already did to RV/HOL/HOLT/SITES/POLICY
+  // before this file loaded.
   refreshRv().catch(function () {});
   refreshHol().catch(function () {});
   refreshSites().catch(function () {});
+  refreshMatchingPolicy().catch(function () {});
 })();
