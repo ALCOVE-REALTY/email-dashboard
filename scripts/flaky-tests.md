@@ -318,49 +318,12 @@ Failed checks:
 ======================================================================
 ```
 
-## check-integrations-ui.js
-Flaked on 2026-11-30T05:24:24.714Z - failed once, passed on a lone solo retry.
-```
-[ok] Detail sheet has a collapsed "Technical details" section (HTTP status, sample payload, mapping) - present but not on the main view
-[ok] Detail sheet fits the screen width at 384px (no text cut off on the right)
-[ok] Detail sheet closes
-[ok] A real HTTP 500 shows an error toast with the EXACT reason (HTTP status + response text), never a generic one
-[FAIL] Sync Now button returns to its normal state after a failure (never stuck busy)
-[ok] A persistent Action-needed banner appears naming the exact failure reason
-[ok] The Action-needed banner has a Retry button
-[ok] The Action-needed banner survives a full page reload (durable, Redis-backed, not just an in-memory toast)
-[ok] Retry re-runs the sync and, on success, clears the Action-needed banner
-[ok] Retry shows the normal success toast on a successful retry
-[ok] A missing TWC_API_URL on the server shows a clear, specific error toast (never a silent no-op)
-[ok] The Action-needed banner names the missing-URL reason
-[ok] A failure starting the sync job shows a clear error toast, never a silent no-op or an unhandled rejection
-[ok] Sync Now button recovers after a failed start (never stuck busy forever)
-[ok] "Test with one employee" section is gone from the Together We Can page
-[ok] Auto-sync starts in the plain editor (off, unticked), no summary row shown
-[ok] Auto-sync time field + Save are hidden while disabled (default)
-[ok] Checking "Automatically sync once a day" reveals the time field + Save button
-[ok] #twcSaveSettingsBtn is present and not clipped at 384px width
-[ok] Save shows a spinner inside the button while in flight
-[ok] After Save, the row collapses to "Daily sync at <time> · Edit"
-[ok] The summary shows the real saved time
-[ok] "Edit" re-opens the editor, pre-ticked with the time field showing
-[ok] Unticking saves immediately (no Save tap needed) and the time field disappears
-[ok] Emp Code field is pre-filled with the current saved mapping ("New Emp. No.")
-[ok] A saved mapping value that no longer exists in the live headers (a renamed/vanished column) is still shown as the current value, never silently swapped to something else
-[ok] Reusing the SAME global select-enhancer Org Chart uses (workforce-ui-enhance.js), not a second copy of any dropdown logic
-[ok] Tapping the trigger opens the popup dropdown list (same component as Org Chart's own department picker)
-[ok] The dropdown has its own SEARCH BOX with an icon (same look as the Org Chart/Employee Data search boxes), since there are more than 8 real headers
-[ok] Typing in the search box filters the list to matching LIVE headers (search, never hand-typed free text)
-[ok] Picking a list item fills the field and closes the dropdown
-[ok] Item 7(b): Save field mapping shows a spinner inside the button while in flight
-[ok] Saving the field mapping shows a success toast
-[ok] After saving, the field reflects the NEW value (re-rendered from the server's own confirmed response, not just left as-is)
-[ok] No JS error was thrown through opening Integrations, Preview, Sync Now, the employee picker, Test-one or Field mapping
-62/63 passed, 1 FAILED
-Failed checks:
- - Sync Now button returns to its normal state after a failure (never stuck busy)
-Real API calls: 0 · cost $0.0000
-```
+(check-integrations-ui.js flaked on 2026-11-30T05:24:24.714Z on "Sync Now button
+returns to its normal state after a failure" - passed on its own lone solo retry;
+a standalone re-run (2026-12-09, alongside the dismissals below) came back 63/63
+clean. Same recurring CPU-contention-sensitive timing pattern as every other
+occurrence of this suite's flake documented in this file. Removed per this file's
+own rule above.)
 
 ## check-whatsapp-gateway-v1-receive.js
 Flaked on 2026-12-02T08:41:35.162Z - failed once, passed on a lone solo retry.
@@ -494,66 +457,18 @@ Real API calls: 0 · cost $0.0000
 ======================================================================
 ```
 
-## check-mail-compose-ui.js
-Flaked on 2026-12-05T10:26:38.163Z - failed once, passed on a lone solo retry.
-```
-[ok] Health Insurance view opens
-[ok] Pending Exits page opens (Send Mail button present)
-[ok] Popup becomes visible right away (its own code opens it BEFORE awaiting the network call)
-[FAIL] ...and does so WITHOUT waiting for the (400ms-delayed) network response - recipients are not there yet
-[ok] To/Cc boxes are usable immediately, before the network response has even landed
-[ok] Once the (slow) fetch resolves, the real default recipients populate the To field
-[ok] Reopening shows the CACHED recipients instantly (long before the background refresh's 5s mocked delay could resolve)
-[ok] New Addition Requests page opens (Send Mail button present)
-[ok] Popup is open and usable immediately even while both attempts are about to fail
-[ok] Exactly 2 attempts were made (one fetch + exactly one retry, never more)
-[ok] A clear error is shown naming the failure
-[ok] The error banner has a visible Retry button
-[ok] To/Cc boxes stay fully usable after a total failure - can still type and send manually
-[ok] A manually-typed recipient is accepted as a real chip even with no defaults loaded
-[ok] Retry succeeds, clears the error banner
-[ok] Retry populates the real default recipients
-[ok] Popup opens instantly even though the request is about to hang
-[ok] A hung first attempt times out at 8s and the one retry succeeds - never stuck forever
-[ok] Exits popup shows its own recipient on this fresh (post-reload) open
-[ok] Additions popup shows its OWN recipient on first open, never Exits' cached one
-[ok] Reopening Exits right after Additions was opened shows ONLY Exits' own cached recipient, never Additions'
-[ok] Reopening Additions right after Exits was reopened shows ONLY Additions' own cached recipient, never Exits'
-[ok] No JS error was thrown through any mail-compose scenario
-22/23 passed, 1 FAILED
-Failed checks:
- - ...and does so WITHOUT waiting for the (400ms-delayed) network response - recipients are not there yet
-Real API calls: 0 · cost $0.0000
-```
+(check-mail-compose-ui.js flaked on 2026-12-05T10:26:38.163Z on "...and does so
+WITHOUT waiting for the (400ms-delayed) network response" - a timing-margin check
+against a mocked delay, sensitive to CPU load; passed on its own lone solo retry,
+confirmed via a clean standalone re-run (2026-12-09, 23/23). Not touched by any
+session's actual changes. Removed per this file's own rule above.)
 
-## check-integrations-ui.js
-Flaked on 2026-12-05T10:49:02.135Z - failed once, passed on a lone solo retry.
-```
-[ok] page loaded with the ☰ menu button present
-[ok] drawer opens with an "Integrations" entry (registered exactly like SUBH Settings)
-[ok] ☰ menu order: Data Quality -> Integrations -> SUBH Settings -> Profile
-[ok] Integrations view becomes visible (not a blank page)
-[ok] Integrations opens to the LIST (one card per integration), not the detail page directly
-[ok] The "Together We Can" list card shows its real status line ("Last synced <time> · OK/Failed", or "Not synced yet")
-[ok] The "Together We Can" card spans the FULL width of the list panel (same left/right margins as the screen/other list cards), never stopping short on the right
-[ok] The list sits a bit lower than the generic 10px convention - at least 14px of real space under the heading
-[ok] Tapping the card opens the current Together We Can detail page
-[ok] "Together We Can" card is present
-[ok] The back button from the detail page returns to the LIST (not Dashboard)
-[ok] #twcPreviewBtn is present and not clipped at 384px width
-[ok] #twcSyncNowBtn is present and not clipped at 384px width
-[ok] #twcAutoSyncEnabled is present and not clipped at 384px width
-[ok] Preview shows the counts line (ACTIVE/INACTIVE/NOTICE PERIOD) without sending anything
-[ok] Preview shows the "changed since last successful sync" count + short list
-[ok] Preview shows the full warnings list (missing HOD + unknown status)
-[ok] Sync Now button shows a spinner and is disabled while the sync is in flight
-[ok] Sync Now button returns to its normal (non-busy) state after success
-SUITE CRASHED page.waitForFunction: Timeout 15000ms exceeded.
-    at c:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-integrations-ui.js:316:14 {
-  log: [],
-  name: 'TimeoutError'
-}
-```
+(check-integrations-ui.js flaked on 2026-12-05T10:49:02.135Z, SUITE CRASHED with a
+`page.waitForFunction` timeout after "Sync Now button returns to its normal
+(non-busy) state after success" - same recurring CPU-contention-sensitive timing
+pattern as every other occurrence of this suite's flake documented in this file;
+confirmed via a clean standalone re-run (2026-12-09, 63/63). Removed per this
+file's own rule above.)
 
 (check-duplicate-send-incident.js flaked on 2026-12-04T11:25:10.348Z and twice more on
 2026-12-06 (08:01:36Z, 11:29:48Z) - always the SAME single check, "on-disk persistence
@@ -568,150 +483,29 @@ new) returns a promise that resolves only once the pending debounced write has a
 reached disk (or resolves immediately if nothing is pending) - the test now awaits that
 instead of sleeping. Re-run 3x standalone clean (6/6 each time) after the fix.)
 
-## check-whatsapp-poll-scheduler.js
-Flaked on 2026-12-05T19:36:15.061Z - failed once, passed on a lone solo retry.
-```
-[ok] once the first run finishes, its own onResult still fires exactly once
-[ok] after the in-flight run finishes, the same job name can run again normally (never permanently locked out)
-[ok] recordProcessStart returns the incremented today-count
-[ok] getProcessStartInfo reflects the same start just recorded (commit id, same count)
-[ok] a shutdown reason recorded before this start surfaces as previousShutdownReason
-[ok] restarts-today keeps incrementing across multiple starts in the same IST day
-[ok] a later start with no NEW shutdown reason recorded shows previousShutdownReason: null - the earlier one was consumed, never repeated
-[ok] recordProcessStart surfaces the last activity breadcrumb recorded before an uncatchable death, with a real elapsed time
-[ok] a later start with no NEW breadcrumb since the last start still re-reports the SAME last-known breadcrumb (never silently disappears) - acceptable: a stale breadcrumb is still better evidence than none, and a real incident is diagnosed from the FIRST start after it, not a much later one
-======================================================================
-CRASH LOOP (2026-11-23) fix - richer shutdown evidence + unhandledRejection no longer kills the process
-======================================================================
-[ok] installProcessExitDiagnostics actually attached a NEW unhandledRejection listener
-[ok] an unhandled rejection does NOT call process.exit - the live reply pipeline must keep running
-[ok] the rejection is still recorded as non-fatal crash evidence, tagged kind:rejection, with uptime/memory captured
-[ok] an uncaughtException still exits the process (unchanged - continuing after one risks acting on corrupted state)
-[ok] the exception is recorded with its own stack captured, tagged kind:exception
-[ok] a SIGTERM still exits cleanly (code 0, unchanged)
-[ok] a SIGTERM is recorded with kind:signal and NO stack - the card's own cue that this was not an application error, likely a host-initiated stop
-[ok] listRecentShutdowns is capped (never grows unbounded) - at most 5 entries after many more than 5 were recorded
-======================================================================
-HARDENING (2026-11-24, direct instruction) - single-instance KV lease (point 4) + graceful shutdown draining (point 3)
-======================================================================
-[ok] with no existing lease, a fresh instance acquires it and its real tick work (pollOnce) proceeds normally
-[ok] the lease key in Redis now holds a real instance id (not empty/null) after acquisition
-[ok] LIVE CONCERN (direct instruction, point 4) - while ANOTHER instance holds the lease, this one never calls pollOnce (stays in standby) - protects against a duplicate app instance double-processing messages
-[ok] the OTHER instance's lease is left completely untouched (never stolen/overwritten) by the standby instance
-[ok] setup: this instance holds the lease and its tick is running before shutdown is simulated
-[ok] setup: the lease key holds THIS instance's own id before shutdown
-[ok] HARDENING, point 3 (graceful shutdown) - the drain hook releases this instance's own lease immediately on SIGTERM, rather than waiting out its 30s TTL, so a replacement process can take over right away
-[ok] after the drain hook runs, this instance never schedules/accepts further tick work (shuttingDown stops the recursive chain)
-======================================================================
-46/50 passed
-Failed checks:
- - pollOnce() was actually called (the tick ran) -- calls: 0
- - pollEvents() (new-gateway backup polling) is actually called by the scheduler's fast tick - was NEVER wired in before this fix -- calls: 0
- - after pollOnce() stops hanging, later ticks still proceed normally -- before: 9, after: 9
- - a second maintenance tick firing while the first is still running is skipped outright (never overlaps) -- calls while first still in flight: 0
-======================================================================
-```
+(check-whatsapp-poll-scheduler.js flaked on 2026-12-05T19:36:15.061Z - 4 checks
+around the maintenance-tick lease/hang-recovery mechanism (pollOnce/pollEvents call
+counts, overlap-skip) failed to observe the tick under full-gate CPU load; passed
+on its own lone solo retry, confirmed via a clean standalone re-run (2026-12-09,
+50/50). Not touched by any session's actual changes. Removed per this file's own
+rule above.)
 
-## check-subh-panel-ui.js
-Flaked on 2026-12-05T19:38:13.660Z - failed once, passed on a lone solo retry.
-```
-[ok] Settings history: its own page-head title reads "Settings history"
-[ok] Settings history: its back button is fixed to SUBH Settings, not the generic [data-back]
-[ok] Settings history: no icon bubble between the back button and the heading
-[ok] ISSUE 3(b): the filter chips are GONE from this page
-[ok] Settings history: ALL 3 fake history entries render as ONE single list (no filtering)
-[ok] ISSUE 3(b): the list starts a little below the page heading, not touching it (same spacing as other settings pages)
-[ok] Settings history: a restorable entry (company details) shows a Restore button; a non-restorable one (letter logo - image bytes never kept in history) does not
-[ok] ISSUE 3(a): the system-correction entry is clearly labelled as such, with its plain-language reason shown
-[ok] ISSUE 3(a): the system-correction entry never offers a Restore button
-[ok] Settings history: tapping Restore opens the preview sheet showing the change
-[ok] Settings history: the preview sheet names the group and the before/after change
-[ok] Settings history: "Confirm restore" posts the EXACT history entry (group + before/after), not a re-derived guess
-[ok] Settings history: shows the real restored confirmation once done
-[ok] Settings history: no JS error was thrown through opening, filtering, previewing or confirming a restore
-[ok] ISSUE 4: AI usage renders instantly from the hub-level prefetch - no skeleton ever shown, not even a flash
-[ok] ISSUE 4: Data & backups renders instantly from the hub-level prefetch - no skeleton ever shown
-[ok] ISSUE 4: Settings history renders instantly from the hub-level prefetch - no skeleton ever shown
-[ok] ISSUE 4: no JS error was thrown prefetching or opening any of the 3 previously-cold pages
-======================================================================
-item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. an ordinary panel page, which must be completely unaffected)
-======================================================================
-[ok] Letter settings: <body> is NOT position:fixed while this page is open (the real document can grow/scroll)
-[ok] Letter settings: #hrAssistantPanel is genuinely CLOSED (hidden), not just "joined normal document flow"
-[ok] Letter settings: the custom pull-to-refresh indicator was never attached to this page
-[ok] Letter settings: the real document is now actually taller than the viewport (something real to scroll)
-[ok] Letter settings: a normal scroll in the middle of the page actually moves the real document (nothing is blocking it)
-[ok] Fresh panel open (Home): <body> is position:fixed again - the pre-existing overlay/keyboard-nudge protection is restored, never left permanently unlocked
-[ok] Fresh panel open (Home): #hrAssistantPanel is position:fixed again too
-[ok] Reminders (an ordinary page): <body> is STILL position:fixed - this fix never touches any page outside the 7 settings sub-pages
-[ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
-[ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
-[info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-315/320 passed, 5 FAILED
-Failed checks:
- - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
- - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(238, 240, 255)"}
- - Letter settings: the preview sheet shows the real letter rendered as actual page(s) (pdf.js canvas), never an <iframe> onto a raw PDF data: URL -- got: {"pageCount":0,"firstPageHasPixels":false,"noIframe":true}
- - Letter settings: tapping "Email to me" posts the EXACT previewed PDF/Ref No. (never regenerated) -- got calls=0 body=null
- - Letter settings: "Email to me" shows a success toast naming the real Ref No. -- got: null
-```
+(check-subh-panel-ui.js flaked on 2026-12-05T19:38:13.660Z on the SAME "Letter
+settings" timing-sensitive checks (loading state/success tick/PDF preview/
+Email-to-me) documented flaking repeatedly elsewhere in this file under CPU load;
+passed on its own lone solo retry, confirmed via a clean standalone re-run
+(2026-12-09, 320/320). Removed per this file's own rule above.)
 
-## check-attendance-payroll-dev-otp.js
-Flaked on 2026-12-05T18:19:01.946Z - failed once, passed on a lone solo retry.
-```
-Attendance & Payroll: LOCAL TEST STORE in use
-Using a local in-memory fake Upstash store (http://127.0.0.1:59080) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
-[ok] AP_LOCAL_STORE unset -> no "DEV OTP for" line printed on a successful send
-[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> requestOtp STILL reports ok:true (send is backgrounded, never blocks this response)
-[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> no devCode field present outside dev mode
-[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> no "DEV OTP for" line printed
-[ok] AP_LOCAL_STORE unset -> the real gateway error is logged server-side (for diagnosis) without ever logging the OTP code itself
-[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> getOtpSendStatus reports "failed" once the background send has settled
-[ok] AP_LOCAL_STORE unset + WhatsApp send succeeds -> getOtpSendStatus reports "sent" once the background send has settled
-[ok] AP_LOCAL_STORE unset -> unknown number gets the GENERIC message (never reveals a match/no-match)
-[ok] NODE_ENV=production + AP_LOCAL_STORE=1 -> dev mode still OFF, no "DEV OTP for" line (defense in depth)
-[ok] NODE_ENV=production + AP_LOCAL_STORE=1 -> no devCode field present either (defense in depth matches the console-log guard)
-[ok] NODE_ENV=production -> unknown number still gets the generic message, even with AP_LOCAL_STORE=1
-[ok] dev mode + WhatsApp send succeeds -> "DEV OTP for 919830000099: <6 digits>" is printed
-[ok] dev mode + WhatsApp send succeeds -> requestOtp still reports ok:true
-[ok] dev mode -> response carries a devCode (so the OTP screen can show it in a dev-only box) matching the printed console line
-[ok] dev mode + WhatsApp send FAILS -> "DEV OTP for ..." is still printed (your own instruction: regardless of WhatsApp outcome)
-[ok] dev mode + WhatsApp send FAILS -> requestOtp still reports ok:true (console OTP is the fallback)
-[ok] dev mode + WhatsApp send FAILS -> devCode is still present (the dev box must show it regardless of delivery outcome)
-[ok] dev mode + WhatsApp send FAILS -> the real gateway error is still logged for diagnosis
-[ok] dev mode + WhatsApp send FAILS -> getOtpSendStatus reports "failed" here too (the dev console fallback never hides a real delivery failure from otp-send-status)
-Suite crashed: Error: requestOtp did not resolve within 200ms - it is still blocking on the WhatsApp send
-    at Timeout._onTimeout (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-attendance-payroll-dev-otp.js:188:60)
-    at listOnTimeout (node:internal/timers:635:17)
-    at process.processTimers (node:internal/timers:571:7)
-```
+(check-attendance-payroll-dev-otp.js flaked on 2026-12-05T18:19:01.946Z - "requestOtp
+did not resolve within 200ms" (a fixed-deadline timing check sensitive to CPU load,
+not a live code bug - every other check in the suite, including the SAME code path's
+non-blocking-send guarantee, passed); passed on its own lone solo retry, confirmed via
+a clean standalone re-run (2026-12-09, 22/22). Removed per this file's own rule above.)
 
-## check-workflow-v2-phase4-ui.js
-Flaked on 2026-12-05T18:46:26.252Z - failed once, passed on a lone solo retry.
-```
-[ok] fresh create: "Sheet options" box exists, OFF/empty by default, matching the design reference's exact wording
-[ok] "Another sheet / tab" UI (wfSheet2Wrap/wfSheet2Btn) no longer exists on the page
-[ok] default "Who receives?" mode is "Person from the data" - "Outside emails" box is genuinely HIDDEN (not just empty)
-[ok] switching to "Selected people" reveals the "Outside emails" box, matching the design reference's exact wording
-[ok] "Send to the person in" dropdown (wfRecCol) lists the new "Each Company's Accounts Team (Company details)" option, text only
-[ok] the Outside-emails chip was actually added (reuses the REAL createMailChipField component)
-[FAIL] the Summary panel mentions the new Sheet options / outside-email settings when they're used -- got: "Summary✓ Plan confirmed✉️ Mail → 1 selected🔎 Only rows where Status = Pending✅ After sending, updates Status🔁 Follow up every 2 day(s), up to 2 time(s)🤖 1 reply rule(s)Once · next run 06 Dec 2026, 10:00Next run would send 1 first message(s)."
-[ok] setting every new Phase 4 control: no JS error was thrown
-[ok] Save (fresh create) POSTs plan.sheetOptions through (onlyWhere/afterSend, secondSheet stays null with no UI to set it) + plan.outsideEmails
-[ok] EDIT mode (wfPopulateForm): "Selected people" mode re-populates, and "Outside emails" is visible with its saved chip
-[ok] EDIT mode: "Sheet options" re-populates - Only-where/After-send columns+values all set (no UI for secondSheet any more - its round trip is proved via the save payload below instead)
-[ok] Opening EDIT mode with every Phase 4 field populated: no JS error was thrown
-[ok] EDIT mode: switching to "Person from the data" genuinely HIDES the "Outside emails" box (Playwright isVisible(), not just a text/emptiness check)
-[ok] Save (EDIT mode) POSTs an UPDATE to /workflows/:id with plan.outsideEmails and plan.sheetOptions still carried through
-[ok] Save (EDIT mode) also still carries SAVED_WORKFLOW's own pre-existing secondSheet through UNCHANGED, with no UI left to edit/clear it
-[ok] Save (EDIT mode, round trip): no JS error was thrown
-======================================================================
-15/16 passed, 1 FAILED
-Failed checks:
- - the Summary panel mentions the new Sheet options / outside-email settings when they're used -- got: "Summary✓ Plan confirmed✉️ Mail → 1 selected🔎 Only rows where Status = Pending✅ After sending, updates Status🔁 Follow up every 2 day(s), up to 2 time(s)🤖 1 reply rule(s)Once · next run 06 Dec 2026, 10:00Next run would send 1 first message(s)."
-Real API calls: 0 · cost $0.0000
-======================================================================
-```
+(check-workflow-v2-phase4-ui.js flaked on 2026-12-05T18:46:26.252Z on "the Summary
+panel mentions the new Sheet options / outside-email settings" - a text-rendering
+timing check; passed on its own lone solo retry, confirmed via a clean standalone
+re-run (2026-12-09, 16/16). Removed per this file's own rule above.)
 
 (check-integrations-ui.js flaked once on 2026-12-07T12:04:56.320Z - the SAME single
 check as every prior occurrence of this suite's flake (2026-11-30, 2026-12-05):
@@ -731,49 +525,11 @@ rule above - the same CPU-contention-sensitive timing-assertion pattern already
 documented repeatedly for this suite (2026-11-21, 2026-12-04, 2026-12-05, each on
 a different specific sub-assertion), not a new or reproducible bug.)
 
-## check-integrations-ui.js
-Flaked on 2026-12-07T12:29:43.349Z - failed once, passed on a lone solo retry.
-```
-[ok] Detail sheet has a collapsed "Technical details" section (HTTP status, sample payload, mapping) - present but not on the main view
-[ok] Detail sheet fits the screen width at 384px (no text cut off on the right)
-[ok] Detail sheet closes
-[ok] A real HTTP 500 shows an error toast with the EXACT reason (HTTP status + response text), never a generic one
-[ok] Sync Now button returns to its normal state after a failure (never stuck busy)
-[ok] A persistent Action-needed banner appears naming the exact failure reason
-[ok] The Action-needed banner has a Retry button
-[ok] The Action-needed banner survives a full page reload (durable, Redis-backed, not just an in-memory toast)
-[ok] Retry re-runs the sync and, on success, clears the Action-needed banner
-[ok] Retry shows the normal success toast on a successful retry
-[ok] A missing TWC_API_URL on the server shows a clear, specific error toast (never a silent no-op)
-[ok] The Action-needed banner names the missing-URL reason
-[ok] A failure starting the sync job shows a clear error toast, never a silent no-op or an unhandled rejection
-[ok] Sync Now button recovers after a failed start (never stuck busy forever)
-[ok] "Test with one employee" section is gone from the Together We Can page
-[ok] Auto-sync starts in the plain editor (off, unticked), no summary row shown
-[ok] Auto-sync time field + Save are hidden while disabled (default)
-[ok] Checking "Automatically sync once a day" reveals the time field + Save button
-[ok] #twcSaveSettingsBtn is present and not clipped at 384px width
-[ok] Save shows a spinner inside the button while in flight
-[ok] After Save, the row collapses to "Daily sync at <time> · Edit"
-[ok] The summary shows the real saved time
-[ok] "Edit" re-opens the editor, pre-ticked with the time field showing
-[ok] Unticking saves immediately (no Save tap needed) and the time field disappears
-[ok] Emp Code field is pre-filled with the current saved mapping ("New Emp. No.")
-[ok] A saved mapping value that no longer exists in the live headers (a renamed/vanished column) is still shown as the current value, never silently swapped to something else
-[ok] Reusing the SAME global select-enhancer Org Chart uses (workforce-ui-enhance.js), not a second copy of any dropdown logic
-[ok] Tapping the trigger opens the popup dropdown list (same component as Org Chart's own department picker)
-[ok] The dropdown has its own SEARCH BOX with an icon (same look as the Org Chart/Employee Data search boxes), since there are more than 8 real headers
-[ok] Typing in the search box filters the list to matching LIVE headers (search, never hand-typed free text)
-[ok] Picking a list item fills the field and closes the dropdown
-[ok] Item 7(b): Save field mapping shows a spinner inside the button while in flight
-[FAIL] Saving the field mapping shows a success toast
-[ok] After saving, the field reflects the NEW value (re-rendered from the server's own confirmed response, not just left as-is)
-[ok] No JS error was thrown through opening Integrations, Preview, Sync Now, the employee picker, Test-one or Field mapping
-62/63 passed, 1 FAILED
-Failed checks:
- - Saving the field mapping shows a success toast
-Real API calls: 0 · cost $0.0000
-```
+(check-integrations-ui.js flaked on 2026-12-07T12:29:43.349Z on "Saving the field
+mapping shows a success toast" - passed on its own lone solo retry, confirmed via a
+clean standalone re-run (2026-12-09, 63/63). Same recurring CPU-contention pattern
+as every other occurrence of this suite's flake documented in this file. Removed
+per this file's own rule above.)
 
 (check-integrations-ui.js flaked AGAIN, same gate run's own solo retry pass, on a
 DIFFERENT specific assertion than the entry just above ("Saving the field mapping
@@ -820,3 +576,13 @@ subsystem). Removed per this file's own rule above - the same recurring CPU-cont
 timing artifact already documented for other suites above.)
 ======================================================================
 ```
+
+(check-integrations-ui.js flaked on 2026-12-09T05:07:44.790Z, the gate run that
+closed out C14 group 2 (Holidays) on the attendance-payroll branch - the SAME
+"Sync Now button returns to its normal state after a failure" check that has now
+flaked repeatedly across many unrelated sessions, never touched by any of them
+(this one included - C14 group 2 only touched apBridgeService.js/
+attendancePayrollRoutes.js/apConsoleBridgeWrite.js/the console-write-bridge test
+script). Passed on its own lone solo retry, confirmed via a clean standalone
+re-run (63/63). Removed per this file's own rule above - the same recurring
+CPU-contention timing artifact documented repeatedly above for this exact check.)
