@@ -105,36 +105,88 @@ shudhu Subhodeep DB details dile shuru, nijer theke na):
   - Ei section shudhu documentation — baki SQL driver-er kaj (ap_*Service.js file-gulo
     actually SQL-e switch kora) ekhono likha hoyni; eta notun, alada, explicitly-approved
     step hisebe hobe.
-  - **Read-modify-write race fix — MANDATORY in the SQL switch-over (2026-12, direct
-    instruction, found live while testing C14 group 6)**: `policyService.updatePolicy`
-    was a plain read-whole-blob → merge patch → write-whole-blob-back with no locking -
-    two concurrent single-field saves (exactly the Policy page's own group-6 write-hook,
-    two `setPol()` calls fired close together) could silently lose one of them (whichever
-    call's write landed first got overwritten by the second call's merge of the now-STALE
-    state it had already read). Patched for NOW with an in-process promise-chain mutex in
-    `policyService.js` (correct only because this app currently runs as a single Node
-    process per deployment - confirmed no `cluster`/PM2/worker-fork anywhere in this
-    codebase; Alcove Deploy's own container/replica count is outside this repo and not
-    independently verifiable here - ASK Subhodeep to confirm single-instance before
-    relying on this held true in production, and this in-process mutex stops working the
-    moment that's no longer true, e.g. multiple replicas behind a load balancer). The SQL
-    migration MUST replace every one of the same-class read-modify-write patterns found in
-    this audit with a real DB transaction + row lock (`SELECT ... FOR UPDATE`) or an
-    optimistic version column (`WHERE version = ?` on the UPDATE, retry on 0 rows affected)
-    - never left as an in-process JS mutex once there's a real SQL driver (that only
-    protects one process; a DB-level lock is what's actually correct under any number of
-    app instances). Services found with this SAME pattern (not fixed yet, per instruction -
-    fix goes into the SQL switch-over itself, not before):
-    - `ruleVersionEngine.js` (`applyRV`/`applyObj`/`setAssignment`/`saveShift`/
-      `savePolicy`/`bulkAssign`/`deleteShift`/`deletePolicy`/`deleteFromVersion`) - HIGH
-      risk, same routine "admin saves several fields in a row" shape that just bit
-      policyService.
-    - `payrollService.js` (`runStep`) - HIGH risk, a payroll run's `approvals`/`steps`
-      object read-modified-written per step; two approval tiers signed off close together
-      could silently lose one sign-off.
-    - `deviceBindingService.js` (`checkDeviceAndMaybeBind`) - HIGH risk, a genuine
-      check-then-act race (read "is this device/employee already bound", decide, THEN
-      bind) - a true security-control bypass risk, not just data loss, if two logins race.
+  - **Deploy = single container (IT confirmed 2026-12-10 for the current deployment;
+    re-confirmation of whether this ever changes is PENDING with IT as of this same
+    date - Subhodeep asked again specifically to be sure before anything below relies on
+    it further)** - no replica/load balancer, auto-scaling off, as far as confirmed so
+    far. This is what makes an in-process mutex correct for a read-modify-write that has
+    no natural single-atomic-primitive fix (see `policyService.updatePolicy` below) -
+    **the moment replica/auto-scaling is turned on, a real SQL transaction/lock becomes
+    MANDATORY before that change ships** (an in-process mutex only protects one process;
+    a second replica has its own separate memory and would race against the first
+    exactly as if no mutex existed at all).
+  - **Read-modify-write race fix (2026-12, direct instruction, found live while testing
+    C14 group 6)**: `policyService.updatePolicy` was a plain read-whole-blob → merge
+    patch → write-whole-blob-back with no locking - two concurrent single-field saves
+    (exactly the Policy page's own group-6 write-hook, two `setPol()` calls fired close
+    together) could silently lose one of them (whichever call's write landed first got
+    overwritten by the second call's merge of the now-STALE state it had already read).
+    Fixed with an in-process promise-chain mutex in `policyService.js` - correct only
+    because merging an arbitrary field-patch into a JSON blob has no single atomic store
+    primitive that covers the whole operation, and because this is confirmed
+    single-container today.
+    - `deviceBindingService.js` (`checkDeviceAndMaybeBind`) - HIGH/security risk, a
+      genuine check-then-act race (read "is this device/employee already bound", decide,
+      THEN bind) that could otherwise let two concurrent logins both pass the "not yet
+      bound" check and defeat the anti-buddy-punching device lock. **Fixed differently
+      from policyService (2026-12-10, direct instruction - "ekhon-i atomic koro,
+      store-level set-if-not-exists / compare-and-set, jeta multi-instance-eo kaj kore,
+      in-process mutex na")**: the device-owner reverse index (`ap-device-owner:<id>`)
+      is now claimed with a STORE-LEVEL atomic `SET ... NX` (`claimDeviceOwner`, via
+      `apStore`'s `set(key, value, {nx:true})`, backed by the real `@upstash/redis`
+      client's own NX option) rather than an in-process mutex - this is correct
+      regardless of how many app instances are running, since the atomicity lives in
+      Redis itself, not in this process's memory, so it needed NO dependency on the
+      single-container confirmation at all. Locked with a genuine concurrent-2-login
+      regression test (`scripts/check-attendance-payroll-phase3.js` - two simultaneous
+      first-logins to the same brand-new device from two different employees via
+      `Promise.all`; exactly one must win, the other must be cleanly rejected, never
+      both silently bound) - also required adding `nx` support to `apStore.js`'s local
+      file-backed test store (mirroring real Redis SET...NX semantics) since the real
+      `@upstash/redis` client and the repo's fake-Upstash test server already both
+      support it.
+    - `payrollService.js` (`runStep`) and `ruleVersionEngine.js` (`applyRV`, which
+      `applyObj`/`setAssignment`/`saveShift`/`savePolicy`/`bulkAssign`/`deleteShift`/
+      `deletePolicy`/`deleteFromVersion` all go through) - HIGH risk, same routine
+      "admin saves several fields in a row" read-modify-write shape that just bit
+      policyService. **NOT YET FIXED (2026-12-10, direct instruction)** - pending IT's
+      answer on single-vs-multi-instance deployment; only a PLAN exists so far (below),
+      no code change. Unlike deviceBindingService's binary claim-or-not shape, these two
+      merge an arbitrary patch into a shared JSON blob (`runStep`'s per-cycle
+      `approvals`/`steps` object; `applyObj`'s per-version `shifts`/`policies`/
+      `assignments` sub-object) - there is no single NX call that covers the whole
+      critical section, so the fix shape genuinely depends on the deployment answer:
+      - **If still single-container**: the SAME in-process promise-chain mutex pattern
+        as `policyService.updatePolicy` - straightforward, same file, same shape.
+      - **If multi-instance by the time this lands**: an in-process mutex is wrong here
+        for the same reason it would be wrong anywhere else - instead, wrap the whole
+        read-modify-write in a short-lived STORE-LEVEL lock using the SAME
+        `SET ... NX` primitive `claimDeviceOwner` already proved out (e.g.
+        `ap-payroll-lock:<cycle>` / `ap-ruleversion-lock`, claimed with a small `ex`
+        TTL so a crashed holder can't wedge the lock forever, released with `del` in a
+        `finally`); a claim failure returns a clear "another save is in progress, try
+        again" error rather than silently racing. For `ruleVersionEngine.js`
+        specifically, `applyObj`'s OWN outer pre-read (`listVersions()` → `base`/
+        `changedKeys`/`goneKeys`, computed BEFORE it ever calls `applyRV`) must move
+        INSIDE the same lock as the eventual write - today that diff computation
+        happens outside any critical section, so even a correctly-locked `applyRV`
+        alone would not fully close the race for `applyObj`'s own callers; the fix is
+        to acquire the lock first, then do the diff read AND the write together as one
+        locked operation (restructuring `applyObj` to pass its diff logic as the
+        `mutateFn` `applyRV` already accepts, run under the lock, rather than
+        precomputing it outside).
+      Either way, this remains an interim fix only - see the SQL migration note below,
+      which applies here exactly as it does to every other entry on this list.
+    The SQL migration MUST STILL replace every one of these interim fixes (in-process
+    mutexes AND store-level NX claims alike, plus every remaining same-class
+    read-modify-write pattern found in this audit, listed below) with a real DB
+    transaction + row lock (`SELECT ... FOR UPDATE`) or an optimistic version column
+    (`WHERE version = ?` on the UPDATE, retry on 0 rows affected) - neither an
+    in-process mutex nor a Redis-level NX claim is a permanent substitute for a real
+    transactional lock once this app is on SQL. Services with this SAME pattern still
+    deferred to the SQL switch-over (lower urgency - not single-blob/security-TOCTOU
+    shaped, so the single-container confirmation makes these safe to leave as-is for
+    now):
     - `sectionAccessService.js` (`upsertAccess`), `leaveRequestService.js`
       (`decideRequest` and its sibling update functions), `outdoorRequestService.js`
       (decide), `outdoorAccessService.js` (revoke), `employeeAuthService.js` (OTP record
@@ -169,5 +221,28 @@ library/model/service/dependency add korar age:
     bundled detector-ta non-commercial bole shei detector-ta shudhu YuNet
     diye swap kore use kora) — eider moto license-e explicit confirm kore-i
     ragbe.
+
+CPU safety rule (PERMANENT, direct instruction, 2026-12 — a real laptop hang
+during the LFW face-match benchmark, which had to be manually killed, is what
+triggered this):
+  - Kono job shuru korar AGE, jodi ETA/estimate 10 minute-er beshi CPU lagbe
+    mone hoy, Subhodeep-ke age bolte hobe — explicit "ok" chara chalano jabe na.
+  - Emon kono heavy job (benchmark extraction, large-scale analysis, etc.)
+    SHUDHU low priority (BelowNormal/idle process priority), 1 worker (no
+    parallelism), AND a resumable checkpoint diye-i chalano jabe — kono ekta
+    condition miss hole shuru kora jabe na.
+  - Full pre-push gate (`node scripts/run-pre-push-checks.js`) ar kono heavy
+    background job (benchmark/extraction/large analysis) EKSATHE kokhono
+    chalano jabe na — ekta cholle onnota wait korbe, CPU contention duto-i
+    nosto kore (ekta ETA barhiye dey, arekta-r pass/fail flaky kore tole —
+    etai 2026-12-10-e policy-race bug dhorar age confusion toiri korechilo).
+  - A crash/kill mid-run-er por, output file(gulo) (jsonl/checkpoint) abar
+    use korar age integrity check koro — ekta process hang/kill houar shomoy
+    crash-cascade-e bogus "failed" record write hote pare (live example:
+    headless browser crash hoar por extraction script-er error-catch loop
+    legitimately-notprocessed shob baki file-er jonno fake
+    "detected:false" record likhe geche, real detection-failure na) — eigulo
+    na chenle future resume shei file-gulo-ke "already tried, failed" bole
+    forever skip kore jabe, which is wrong.
 
 Niyom: prottek commit-e related suite + full gate 1x; prottek group shesh-e full gate 3x. Port 3000 server stop/restart korbe na (lagle amake bolo); test-e alada port + temp store/temp CSV. Push/deploy na. Prottek group shesh-e chhoto report.

@@ -113,6 +113,19 @@ function makeLocalClient() {
       return entry.v;
     },
     async set(key, value, opts) {
+      // nx (2026-12, direct instruction) - mirrors the real @upstash/redis
+      // client's SET...NX: set only if the key doesn't already exist (or
+      // has expired), atomically from the CALLER's point of view (this
+      // whole function body runs synchronously, no await before the
+      // existence check and the write - never a window for another call
+      // to interleave). Used for store-level compare-and-set locking
+      // (deviceBindingService's device-owner claim) that must also be
+      // correct for the real multi-instance Redis client, not just this
+      // single-process local-file stand-in.
+      if (opts && opts.nx) {
+        const existing = values[key];
+        if (existing && !isExpired(existing)) return null;
+      }
       const ex = opts && opts.ex ? Date.now() + opts.ex * 1000 : null;
       values[key] = { v: value, exp: ex };
       persist();

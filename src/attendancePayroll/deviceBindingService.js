@@ -78,6 +78,24 @@ async function saveBinding(empCode, deviceId, by) {
   return record;
 }
 
+// Store-level compare-and-set (2026-12, direct instruction - replaces an
+// earlier in-process promise-chain mutex here, which only serializes
+// calls within ONE Node process and would NOT protect against two
+// different server instances/processes racing the same claim; this one
+// is correct regardless of how many instances are running, since the
+// atomicity lives in the Redis store itself, not in this process's
+// memory). SET ... NX only succeeds if the key doesn't already exist -
+// when two concurrent first-logins from two different employees both
+// try to claim the same brand-new deviceId, Redis itself guarantees
+// only one SET NX call can ever win; the loser reads back the real
+// winner below instead of ever having written anything.
+async function claimDeviceOwner(deviceId, empCode) {
+  const redis = getClient();
+  if (!redis) return false;
+  const result = await redis.set(DEVICE_OWNER_PREFIX + deviceId, empCode, { nx: true });
+  return result === 'OK';
+}
+
 // Owner/Full-access-only action (enforced by the ROUTE, not here, same
 // convention as every other service file in this feature) - clears the
 // binding entirely so the NEXT login from any device auto-binds, and
@@ -101,6 +119,19 @@ async function resetBinding(empCode, by) {
 // The core login-time hook - called from attendxRoutes.js right after a
 // successful OTP/one-time-code verify, BEFORE issueSession. Never issues
 // a session itself - just reports whether the caller may proceed.
+//
+// checkDeviceAndMaybeBind is a check-then-act sequence (read "is this
+// device/employee already bound", decide, THEN bind) - two first-logins
+// racing (two different employees both claiming the same brand-new
+// deviceId) could otherwise both pass the "not yet claimed" check before
+// either write lands, letting both bind and defeating the one-device-
+// one-employee anti-buddy-punching rule entirely. Found live during the
+// group-6 policy-race audit (2026-12). Fixed with a STORE-LEVEL atomic
+// claim (claimDeviceOwner, SET...NX) rather than an in-process mutex -
+// correct regardless of how many server instances/processes are
+// running, not just within one (see ROADMAP.md's own note on the
+// current single-container deployment vs. this guarantee - this fix
+// does not depend on that confirmation at all).
 async function checkDeviceAndMaybeBind(empCode, deviceId) {
   const normalizedDeviceId = String(deviceId || '').trim();
   if (!normalizedDeviceId) return { ok: true, bound: true }; // no deviceId sent at all - nothing to bind against, fail open (never block a login over a missing client-side value)
@@ -112,25 +143,39 @@ async function checkDeviceAndMaybeBind(empCode, deviceId) {
     return { ok: true, bound: true, sharedDeviceTest: true };
   }
   const existing = await getBinding(empCode);
-  if (!existing) {
-    // Rule: the same device can't be bound to a DIFFERENT employee either -
-    // checked even on this employee's own first-ever login.
-    const ownerOfDevice = await getDeviceOwner(normalizedDeviceId);
-    if (ownerOfDevice && ownerOfDevice !== empCode) {
-      await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'login-blocked-device-in-use', before: null, after: { empCode, deviceId: normalizedDeviceId, ownerOfDevice }, source: 'auto' });
-      return { ok: false, error: 'This device is already linked to another employee’s account. Kindly contact HR.' };
-    }
+  if (existing) {
+    if (existing.deviceId === normalizedDeviceId) return { ok: true, bound: true };
+    // Different device than this employee's own bound one - blocked
+    // outright, never silently re-bound and never turned into a
+    // request. HR must proactively use "Reset device" once satisfied
+    // this is genuine. Read-only against `existing` - no write race here.
+    await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'login-blocked-new-device', before: existing, after: { empCode, deviceId: normalizedDeviceId }, source: 'auto' });
+    return { ok: false, error: 'This account is logged in on another device. Kindly contact HR to reset your device.' };
+  }
+
+  // First-ever login for this employee: atomically claim the device-owner
+  // reverse index before writing anything else. Only one concurrent
+  // caller can ever win this claim for a given deviceId - Redis itself
+  // guarantees it, not this process.
+  const won = await claimDeviceOwner(normalizedDeviceId, empCode);
+  if (won) {
     await saveBinding(empCode, normalizedDeviceId, 'auto-first-login');
     await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'first-bind', before: null, after: { empCode, deviceId: normalizedDeviceId }, source: 'auto' });
     return { ok: true, bound: true, firstBind: true };
   }
-  if (existing.deviceId === normalizedDeviceId) return { ok: true, bound: true };
 
-  // Different device than this employee's own bound one - blocked outright,
-  // never silently re-bound and never turned into a request. HR must
-  // proactively use "Reset device" once satisfied this is genuine.
-  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'login-blocked-new-device', before: existing, after: { empCode, deviceId: normalizedDeviceId }, source: 'auto' });
-  return { ok: false, error: 'This account is logged in on another device. Kindly contact HR to reset your device.' };
+  // Lost the claim - someone already holds this deviceId. Re-read who:
+  // a genuinely concurrent duplicate call from THIS SAME empCode (e.g.
+  // two tabs/retries) is harmless and still a successful first-bind;
+  // any OTHER owner is the real buddy-punching case this rule exists
+  // to stop.
+  const ownerOfDevice = await getDeviceOwner(normalizedDeviceId);
+  if (ownerOfDevice === empCode) {
+    await saveBinding(empCode, normalizedDeviceId, 'auto-first-login');
+    return { ok: true, bound: true, firstBind: true };
+  }
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'login-blocked-device-in-use', before: null, after: { empCode, deviceId: normalizedDeviceId, ownerOfDevice }, source: 'auto' });
+  return { ok: false, error: 'This device is already linked to another employee’s account. Kindly contact HR.' };
 }
 
 // HR-facing "Flagged" list feed - every blocked login attempt (a new
@@ -142,6 +187,6 @@ async function listBlockedLoginAttempts(limit) {
 }
 
 module.exports = {
-  getBinding, saveBinding, resetBinding, checkDeviceAndMaybeBind, listBlockedLoginAttempts,
+  getBinding, getDeviceOwner, saveBinding, resetBinding, checkDeviceAndMaybeBind, listBlockedLoginAttempts,
   sharedDeviceTestModeEnabled
 };

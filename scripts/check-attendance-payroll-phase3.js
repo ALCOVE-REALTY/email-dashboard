@@ -1004,6 +1004,20 @@ async function main() {
       const r = await deviceBindingService.checkDeviceAndMaybeBind('PC-OTHER-EMP', 'device-R');
       return r.ok === true && r.firstBind === true;
     });
+    await checkAsync('CONCURRENT 2-LOGIN RACE (2026-12, direct instruction): two different employees first-logging-in from the SAME brand-new device at once - exactly one binds, the other is blocked, proving the store-level atomic claim (not an in-process mutex, which would not protect this across instances)', async () => {
+      const [r1, r2] = await Promise.all([
+        deviceBindingService.checkDeviceAndMaybeBind('PC-RACE-A', 'device-RACE-1'),
+        deviceBindingService.checkDeviceAndMaybeBind('PC-RACE-B', 'device-RACE-1')
+      ]);
+      const winners = [r1, r2].filter((r) => r.ok === true && r.firstBind === true);
+      const losers = [r1, r2].filter((r) => r.ok === false);
+      if (winners.length !== 1 || losers.length !== 1) return false;
+      if (!/already linked to another employee/i.test(losers[0].error)) return false;
+      const bindingA = await deviceBindingService.getBinding('PC-RACE-A');
+      const bindingB = await deviceBindingService.getBinding('PC-RACE-B');
+      const boundToRaceDevice = [bindingA, bindingB].filter((b) => b && b.deviceId === 'device-RACE-1');
+      return boundToRaceDevice.length === 1 && (await deviceBindingService.getDeviceOwner('device-RACE-1')) === boundToRaceDevice[0].empCode;
+    });
     await checkAsync('AP_ALLOW_SHARED_DEVICE_TEST alone (without local-store mode) has NO effect - the real one-device-one-employee rule still blocks', async () => {
       const prevFlag = process.env.AP_ALLOW_SHARED_DEVICE_TEST;
       process.env.AP_ALLOW_SHARED_DEVICE_TEST = '1';
