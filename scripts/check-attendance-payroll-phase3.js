@@ -1334,6 +1334,55 @@ async function main() {
       const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/:empCode/clear-punch-flag', { email: 'full-p3@test.local', params: { empCode: 'PC4' } });
       return res.status !== 403 && res.body.ok === true;
     });
+
+    console.log('='.repeat(70));
+    console.log('Part C - punchFlagService.voidPunch() + POST /punches/:id/void (2026-12, direct instruction, live incident AR000356) - Owner only, reason mandatory, never an edit/delete');
+    console.log('='.repeat(70));
+    let voidablePunchId;
+    await checkAsync('seed a real E1 punch to void', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      voidablePunchId = r.record && r.record.id;
+      return r.ok === true && Boolean(voidablePunchId);
+    });
+    await checkAsync('voidPunch() refuses with no reason', async () => (await punchFlagService.voidPunch(voidablePunchId, '', 'owner@test.local')).ok === false);
+    await checkAsync('voidPunch() refuses with a blank/whitespace-only reason', async () => (await punchFlagService.voidPunch(voidablePunchId, '   ', 'owner@test.local')).ok === false);
+    await checkAsync('voidPunch() returns a clean error for a punch id that does not exist, never a crash', async () => (await punchFlagService.voidPunch('no-such-id', 'test', 'owner@test.local')).ok === false);
+    await checkAsync('voidPunch() marks the real punch voided, preserving every original field (score/dist/GPS/timestamps), never an edit of them', async () => {
+      const before = await punchService.getRecord(voidablePunchId);
+      const result = await punchFlagService.voidPunch(voidablePunchId, 'Face-match test — other person', 'owner@test.local');
+      if (!result.ok) return false;
+      const after = result.record;
+      return after.voided === true && after.voidReason === 'Face-match test — other person' && after.voidedBy === 'owner@test.local'
+        && typeof after.voidedAt === 'number' && after.empCode === before.empCode && after.serverTs === before.serverTs
+        && after.lat === before.lat && after.lng === before.lng && JSON.stringify(after.face) === JSON.stringify(before.face);
+    });
+    await checkAsync('voidPunch() refuses a second void on an already-voided punch, never a double-void', async () => (await punchFlagService.voidPunch(voidablePunchId, 'again', 'owner@test.local')).ok === false);
+    await checkAsync('the void itself is audit-logged (action: punch-voided)', async () => {
+      const settingsAuditLog = require('../src/aiAssistant/settingsAuditLog');
+      const entries = await settingsAuditLog.listSettingsAudit('attendance-payroll-punch-flags', 50);
+      return entries.some((e) => e.action === 'punch-voided' && e.after && e.after.empCode === 'E1' && e.after.voided === true);
+    });
+    let secondVoidablePunchId;
+    await checkAsync('seed a second real E1 punch for the route-gating tests', async () => {
+      advanceClock(70000);
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      secondVoidablePunchId = r.record && r.record.id;
+      return r.ok === true && Boolean(secondVoidablePunchId);
+    });
+    await checkAsync('POST /punches/:id/void - Full access gets 403 (Owner-only, stricter than every other punch-flag route)', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/punches/:id/void', { email: 'full-p3@test.local', params: { id: secondVoidablePunchId }, body: { reason: 'test' } });
+      return res.status === 403;
+    });
+    await checkAsync('POST /punches/:id/void - the real Owner succeeds and the record is actually voided', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/punches/:id/void', { email: process.env.AP_OWNER_EMAIL, params: { id: secondVoidablePunchId }, body: { reason: 'Face-match test — other person' } });
+      if (res.status === 403 || !res.body.ok) return false;
+      const stored = await punchService.getRecord(secondVoidablePunchId);
+      return stored.voided === true && stored.voidReason === 'Face-match test — other person';
+    });
+    await checkAsync('POST /punches/:id/void - Owner with no reason in the body gets a clean 400, never a crash', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/punches/:id/void', { email: process.env.AP_OWNER_EMAIL, params: { id: 'no-such-id' }, body: {} });
+      return res.status === 400 && res.body.ok === false;
+    });
   } finally {
     employeeService.getEmployeeData = origGetEmployeeData;
     whatsappGatewayFacade.sendWhatsAppMessage = origSend;

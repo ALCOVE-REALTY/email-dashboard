@@ -229,7 +229,34 @@ async function clearFlag(empCode, by) {
   return { ok: true };
 }
 
+// Owner-only "void" (2026-12, direct instruction, live incident AR000356 -
+// the 18:04:21 punch another person's face matched into). ap_punches is
+// otherwise insert-only/append-only by design (no edit/delete route exists
+// for any role) - this is a deliberate, explicit, reason-mandatory
+// EXCEPTION to that, never a general edit: it only ever adds a
+// voided/voidReason/voidedBy/voidedAt marker on top of the original record
+// (every original field - score, dist, GPS, timestamps - stays exactly as
+// it was), is audit-logged the same way every other owner action here is,
+// and the route gate (see attendancePayrollRoutes.js) requires the real
+// Owner specifically, stricter than every other punch-flag action above.
+async function voidPunch(punchId, reason, by) {
+  const cleanReason = reason && String(reason).trim();
+  if (!cleanReason) return { ok: false, error: 'A reason is required to void a punch.' };
+  const punchService = require('./punchService');
+  const record = await punchService.getRecord(punchId);
+  if (!record) return { ok: false, error: 'Punch record not found.' };
+  if (record.voided) return { ok: false, error: 'This punch is already voided.' };
+  const before = Object.assign({}, record);
+  const after = Object.assign({}, record, {
+    voided: true, voidReason: cleanReason, voidedBy: by || null, voidedAt: Date.now()
+  });
+  await punchService.saveRecord(after);
+  await settingsAuditLog.logSettingsAudit(FLAG_AUDIT_GROUP, { action: 'punch-voided', before, after, source: by || null });
+  return { ok: true, record: after };
+}
+
 module.exports = {
   isBlocked, getBlock, blockEmployee, unblockEmployee, recordSpoofRejection,
-  listFlaggedPunches, listCurrentlyBlocked, clearFlag, isSpoofReason, isSuspectedSpoofReason, spoofBlockThreshold
+  listFlaggedPunches, listCurrentlyBlocked, clearFlag, isSpoofReason, isSuspectedSpoofReason, spoofBlockThreshold,
+  voidPunch
 };

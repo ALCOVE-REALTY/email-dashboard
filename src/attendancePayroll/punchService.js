@@ -601,5 +601,9 @@ async function recordCalibrationAttempt({ empCode, faceDescriptors, antiSpoofFra
 module.exports = {
   listRecords, listForEmployee, recordPunch, recordCalibrationAttempt, todayState, resolveMode,
   getFaceLockRemainingMs, listCurrentlyLocked, clearFaceLock, FACE_FAIL_MAX, FACE_LOCK_MS,
-  UNAUTHORIZED_FACE_MESSAGE, debugPunchEnabled
+  UNAUTHORIZED_FACE_MESSAGE, debugPunchEnabled,
+  // Record-level read/write (2026-12, direct instruction - Owner-only void
+  // route, punchFlagService.js's own voidPunch()) - plain CRUD, never the
+  // face-matching logic itself, which stays untouched by this export.
+  getRecord, saveRecord
 };
