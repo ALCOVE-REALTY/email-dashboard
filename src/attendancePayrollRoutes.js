@@ -483,6 +483,31 @@ const MISC_POLICY_FIELDS = {
   esicER: { real: 'esicErRate', min: 0, max: 100, scale: 0.01 },
   otMult: { real: 'otMultiplier', min: 0, max: 10 }
 };
+// GET is gated by the normal apPolicy view permission (whoever can see the
+// Policy page can read its current values) - only the write side (POST,
+// just below) is the stricter Owner/Full-access-only gate from the
+// comment above. Converts the real stored shape back to the demo's own
+// percent-number/digits-string shape, the exact inverse of POST's own
+// scale/hrWa handling, so the console's write-hook (C14 group 6) can
+// resync POLICY after a write with no extra conversion of its own.
+router.get('/policy', async (req, res) => {
+  const access = await gateView(req, res, 'apPolicy');
+  if (!access) return;
+  const policy = await policyService.getPolicy();
+  const unscale = (n) => Math.round(n * 100 * 10000) / 10000; // undo POST's *0.01, rounded clean of float drift
+  res.json({
+    ok: true,
+    wfhCap: policy.wfhMonthlyCap,
+    plAnnual: policy.plAnnual,
+    pfCeiling: policy.pfCeiling,
+    pfRate: unscale(policy.pfRate),
+    esicLimit: policy.esicLimit,
+    esicEE: unscale(policy.esicEeRate),
+    esicER: unscale(policy.esicErRate),
+    otMult: policy.otMultiplier,
+    hrWa: policy.hrWhatsappNumber
+  });
+});
 router.post('/policy', async (req, res) => {
   const access = await gateOwnerOrFullAccess(req, res);
   if (!access) return;

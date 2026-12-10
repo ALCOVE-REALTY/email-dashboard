@@ -105,6 +105,52 @@ shudhu Subhodeep DB details dile shuru, nijer theke na):
   - Ei section shudhu documentation — baki SQL driver-er kaj (ap_*Service.js file-gulo
     actually SQL-e switch kora) ekhono likha hoyni; eta notun, alada, explicitly-approved
     step hisebe hobe.
+  - **Read-modify-write race fix — MANDATORY in the SQL switch-over (2026-12, direct
+    instruction, found live while testing C14 group 6)**: `policyService.updatePolicy`
+    was a plain read-whole-blob → merge patch → write-whole-blob-back with no locking -
+    two concurrent single-field saves (exactly the Policy page's own group-6 write-hook,
+    two `setPol()` calls fired close together) could silently lose one of them (whichever
+    call's write landed first got overwritten by the second call's merge of the now-STALE
+    state it had already read). Patched for NOW with an in-process promise-chain mutex in
+    `policyService.js` (correct only because this app currently runs as a single Node
+    process per deployment - confirmed no `cluster`/PM2/worker-fork anywhere in this
+    codebase; Alcove Deploy's own container/replica count is outside this repo and not
+    independently verifiable here - ASK Subhodeep to confirm single-instance before
+    relying on this held true in production, and this in-process mutex stops working the
+    moment that's no longer true, e.g. multiple replicas behind a load balancer). The SQL
+    migration MUST replace every one of the same-class read-modify-write patterns found in
+    this audit with a real DB transaction + row lock (`SELECT ... FOR UPDATE`) or an
+    optimistic version column (`WHERE version = ?` on the UPDATE, retry on 0 rows affected)
+    - never left as an in-process JS mutex once there's a real SQL driver (that only
+    protects one process; a DB-level lock is what's actually correct under any number of
+    app instances). Services found with this SAME pattern (not fixed yet, per instruction -
+    fix goes into the SQL switch-over itself, not before):
+    - `ruleVersionEngine.js` (`applyRV`/`applyObj`/`setAssignment`/`saveShift`/
+      `savePolicy`/`bulkAssign`/`deleteShift`/`deletePolicy`/`deleteFromVersion`) - HIGH
+      risk, same routine "admin saves several fields in a row" shape that just bit
+      policyService.
+    - `payrollService.js` (`runStep`) - HIGH risk, a payroll run's `approvals`/`steps`
+      object read-modified-written per step; two approval tiers signed off close together
+      could silently lose one sign-off.
+    - `deviceBindingService.js` (`checkDeviceAndMaybeBind`) - HIGH risk, a genuine
+      check-then-act race (read "is this device/employee already bound", decide, THEN
+      bind) - a true security-control bypass risk, not just data loss, if two logins race.
+    - `sectionAccessService.js` (`upsertAccess`), `leaveRequestService.js`
+      (`decideRequest` and its sibling update functions), `outdoorRequestService.js`
+      (decide), `outdoorAccessService.js` (revoke), `employeeAuthService.js` (OTP record
+      attempts/lock updates), `faceTemplateService.js`, `salaryService.js`,
+      `punchFlagService.js` (block/unblock/clear/void) - MEDIUM risk, each keyed by one
+      record's own unique id rather than one shared blob, so a collision needs two
+      concurrent actions on the literal SAME record (less routine than the HIGH-risk
+      group above, but the same unprotected read-modify-write shape underneath).
+    - `coLedgerService.js` (`decideCoCredit`) - LOW risk: it fully overwrites the decision
+      record rather than merging fields, so a race only picks whichever call lands last
+      (an acceptable "last HR action wins" outcome for a single decision field) - its
+      audit-log `before` snapshot can be stale under a tight race, not the stored value.
+    - NOT affected (verified): `leaveService.js` (`balancesFor`) and `coLedgerService.js`
+      (`buildLedger`/`availableBalance`) - both are pure derived reads computed fresh from
+      the full ledger every call, never a stored running total that gets read-modified-
+      written.
 
 Tech rules (PERMANENT, direct instruction, 2026-12) — ei project-e je kono notun
 library/model/service/dependency add korar age:

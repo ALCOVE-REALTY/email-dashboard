@@ -139,15 +139,35 @@ async function getPolicy() {
   } catch (err) { return Object.assign({}, DEFAULT_POLICY); }
 }
 
+// updatePolicy is read-modify-write (read the whole blob, merge the patch,
+// write the whole blob back) - two calls overlapping (e.g. the Policy page's
+// group-6 write-hook firing a single-key PATCH per field, two fields changed
+// in quick succession) can otherwise race: the second call's own read can
+// land before the first call's write, silently losing the first call's
+// change once the second call writes back its own merge of the STALE state.
+// Found live while testing group 6 (two sequential setPol() calls for
+// esicEE/esicER - the second write silently discarded the first). Fixed
+// with an in-process promise-chain mutex - this app runs as a single Node
+// process per deployment (no cluster/multi-instance - see CLAUDE.md's own
+// "Deployment" section), so serializing every call through one chain here
+// fully closes the race with no new dependency and no cross-process lock
+// needed.
+let updateQueue = Promise.resolve();
 async function updatePolicy(patch, by) {
   const redis = getClient();
   if (!redis) return { ok: false, error: 'Store unavailable.' };
-  const before = await getPolicy();
-  const after = Object.assign({}, before, patch);
-  after.livenessMode = normalizeLivenessMode(after.livenessMode);
-  await redis.set(POLICY_KEY, JSON.stringify(after));
-  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'saved', before, after, source: by || null });
-  return { ok: true, policy: after };
+  const run = updateQueue.then(async () => {
+    const before = await getPolicy();
+    const after = Object.assign({}, before, patch);
+    after.livenessMode = normalizeLivenessMode(after.livenessMode);
+    await redis.set(POLICY_KEY, JSON.stringify(after));
+    await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'saved', before, after, source: by || null });
+    return { ok: true, policy: after };
+  });
+  // Never let one failed/rejected update permanently wedge the queue for
+  // every update after it - the chain always advances, even on failure.
+  updateQueue = run.catch(() => {});
+  return run;
 }
 
 module.exports = { DEFAULT_POLICY, getPolicy, updatePolicy, wbProfessionalTax, normalizeLivenessMode };

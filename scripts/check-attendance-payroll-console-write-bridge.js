@@ -27,6 +27,19 @@ async function checkAsync(label, fn) {
   try { check(label, await fn()); }
   catch (err) { fail++; failures.push(label + ' (threw: ' + err.message + ')'); console.log('[FAIL]', label, '- threw:', err.message); }
 }
+// Waits for a real state instead of a fixed sleep - used where a check fires
+// 2+ async write-hook calls back to back (a single fixed waitForTimeout that
+// works fine for one round trip can fall short for two under real CPU load,
+// e.g. a concurrent background job on the same machine).
+async function pollUntil(fn, timeoutMs, intervalMs) {
+  const deadline = Date.now() + (timeoutMs || 5000);
+  for (;;) {
+    const result = await fn();
+    if (result) return result;
+    if (Date.now() >= deadline) return result;
+    await new Promise((r) => setTimeout(r, intervalMs || 100));
+  }
+}
 
 const PORT = 54881;
 // The demo's own client-side "who am I" (S.hrEmail) defaults to this exact
@@ -701,6 +714,65 @@ async function main() {
       const record = await sectionAccessService.getAccessRecord('new.grantee@test.com');
       const localCount = await page.evaluate(() => HRUSERS.filter((u) => u.email === 'new.grantee@test.com').length);
       return record && record.permission === 'View only' && record.name === 'New Grantee' && record.active === true && localCount === 1;
+    });
+
+    console.log('='.repeat(70));
+    console.log('Policy (C14 group 6) - setPol(wfhCap/plAnnual/pfCeiling/pfRate/esicLimit/esicEE/esicER/otMult/hrWa), real server-first via POST /api/attendance/policy, each as its own single-key partial PATCH');
+    console.log('='.repeat(70));
+    await checkAsync('page load syncs POLICY\'s misc fields from the real server defaults (GET /api/attendance/policy), not the demo\'s own hardcoded literals', async () => {
+      await page.evaluate(() => { go('policy'); });
+      await page.waitForSelector('text=Payroll & statutory', { timeout: 5000 });
+      return page.evaluate(() => POLICY.wfhCap === 4 && POLICY.plAnnual === 15 && POLICY.pfCeiling === 15000 && POLICY.pfRate === 12 && POLICY.esicLimit === 21000 && POLICY.esicEE === 0.75 && POLICY.esicER === 3.25 && POLICY.otMult === 0 && POLICY.hrWa === '919830000001');
+    });
+    await checkAsync('setPol("wfhCap",...) saves via the real route as its own single-key PATCH, every other field on the real store stays at its default', async () => {
+      await page.evaluate(() => { setPol('wfhCap', '6', 'number'); });
+      const policy = await pollUntil(async () => {
+        const p = await policyService.getPolicy();
+        return p.wfhMonthlyCap === 6 ? p : null;
+      }, 5000, 150) || await policyService.getPolicy();
+      return policy.wfhMonthlyCap === 6 && policy.plAnnual === 15 && policy.pfRate === 0.12;
+    });
+    await checkAsync('setPol("pfRate",...) saves the real fraction (12.5% -> 0.125), the demo\'s own plain-percentage number is never sent as a fraction itself', async () => {
+      await page.evaluate(() => { setPol('pfRate', '12.5', 'number'); });
+      const policy = await pollUntil(async () => {
+        const p = await policyService.getPolicy();
+        return p.pfRate === 0.125 ? p : null;
+      }, 5000, 150) || await policyService.getPolicy();
+      return policy.pfRate === 0.125;
+    });
+    await checkAsync('setPol("esicEE",...) and setPol("esicER",...) each save their own real fraction independently', async () => {
+      await page.evaluate(() => { setPol('esicEE', '1', 'number'); setPol('esicER', '4', 'number'); });
+      const policy = await pollUntil(async () => {
+        const p = await policyService.getPolicy();
+        return (p.esicEeRate === 0.01 && p.esicErRate === 0.04) ? p : null;
+      }, 5000, 150) || await policyService.getPolicy();
+      return policy.esicEeRate === 0.01 && policy.esicErRate === 0.04;
+    });
+    await checkAsync('setPol("hrWa",...) saves the real digits-only string, type "text" so no Number() conversion is attempted', async () => {
+      await page.evaluate(() => { setPol('hrWa', '919812345678', 'text'); });
+      const policy = await pollUntil(async () => {
+        const p = await policyService.getPolicy();
+        return p.hrWhatsappNumber === '919812345678' ? p : null;
+      }, 5000, 150) || await policyService.getPolicy();
+      return policy.hrWhatsappNumber === '919812345678';
+    });
+    await checkAsync('a server-side rejection (hrWa too short) never reaches the original demo setPol - POLICY.hrWa (local) stays at the last real, saved value, never the rejected one', async () => {
+      await page.evaluate(() => { setPol('hrWa', '123', 'text'); });
+      await page.waitForTimeout(600); // the rejection path has nothing to poll FOR (we're proving nothing changes) - a generous fixed wait is the correct tool here
+      const policy = await policyService.getPolicy();
+      const localUnchanged = await page.evaluate(() => POLICY.hrWa === '919812345678');
+      return policy.hrWhatsappNumber === '919812345678' && localUnchanged;
+    });
+    await checkAsync('RESTORE GUARD: restore()\'s own localStorage merge can never leave POLICY\'s misc fields clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old demo defaults) in localStorage and calling restore(), the page re-syncs every misc field back to the real server values', async () => {
+      await page.evaluate(() => {
+        localStorage.setItem('attendx_core4', JSON.stringify({ POLICY: { wfhCap: 99, plAnnual: 1, pfRate: 1, esicEE: 77, esicER: 1, hrWa: '000', demoMode: true } }));
+        restore();
+      });
+      return pollUntil(() => page.evaluate(() => POLICY.wfhCap === 6 && POLICY.pfRate === 12.5 && POLICY.esicEE === 1 && POLICY.esicER === 4 && POLICY.hrWa === '919812345678'), 5000, 150);
+    });
+    await checkAsync('cleanup: restore misc policy defaults for any later suite run against this same store', async () => {
+      await policyService.updatePolicy({ wfhMonthlyCap: 4, plAnnual: 15, pfCeiling: 15000, pfRate: 0.12, esicLimit: 21000, esicEeRate: 0.0075, esicErRate: 0.0325, otMultiplier: 0, hrWhatsappNumber: '919830000001' }, OWNER_EMAIL);
+      return true;
     });
 
     console.log('='.repeat(70));

@@ -730,19 +730,63 @@
       POLICY.spoofMode = data.spoofMode;
     });
   }
+
+  // ---------------- MISC POLICY (C14 group 6) ----------------
+  //
+  // The remaining setPol() keys from the Policy page (V.policy) - wfhCap/
+  // plAnnual/pfCeiling/pfRate/esicLimit/esicEE/esicER/otMult/hrWa - now go
+  // through the real POST /api/attendance/policy route (already complete,
+  // server-side, from an earlier session). Unlike group 4's matching-
+  // settings triple, this route accepts an arbitrary PARTIAL set of keys
+  // per call, so each field only ever sends itself - no need to resend
+  // the other 8 unchanged values. No percent/fraction conversion needed
+  // here: the demo's own POLICY object already stores pfRate/esicEE/esicER
+  // as plain percentage numbers (confirmed against demo-engine.js's own
+  // initial state, e.g. pfRate:12, esicEE:0.75, esicER:3.25), exactly what
+  // the server's MISC_POLICY_FIELDS scale:0.01 expects to receive - the
+  // route itself does the %-to-fraction conversion on the way in, and its
+  // GET mirror undoes it on the way out (see refreshMiscPolicy below).
+  // cutoff/geoRadius/mpLop have no working onchange in the demo UI at all
+  // (confirmed, apBridgeService.js's own comment) - nothing to wire here.
+  var MISC_SETPOL_KEYS = { wfhCap: 1, plAnnual: 1, pfCeiling: 1, pfRate: 1, esicLimit: 1, esicEE: 1, esicER: 1, otMult: 1, hrWa: 1 };
+  function refreshMiscPolicy() {
+    return fetch('/api/attendance/policy').then(parseJsonOrThrow).then(function (data) {
+      POLICY.wfhCap = data.wfhCap;
+      POLICY.plAnnual = data.plAnnual;
+      POLICY.pfCeiling = data.pfCeiling;
+      POLICY.pfRate = data.pfRate;
+      POLICY.esicLimit = data.esicLimit;
+      POLICY.esicEE = data.esicEE;
+      POLICY.esicER = data.esicER;
+      POLICY.otMult = data.otMult;
+      POLICY.hrWa = data.hrWa;
+    });
+  }
   function wrapSetPol() {
     if (typeof setPol !== 'function') return;
     var origSetPol = setPol;
     setPol = function (k, v, t) {
       var args = arguments;
-      if (!MATCHING_SETPOL_KEYS[k]) { return origSetPol.apply(this, args); }
-      var value = t === 'number' ? Number(v) : v;
-      var faceThreshold = k === 'faceTh' ? value : Number(POLICY.faceTh);
-      var livenessMode = k === 'faceLive' ? value : POLICY.faceLive;
-      var spoofMode = k === 'spoofMode' ? value : POLICY.spoofMode;
-      runButtonAction(function () {
-        return postJson('/api/attendance/policy/matching', { faceThreshold: faceThreshold, livenessMode: livenessMode, spoofMode: spoofMode });
-      }).then(function () { origSetPol.apply(this, args); }).catch(function () {});
+      if (MATCHING_SETPOL_KEYS[k]) {
+        var value = t === 'number' ? Number(v) : v;
+        var faceThreshold = k === 'faceTh' ? value : Number(POLICY.faceTh);
+        var livenessMode = k === 'faceLive' ? value : POLICY.faceLive;
+        var spoofMode = k === 'spoofMode' ? value : POLICY.spoofMode;
+        runButtonAction(function () {
+          return postJson('/api/attendance/policy/matching', { faceThreshold: faceThreshold, livenessMode: livenessMode, spoofMode: spoofMode });
+        }).then(function () { origSetPol.apply(this, args); }).catch(function () {});
+        return;
+      }
+      if (MISC_SETPOL_KEYS[k]) {
+        var miscValue = t === 'number' ? Number(v) : v;
+        var payload = {};
+        payload[k] = miscValue;
+        runButtonAction(function () {
+          return postJson('/api/attendance/policy', payload);
+        }).then(function () { origSetPol.apply(this, args); }).catch(function () {});
+        return;
+      }
+      return origSetPol.apply(this, args);
     };
   }
 
@@ -870,12 +914,12 @@
   // too. Every OTHER field restore() touches (LEAVES/DEPTS/COAPP/LADJ/
   // HRUSERS/WISH/AUDIT) is deliberately left as-is here - out of scope for
   // these groups, addressed by each field's own C14 group as it's built.
-  // POLICY is now PARTIALLY in scope (C14 group 4) - refreshMatchingPolicy()
-  // re-syncs only faceTh/faceLive/spoofMode after restore()'s own unguarded
-  // `Object.assign(POLICY,o.POLICY)` merge, which could otherwise clobber
-  // these 3 real, server-bridged fields with stale demo localStorage data;
-  // every other POLICY key restore() touches stays demo-local until C14
-  // group 6.
+  // POLICY is now fully in scope (C14 groups 4+6) - refreshMatchingPolicy()
+  // and refreshMiscPolicy() together re-sync every server-bridged POLICY
+  // key after restore()'s own unguarded `Object.assign(POLICY,o.POLICY)`
+  // merge, which could otherwise clobber them with stale demo localStorage
+  // data. cutoff/geoRadius/mpLop remain demo-local only (no working onchange
+  // in the UI at all, see MISC_SETPOL_KEYS' own comment above).
   function wrapRestore() {
     if (typeof restore !== 'function') return;
     var origRestore = restore;
@@ -886,6 +930,7 @@
       refreshHol().catch(function () {});
       refreshSites().catch(function () {});
       refreshMatchingPolicy().catch(function () {});
+      refreshMiscPolicy().catch(function () {});
       refreshAudit(S.af).catch(function () {});
     };
   }
@@ -921,13 +966,14 @@
   wrapAddHr();
   wrapGo();
   wrapRestore();
-  // One-time boot-time RV/HOL/SITES/matching-policy re-sync (see
-  // wrapRestore's own comment above) - undoes whatever the page's own
-  // unconditional restore() call already did to RV/HOL/HOLT/SITES/POLICY
-  // before this file loaded.
+  // One-time boot-time RV/HOL/SITES/policy re-sync (see wrapRestore's own
+  // comment above) - undoes whatever the page's own unconditional
+  // restore() call already did to RV/HOL/HOLT/SITES/POLICY before this
+  // file loaded.
   refreshRv().catch(function () {});
   refreshHol().catch(function () {});
   refreshSites().catch(function () {});
   refreshMatchingPolicy().catch(function () {});
+  refreshMiscPolicy().catch(function () {});
   refreshAudit(S.af).catch(function () {});
 })();
