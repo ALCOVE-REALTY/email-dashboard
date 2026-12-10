@@ -657,29 +657,39 @@ async function main() {
       await page.evaluate(() => { go('faces'); });
       await page.waitForSelector('text=Matching settings', { timeout: 5000 });
       await page.evaluate(() => { setPol('faceTh', '0.45', 'number'); });
-      await page.waitForTimeout(400);
-      const policy = await policyService.getPolicy();
-      return policy.faceThreshold === 0.45 && policy.livenessMode === 'ai' && policy.spoofMode === 'shadow';
+      // Polls for the real server-persisted state instead of a fixed sleep
+      // (2026-12 fix - a fixed wait here raced the async POST under CPU
+      // load, exactly the "fixed sleep racing a wall-clock threshold"
+      // anti-pattern already documented/fixed elsewhere in this file for
+      // check-duplicate-send-incident.js's own restart test).
+      const policy = await pollUntil(async () => {
+        const p = await policyService.getPolicy();
+        return (p.faceThreshold === 0.45 && p.livenessMode === 'ai' && p.spoofMode === 'shadow') ? p : null;
+      }, 4000, 100);
+      return Boolean(policy) && policy.faceThreshold === 0.45 && policy.livenessMode === 'ai' && policy.spoofMode === 'shadow';
     });
     await checkAsync('setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default', async () => {
       await page.evaluate(() => { setPol('faceLive', 'ai_strict', 'text'); });
-      await page.waitForTimeout(400);
-      const policy = await policyService.getPolicy();
-      return policy.faceThreshold === 0.45 && policy.livenessMode === 'ai_strict' && policy.spoofMode === 'shadow';
+      const policy = await pollUntil(async () => {
+        const p = await policyService.getPolicy();
+        return (p.faceThreshold === 0.45 && p.livenessMode === 'ai_strict' && p.spoofMode === 'shadow') ? p : null;
+      }, 4000, 100);
+      return Boolean(policy) && policy.faceThreshold === 0.45 && policy.livenessMode === 'ai_strict' && policy.spoofMode === 'shadow';
     });
     await checkAsync('setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were', async () => {
       await page.evaluate(() => { setPol('spoofMode', 'enforce', 'text'); });
-      await page.waitForTimeout(400);
-      const policy = await policyService.getPolicy();
-      return policy.faceThreshold === 0.45 && policy.livenessMode === 'ai_strict' && policy.spoofMode === 'enforce';
+      const policy = await pollUntil(async () => {
+        const p = await policyService.getPolicy();
+        return (p.faceThreshold === 0.45 && p.livenessMode === 'ai_strict' && p.spoofMode === 'enforce') ? p : null;
+      }, 4000, 100);
+      return Boolean(policy) && policy.faceThreshold === 0.45 && policy.livenessMode === 'ai_strict' && policy.spoofMode === 'enforce';
     });
     await checkAsync('RESTORE GUARD: restore()\'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones', async () => {
       await page.evaluate(() => {
         localStorage.setItem('attendx_core4', JSON.stringify({ POLICY: { faceTh: 0.5, faceLive: 'auto', demoMode: true } }));
         restore();
       });
-      await page.waitForTimeout(500);
-      return page.evaluate(() => POLICY.faceTh === 0.45 && POLICY.faceLive === 'ai_strict' && POLICY.spoofMode === 'enforce');
+      return pollUntil(async () => page.evaluate(() => POLICY.faceTh === 0.45 && POLICY.faceLive === 'ai_strict' && POLICY.spoofMode === 'enforce'), 4000, 100);
     });
     await checkAsync('cleanup: restore policy defaults for any later suite run against this same store', async () => {
       await policyService.updatePolicy({ faceThreshold: 0.5, livenessMode: 'ai', spoofMode: 'shadow' }, OWNER_EMAIL);

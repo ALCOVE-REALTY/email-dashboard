@@ -798,29 +798,49 @@ Failed checks:
 ```
 
 ## check-attendance-payroll-console-write-bridge.js
-Flaked on 2026-12-09T11:13:45.406Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-10T10:51:40.189Z under the full gate (group-6 closure run),
+on `setPol("faceLive",...)` (C14 group 4, Face + Matching settings) - NOT a
+CPU-contention artifact, a genuine bug in the test's own timing: it waited a
+FIXED 400ms sleep for the real server-side POST to persist before reading
+`policyService.getPolicy()` back - the exact "fixed sleep racing a wall-clock
+threshold" anti-pattern this file's own rule already warns about (see the
+`check-duplicate-send-incident.js` entry above). Confirmed by running the
+suite standalone (no gate contention at all): it STILL failed, on a DIFFERENT
+assertion each time ("clicking Approve shows a spinner..." once, clean the
+next two times) - different specific assertion failing each run is the
+tell-tale sign of a genuine timing race, not noise from one marginal check.
+Fixed by replacing all 4 fixed `waitForTimeout(400/500)` calls in the Face +
+Matching settings section (`faceTh`/`faceLive`/`spoofMode`/the RESTORE GUARD)
+with `pollUntil` (the same real-completion-signal helper already used for the
+Policy/C14-group-6 section), polling the real server state instead of
+guessing a sleep duration. Re-run 3x standalone clean (65/65 each time) after
+the fix; the one unrelated "Approve spinner" failure seen during
+investigation did not recur across any of the 3 clean runs, consistent with
+transient ambient load on this machine rather than a reproducible bug - kept
+here (not removed) since the faceLive timing fix itself is a real bug fix,
+like the closeStaleRecords and check-duplicate-send-incident.js entries above.
 ```
-======================================================================
-[ok] setSite(i,"n",...) renames the real office location via the real route
-[ok] setRad(i,v) saves a valid radius (metres) via the real route
-[ok] setRad(i,v) below 20 m is blocked client-side - no POST is ever even sent, server radius unchanged
-[ok] addSite() creates a brand-new office location via the real route - the real server record reflects the default name/coords/radius
-[ok] pinHere(i) captures a stubbed device position and saves it via the real route (single GPS read, never a second one from re-invoking the original function)
-[ok] delSite(i) genuinely deletes the real office location (the "New office" one created above) via the real route
-[ok] RESTORE GUARD: restore()'s own localStorage merge can never leave SITES clobbered with stale demo data - after seeding a bogus attendx_sites in localStorage and calling restore(), the page's SITES is re-synced back to the real (single, renamed) server copy, never the bogus local one
-======================================================================
-Face Registration (C14 group 4) - fregSave/faceDel, real server-first
-======================================================================
-[ok] fregSave() attempts the real route - correctly BLOCKED by the existing POST /faces structural-safety gate (face registration is only enabled against a local test store for now, AP_LOCAL_STORE=1, not set in this test run) - the clean 400 is toasted, no local FACES mutation ever happens, nothing is saved either side
-[ok] clicking "Remove" on faceDel()'s own confirm modal genuinely deletes the real, pre-seeded face registration (CW2) via the real DELETE route (no AP_LOCAL_STORE gate on delete) - local FACES mutation + toast happen only after the real server confirms it
-======================================================================
-Face + Matching settings (C14 group 4) - setPol(faceTh/faceLive/spoofMode), real server-first via POST /policy/matching
-======================================================================
-[ok] setPol("faceTh",...) saves Strict (0.45) via the real route, other 2 fields unaffected
 [FAIL] setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default
 [ok] setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were
 [ok] RESTORE GUARD: restore()'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones
 [ok] cleanup: restore policy defaults for any later suite run against this same store
+======================================================================
+Access (C14 group 5) - setHrRole/toggleHr/addHr, real server-first via POST /api/attendance/section-access
+======================================================================
+[ok] setHrRole() saves the real, pre-seeded non-owner HRUSERS[1] (cw.access@test.com) via the real route, resending its unchanged name/active alongside the new permission (full-triple convention)
+[ok] toggleHr() disables the same real record via the real route, resending its just-changed permission unchanged rather than resetting it back to the seeded default
+[ok] addHr() creates a brand-new real section-access record via the real route once its own built-in validation passes, and the original (now-wrapped) demo function still pushes it into the real browser's own local HRUSERS afterward
+======================================================================
+Policy (C14 group 6) - setPol(wfhCap/plAnnual/pfCeiling/pfRate/esicLimit/esicEE/esicER/otMult/hrWa), real server-first via POST /api/attendance/policy, each as its own single-key partial PATCH
+======================================================================
+[ok] page load syncs POLICY's misc fields from the real server defaults (GET /api/attendance/policy), not the demo's own hardcoded literals
+[ok] setPol("wfhCap",...) saves via the real route as its own single-key PATCH, every other field on the real store stays at its default
+[ok] setPol("pfRate",...) saves the real fraction (12.5% -> 0.125), the demo's own plain-percentage number is never sent as a fraction itself
+[ok] setPol("esicEE",...) and setPol("esicER",...) each save their own real fraction independently
+[ok] setPol("hrWa",...) saves the real digits-only string, type "text" so no Number() conversion is attempted
+[ok] a server-side rejection (hrWa too short) never reaches the original demo setPol - POLICY.hrWa (local) stays at the last real, saved value, never the rejected one
+[ok] RESTORE GUARD: restore()'s own localStorage merge can never leave POLICY's misc fields clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old demo defaults) in localStorage and calling restore(), the page re-syncs every misc field back to the real server values
+[ok] cleanup: restore misc policy defaults for any later suite run against this same store
 ======================================================================
 Audit Trail (C15 REAL DATA ONLY, 2026-12) - real server feed, no demo seed, filters, employee name resolution
 ======================================================================
@@ -836,7 +856,7 @@ coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own N
 [ok] coAct is defensively wrapped anyway (same convention as apBridgeWrite.js wrapping saveOda/saveSites before they were reachable) - flagged in PROGRESS_REPORT.md for a real reachability decision, not a behavioral test this round
 [ok] cancelReq/resubmit/photoM id-quoting fix is present in the shared engine (even though unreachable from the console's own nav)
 
-53 passed, 1 failed
+64 passed, 1 failed
 Failures:
  - setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default
 ```
