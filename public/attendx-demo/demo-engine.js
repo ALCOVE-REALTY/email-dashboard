@@ -251,7 +251,12 @@ async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst
  let r=null;try{r=await faceapi.detectSingleFace(v,fOpts(224,.35)).withFaceLandmarks(true).withFaceDescriptor()}catch(e){}
  if(!r){try{r=await faceapi.detectSingleFace(v,fOpts(320,.35)).withFaceLandmarks(true).withFaceDescriptor()}catch(e){}}
  if(!CAM.loop||!$('#pvid'))return;
- if(!r){if(!CAM.match){st.textContent='Position your face inside the frame';ring.className='fring';st.className='camst'}setTimeout(faceLoop,60);return}
+ /* incident 18:04 fix, 2026-12-10 - a detection gap mid-capture (face moved out of frame,
+    handed to someone else, etc.) discards any already-captured partial frame batch, so
+    the next capture always starts a clean, contiguous window - real security boundary is
+    server-side assessFrameIdentityConsistency (faceTemplateService.js), this is defense
+    in depth on the client */
+ if(!r){if(CAM.frames.length&&!CAM.match){CAM.frames=[];CAM.lastCapture=0}if(!CAM.match){st.textContent='Position your face inside the frame';ring.className='fring';st.className='camst'}setTimeout(faceLoop,60);return}
  const bw=r.detection.box.width/v.videoWidth;
  if(bw<.22){if(!CAM.match){st.textContent='Move a little closer';ring.className='fring warn';st.className='camst'}setTimeout(faceLoop,60);return}
  if(!CAM.match&&r.detection.score<.6){st.textContent='Face not clear — move to better light';ring.className='fring warn';st.className='camst'}

@@ -494,6 +494,30 @@ async function main() {
       const r = await faceTemplateService.verifyMatchBestOfN('E1', mixedFrames, policy.faceThreshold);
       return r.ok === true && r.matched === true;
     });
+
+    console.log('='.repeat(70));
+    console.log('FACE SWAP MID-CAPTURE FIX (2026-12, direct instruction, confirmed live incident - the 18:04 AR000356 "other person" test): cross-frame identity consistency, checked BEFORE Best-of-N, never via recordPunch for the pure-function checks below (no punch record left behind)');
+    console.log('='.repeat(70));
+    await checkAsync('assessFrameIdentityConsistency: 3 genuinely-same-person, slightly-noisy frames stay consistent (no false-reject risk for the Dec-2026 AR000356 best-of-N fix - a real same-person batch must keep passing)', () => {
+      const r = faceTemplateService.assessFrameIdentityConsistency(E1_LIVE_FRAMES);
+      return r.consistent === true && r.maxDistance < faceTemplateService.FRAME_IDENTITY_CONSISTENCY_THRESHOLD;
+    });
+    await checkAsync('assessFrameIdentityConsistency: a batch mixing two different real people\'s frames (face swap mid-capture) is flagged inconsistent, at a max pairwise distance above the threshold', () => {
+      const swapFrames = [E1_LIVE_FRAMES[0], E1_LIVE_FRAMES[1], OTHER_DESCRIPTOR];
+      const r = faceTemplateService.assessFrameIdentityConsistency(swapFrames);
+      return r.consistent === false && r.maxDistance > faceTemplateService.FRAME_IDENTITY_CONSISTENCY_THRESHOLD;
+    });
+    await checkAsync('recordPunch rejects the exact AR000356 incident shape - one frame genuinely E1 (captured before a handoff), the other two a different real face - even though Best-of-N alone would have matched on that one frame, with the distinct "Face changed during capture" message, never the generic "Unauthorized face" one', async () => {
+      const swapFrames = [E1_LIVE_FRAMES[0], OTHER_DESCRIPTOR, OTHER_DESCRIPTOR];
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: swapFrames, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === false && r.error === 'Face changed during capture — please try again.';
+    });
+    await checkAsync('the same swap shape is rejected regardless of which single frame is the genuine one (frame 2 genuine this time, not frame 1/3)', async () => {
+      const swapFrames = [OTHER_DESCRIPTOR, E1_LIVE_FRAMES[1], OTHER_DESCRIPTOR];
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: swapFrames, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === false && r.error === 'Face changed during capture — please try again.';
+    });
+
     await checkAsync('recordPunch rejects a location outside every office, with no WFH/outdoor access', async () => (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 23.5, lng: 89.5, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).ok === false);
 
     console.log('='.repeat(70));
@@ -545,6 +569,32 @@ async function main() {
     await checkAsync('default policy carries the new majority-vote threshold and shadow spoofMode', async () => {
       const p = await policyService.getPolicy();
       return p.livenessMajorityThreshold === 0.45 && p.spoofMode === 'shadow';
+    });
+    // Gated on apStore.isLocalStoreEnabled() the same way punchService.
+    // debugPunchEnabled() already is elsewhere in this codebase -
+    // AP_LOCAL_STORE itself is force-cleared for every suite that goes
+    // through testBootstrap.js (see apStore.js's own header), so this
+    // monkeypatches apStore.isLocalStoreEnabled() directly instead, same
+    // convention check-attendance-payroll-phase2.js/bridge.js/dev-otp.js
+    // already use - never touches the real AP_LOCAL_STORE env var or
+    // apStore.getClient()'s real-vs-fake backend selection at all.
+    const apStoreForOverrideTest = require('../src/attendancePayroll/apStore');
+    await checkAsync('LOCAL-ONLY SPOOF ENFORCE OVERRIDE (2026-12, direct instruction, item B): with apStore.isLocalStoreEnabled() true, AP_FORCE_SPOOF_ENFORCE_LOCAL=1 flips getPolicy().spoofMode to "enforce" without writing anything to the real stored policy - a plain getPolicy() call right after unsetting the env var again reverts to the real stored "shadow" value untouched', async () => {
+      const origIsLocalStoreEnabled = apStoreForOverrideTest.isLocalStoreEnabled;
+      apStoreForOverrideTest.isLocalStoreEnabled = () => true;
+      try {
+        process.env.AP_FORCE_SPOOF_ENFORCE_LOCAL = '1';
+        const overridden = await policyService.getPolicy();
+        delete process.env.AP_FORCE_SPOOF_ENFORCE_LOCAL;
+        const restored = await policyService.getPolicy();
+        return overridden.spoofMode === 'enforce' && restored.spoofMode === 'shadow';
+      } finally { apStoreForOverrideTest.isLocalStoreEnabled = origIsLocalStoreEnabled; }
+    });
+    await checkAsync('LOCAL-ONLY SPOOF ENFORCE OVERRIDE never fires without apStore.isLocalStoreEnabled() - the real test-suite state (force-cleared AP_LOCAL_STORE, same as a real production process would see) leaves spoofMode at the real stored "shadow" value even with the override env var set', async () => {
+      process.env.AP_FORCE_SPOOF_ENFORCE_LOCAL = '1';
+      const p = await policyService.getPolicy();
+      delete process.env.AP_FORCE_SPOOF_ENFORCE_LOCAL;
+      return p.spoofMode === 'shadow';
     });
     await checkAsync('a too-dark/blurry frame set never gets a liveness verdict at all - requiresBetterLight, never a reject, never counted', async () => {
       stubbedQualityOk = false;

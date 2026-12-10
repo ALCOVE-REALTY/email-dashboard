@@ -30,6 +30,18 @@ const DESCRIPTOR_LENGTH = 128;
 // template closes that gap without loosening the duplicate-face check
 // (still run against every OTHER employee's every template, unchanged).
 const MAX_TEMPLATES_PER_EMPLOYEE = 3;
+// FACE SWAP MID-CAPTURE FIX (2026-12, direct instruction, confirmed live
+// incident - the 18:04 AR000356 "other person" test) - Best-of-N above
+// checks each live frame against the STORED TEMPLATE only; it never checks
+// the live frames against EACH OTHER, so a face swap mid-capture (frame 1
+// genuinely the registered employee, captured before a handoff, frames 2-3
+// a different person after it) passed purely on frame 1 alone. ENFORCED
+// immediately (not shadow), per direct instruction, at a conservative
+// threshold confirmed against the just-finished LFW benchmark's own
+// impostor floor (~0.489, face-api.js) - a genuine same-person pair, even
+// heavily blurred/noisy (the original Dec-2026 AR000356 best-of-N fix's own
+// motivating case), essentially never crosses 0.55.
+const FRAME_IDENTITY_CONSISTENCY_THRESHOLD = 0.55;
 
 function getClient() {
   return apStore.getClient();
@@ -128,6 +140,31 @@ async function findNearestOther(descriptor, excludeEmpCode) {
 
 function validateDescriptor(descriptor) {
   return Array.isArray(descriptor) && descriptor.length === DESCRIPTOR_LENGTH && descriptor.every((n) => typeof n === 'number' && Number.isFinite(n));
+}
+
+// Checked by punchService.recordPunch BEFORE verifyMatchBestOfN ever runs
+// (see FRAME_IDENTITY_CONSISTENCY_THRESHOLD's own comment above) - purely
+// internal to the submitted batch, no stored template needed at all: if any
+// PAIR of the live frames disagrees beyond the threshold, the batch shows
+// two different faces, not noise on one face. Malformed input (too few
+// frames, an invalid descriptor shape) is deliberately NOT flagged here -
+// that's verifyMatchBestOfN's own validateDescriptor/length check's job,
+// unchanged; this only ever reports consistent:false for a genuine
+// same-batch identity disagreement.
+function assessFrameIdentityConsistency(liveDescriptors) {
+  if (!Array.isArray(liveDescriptors) || liveDescriptors.length < 2 || !liveDescriptors.every(validateDescriptor)) {
+    return { consistent: true, maxDistance: 0, pairs: [] };
+  }
+  const pairs = [];
+  let maxDistance = 0;
+  for (let i = 0; i < liveDescriptors.length; i++) {
+    for (let j = i + 1; j < liveDescriptors.length; j++) {
+      const d = descriptorDistance(liveDescriptors[i], liveDescriptors[j]);
+      pairs.push(Number(d.toFixed(4)));
+      if (d > maxDistance) maxDistance = d;
+    }
+  }
+  return { consistent: maxDistance <= FRAME_IDENTITY_CONSISTENCY_THRESHOLD, maxDistance, pairs };
 }
 
 async function registerFace({ empCode, descriptor, quality, consent, registeredBy, source }) {
@@ -295,7 +332,9 @@ async function templateForensics(empCode) {
 
 module.exports = {
   DUPLICATE_DISTANCE_THRESHOLD, DESCRIPTOR_LENGTH, MAX_TEMPLATES_PER_EMPLOYEE,
+  FRAME_IDENTITY_CONSISTENCY_THRESHOLD,
   descriptorDistance, validateDescriptor, normalizeMeta,
   listMeta, getMeta, registerFace, removeFace, findNearestOther, verifyMatch, verifyMatchBestOfN,
+  assessFrameIdentityConsistency,
   templateForensics
 };

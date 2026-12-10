@@ -211,9 +211,13 @@ async function clearFaceMismatches(empCode) {
 function debugPunchEnabled() {
   return apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
 }
-function buildDebugPayload({ faceResult, liveness } = {}) {
+function buildDebugPayload({ faceResult, liveness, consistency } = {}) {
   if (!debugPunchEnabled()) return undefined;
   const out = {};
+  if (consistency) {
+    out.frameConsistencyMax = Number(consistency.maxDistance.toFixed(3));
+    out.frameConsistencyPairs = consistency.pairs;
+  }
   if (faceResult && Array.isArray(faceResult.frames)) {
     out.faceFrames = faceResult.frames.map((f) => ({
       distance: Number(f.distance.toFixed(3)),
@@ -401,6 +405,23 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
 
   const policy = await policyService.getPolicy();
 
+  // FACE SWAP MID-CAPTURE FIX (2026-12, direct instruction, confirmed live
+  // incident - see faceTemplateService.assessFrameIdentityConsistency's own
+  // comment) - checked BEFORE identity matching, so a batch that shows two
+  // different faces is never even handed to Best-of-N. ENFORCED (not
+  // shadow): this genuinely never fires on a real same-person attempt at
+  // the chosen threshold, so there is no "softer" rollout needed the way
+  // spoofMode's shadow period was for anti-spoof scoring. Shadow DATA (the
+  // real maxDistance, for every accepted punch too) is kept in the punch
+  // record's own face.frameConsistencyMax field below, so the threshold can
+  // still be re-tightened later from real traffic without a separate log.
+  const consistency = faceTemplateService.assessFrameIdentityConsistency(faceDescriptors);
+  if (!consistency.consistent) {
+    await logRejection(empCode, 'face_changed_during_capture', { maxPairwiseDistance: Number(consistency.maxDistance.toFixed(3)), pairs: consistency.pairs });
+    if (!calibrationModeActive && await shouldCountRejectionForAttempt(empCode, attemptId)) await recordFaceMismatch(empCode);
+    return { ok: false, error: 'Face changed during capture — please try again.', debug: buildDebugPayload({ consistency }) };
+  }
+
   // BEST-OF-N IDENTITY (FACE PUNCH BUG FIX, 2026-12 - see faceTemplateService.
   // verifyMatchBestOfN's own comment): the punch is accepted as soon as ANY
   // ONE of the >= 3 separately-captured frames clears the threshold against
@@ -505,7 +526,11 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
       challenge: challengeResult,
       // Shadow mode (2026-12) - a non-blocking "suspected" marker, never
       // shown to the employee, surfaced to HR via Flagged punches instead.
-      spoofSuspected: spoofSuspected || false
+      spoofSuspected: spoofSuspected || false,
+      // FACE SWAP MID-CAPTURE FIX (2026-12) - real shadow data for every
+      // ACCEPTED punch too (not just rejections, via logRejection above),
+      // so the 0.55 threshold can be re-tightened later from real traffic.
+      frameConsistencyMax: Number(consistency.maxDistance.toFixed(3))
       // Never a photo/descriptor/pixel crop - only these summary numbers.
     },
     clientTimestamp: clientTimestamp || null

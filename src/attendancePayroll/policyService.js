@@ -126,17 +126,42 @@ function getClient() {
   return apStore.getClient();
 }
 
+// LOCAL-ONLY SPOOF ENFORCE OVERRIDE (2026-12, direct instruction) - lets
+// Subhodeep test the photo/video anti-spoof reject path (item B, checklist
+// scenario iii) without ever touching the real stored policy or its
+// 'shadow' default. Double-gated, same convention as punchService.js's own
+// debugPunchEnabled(): only applies when this process is genuinely a local
+// test store (AP_LOCAL_STORE=1) AND the env var below is explicitly set -
+// a production process can never read AP_LOCAL_STORE as true, so this can
+// never fire there regardless of what env vars happen to be set.
+function spoofEnforceLocalOverrideActive() {
+  return apStore.isLocalStoreEnabled() && process.env.AP_FORCE_SPOOF_ENFORCE_LOCAL === '1';
+}
 async function getPolicy() {
   const redis = getClient();
-  if (!redis) return Object.assign({}, DEFAULT_POLICY);
+  if (!redis) {
+    const policy = Object.assign({}, DEFAULT_POLICY);
+    if (spoofEnforceLocalOverrideActive()) policy.spoofMode = 'enforce';
+    return policy;
+  }
   try {
     const raw = await redis.get(POLICY_KEY);
-    if (!raw) { await redis.set(POLICY_KEY, JSON.stringify(DEFAULT_POLICY)); return Object.assign({}, DEFAULT_POLICY); }
+    if (!raw) {
+      await redis.set(POLICY_KEY, JSON.stringify(DEFAULT_POLICY));
+      const policy = Object.assign({}, DEFAULT_POLICY);
+      if (spoofEnforceLocalOverrideActive()) policy.spoofMode = 'enforce';
+      return policy;
+    }
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     const merged = Object.assign({}, DEFAULT_POLICY, parsed);
     merged.livenessMode = normalizeLivenessMode(merged.livenessMode);
+    if (spoofEnforceLocalOverrideActive()) merged.spoofMode = 'enforce';
     return merged;
-  } catch (err) { return Object.assign({}, DEFAULT_POLICY); }
+  } catch (err) {
+    const policy = Object.assign({}, DEFAULT_POLICY);
+    if (spoofEnforceLocalOverrideActive()) policy.spoofMode = 'enforce';
+    return policy;
+  }
 }
 
 // updatePolicy is read-modify-write (read the whole blob, merge the patch,

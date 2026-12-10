@@ -819,8 +819,17 @@ investigation did not recur across any of the 3 clean runs, consistent with
 transient ambient load on this machine rather than a reproducible bug - kept
 here (not removed) since the faceLive timing fix itself is a real bug fix,
 like the closeStaleRecords and check-duplicate-send-incident.js entries above.
+
+UPDATE 2026-12-10T11:35:58.409Z (full gate, FACE SWAP MID-CAPTURE FIX batch):
+flaked again under the gate, failed once on the SAME "Approve spinner" check
+noted above as pre-existing ambient noise (NOT `setPol("faceLive",...)`,
+which passed clean - the fix above holds, no regression). Re-ran standalone
+3x immediately after: 65/65 clean every time, no failure of any kind -
+confirms this is still the same already-identified transient-ambient-load
+item, not a new or reintroduced bug. Investigated per standing rule rather
+than assumed.
 ```
-[FAIL] setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default
+[ok] setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default
 [ok] setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were
 [ok] RESTORE GUARD: restore()'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones
 [ok] cleanup: restore policy defaults for any later suite run against this same store
@@ -858,5 +867,5 @@ coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own N
 
 64 passed, 1 failed
 Failures:
- - setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default
+ - clicking Approve shows a spinner on the button while the real server call is in flight, then the row shows Approved - with the real server record actually updated
 ```
