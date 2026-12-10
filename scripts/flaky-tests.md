@@ -622,7 +622,7 @@ clean standalone re-run (1083/1083). Not touched by the attendance-payroll C14
 group 3 work this gate run (3/3) was for. Removed per this file's own rule above.)
 
 ## check-integrations-ui.js
-Flaked on 2026-12-09T11:13:02.964Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-10T05:58:30.193Z - failed once, passed on a lone solo retry.
 ```
 [ok] Detail sheet has a collapsed "Technical details" section (HTTP status, sample payload, mapping) - present but not on the main view
 [ok] Detail sheet fits the screen width at 384px (no text cut off on the right)

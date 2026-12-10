@@ -566,6 +566,19 @@ async function main() {
       const mine = items.filter((i) => i.kind === 'spoof_suspected' && i.after && i.after.empCode === 'E1');
       return mine.length >= 1 && mine[0].status === 'suspected';
     });
+    await checkAsync('LIVE BUG REGRESSION (2026-12, AR000356 incident): a "suspected" entry still surfaces in listFlaggedPunches() even when the rejection audit log read itself comes back completely empty (the exact live condition found - /audit and /audit-groups both empty that day) - proving this category no longer depends on the audit trail at all', async () => {
+      const settingsAuditLog = require('../src/aiAssistant/settingsAuditLog');
+      const realListSettingsAudit = settingsAuditLog.listSettingsAudit;
+      settingsAuditLog.listSettingsAudit = async () => [];
+      let mine;
+      try {
+        const items = await punchFlagService.listFlaggedPunches();
+        mine = items.filter((i) => i.kind === 'spoof_suspected' && i.after && i.after.empCode === 'E1');
+      } finally {
+        settingsAuditLog.listSettingsAudit = realListSettingsAudit;
+      }
+      return mine.length >= 1 && mine[0].status === 'suspected' && mine[0].after.reason === 'spoof_suspected_shadow';
+    });
     advanceClock(70000);
     await checkAsync('exactly a MAJORITY (2 of 3) frames clearing the threshold is enough - one low outlier frame never flags suspicion', async () => {
       stubbedPerFrame = [0.9, 0.9, 0.1];

@@ -151,14 +151,43 @@ async function recordSpoofRejection(empCode, reason) {
   return { count: n, blocked: false };
 }
 
-// HR-facing "Flagged" list - merges two independently-logged sources into
-// one feed HR reviews in one place: (1) a READ of the SAME rejection audit
-// trail punchService.js's own logRejection() already writes every
-// rejection to (REJECTION_AUDIT_GROUP), filtered to genuine spoof signals
-// only, and (2) deviceBindingService's own blocked-login-attempt log
-// (FINAL DEVICE RULE, 2026-12 - a login from an unrecognized/already-claimed
-// device). Neither source is a second, parallel log of its own - this
-// function only reads and merges what each already writes.
+// Direct enumeration of shadow-mode-suspected punches (2026-12, direct
+// instruction, live incident AR000356 - this category used to come ONLY
+// from a READ of the rejection audit trail (REJECTION_AUDIT_GROUP), via the
+// SAME settingsAuditLog.logRejection() write every OTHER rejection also
+// used - but on the live server that audit write was silently producing
+// zero visible entries (confirmed: /audit and /audit-groups both came back
+// completely empty despite a real shadow-mode incident that same day), and
+// a shadow-mode "suspected" punch, unlike a hard-blocked rejection, IS
+// still saved to ap_punches with its own spoofSuspected:true field already
+// on the record - so this never needs the audit trail to be visible at
+// all. Reads punchService's own already-existing, already-exported
+// listRecords() (never punchService's face-matching logic itself - this
+// file stays out of that per the standing "face-related file" hold).
+async function listSuspectedFromPunchRecords(lim) {
+  const punchService = require('./punchService');
+  const all = await punchService.listRecords();
+  const suspected = all.filter((r) => r && r.face && r.face.spoofSuspected === true);
+  return suspected.slice(0, lim).map((r) => ({
+    kind: 'spoof_suspected',
+    status: 'suspected',
+    at: new Date(r.serverTs).toISOString(),
+    after: { empCode: r.empCode, reason: 'spoof_suspected_shadow', punchId: r.id, type: r.type, dist: r.face.dist, liveScore: r.face.liveScore }
+  }));
+}
+
+// HR-facing "Flagged" list - merges independently-sourced feeds into one
+// view HR reviews in one place: (1) a READ of the SAME rejection audit
+// trail punchService.js's own logRejection() already writes every HARD
+// rejection to (REJECTION_AUDIT_GROUP, genuine spoof signals only - a hard
+// rejection never creates a punch record at all, so the audit trail is the
+// only place it can ever be read from), (2) shadow-mode SUSPECTED punches,
+// read directly off the real punch records themselves (see
+// listSuspectedFromPunchRecords above - never the audit trail), and (3)
+// deviceBindingService's own blocked-login-attempt log (FINAL DEVICE RULE,
+// 2026-12 - a login from an unrecognized/already-claimed device). No
+// source here is a second, parallel log of its own - this function only
+// reads and merges what each already writes/stores.
 async function listFlaggedPunches(limit) {
   const lim = limit || 200;
   // Lazy require (not a top-level one) - punchService.js already requires
@@ -166,14 +195,14 @@ async function listFlaggedPunches(limit) {
   // circular; by the time this function actually RUNS both modules are
   // already fully loaded, so this is always safe.
   const punchService = require('./punchService');
-  const [rejectionEntries, deviceEntries, blockedRecords, lockedRecords] = await Promise.all([
+  const [rejectionEntries, suspected, deviceEntries, blockedRecords, lockedRecords] = await Promise.all([
     settingsAuditLog.listSettingsAudit(REJECTION_AUDIT_GROUP, lim),
+    listSuspectedFromPunchRecords(lim),
     deviceBindingService.listBlockedLoginAttempts(lim),
     listCurrentlyBlocked(),
     punchService.listCurrentlyLocked()
   ]);
   const spoof = rejectionEntries.filter((e) => e && e.after && isSpoofReason(e.after.reason)).map((e) => Object.assign({ kind: 'spoof' }, e));
-  const suspected = rejectionEntries.filter((e) => e && e.after && isSuspectedSpoofReason(e.after.reason)).map((e) => Object.assign({ kind: 'spoof_suspected', status: 'suspected' }, e));
   const device = deviceEntries.map((e) => Object.assign({ kind: 'device' }, e));
   const historical = spoof.concat(suspected).concat(device).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, lim);
   // Every currently-blocked/currently-cooldown-locked employee is ALWAYS
