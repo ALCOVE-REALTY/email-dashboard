@@ -879,6 +879,59 @@
   window.applyAuditFilter = applyAuditFilter;
   window.clearAuditFilter = clearAuditFilter;
 
+  // ---------------- DEVICE MANAGEMENT (C16, 2026-12) ----------------
+  //
+  // Same "no original demo function to wrap" shape as Audit Trail above -
+  // DEVROWS/BLOCKED are pure READ views (no demo seed, no restore() entry,
+  // see demo-engine.js's own comment by their declaration), refreshed via
+  // wrapGo on navigating to 'deviceMgmt'. The reset action (single or
+  // bulk - demo-engine.js's modal always calls this ONE function, always
+  // through the bulk route, since that route already handles a 1-element
+  // array correctly and always writes its own separate audit entry per
+  // employee) is the one real write-hook here.
+  function refreshDevices() {
+    return fetch('/api/attendance/employee-access/devices').then(parseJsonOrThrow).then(function (data) {
+      DEVROWS.length = 0;
+      (data.rows || []).forEach(function (r) { DEVROWS.push(r); });
+    });
+  }
+  function refreshBlocked() {
+    return fetch('/api/attendance/employee-access/blocked-attempts').then(parseJsonOrThrow).then(function (data) {
+      BLOCKED.length = 0;
+      (data.items || []).forEach(function (it) { BLOCKED.push(it); });
+    });
+  }
+  function refreshDeviceMgmt() {
+    return Promise.all([refreshDevices(), refreshBlocked()]);
+  }
+  // Mirrors demo-engine.js's own dmOpenResetModal() decision of when to
+  // show the "type N to confirm" box - re-checked here since this is the
+  // one function that actually performs the write, never trusting the
+  // modal's own client-side gate alone.
+  function dmConfirmReset(codes) {
+    var reasonEl = byId('dmReason');
+    var reason = reasonEl ? reasonEl.value : '';
+    var noteEl = byId('dmNote');
+    var note = noteEl ? noteEl.value.trim() : '';
+    if (!reason) { if (typeof toast === 'function') toast('Select a reason'); return; }
+    if (reason === 'Other' && !note) { if (typeof toast === 'function') toast('Note is required for "Other"'); return; }
+    if (codes.length > 10) {
+      var countEl = byId('dmCountConfirm');
+      if (!countEl || countEl.value.trim() !== String(codes.length)) {
+        if (typeof toast === 'function') toast('Type ' + codes.length + ' to confirm');
+        return;
+      }
+    }
+    runButtonAction(function () {
+      return postJson('/api/attendance/employee-access/bulk-reset-device', { empCodes: codes, reason: reason, note: note });
+    }).then(function () {
+      codes.forEach(function (c) { delete S.dm.sel[c]; });
+      if (typeof closeM === 'function') closeM();
+      return refreshDeviceMgmt();
+    }).then(function () { render(); }).catch(function () {});
+  }
+  window.dmConfirmReset = dmConfirmReset;
+
   // go(v) is the demo's own generic nav function (S.view=v;render()) - it
   // doesn't refetch anything for any other view either (RV/HOL/SITES/POLICY
   // are only ever refreshed via a write-hook's own afterCreate or restore(),
@@ -894,6 +947,7 @@
       var args = arguments;
       origGo.apply(this, args);
       if (v === 'audit') refreshAudit(S.af).then(function () { render(); }).catch(function () {});
+      if (v === 'deviceMgmt') refreshDeviceMgmt().then(function () { render(); }).catch(function () {});
     };
   }
 

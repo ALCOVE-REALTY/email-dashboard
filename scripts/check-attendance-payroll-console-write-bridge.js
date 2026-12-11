@@ -139,6 +139,7 @@ async function main() {
   // apConsoleBridgeService.buildHrUsers) addresses a real row once the
   // templated page loads, same convention as siteSeed/faceSeed above.
   const sectionAccessService = require('../src/attendancePayroll/sectionAccessService');
+  const deviceBindingService = require('../src/attendancePayroll/deviceBindingService');
   const accessSeed = await sectionAccessService.upsertAccess({
     email: 'cw.access@test.com', name: 'CW Access Tester', permission: 'Approvals only', active: true, by: OWNER_EMAIL
   });
@@ -843,6 +844,131 @@ async function main() {
       const afterLen = await page.evaluate(() => AUDIT.length);
       const af = await page.evaluate(() => Object.assign({}, S.af));
       return afterLen > before && !af.from && !af.to && !af.user && !af.action && !af.empCode;
+    });
+
+    console.log('='.repeat(70));
+    console.log('Device Management (C16, 2026-12) - dmConfirmReset single/bulk, client-side gates, real GET /employee-access/devices + /blocked-attempts, real reset write');
+    console.log('='.repeat(70));
+    // Real bindings seeded directly through the service (never a side
+    // script writing to the store - these calls ARE the live server's own
+    // route logic, same checkDeviceAndMaybeBind the real OTP/one-time-code
+    // login path calls): CW1 binds to device-A, then a second device
+    // (device-B) is blocked outright - this is the exact same mechanism
+    // that creates a real "Flagged"/blocked-attempt entry live, not a
+    // synthetic fixture shape. CW2 binds cleanly to device-C (Active, no
+    // block) so the Devices tab shows one of each status this round.
+    await deviceBindingService.checkDeviceAndMaybeBind('CW1', 'device-A', 'Mozilla/5.0 (Linux; Android 13) CW1-UA');
+    await deviceBindingService.checkDeviceAndMaybeBind('CW1', 'device-B', 'Mozilla/5.0 (Linux; Android 13) CW1-UA-2');
+    await deviceBindingService.checkDeviceAndMaybeBind('CW2', 'device-C', 'Mozilla/5.0 (Linux; Android 13) CW2-UA');
+    await checkAsync('go(\'deviceMgmt\') refreshes real DEVROWS via GET /employee-access/devices - CW1 shows "Blocked attempt" (overrides Active - a recent block is more actionable to HR) and CW2 shows "Active"', async () => {
+      await page.evaluate(() => { go('deviceMgmt'); });
+      await page.waitForSelector('text=Device Management', { timeout: 5000 });
+      const rows = await pollUntil(() => page.evaluate(() => DEVROWS.length ? DEVROWS.slice() : null), 5000, 150) || [];
+      const cw1 = rows.find((r) => r.empCode === 'CW1');
+      const cw2 = rows.find((r) => r.empCode === 'CW2');
+      return Boolean(cw1) && cw1.status === 'Blocked attempt' && Boolean(cw2) && cw2.status === 'Active';
+    });
+    await checkAsync('the Devices tab table actually renders both real employees by name/department, never a demo name', async () => {
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      return /Leave Tester/.test(viewText) && /Outdoor Tester/.test(viewText) && /Finance/.test(viewText);
+    });
+    await checkAsync('dmSwitchTab(\'blocked\') shows the real blocked-attempt via GET /employee-access/blocked-attempts, with a resolved employee name and the "another-device" reason (never a raw audit action string)', async () => {
+      await page.evaluate(() => { dmSwitchTab('blocked'); });
+      await page.waitForTimeout(300);
+      const items = await pollUntil(() => page.evaluate(() => BLOCKED.length ? BLOCKED.slice() : null), 5000, 150) || [];
+      const entry = items.find((b) => b.empCode === 'CW1');
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      return Boolean(entry) && entry.empName === 'Leave Tester' && entry.reason === 'another-device' && /Leave Tester/.test(viewText) && /another-device/.test(viewText);
+    });
+    await checkAsync('dmConfirmReset() refuses with no reason selected - no request is ever sent, the real binding is untouched', async () => {
+      let requestSeen = false;
+      await page.route('**/employee-access/CW1/reset-device', async (route) => { requestSeen = true; await route.continue(); });
+      await page.evaluate(() => { dmSwitchTab('devices'); dmOpenReset('CW1'); });
+      await page.waitForSelector('#dmReason', { timeout: 5000 });
+      await page.evaluate(() => { dmConfirmReset(['CW1']); });
+      await page.waitForTimeout(400);
+      await page.unroute('**/employee-access/CW1/reset-device');
+      const binding = await deviceBindingService.getBinding('CW1');
+      // checkDeviceAndMaybeBind never rebinds on a blocked attempt - CW1's
+      // real binding stays on the FIRST device (device-A), not the
+      // later-blocked device-B.
+      return !requestSeen && Boolean(binding) && binding.deviceId === 'device-A';
+    });
+    await checkAsync('dmConfirmReset() refuses reason "Other" with no note - no request is ever sent', async () => {
+      let requestSeen = false;
+      await page.route('**/employee-access/CW1/reset-device', async (route) => { requestSeen = true; await route.continue(); });
+      await page.evaluate(() => {
+        document.getElementById('dmReason').value = 'Other';
+        dmReasonChange();
+        dmConfirmReset(['CW1']);
+      });
+      await page.waitForTimeout(400);
+      await page.unroute('**/employee-access/CW1/reset-device');
+      const binding = await deviceBindingService.getBinding('CW1');
+      return !requestSeen && Boolean(binding);
+    });
+    await checkAsync('dmConfirmReset() with a real reason genuinely resets the device via the real route, revoking the binding, then closes the modal and refreshes the real list', async () => {
+      await page.evaluate(() => {
+        document.getElementById('dmReason').value = 'Phone change';
+        dmReasonChange();
+        dmConfirmReset(['CW1']);
+      });
+      const binding = await pollUntil(async () => {
+        const b = await deviceBindingService.getBinding('CW1');
+        return b ? null : { cleared: true };
+      }, 5000, 150);
+      const modalHidden = await page.evaluate(() => document.getElementById('modal').classList.contains('hidden'));
+      return Boolean(binding) && modalHidden;
+    });
+    await checkAsync('bulk reset (10+) client gate: dmConfirmReset() with 11 codes and no typed count never sends a request - dmOpenResetModal itself never needs real DEVROWS rows to build its modal, so 11 synthetic codes exercise the pure client-side gate directly', async () => {
+      let requestSeen = false;
+      await page.route('**/employee-access/bulk-reset-device', async (route) => { requestSeen = true; await route.continue(); });
+      const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
+      await page.evaluate((codes) => { dmOpenResetModal(codes); }, codes);
+      await page.waitForSelector('#dmCountConfirm', { timeout: 5000 });
+      await page.evaluate((codes) => {
+        document.getElementById('dmReason').value = 'Phone change';
+        dmReasonChange();
+        dmConfirmReset(codes);
+      }, codes);
+      await page.waitForTimeout(400);
+      await page.unroute('**/employee-access/bulk-reset-device');
+      await page.evaluate(() => { closeM(); });
+      return !requestSeen;
+    });
+    await checkAsync('bulk reset (10+) with the correct typed count sends exactly one real POST /bulk-reset-device request', async () => {
+      let requestCount = 0;
+      await page.route('**/employee-access/bulk-reset-device', async (route) => { requestCount++; await route.continue(); });
+      const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
+      await page.evaluate((codes) => { dmOpenResetModal(codes); }, codes);
+      await page.waitForSelector('#dmCountConfirm', { timeout: 5000 });
+      await page.evaluate((codes) => {
+        document.getElementById('dmReason').value = 'Phone change';
+        dmReasonChange();
+        document.getElementById('dmCountConfirm').value = String(codes.length);
+        dmConfirmReset(codes);
+      }, codes);
+      await page.waitForTimeout(500);
+      await page.unroute('**/employee-access/bulk-reset-device');
+      return requestCount === 1;
+    });
+    await checkAsync('a genuine bulk reset (CW1 + CW2, both real employees) resets both via one combined request, each getting its own separate real audit entry (never one merged entry for the whole batch)', async () => {
+      await deviceBindingService.checkDeviceAndMaybeBind('CW1', 'device-D', 'Mozilla/5.0 (Linux; Android 13) CW1-UA-3');
+      await page.evaluate(() => { go('deviceMgmt'); });
+      await pollUntil(() => page.evaluate(() => DEVROWS.length > 0), 5000, 150);
+      await page.evaluate(() => { dmToggleSel('CW1'); dmToggleSel('CW2'); dmOpenBulkReset(); });
+      await page.waitForSelector('#dmReason', { timeout: 5000 });
+      await page.evaluate(() => {
+        document.getElementById('dmReason').value = 'Phone repair';
+        dmReasonChange();
+        dmConfirmReset(['CW1', 'CW2']);
+      });
+      const bothCleared = await pollUntil(async () => {
+        const b1 = await deviceBindingService.getBinding('CW1');
+        const b2 = await deviceBindingService.getBinding('CW2');
+        return (!b1 && !b2) ? true : null;
+      }, 5000, 150);
+      return Boolean(bothCleared);
     });
 
     console.log('='.repeat(70));

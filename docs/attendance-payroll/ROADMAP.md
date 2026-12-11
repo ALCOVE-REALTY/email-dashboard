@@ -28,6 +28,38 @@ C15 — REAL DATA ONLY (direct instruction, 2026-12) — Console + AttendX kokho
 
 C16 — Demo-copy console-e approved patch (demo design-e): Device card (View/Reset), Flagged punches (Clear/Block/Unblock, cooldown + suspected soho). (Salary Master upload/edit moved to "Phase 2 (post go-live) - Payroll" at the end of this file - Payroll/Owner only, out of go-live scope per the 2026-12 decision below.)
 
+**DEVICE MANAGEMENT SPEC (2026-12, direct instruction, supersedes/expands the
+plain "Device card (View/Reset)" line above)** - a real page, not just a
+button on Face Registration:
+
+- Jayga: Attendance & Payroll -> "Device Management" (Face Registration-er
+  pashe, ba V.faces-e alada tab). Access: shudhu HR/Owner, Manager/HOD na
+  (same `gateOwnerOrFullAccess` as every other device-binding action today).
+- Table (real Active-data employees only, never demo names - column labels
+  match the Active-data header exactly: Employee_No/Employee_Name/
+  Department): Emp code | Nam | Department | Device (model/OS, derived from
+  the login's own user-agent) | Bind kokhon | Last login | Status (Active /
+  Not bound / Blocked attempt last 7 din).
+- Search (code/nam) + filter (Department, Status) + multi-select checkbox.
+- Reset device: single + bulk. Confirm popup-e kar kar reset tar list +
+  reason dropdown (Phone change / Phone lost / Phone repair / Other + note)
+  mandatory. Bulk 10 jon-er beshi hole count type kore confirm. Reset =
+  binding null + purono session revoke (existing resetBinding +
+  revokeEmployeeSessions reuse; bulk = ek ek kore, prottek-ta alada audit
+  entry, never one combined entry for the whole batch).
+- "Blocked attempts" tab: kokhon, kon employee, reason (another-device /
+  device-claimed-by <emp code>), pashe Reset button.
+- Audit: ke, kake, kokhon, keno (reason/note) - every reset action, single
+  or bulk.
+- Empty state: "No devices registered yet."
+- Face Registration-er purono "Reset device" button thakbe + a new link
+  "Manage all devices ->" pointing at this page.
+- Test coverage required: single reset, bulk reset, reason-missing blocked,
+  manager role denied (403), audit entries correct, blocked-attempts list
+  correct.
+- Flagged punches UI (Clear/Block/Unblock + cooldown) stays its own separate
+  tab/section - unchanged scope from the original C16 line above.
+
 D24 — AttendX spinner (local helper + demo .spin): Send code, Verify, Apply (leave/WFH), Submit, Cancel, Resubmit, Outdoor request — disable + spinner, error-e enable + message.
 
 C19 — Attendance & Payroll section-er LOOK = WI software-er baki menu-r moto: scoped theme layer (.ap-section) — font family/size, text color, card, button, input/dropdown, table, chip, spacing WI token-e. Demo HTML/JS/structure/content bodlabe na. WI-r baki page-e effect na.

@@ -564,12 +564,59 @@ router.get('/employee-access/:empCode/device', async (req, res) => {
   const binding = await deviceBindingService.getBinding(req.params.empCode);
   res.json({ ok: true, binding });
 });
+// Device Management spec (2026-12, direct instruction) - reason is
+// MANDATORY for every reset, enforced HERE (the route), same established
+// convention as every other access check in this feature - resetBinding/
+// bulkResetBinding themselves keep reason/note OPTIONAL params so no
+// pre-existing caller/test needs to change.
+function validateResetReason(body) {
+  const reason = (body || {}).reason;
+  const note = (body || {}).note;
+  if (!deviceBindingService.RESET_REASONS.includes(reason)) {
+    return { ok: false, error: 'A reset reason is required (Phone change / Phone lost / Phone repair / Other).' };
+  }
+  if (reason === 'Other' && !String(note || '').trim()) {
+    return { ok: false, error: 'A note is required when reason is "Other".' };
+  }
+  return { ok: true, reason, note: String(note || '').trim() || null };
+}
+
 router.post('/employee-access/:empCode/reset-device', async (req, res) => {
   const access = await gateOwnerOrFullAccess(req, res);
   if (!access) return;
-  const result = await deviceBindingService.resetBinding(req.params.empCode, req.hrUser.email);
+  const v = validateResetReason(req.body);
+  if (!v.ok) return res.status(400).json(v);
+  const result = await deviceBindingService.resetBinding(req.params.empCode, req.hrUser.email, v.reason, v.note);
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
+});
+// Bulk reset (Device Management spec) - one combined request, but
+// bulkResetBinding itself does each employee's own reset + own audit
+// entry one at a time (never a single merged entry for the whole batch).
+router.post('/employee-access/bulk-reset-device', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const v = validateResetReason(req.body);
+  if (!v.ok) return res.status(400).json(v);
+  const empCodes = Array.isArray((req.body || {}).empCodes) ? req.body.empCodes : [];
+  if (!empCodes.length) return res.status(400).json({ ok: false, error: 'No employees selected.' });
+  const result = await deviceBindingService.bulkResetBinding(empCodes, req.hrUser.email, v.reason, v.note);
+  res.json(result);
+});
+// Device Management table's own data source - every real ACTIVE
+// employee, enriched with binding/status.
+router.get('/employee-access/devices', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const rows = await deviceBindingService.listDeviceRows();
+  res.json({ ok: true, rows });
+});
+// "Blocked attempts" tab feed.
+router.get('/employee-access/blocked-attempts', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const items = await deviceBindingService.listBlockedAttemptsForDisplay(req.query.limit ? Number(req.query.limit) : undefined);
+  res.json({ ok: true, items });
 });
 // Part C - "Flagged punches" + 3-spoof-per-day auto-block. Owner/Full
 // access only, same gate as device binding above (both are security

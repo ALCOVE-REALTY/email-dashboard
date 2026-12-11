@@ -78,6 +78,15 @@ const FAKE_EMPLOYEES = [
   { employeeId: 'PC4', name: 'Part C Spoof Auto Block Test', department: 'PartCDept', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'PC5', name: 'Part C Same Device Test', department: 'PartCDept', status: 'ACTIVE', contactNumber: '9830000007' },
   { employeeId: 'PC6', name: 'Part C Mismatched Device Test', department: 'PartCDept', status: 'ACTIVE', contactNumber: '9830000008' },
+  // Device Management spec fixtures (2026-12) - a dedicated trio, never
+  // touched by any other test in this file, so listDeviceRows' own
+  // status-priority logic can be asserted exactly: DM1 never logs in
+  // (Not bound), DM2 binds normally (Active), DM3 binds then gets a
+  // recent blocked attempt from a second device (Blocked attempt, which
+  // must win over Active even though DM3 IS still bound).
+  { employeeId: 'DM1', name: 'Device Mgmt Not Bound', department: 'PartCDept', status: 'ACTIVE', contactNumber: '' },
+  { employeeId: 'DM2', name: 'Device Mgmt Active', department: 'PartCDept', status: 'ACTIVE', contactNumber: '' },
+  { employeeId: 'DM3', name: 'Device Mgmt Blocked Recent', department: 'PartCDept', status: 'ACTIVE', contactNumber: '' },
   // "Active data" source rule (2026-12, direct instruction) - a dedicated
   // department of its own (never 'Finance'/'Sales'/'PartCDept' - see the
   // comment above PC1 for why those exact rosters are count-asserted
@@ -1100,6 +1109,86 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('DEVICE MANAGEMENT SPEC (2026-12) - user-agent capture, last-login refresh, device label, listDeviceRows status priority');
+    console.log('='.repeat(70));
+    await checkAsync('deviceLabelFromUserAgent: parses a real Android user-agent into a readable label', () => {
+      const ua = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36';
+      const label = deviceBindingService.deviceLabelFromUserAgent(ua);
+      return typeof label === 'string' && label.includes('Android 13') && label.includes('Pixel 7');
+    });
+    await checkAsync('deviceLabelFromUserAgent: parses a real iPhone user-agent into a readable label', () => {
+      const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15';
+      const label = deviceBindingService.deviceLabelFromUserAgent(ua);
+      return label === 'iPhone iOS 17.1';
+    });
+    await checkAsync('deviceLabelFromUserAgent: an unrecognized user-agent falls back to the raw (truncated) string, never a guessed label', () => {
+      return deviceBindingService.deviceLabelFromUserAgent('SomeWeirdClient/1.0') === 'SomeWeirdClient/1.0'
+        && deviceBindingService.deviceLabelFromUserAgent(null) === null
+        && deviceBindingService.deviceLabelFromUserAgent('') === null;
+    });
+    await checkAsync('checkDeviceAndMaybeBind: first bind stores the given user-agent and sets both boundAt and lastLoginAt', async () => {
+      const r = await deviceBindingService.checkDeviceAndMaybeBind('DM2', 'device-DM2', 'Mozilla/5.0 (Linux; Android 13; Pixel 7)');
+      const binding = await deviceBindingService.getBinding('DM2');
+      return r.ok === true && r.firstBind === true && binding.userAgent.includes('Android 13') && binding.boundAt === binding.lastLoginAt;
+    });
+    await checkAsync('checkDeviceAndMaybeBind: a REPEAT login from the SAME already-bound device refreshes lastLoginAt (and the user-agent) but never touches boundAt/deviceId', async () => {
+      const before = await deviceBindingService.getBinding('DM2');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const r = await deviceBindingService.checkDeviceAndMaybeBind('DM2', 'device-DM2', 'Mozilla/5.0 (Linux; Android 14; Pixel 8)');
+      const after = await deviceBindingService.getBinding('DM2');
+      return r.ok === true && r.firstBind === undefined && after.boundAt === before.boundAt && after.deviceId === before.deviceId
+        && after.lastLoginAt > before.lastLoginAt && after.userAgent.includes('Android 14');
+    });
+    await checkAsync('resetBinding with NO reason/note given (every pre-existing caller) still works unchanged - backward compatible', async () => {
+      const r = await deviceBindingService.resetBinding('DM2', 'full-p3@test.local');
+      return r.ok === true && (await deviceBindingService.getBinding('DM2')) === null;
+    });
+    await checkAsync('listDeviceRows: real ACTIVE employees only, each row uses the real Active-data name/department (never a demo literal)', async () => {
+      const rows = await deviceBindingService.listDeviceRows();
+      const dm1 = rows.find((r) => r.empCode === 'DM1');
+      return Boolean(dm1) && dm1.name === 'Device Mgmt Not Bound' && dm1.department === 'PartCDept';
+    });
+    await checkAsync('listDeviceRows: an employee who never logged in shows "Not bound"', async () => {
+      const rows = await deviceBindingService.listDeviceRows();
+      const dm1 = rows.find((r) => r.empCode === 'DM1');
+      return dm1.status === 'Not bound' && dm1.device === null && dm1.boundAt === null;
+    });
+    await checkAsync('listDeviceRows: an employee with a real binding and no recent blocked attempt shows "Active"', async () => {
+      await deviceBindingService.checkDeviceAndMaybeBind('DM2', 'device-DM2-active', 'Mozilla/5.0 (Windows NT 10.0)');
+      const rows = await deviceBindingService.listDeviceRows();
+      const dm2 = rows.find((r) => r.empCode === 'DM2');
+      return dm2.status === 'Active' && dm2.device.includes('Windows');
+    });
+    await checkAsync('listDeviceRows: a RECENT blocked login attempt shows "Blocked attempt" even though the employee IS still bound (most actionable fact wins)', async () => {
+      await deviceBindingService.checkDeviceAndMaybeBind('DM3', 'device-DM3-own');
+      // A different device trying to log in as DM3 - blocked outright,
+      // logged as a real "login-blocked-new-device" audit entry (the
+      // exact source listDeviceRows' own 7-day window reads from).
+      const blockedResult = await deviceBindingService.checkDeviceAndMaybeBind('DM3', 'device-DM3-intruder');
+      const rows = await deviceBindingService.listDeviceRows();
+      const dm3 = rows.find((r) => r.empCode === 'DM3');
+      return blockedResult.ok === false && dm3.status === 'Blocked attempt';
+    });
+    await checkAsync('listBlockedLoginAttempts / Device Management "Blocked attempts" tab: DM3\'s own blocked attempt is listed with a real reason', async () => {
+      const items = await deviceBindingService.listBlockedLoginAttempts(500);
+      const mine = items.find((i) => i.after && i.after.empCode === 'DM3');
+      return Boolean(mine) && mine.action === 'login-blocked-new-device';
+    });
+    await checkAsync('bulkResetBinding: resets several real employees, each gets its OWN audit entry, an unknown code never aborts the rest', async () => {
+      const settingsAuditLog = require('../src/aiAssistant/settingsAuditLog');
+      const r = await deviceBindingService.bulkResetBinding(['DM2', 'DM3', 'NO-SUCH-DM-EMP'], 'full-p3@test.local', 'Phone change', null);
+      const auditEntries = await settingsAuditLog.listSettingsAudit('attendance-payroll-device-binding', 200);
+      const thisRound = auditEntries.filter((e) => e.action === 'reset' && e.reason === 'Phone change');
+      return r.ok === true
+        && r.results.find((x) => x.empCode === 'DM2').ok === true
+        && r.results.find((x) => x.empCode === 'DM3').ok === true
+        && r.results.find((x) => x.empCode === 'NO-SUCH-DM-EMP').ok === false
+        && (await deviceBindingService.getBinding('DM2')) === null
+        && (await deviceBindingService.getBinding('DM3')) === null
+        && thisRound.length === 2;
+    });
+
+    console.log('='.repeat(70));
     console.log('Part C - punchFlagService: manual block/unblock, and the block check runs BEFORE any face work');
     console.log('='.repeat(70));
     await checkAsync('PC2 is not blocked initially', async () => (await punchFlagService.isBlocked('PC2')) === false);
@@ -1326,7 +1415,7 @@ async function main() {
       await employeeAuthService.__waitForLastBackgroundSendForTest();
       const code = sentMessages[0].text.match(/\d{6}/)[0];
       const handler = findRouteHandler(attendxRoutes, 'post', '/auth/verify-otp');
-      const req = { body: { phone: '9830000006', code, deviceId: 'pc1-device-A' } };
+      const req = { body: { phone: '9830000006', code, deviceId: 'pc1-device-A' }, headers: {} };
       const res = fakeRes();
       await handler(req, res);
       return res.statusCode === 200 && res._json && res._json.ok === true && Array.isArray(res._headers['Set-Cookie']) && res._headers['Set-Cookie'].length === 1;
@@ -1338,7 +1427,7 @@ async function main() {
       await employeeAuthService.__waitForLastBackgroundSendForTest();
       const code = sentMessages[0].text.match(/\d{6}/)[0];
       const handler = findRouteHandler(attendxRoutes, 'post', '/auth/verify-otp');
-      const req = { body: { phone: '9830000007', code, deviceId: 'pc5-device-same' } };
+      const req = { body: { phone: '9830000007', code, deviceId: 'pc5-device-same' }, headers: {} };
       const res = fakeRes();
       await handler(req, res);
       return res.statusCode === 200 && res._json && res._json.ok === true && Array.isArray(res._headers['Set-Cookie']);
@@ -1350,7 +1439,7 @@ async function main() {
       await employeeAuthService.__waitForLastBackgroundSendForTest();
       const code = sentMessages[0].text.match(/\d{6}/)[0];
       const handler = findRouteHandler(attendxRoutes, 'post', '/auth/verify-otp');
-      const req = { body: { phone: '9830000008', code, deviceId: 'pc6-device-new' } };
+      const req = { body: { phone: '9830000008', code, deviceId: 'pc6-device-new' }, headers: {} };
       const res = fakeRes();
       await handler(req, res);
       const binding = await deviceBindingService.getBinding('PC6');
@@ -1365,10 +1454,52 @@ async function main() {
       const res = await callAttendanceRoute(attendancePayrollRoutes, 'get', '/employee-access/:empCode/device', { email: 'full-p3@test.local', params: { empCode: 'PC3' } });
       return res.status !== 403 && res.body.ok === true;
     });
-    await checkAsync('POST /employee-access/:empCode/reset-device - Approvals only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/:empCode/reset-device', { email: 'approvals-p3@test.local', params: { empCode: 'PC3' } })).status === 403);
-    await checkAsync('POST /employee-access/:empCode/reset-device - Full access succeeds and clears the binding', async () => {
-      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/:empCode/reset-device', { email: 'full-p3@test.local', params: { empCode: 'PC3' } });
-      return res.status !== 403 && res.body.ok === true && (await deviceBindingService.getBinding('PC3')) === null;
+    await checkAsync('POST /employee-access/:empCode/reset-device - Approvals only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/:empCode/reset-device', { email: 'approvals-p3@test.local', params: { empCode: 'PC3' }, body: { reason: 'Phone lost' } })).status === 403);
+    await checkAsync('DEVICE MANAGEMENT SPEC: POST reset-device with NO reason is rejected with a clean 400, binding untouched', async () => {
+      const before = await deviceBindingService.getBinding('PC3');
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/:empCode/reset-device', { email: 'full-p3@test.local', params: { empCode: 'PC3' }, body: {} });
+      const after = await deviceBindingService.getBinding('PC3');
+      return res.status === 400 && res.body.ok === false && JSON.stringify(before) === JSON.stringify(after);
+    });
+    await checkAsync('DEVICE MANAGEMENT SPEC: reason "Other" with no note is rejected with a clean 400', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/:empCode/reset-device', { email: 'full-p3@test.local', params: { empCode: 'PC3' }, body: { reason: 'Other' } });
+      return res.status === 400 && res.body.ok === false;
+    });
+    await checkAsync('POST /employee-access/:empCode/reset-device - Full access with a valid reason succeeds, clears the binding, and the reason/note land in the audit entry', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/:empCode/reset-device', { email: 'full-p3@test.local', params: { empCode: 'PC3' }, body: { reason: 'Phone lost' } });
+      const cleared = (await deviceBindingService.getBinding('PC3')) === null;
+      const items = await deviceBindingService.listBlockedLoginAttempts(500).catch(() => []);
+      const settingsAuditLog = require('../src/aiAssistant/settingsAuditLog');
+      const auditEntries = await settingsAuditLog.listSettingsAudit('attendance-payroll-device-binding', 200);
+      const resetEntry = auditEntries.find((e) => e.action === 'reset' && e.source === 'full-p3@test.local' && e.reason === 'Phone lost');
+      return res.status !== 403 && res.body.ok === true && cleared && Boolean(resetEntry);
+    });
+    await checkAsync('DEVICE MANAGEMENT SPEC: bulk reset - Approvals only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/bulk-reset-device', { email: 'approvals-p3@test.local', body: { empCodes: ['PC3'], reason: 'Phone lost' } })).status === 403);
+    await checkAsync('DEVICE MANAGEMENT SPEC: bulk reset - with no empCodes is rejected with a clean 400', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/bulk-reset-device', { email: 'full-p3@test.local', body: { empCodes: [], reason: 'Phone lost' } });
+      return res.status === 400 && res.body.ok === false;
+    });
+    await checkAsync('DEVICE MANAGEMENT SPEC: bulk reset resets EACH employee with its OWN separate audit entry, never one combined entry for the batch; an unknown code in the batch never aborts the rest', async () => {
+      await deviceBindingService.checkDeviceAndMaybeBind('PC3', 'device-bulk-1');
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/employee-access/bulk-reset-device', { email: 'full-p3@test.local', body: { empCodes: ['PC3', 'NO-SUCH-BULK-EMP'], reason: 'Phone repair', note: '' } });
+      const pc3Result = res.body.results.find((r) => r.empCode === 'PC3');
+      const unknownResult = res.body.results.find((r) => r.empCode === 'NO-SUCH-BULK-EMP');
+      const settingsAuditLog = require('../src/aiAssistant/settingsAuditLog');
+      const auditEntries = await settingsAuditLog.listSettingsAudit('attendance-payroll-device-binding', 200);
+      const bulkEntries = auditEntries.filter((e) => e.action === 'reset' && e.reason === 'Phone repair');
+      return res.status !== 403 && pc3Result && pc3Result.ok === true && unknownResult && unknownResult.ok === false
+        && (await deviceBindingService.getBinding('PC3')) === null && bulkEntries.length === 1;
+    });
+    await checkAsync('DEVICE MANAGEMENT SPEC: GET /employee-access/devices - Approvals only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/employee-access/devices', { email: 'approvals-p3@test.local' })).status === 403);
+    await checkAsync('DEVICE MANAGEMENT SPEC: GET /employee-access/devices - Full access lists real ACTIVE employees with a derived status (never a demo name)', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'get', '/employee-access/devices', { email: 'full-p3@test.local' });
+      const row = res.body.rows.find((r) => r.empCode === 'PC3');
+      return res.status !== 403 && res.body.ok === true && Boolean(row) && row.name === 'Part C Reset Binding Test' && ['Active', 'Not bound', 'Blocked attempt'].includes(row.status);
+    });
+    await checkAsync('DEVICE MANAGEMENT SPEC: GET /employee-access/blocked-attempts - Approvals only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/employee-access/blocked-attempts', { email: 'approvals-p3@test.local' })).status === 403);
+    await checkAsync('DEVICE MANAGEMENT SPEC: GET /employee-access/blocked-attempts - Full access lists real blocked attempts', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'get', '/employee-access/blocked-attempts', { email: 'full-p3@test.local' });
+      return res.status !== 403 && res.body.ok === true && Array.isArray(res.body.items);
     });
     await checkAsync('GET /flagged-punches - Approvals only gets 403', async () => (await callAttendanceRoute(attendancePayrollRoutes, 'get', '/flagged-punches', { email: 'approvals-p3@test.local' })).status === 403);
     await checkAsync('GET /flagged-punches - Full access lists real flagged entries', async () => {

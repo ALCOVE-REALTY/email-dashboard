@@ -91,7 +91,7 @@ let LEAVES=[
  {id:16,emp:'ALC1057',type:'WFH',ses:'h1',from:'2026-12-09',to:'2026-12-09',days:0.5,reason:'Child\'s school PTM in the morning',plan:'Customer follow-up calls (12 leads)',status:'Pending',applied:'2026-12-03',trail:[tr('Applied','Priyanka Das','03 Dec')]},
  {id:12,emp:'ALC1113',type:'BL',ses:'full',from:'2026-11-04',to:'2026-11-05',days:2,reason:'Father passed away',status:'Approved',applied:'2026-11-06',trail:[tr('Applied','Rakesh Shaw','06 Nov'),tr('Approved','Rajarshi Basu','06 Nov')]}];
 let REGS=[];
-let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'subhodeep@alcoverealty.in'}catch(_){return 'subhodeep@alcoverealty.in'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24'},af:{from:'',to:'',user:'',action:'',empCode:''}};
+let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'subhodeep@alcoverealty.in'}catch(_){return 'subhodeep@alcoverealty.in'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}}};
 const nowT=()=>{const d=new Date();return '02 Dec 2026 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
 const UNAME={emp:'Arindam Saha',mgr:'Rajarshi Basu',hr:'HR Admin'};
 /* ---------- LIVE PUNCH ENGINE (tamper-proof) ---------- */
@@ -461,6 +461,13 @@ function wish(id,t){const k=wKey(id,t);if(WISHED[k])return;const e=emp(id);
  log(`WhatsApp ${t==='bday'?'birthday':'work-anniversary'} wish sent to ${e.name} (+${phoneOf(e)})`);toast('WhatsApp opened with the '+(t==='bday'?'birthday':'anniversary')+' message for '+e.name.split(' ')[0]);render()}
 function setWish(t,v){WISH[t]=v;log('Greeting template updated: '+(t==='bday'?'Birthday':'Work anniversary'));toast('Template saved');render()}
 let AUDIT=[];
+// DEVROWS/BLOCKED (C16 Device Management, 2026-12) - real server data only,
+// same posture as AUDIT above but deliberately NOT persisted/restored from
+// localStorage (no restore() entry) - there is no demo seed for these at
+// all, so a stale local copy would only ever be wrong, never a reasonable
+// placeholder. wrapGo() refreshes both on navigating to 'deviceMgmt'.
+let DEVROWS=[];
+let BLOCKED=[];
 function uname(){return S.role==='hr'?((hrUser()||{name:'HR'}).name):emp(ME).name}
 function log(a,by){AUDIT.unshift({t:nowT(),by:by||uname(),a});persist()}
 const cyc=k=>CYCLES.find(c=>c.key===(k||S.cycle));
@@ -1131,7 +1138,7 @@ V.faces=()=>{const n=EMPS.filter(e=>FACES[e.id]&&!FACES[e.id].demo).length,dm=EM
  return `<div class="note mb">Each employee's face is registered <b>once</b> here. At punch time the app matches the live face with this registration in about a second and marks IN / OUT automatically — no photo is taken or stored daily. Only a 128-number face template and a small profile thumbnail are kept per employee. Get the employee's consent before registering (DPDP Act 2023).</div>
  <div class="grid g4 mb">${[['Registered',n+' / '+EMPS.length,'acc'],['Not registered',EMPS.length-n-dm,'red'],['Match strictness',+POLICY.faceTh<=.45?'Strict':'Standard',''],['Liveness check',POLICY.faceLive==='ai_strict'?'AI + challenge (strict)':'AI liveness','blue']].map(k=>`<div class="card kpi ${k[2]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('')}</div>
  <div class="card mb"><h3>Matching settings</h3><div class="rulel mt"><div><span>Match strictness</span><select class="inp" style="width:170px" onchange="setPol('faceTh',this.value,'number')"><option value="0.5" ${+POLICY.faceTh>.45?'selected':''}>Standard (0.50)</option><option value="0.45" ${+POLICY.faceTh<=.45?'selected':''}>Strict (0.45)</option></select></div><div><span>Liveness (anti-photo) check</span><select class="inp" style="width:170px" onchange="setPol('faceLive',this.value,'text')"><option value="ai" ${POLICY.faceLive!=='ai_strict'?'selected':''}>AI liveness — no action needed (recommended)</option><option value="ai_strict" ${POLICY.faceLive==='ai_strict'?'selected':''}>AI + head-turn challenge (strict)</option></select></div><div><span>Anti-spoof enforcement</span><select class="inp" style="width:170px" onchange="setPol('spoofMode',this.value,'text')"><option value="shadow" ${POLICY.spoofMode!=='enforce'?'selected':''}>Shadow — log only (recommended)</option><option value="enforce" ${POLICY.spoofMode==='enforce'?'selected':''}>Enforce — block suspected spoofs</option></select></div></div></div>
- <div class="card"><h3>Employees</h3><div class="sub">Register from a clear front-facing photo or live camera · one face only · good light</div>
+ <div class="card"><div class="hd"><div><h3>Employees</h3><div class="sub">Register from a clear front-facing photo or live camera · one face only · good light</div></div><a style="cursor:pointer;font-size:12.5px;font-weight:700;color:var(--navy);white-space:nowrap" onclick="go('deviceMgmt')">Manage all devices →</a></div>
  ${isM()?`<div class="hodl">${EMPS.map(e=>{const r=row(e);return `<div class="hodr"><div class="row" style="flex-wrap:nowrap">${r.av}<div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:11.5px">${e.id} · ${e.dept}</div></div>${r.st}</div><div class="muted" style="font-size:11.5px">${r.meta}</div><div class="row">${r.act}</div></div>`}).join('')}</div>`
  :`<div class="tw"><table><thead><tr><th></th><th>Employee</th><th>Department</th><th>Status</th><th>Registered</th><th></th></tr></thead><tbody>${EMPS.map(e=>{const r=row(e);return `<tr><td>${r.av}</td><td><b>${e.name}</b><div class="muted" style="font-size:11px">${e.id}</div></td><td>${e.dept}</td><td>${r.st}</td><td class="muted">${r.meta}</td><td><div class="row" style="flex-wrap:nowrap">${r.act}</div></td></tr>`}).join('')}</tbody></table></div>`}</div>`};
 let FREG={id:null,stream:null};
@@ -1372,6 +1379,41 @@ V.audit=()=>{const F=S.af;return `<div class="card"><div class="hd"><div><h3>Aud
  </div>
  <div class="tw"><table><thead><tr><th>Timestamp</th><th>Actor</th><th>Employee</th><th>Action</th></tr></thead><tbody>${AUDIT.length?AUDIT.map(a=>`<tr><td class="muted">${a.t?new Date(a.t).toLocaleString():''}</td><td><b>${a.by}</b></td><td>${a.empName?a.empName+' ('+a.empCode+')':(a.empCode||'—')}</td><td style="white-space:normal">${a.a}</td></tr>`).join(''):`<tr><td colspan="4" class="muted" style="text-align:center;padding:16px">No audit entries match this filter.</td></tr>`}</tbody></table></div></div>`};
 
+/* DEVICE MANAGEMENT (C16, 2026-12) - DEVROWS/BLOCKED are real-server-only
+   (see their own declaration above) - filter/selection/modal state here is
+   pure UI, the actual list fetch (wrapGo) and the reset write (dmConfirmReset)
+   live in apConsoleBridgeWrite.js, same split as Audit Trail. */
+function dmStatusBadge(s){return s==='Active'?'<span class="c ok">Active</span>':s==='Blocked attempt'?'<span class="c red">Blocked attempt</span>':'<span class="c grey">Not bound</span>'}
+function dmFiltered(){const F=S.dm,q=(F.q||'').toLowerCase();return DEVROWS.filter(r=>(F.dept==='All'||r.department===F.dept)&&(F.status==='All'||r.status===F.status)&&(!q||r.empCode.toLowerCase().includes(q)||(r.name||'').toLowerCase().includes(q)))}
+function dmToggleSel(code){if(S.dm.sel[code])delete S.dm.sel[code];else S.dm.sel[code]=1;render()}
+function dmSelectAllVisible(on){const rows=dmFiltered();if(on)rows.forEach(r=>S.dm.sel[r.empCode]=1);else rows.forEach(r=>delete S.dm.sel[r.empCode]);render()}
+function dmClearFilter(){S.dm.q='';S.dm.dept='All';S.dm.status='All';render()}
+function dmSwitchTab(t){S.dm.tab=t;render()}
+function dmReasonChange(){const v=$('#dmReason').value,w=$('#dmNoteWrap');if(w)w.style.display=v==='Other'?'':'none'}
+function dmOpenResetModal(codes){
+ const names=codes.map(c=>{const r=DEVROWS.find(x=>x.empCode===c);return r?(r.name+' ('+c+')'):c});
+ const needsCount=codes.length>10;
+ openM(`<div class="hd"><div><h3 style="margin:0;color:var(--navy)">Reset device${codes.length>1?'s':''}</h3><div class="muted" style="font-size:12px">${codes.length} employee${codes.length>1?'s':''} selected</div></div></div>
+ <div class="note mb" style="max-height:140px;overflow:auto">${names.join('<br>')}</div>
+ <div class="rulel"><div><span>Reason</span><select class="inp" id="dmReason" onchange="dmReasonChange()"><option value="">Select reason</option><option>Phone change</option><option>Phone lost</option><option>Phone repair</option><option>Other</option></select></div></div>
+ <div id="dmNoteWrap" style="display:none" class="mt"><textarea class="inp" id="dmNote" placeholder="Note (required for Other)" style="width:100%;min-height:60px"></textarea></div>
+ ${needsCount?`<div class="mt"><label class="muted" style="font-size:12px">Type <b>${codes.length}</b> to confirm resetting this many devices</label><input type="text" class="inp" id="dmCountConfirm" placeholder="${codes.length}"></div>`:''}
+ <div class="row mt" style="justify-content:flex-end"><button class="btn" onclick="closeM()">Cancel</button><button class="btn p" onclick='dmConfirmReset(${JSON.stringify(codes)})'>Reset device${codes.length>1?'s':''}</button></div>`)}
+function dmOpenReset(code){dmOpenResetModal([code])}
+function dmOpenBulkReset(){const codes=Object.keys(S.dm.sel).filter(c=>dmFiltered().some(r=>r.empCode===c));if(!codes.length){toast('Select at least one employee');return}dmOpenResetModal(codes)}
+V.deviceMgmt=()=>{const F=S.dm,rows=dmFiltered(),depts=[...new Set(DEVROWS.map(r=>r.department))].sort(),selCount=Object.keys(F.sel).filter(c=>rows.some(r=>r.empCode===c)).length,allSel=rows.length>0&&selCount===rows.length;
+ return `<div class="card"><div class="hd"><div><h3>Device Management</h3><div class="sub">Who's bound to which device, blocked attempts, and resets (Owner/Full access only)</div></div></div>
+ <div class="seg mb">${[['devices','Devices'],['blocked','Blocked attempts']].map(t=>`<button class="${F.tab===t[0]?'on':''}" onclick="dmSwitchTab('${t[0]}')">${t[1]}</button>`).join('')}</div>
+ ${F.tab==='devices'?`<div class="row mb" style="flex-wrap:wrap;gap:6px">
+  <input type="text" class="inp" placeholder="Search code or name" value="${F.q}" oninput="S.dm.q=this.value;render()" style="min-width:180px">
+  <select class="inp" style="width:auto" onchange="S.dm.dept=this.value;render()"><option ${F.dept==='All'?'selected':''}>All</option>${depts.map(d=>`<option ${F.dept===d?'selected':''}>${d}</option>`).join('')}</select>
+  <select class="inp" style="width:auto" onchange="S.dm.status=this.value;render()">${['All','Active','Not bound','Blocked attempt'].map(s=>`<option ${F.status===s?'selected':''}>${s}</option>`).join('')}</select>
+  <button class="btn sm" onclick="dmClearFilter()">Clear</button><div style="flex:1"></div>
+  <button class="btn sm p" ${selCount?'':'disabled'} onclick="dmOpenBulkReset()">Reset selected (${selCount})</button>
+ </div>
+ ${rows.length?`<div class="tw"><table><thead><tr><th><input type="checkbox" ${allSel?'checked':''} onchange="dmSelectAllVisible(this.checked)"></th><th>Emp code</th><th>Name</th><th>Department</th><th>Device</th><th>Bind time</th><th>Last login</th><th>Status</th><th></th></tr></thead><tbody>${rows.map(r=>`<tr><td><input type="checkbox" ${F.sel[r.empCode]?'checked':''} onchange="dmToggleSel('${r.empCode}')"></td><td>${r.empCode}</td><td><b>${r.name}</b></td><td>${r.department}</td><td class="muted">${r.device||'(none)'}</td><td class="muted">${r.boundAt?new Date(r.boundAt).toLocaleString():'-'}</td><td class="muted">${r.lastLoginAt?new Date(r.lastLoginAt).toLocaleString():'-'}</td><td>${dmStatusBadge(r.status)}</td><td><button class="btn sm no" onclick="dmOpenReset('${r.empCode}')">Reset</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="note" style="text-align:center;padding:20px">No devices registered yet.</div>`}`
+ :`${BLOCKED.length?`<div class="tw"><table><thead><tr><th>When</th><th>Employee</th><th>Reason</th><th></th></tr></thead><tbody>${BLOCKED.map(b=>`<tr><td class="muted">${b.at?new Date(b.at).toLocaleString():''}</td><td>${b.empName?b.empName+' ('+b.empCode+')':(b.empCode||'(unknown)')}</td><td style="white-space:normal">${b.reason||b.action||''}</td><td><button class="btn sm no" onclick="dmOpenReset('${b.empCode}')">Reset</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="note" style="text-align:center;padding:20px">No blocked attempts.</div>`}`}</div>`};
+
 /* ================= SHELL ================= */
 const ALL=['emp','mgr'];
 const NAV_E=[
@@ -1395,6 +1437,7 @@ const NAV_C=[
  {id:'leaveassign',l:'Leave Assignment',i:'⊕',r:['hr'],sub:'Credit / debit leave · balances'},
  {id:'sites',l:'Office Locations',i:'📍',r:['hr'],sub:'Geo-fence pins & radius'},
  {id:'faces',l:'Face Registration',i:'🙂',r:['hr'],sub:'One-time face template per employee'},
+ {id:'deviceMgmt',l:'Device Management',i:'📱',r:['hr'],sub:'Devices, blocked attempts & resets'},
  {id:'holidays',l:'Holidays',i:'🎉',r:['hr'],sub:'Holiday master · attendance, payroll & SUBH'},
  {id:'policy',l:'Policy Engine',i:'⚖',r:['hr'],sub:'Rules, holidays, greeting templates'},
  {g:'Payroll & Reports',id:'payroll',l:'Payroll Run',i:'⚙',r:['hr'],sub:'8-step processing from attendance'},
