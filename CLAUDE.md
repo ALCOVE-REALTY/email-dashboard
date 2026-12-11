@@ -135,10 +135,15 @@ AttendX build, the cadence is instead:
    doesn't block the commit - same meaning as the standing flaky-retry rule above,
    just restated here since it still applies at this relaxed cadence.
 
-Roadmap order this cadence applies to, unchanged: commit plan (demo-engine fix →
-write-hooks/shadow-id fix → docs source-of-truth → scratch cleanup) → A5 → D23 → each
-C14 write-hook group in order → C16 → D24 → C19→C20→C21 → A8. A short status report
-is due at the end of every group, before moving to the next one.
+Roadmap order this cadence applies to (2026-12, amended - Payroll moved out of
+go-live scope, see docs/attendance-payroll/ROADMAP.md's "Go-live scope decision"):
+commit plan (demo-engine fix → write-hooks/shadow-id fix → docs source-of-truth →
+scratch cleanup) → A5 → D23 → each C14 write-hook group in order EXCEPT group 7
+(Payroll, moved to Phase 2) → C16 (minus Salary Master, also moved to Phase 2) →
+D24 → C19→C20→C21 → A8 → go-live. Payroll (C14 group 7 + C16's Salary Master) is
+Phase 2, built AFTER go-live, with its own impact check/gate cadence/acceptance
+pass when it starts - not before. A short status report is due at the end of
+every group, before moving to the next one.
 
 ## Sub-agent/fork scope — HARD RULE (2026-11, direct instruction)
 
@@ -162,6 +167,32 @@ do any part of it, research-only or otherwise. This supersedes the general rule 
 (which allowed a properly-scoped, explicitly-briefed write-capable fork) for this
 project specifically: here, the answer to "should I spawn a helper for this" is always
 no, full stop.
+
+## Parallel rules — SQL driver/migration ONLY (2026-12, direct instruction,
+bounded override of the "No sub-agents" rule above)
+
+The blanket "No sub-agents/background agents" rule above still applies to EVERY
+other task in this project. This is a narrow, explicit, one-time exception for the
+SQL driver/migration work only - NOT a general re-authorization. A future request
+for a different parallel agent needs its own fresh, explicit sign-off; this entry
+does not imply standing permission (confirmed directly: scoped to "Shudhu SQL
+driver/migration", not a general loosening).
+
+1. Main session (Claude) keeps all shared files: `apConsoleBridgeWrite.js`,
+   `demo-engine.js`, `attendancePayrollRoutes.js`, `apStore.js`, `punchService.js`,
+   plus Attendance & Payroll's face-recognition "B" work (the async SFace queue).
+2. One agent, in its own isolated git worktree/branch: SQL driver + migration only,
+   touching only its own new files (sql driver, migrations, tests). A needed
+   shared-file change is listed back to the main session - the agent never edits a
+   shared file directly.
+3. The agent's own tests: a separate port, a temp store, MySQL `test_ap_*` tables
+   only - never production `ap_*`, never the real `store.json`, never port 3000.
+4. CPU-heavy work: one at a time across BOTH sessions - the agent asks the main
+   session before starting anything heavy. The existing laptop-overload/heavy-job
+   rule applies to it too.
+5. Merge: main session only - merge → full gate → commit on a clean pass, revert
+   the merge on failure.
+6. Push / merge to main / deploy: Subhodeep's explicit OK only, same as always.
 
 ## Every SUBH section page opens instantly — STANDING RULE (2026-11, direct instruction)
 

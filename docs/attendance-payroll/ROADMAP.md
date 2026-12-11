@@ -17,8 +17,7 @@ C14 — Console write-hooks (apConsoleBridgeWrite.js, demo-copy console; existin
   4. Face: fregSave, faceDel (descriptor only) + Matching settings (faceTh, livenessMode ai/ai_strict, spoofMode shadow/enforce; "Off" nei)
   5. Access: addHr, setHrRole, toggleHr
   6. Policy: setPol — strict whitelist + type/range validation + audit (unknown key → 400)
-  7. Payroll: doStep (run/lock) + exports (CSV, Payroll/Owner only, audit)
-  (Done already: act, assignLeave, coAct, odrApprove/Reject/Notify, odaGrant/Revoke, cancel/resubmit, Add/Delete dept hidden, wish hidden.)
+  (Done already: act, assignLeave, coAct, odrApprove/Reject/Notify, odaGrant/Revoke, cancel/resubmit, Add/Delete dept hidden, wish hidden. Group 7 - Payroll doStep/exports - moved to "Phase 2 (post go-live) - Payroll" at the end of this file, per the 2026-12 go-live scope decision below.)
 
 C15 — REAL DATA ONLY (direct instruction, 2026-12) — Console + AttendX kokhono demo/sample data production-e dekhabe na:
   1. Sob data asol source theke: employee list/naam/code/designation/dept/company/location/DOJ = Employee Data (Google Sheet, read-only); HOD = HOD-1 ID; leave/WFH/outdoor/comp-off/punch/holiday/shift/office location/face = server store. Count/KPI/badge sob ei asol data theke hisab, kono hardcoded/demo number na.
@@ -27,7 +26,7 @@ C15 — REAL DATA ONLY (direct instruction, 2026-12) — Console + AttendX kokho
   4. Asol data na thakle (jemon kono leave application nei) demo/sample data dekhiye fill kora jabe na — porishkar faka state dekhao: "No leave applications yet." ityadi, prottek list/table-er nijer moto.
   5. Check koro: console-preview ar AttendX-e kono demo naam/code/sample number ekhono dekhacche kina — screenshot + grep diye confirm koro (apBridgeService.js/apConsoleBridgeService.js-er templated output-e kono demo literal thakle), report-e list kore dao.
 
-C16 — Demo-copy console-e approved patch (demo design-e): Salary Master upload/edit (Payroll/Owner only), Device card (View/Reset), Flagged punches (Clear/Block/Unblock, cooldown + suspected soho).
+C16 — Demo-copy console-e approved patch (demo design-e): Device card (View/Reset), Flagged punches (Clear/Block/Unblock, cooldown + suspected soho). (Salary Master upload/edit moved to "Phase 2 (post go-live) - Payroll" at the end of this file - Payroll/Owner only, out of go-live scope per the 2026-12 decision below.)
 
 D24 — AttendX spinner (local helper + demo .spin): Send code, Verify, Apply (leave/WFH), Submit, Cancel, Resubmit, Outdoor request — disable + spinner, error-e enable + message.
 
@@ -55,10 +54,31 @@ Go-live checklist (direct instruction, 2026-12) — C21 mount-er AGE, real produ
   4. Ami explicit bolle-i local-e eta chalabe — chalanor AGE --dry-run-er output amake dekhate hobe, amar OK na pawa porjonto real run na.
   5. Go-live-er age console-e ekta notun "Setup status" card (HR-er nijer checklist dashboard, apFaces/apLocations/apShifts-er moto nijer own view): office location (≥1 ache kina), face registered count / total employee, leave opening balance upload hoyeche kina (Excel import — ekhono na thakle eta notun kore banao: columns emp code, PL, SL, CL ityadi; Payroll/Owner only access, settingsAuditLog-e audit), shift assign coverage (koto % employee-r real shift assignment ache).
   6. MySQL (2026-12, direct instruction) — live-er AGE `docs/attendance-payroll/sql/000_drop_test_ap_tables.sql` diye shob `test_ap_*` table drop korte hobe (alcove_attendance production database-e local/test kaj-er jonno banano, go-live-e r dorkar nei). Real `ap_*` table-e production data migration/load shudhu amar explicit OK + ekta real backup soho - kokhono nijer theke na.
+  7. Main-e merge-er AGE regression check (2026-12, direct instruction): (a) SUBH - WhatsApp reply flow + ID request flow (own Aadhaar/PAN exception) manually re-tested, not just the automated suites; (b) WI-r baki section-gulo (dashboard, mediclaim, interview panel, ityadi - AP-r baire shob) staging/local-e click-test kora, not assumed unaffected just because AP-r file change bole mone hocche; (c) `git diff main...feature/attendance-payroll --stat` (ba merge-base-theke) diye AP-r BAIRE (non `attendancePayroll`/`attendx` path) kono file change thakle shei list-ta amake dekhano, explicit - merge-er age, every time, not just once early in the branch's life.
 
 C21 — WI menu "Attendance & Payroll" → demo-copy console mount-er exact diff (file, line) AMAKE DEKHABE — anumoti chara mount na. Tarpor hand-built console unused (delete na).
 
 A8 — Shadow mode: DONE (Round 29). Pilot-er por 1-2 soptaho-r data diye final threshold report.
+
+Go-live scope decision (2026-12, direct instruction) — "Speed-up decision": go-live
+covers attendance + leave/WFH/OD + face punch (B soho, server-side SFace async
+verify queue) + device binding + HR console, mounted in WI. Payroll (C14 group 7 +
+C16's Salary Master upload/edit) moves to Phase 2, AFTER go-live - the first month's
+payroll runs manually in Excel instead. SQL driver/migration runs IN PARALLEL with
+the pilot (see "Parallel rules" in CLAUDE.md for the one-time SQL-only sub-agent
+exception this authorized) and must finish before full go-live, not before the
+pilot starts.
+
+Phase 2 (post go-live) — Payroll:
+  1. C14 group 7: Payroll doStep (run/lock) + exports (CSV, Payroll/Owner only, audit).
+  2. C16's Salary Master upload/edit (Payroll/Owner only) - the rest of C16 (Device
+     card, Flagged punches) stays in go-live scope, unaffected by this move.
+  3. Re-run the C19/C20 style-check + acceptance pass for these two views once built,
+     same EXACT-match bar as every other view - not relaxed just because this runs
+     later.
+  4. Re-confirm WB professional-tax slab sign-off (per the payroll demo's own source
+     comment warning) before this phase's own go-live, same as the original plan
+     already required.
 
 SQL driver — IT-er company SQL database connect howar por (2026-12, direct instruction,
 shudhu Subhodeep DB details dile shuru, nijer theke na):
@@ -92,6 +112,25 @@ shudhu Subhodeep DB details dile shuru, nijer theke na):
     (`AP_LOCAL_STORE=1` + `ap_` prefix = refuse; not-local-store + `test_ap_` prefix =
     refuse) - same "structural safety over prompts" convention as the rest of this app,
     never just a comment/trust-based rule.
+  - **Connection pool sizing for 100-concurrent punches (2026-12, direct instruction,
+    noted now for when the SQL switch actually happens - `apSqlClient.js`'s current
+    `connectionLimit: 5` is a placeholder, never load-tested)**: the real deploy
+    container is 2 dedicated cores / 1GB RAM (IT-confirmed 2026-12-10), but a MySQL
+    connection itself is cheap on the APP side (a few hundred KB per pooled connection,
+    not meaningfully competing with the ONNX models' own ~93MB RSS measured for the
+    face-recognition worker) - the real constraint is query COUNT and HOLD TIME, not
+    raw connection memory. Critically, **a punch's own DB write must never hold a
+    connection across the SFace async-verify wait** (the queue design this round - see
+    B below) - the punch route does one quick INSERT (pending status) and releases the
+    connection immediately; the background worker does one quick UPDATE when its
+    verify completes, also brief. With queries this short, a pool in the 15-25 range
+    (not literally "1 per concurrent user") should comfortably absorb a 100-person
+    burst without exhausting the app container - starting recommendation:
+    **`connectionLimit: 20`** for production, revisited with a real load test once
+    actual query shapes exist and once IT confirms the DB server's own
+    `max_connections` ceiling (unconfirmed as of this note - ask before raising this
+    much further). This is a planning note only; `apSqlClient.js` itself is not touched
+    by this note (not wired into any service yet, per its own file header).
   - Local audit no-op, FOUND this round: `settingsAuditLog.js` always targets the REAL
     production Upstash (`KV_REST_API_URL`/`KV_REST_API_TOKEN`), independent of
     `AP_LOCAL_STORE` - this local checkout's `.env` has neither configured, so every AP
