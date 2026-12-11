@@ -66,7 +66,12 @@ function getPool() {
       password: process.env.AP_SQL_PASSWORD,
       database: process.env.AP_SQL_DATABASE,
       waitForConnections: true,
-      connectionLimit: 5,
+      // Bumped 5 -> 20 (2026-12, SQL driver/migration round) per
+      // docs/attendance-payroll/ROADMAP.md's own "SQL driver" note: 5 was a
+      // never-load-tested placeholder, 20 is the recommended size for the
+      // real 2-core/1GB-RAM production container, given punch writes must
+      // never hold a connection across an async face-verify wait.
+      connectionLimit: 20,
       namedPlaceholders: true
     });
   }

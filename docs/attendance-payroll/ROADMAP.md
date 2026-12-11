@@ -105,6 +105,51 @@ shudhu Subhodeep DB details dile shuru, nijer theke na):
   - Ei section shudhu documentation — baki SQL driver-er kaj (ap_*Service.js file-gulo
     actually SQL-e switch kora) ekhono likha hoyni; eta notun, alada, explicitly-approved
     step hisebe hobe.
+  - **First reference migration: holidays (2026-12, "Parallel rules - SQL driver/
+    migration ONLY" round, done by the explicitly-scoped parallel worktree agent, not
+    the main session)** - `ap_holidays`/`test_ap_holidays` picked as the simplest of
+    the 18 `ap_*Service` stores (one small table, a trivial `date` primary key, no
+    joins, no derived math) to prove the pattern before the other 17 follow in later,
+    separate rounds. Built, all NEW files (the pre-existing `src/attendancePayroll/
+    apHolidaysService.js` itself was deliberately left untouched - a shared-file change,
+    listed back to the main session instead of edited directly, per this round's own
+    isolation rules):
+    - `src/attendancePayroll/sql/apHolidaysSqlService.js` - a SQL-backed module mirroring
+      `apHolidaysService.js`'s own public surface exactly (same function names/argument/
+      return shapes, same closed-pay-cycle guard via `payCycleService`, same
+      `settingsAuditLog` group) so the eventual cutover at `apHolidaysService.js`'s own
+      call sites is a require()-swap, never a rewrite.
+    - `scripts/ap-migrate-holidays-to-sql.js` - the one-time Redis -> SQL copy: reads
+      every record from the real `apHolidaysService.listHolidays()`, inserts into SQL via
+      a single transactional `INSERT IGNORE` (idempotent - a date already in SQL is left
+      untouched, never re-inserted or thrown on), verifies (count + sampled field compare)
+      BEFORE touching Redis at all, then TTLs (never deletes) the old `ap-holiday:*`/
+      `ap-holiday-dates` Redis keys to `migrationHelper.GRACE_PERIOD_SECONDS` (30 days) -
+      same additive/verified/never-destructive/idempotent/logged shape as
+      `migrationHelper.runAdditiveMigration`, adapted for a Redis-to-SQL (not Redis-to-
+      Redis) move. Supports `--dry-run` (reads both sides, writes nothing). Refuses to
+      run against production (`AP_DB_TABLE_PREFIX=ap_`) without BOTH `--confirm-production`
+      and `AP_MIGRATE_PRODUCTION_CONFIRM=yes-migrate-production-holidays` set explicitly,
+      on top of `apSqlClient.js`'s own structural local/test-vs-production guard.
+    - `scripts/check-attendance-payroll-sql-holidays.js` - runs ONLY against
+      `test_ap_holidays` (refuses outright, before opening any connection, if
+      `AP_DB_TABLE_PREFIX` is ever anything but `test_ap_`); every row it writes is
+      tagged with its own reserved `check_source`/date range and cleaned up by that exact
+      tag at both start and end - never a `TRUNCATE` (that table also holds Subhodeep's
+      own real `check_source='local-test'` check data, which this suite must never
+      touch). With no real `AP_SQL_HOST`/`PORT`/`USER`/`PASSWORD`/`DATABASE` configured
+      (confirmed: NONE are configured in the isolated agent worktree this round's work
+      was done in - no `.env`/`.env.local` exists there at all) it SKIPS cleanly
+      (`[skip]`, exit 0), same convention as a real-model check with no test API key -
+      never fabricates a result. Genuine integration coverage against a real
+      `test_ap_holidays` connection still needs to be run once real `AP_SQL_*`
+      credentials are available (by the main session, or by a future round once given).
+    - `apSqlClient.js`'s `connectionLimit` bumped 5 -> 20 per this same section's own
+      note above (done directly - the one pre-approved shared-file change).
+    - Not done this round (shared-file changes, listed back rather than made directly):
+      wiring `apHolidaysService.js`'s own call sites over to
+      `apHolidaysSqlService.js` is still pending, explicitly deferred to the main
+      session's own judgment on timing/approval.
   - **Deploy = single container (IT confirmed 2026-12-10 for the current deployment;
     re-confirmation of whether this ever changes is PENDING with IT as of this same
     date - Subhodeep asked again specifically to be sure before anything below relies on
