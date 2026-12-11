@@ -518,6 +518,14 @@ CREATE TABLE test_ap_punches (
   challenge_direction VARCHAR(5)   NULL,
   challenge_passed    TINYINT(1)   NULL,
   spoof_suspected     TINYINT(1)   NOT NULL DEFAULT 0,
+  -- Added 2026-12 (SQL driver/migration round, normalized-stores pass) -
+  -- see the matching comment on `ap_punches` in 001_schema.sql. Already
+  -- applied for real via `ALTER TABLE test_ap_punches ADD COLUMN
+  -- frame_consistency_max DECIMAL(6,3) NULL AFTER spoof_suspected` against
+  -- the real test_ap_punches table this round (confirmed via SHOW COLUMNS)
+  -- - this CREATE TABLE statement is kept in sync for anyone re-running
+  -- this file from scratch later.
+  frame_consistency_max DECIMAL(6,3) NULL,
   client_timestamp    DATETIME(3)  NULL,
   check_source        VARCHAR(20)  NULL,
   PRIMARY KEY (id),

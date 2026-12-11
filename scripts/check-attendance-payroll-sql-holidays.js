@@ -67,7 +67,18 @@ async function checkAsync(label, fn) {
 }
 function skip(label) { skipped++; console.log('[skip]', label); }
 
-const CHECK_SOURCE = 'agent-sql-holidays-test';
+// BUG FIX (found live, 2026-12, normalized-stores round, first real run
+// against the real test_ap_holidays table): this was 'agent-sql-
+// holidays-test' (23 chars) against a real check_source VARCHAR(20)
+// column - under bulkInsertForMigration's own `INSERT IGNORE`, MySQL
+// silently TRUNCATES an over-length string to a warning instead of
+// erroring (confirmed: the real stored check_source for those rows was
+// not what this constant says), which would make a check_source-based
+// cleanup unreliable in general - this run was saved only because this
+// suite's own cleanup() ALSO deletes by the exact literal test dates,
+// not check_source alone. Shortened to fit the real column so the tag
+// itself is trustworthy.
+const CHECK_SOURCE = 'agent-sql-holi-tst';
 const TEST_DATES = ['2099-03-10', '2099-07-04', '2099-12-25']; // reserved fake range, never a real holiday
 const BULK_DATES = ['2099-01-05', '2099-01-06'];
 
@@ -243,7 +254,15 @@ async function main() {
   console.log('='.repeat(70));
 }
 
-main().catch((err) => {
-  console.error('SUITE CRASHED:', describeError(err));
-  process.exitCode = 1;
-});
+// A real mysql2 pool's open sockets otherwise keep the process alive
+// forever after main() resolves (found live, 2026-12, normalized-stores
+// round - this suite had never actually been run against a real
+// connection before that round, since no real test_ap_* credentials
+// were available until then; see that round's final report). An
+// explicit exit after main() settles is the fix, not a workaround.
+main()
+  .then(() => process.exit(process.exitCode || 0))
+  .catch((err) => {
+    console.error('SUITE CRASHED:', describeError(err));
+    process.exit(1);
+  });

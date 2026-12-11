@@ -228,7 +228,15 @@ async function main() {
   console.log('='.repeat(70));
 }
 
-main().catch((err) => {
-  console.error('SUITE CRASHED:', describeError(err));
-  process.exitCode = 1;
-});
+// A real mysql2 pool's open sockets otherwise keep the process alive
+// forever after main() resolves (found live, 2026-12, normalized-stores
+// round - this suite had never actually been run against a real
+// connection before that round, since no real test_ap_* credentials
+// were available until then; see that round's final report). An
+// explicit exit after main() settles is the fix, not a workaround.
+main()
+  .then(() => process.exit(process.exitCode || 0))
+  .catch((err) => {
+    console.error('SUITE CRASHED:', describeError(err));
+    process.exit(1);
+  });
