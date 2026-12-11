@@ -29,6 +29,21 @@ function isLocalStoreEnabled() {
   return process.env.AP_LOCAL_STORE === '1';
 }
 
+// AP_KV_SQL_ENABLED (2026-12, SQL driver/migration round, strategy pivot to
+// a generic KV adapter) - default OFF, byte-identical behavior until set.
+// With AP_LOCAL_STORE=1 alongside it, routes through the generic SQL KV
+// adapter against test_ap_kv/test_ap_sets instead of the local JSON file;
+// without AP_LOCAL_STORE, routes production through the real ap_kv/ap_sets
+// tables instead of Redis. See src/attendancePayroll/sql/apKvSqlClient.js.
+function isKvSqlEnabled() {
+  return process.env.AP_KV_SQL_ENABLED === '1';
+}
+let kvSqlClientSingleton = null;
+function getKvSqlClient() {
+  if (!kvSqlClientSingleton) kvSqlClientSingleton = require('./sql/apKvSqlClient');
+  return kvSqlClientSingleton;
+}
+
 // AP_LOCAL_STORE_PATH override (2026-12, direct instruction - same
 // convention as punchService.js's own AP_CALIBRATION_CSV_PATH) - a
 // developer's real manual-testing data lives in LOCAL_STORE_FILE, on
@@ -183,6 +198,9 @@ function getRealClient() {
 }
 
 function getClient() {
+  if (isKvSqlEnabled()) {
+    return getKvSqlClient();
+  }
   if (isLocalStoreEnabled()) {
     if (!localClientSingleton) localClientSingleton = makeLocalClient();
     return localClientSingleton;
@@ -190,4 +208,4 @@ function getClient() {
   return getRealClient();
 }
 
-module.exports = { getClient, isLocalStoreEnabled, getLocalStorePath, DEFAULT_LOCAL_STORE_FILE: LOCAL_STORE_FILE };
+module.exports = { getClient, isLocalStoreEnabled, isKvSqlEnabled, getLocalStorePath, DEFAULT_LOCAL_STORE_FILE: LOCAL_STORE_FILE };

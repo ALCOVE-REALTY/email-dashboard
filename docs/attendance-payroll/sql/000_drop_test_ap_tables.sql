@@ -42,4 +42,8 @@ DROP TABLE IF EXISTS test_ap_shift_policies;
 DROP TABLE IF EXISTS test_ap_shifts;
 DROP TABLE IF EXISTS test_ap_rule_versions;
 
+-- 003_kv_schema_test.sql - generic KV adapter (2026-12 strategy pivot)
+DROP TABLE IF EXISTS test_ap_sets;
+DROP TABLE IF EXISTS test_ap_kv;
+
 SET FOREIGN_KEY_CHECKS = 1;
