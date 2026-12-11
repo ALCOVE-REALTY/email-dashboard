@@ -512,6 +512,19 @@ CREATE TABLE ap_punches (
   challenge_direction VARCHAR(5)   NULL,
   challenge_passed    TINYINT(1)   NULL,
   spoof_suspected     TINYINT(1)   NOT NULL DEFAULT 0,
+  -- Added 2026-12 (SQL driver/migration round, normalized-stores pass) -
+  -- genuinely missing: recordPunch()'s own saved record always carries
+  -- face.frameConsistencyMax (the real per-punch frame-identity-
+  -- consistency shadow data, see punchService.js's own "FACE SWAP
+  -- MID-CAPTURE FIX" comment) and this column was absent from the
+  -- original schema - found while writing apPunchesSqlService.js's
+  -- rowToRecord() against the real Redis record shape. Applied via
+  -- ALTER TABLE on test_ap_punches directly (this round); the matching
+  -- ALTER on the real production `ap_punches` table is NOT done here
+  -- (test_ap_* only, per this round's isolation rules) - listed back to
+  -- the main session in the final report as the one pending production
+  -- DDL change.
+  frame_consistency_max DECIMAL(6,3) NULL,
   client_timestamp    DATETIME(3)  NULL,
   check_source        VARCHAR(20)  NULL,
   PRIMARY KEY (id),
