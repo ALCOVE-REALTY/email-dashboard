@@ -661,11 +661,15 @@ async function main() {
       // (2026-12 fix - a fixed wait here raced the async POST under CPU
       // load, exactly the "fixed sleep racing a wall-clock threshold"
       // anti-pattern already documented/fixed elsewhere in this file for
-      // check-duplicate-send-incident.js's own restart test).
+      // check-duplicate-send-incident.js's own restart test). Widened
+      // 4000ms -> 6000ms (2026-12-11, live flake under heavy background
+      // CPU load) - same contention-sensitivity class already documented
+      // for check-whatsapp-poll-scheduler.js's own real-timer wait
+      // (widened once before, 900ms -> 2500ms, for the identical reason).
       const policy = await pollUntil(async () => {
         const p = await policyService.getPolicy();
         return (p.faceThreshold === 0.45 && p.livenessMode === 'ai' && p.spoofMode === 'shadow') ? p : null;
-      }, 4000, 100);
+      }, 6000, 100);
       return Boolean(policy) && policy.faceThreshold === 0.45 && policy.livenessMode === 'ai' && policy.spoofMode === 'shadow';
     });
     await checkAsync('setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default', async () => {
@@ -673,7 +677,7 @@ async function main() {
       const policy = await pollUntil(async () => {
         const p = await policyService.getPolicy();
         return (p.faceThreshold === 0.45 && p.livenessMode === 'ai_strict' && p.spoofMode === 'shadow') ? p : null;
-      }, 4000, 100);
+      }, 6000, 100);
       return Boolean(policy) && policy.faceThreshold === 0.45 && policy.livenessMode === 'ai_strict' && policy.spoofMode === 'shadow';
     });
     await checkAsync('setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were', async () => {
@@ -681,7 +685,7 @@ async function main() {
       const policy = await pollUntil(async () => {
         const p = await policyService.getPolicy();
         return (p.faceThreshold === 0.45 && p.livenessMode === 'ai_strict' && p.spoofMode === 'enforce') ? p : null;
-      }, 4000, 100);
+      }, 6000, 100);
       return Boolean(policy) && policy.faceThreshold === 0.45 && policy.livenessMode === 'ai_strict' && policy.spoofMode === 'enforce';
     });
     await checkAsync('RESTORE GUARD: restore()\'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones', async () => {

@@ -669,57 +669,34 @@ check in a 1083-check suite; passed on its own lone solo retry, confirmed via a
 clean standalone re-run (1083/1083). Not touched by the attendance-payroll C14
 group 3 work this gate run (3/3) was for. Removed per this file's own rule above.)
 
-## check-integrations-ui.js
-Flaked on 2026-12-11T07:08:25.188Z - failed once, passed on a lone solo retry.
-```
-[ok] page loaded with the ☰ menu button present
-[ok] drawer opens with an "Integrations" entry (registered exactly like SUBH Settings)
-[ok] ☰ menu order: Data Quality -> Integrations -> SUBH Settings -> Profile
-[ok] Integrations view becomes visible (not a blank page)
-[ok] Integrations opens to the LIST (one card per integration), not the detail page directly
-[ok] The "Together We Can" list card shows its real status line ("Last synced <time> · OK/Failed", or "Not synced yet")
-[ok] The "Together We Can" card spans the FULL width of the list panel (same left/right margins as the screen/other list cards), never stopping short on the right
-[ok] The list sits a bit lower than the generic 10px convention - at least 14px of real space under the heading
-[ok] Tapping the card opens the current Together We Can detail page
-[ok] "Together We Can" card is present
-[ok] The back button from the detail page returns to the LIST (not Dashboard)
-[ok] #twcPreviewBtn is present and not clipped at 384px width
-[ok] #twcSyncNowBtn is present and not clipped at 384px width
-[ok] #twcAutoSyncEnabled is present and not clipped at 384px width
-[ok] Preview shows the counts line (ACTIVE/INACTIVE/NOTICE PERIOD) without sending anything
-[ok] Preview shows the "changed since last successful sync" count + short list
-[ok] Preview shows the full warnings list (missing HOD + unknown status)
-[ok] Sync Now button shows a spinner and is disabled while the sync is in flight
-[ok] Sync Now button returns to its normal (non-busy) state after success
-SUITE CRASHED page.waitForFunction: Timeout 15000ms exceeded.
-    at C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-integrations-ui.js:332:14 {
-  log: [],
-  name: 'TimeoutError'
-}
-```
+(check-integrations-ui.js flaked on 2026-12-11T07:08:25.188Z at
+check-integrations-ui.js:332 - page.waitForFunction(...) waiting for the
+sync-success toast's own final text, already a real-state wait, not a fixed
+sleep, so no test-authoring bug here. Also note: this file's own
+`recordFlaky()` REPLACES a suite's prior section on a later re-flake rather
+than appending, which had earlier silently erased a different, already-written
+investigation note for this same suite's Sync-Now-button fixed-sleep bug -
+that fix is real and still in the code (`check-integrations-ui.js`'s own
+`pollUntil` helper); only this doc file's record of it was lost that time.
+Flagging the replace-vs-append behavior itself as worth fixing separately in
+`run-pre-push-checks.js`'s `recordFlaky`. This run happened while a SQL-
+migration sub-agent was ALSO running heavily in its own worktree concurrently
+with all 80 gate suites - genuinely more CPU contention than normal. Confirmed
+via 1 standalone re-run: 63/63 clean. Removed per this file's own rule above -
+flaky, not broken.)
 
-**NOTE (2026-12-11): this file's own `recordFlaky()` REPLACES a suite's prior
-section on a later re-flake rather than appending - this silently erased an
-earlier, already-written investigation note for THIS suite's Sync-Now-button
-fixed-sleep bug (found and fixed the same day, confirmed 63/63 clean across 4
-repeat runs before this later, unrelated re-flake happened). That investigation
-and fix are real and still in the code (see `scripts/check-integrations-ui.js`'s
-own `pollUntil` helper + the 3 spots it replaced) - only this doc file's record
-of it was lost. Flagging the replace-vs-append behavior itself as worth fixing
-separately (`run-pre-push-checks.js`'s `recordFlaky`), since a "fixed" entry can
-currently vanish without a trace the moment the same suite flakes again for an
-unrelated reason.
-
-**THIS run's failure (2026-12-11T07:08:25.188Z) is a DIFFERENT location**
-(`check-integrations-ui.js:332`, `page.waitForFunction(...)` waiting for the
-sync-success toast's own final text) - already a real-state wait, not a fixed
-sleep, so there is no test-authoring bug to fix here. This run happened while a
-SQL-migration sub-agent was ALSO running heavily in its own worktree (npm
-install + its own test suite) concurrently with all 80 gate suites - genuinely
-more CPU contention than a normal gate run. Confirmed via 1 standalone re-run:
-63/63 clean. Treated as the expected "flaky, not broken" case the solo-retry
-safety valve exists for (CLAUDE.md's own gate-hardening rule) - not fixed
-further, since the wait is already correctly state-based.
+**SEPARATE, GENUINE (not flaky) failure in this same suite, same day
+(2026-12-11, task `bb1z0k8ja`)**: `'The Action-needed banner names the
+missing-URL reason'` FAILED both its first run AND its solo retry under the
+gate - a real bug, not contention. Root cause: the banner is populated by its
+own separate `twcLoadAndRenderFailure()` fetch (`public/workforce.js`),
+independent of and not synchronized with the toast's own update timing - under
+load that extra round-trip could still be in flight the instant after the
+toast's own wait resolved. Fixed by adding a second `pollUntil` for
+`#twcFailureText`'s own real content before asserting on it. Verified via 4
+consecutive standalone runs, 63/63 every time. (Never entered this file's own
+flaky log in the first place, since it failed both the gate run and its solo
+retry - logged here only for the record, alongside the same-suite flake above.)
 
 ## check-whatsapp-document-send.js
 Flaked on 2026-12-09T10:31:02.582Z - failed once, passed on a lone solo retry.
@@ -809,90 +786,27 @@ Failed checks:
  - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
 ```
 
-## check-attendance-payroll-console-write-bridge.js
-Flaked on 2026-12-11T07:39:40.761Z - failed once, passed on a lone solo retry.
-```
-[FAIL] setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were
-[FAIL] RESTORE GUARD: restore()'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones
-[ok] cleanup: restore policy defaults for any later suite run against this same store
-======================================================================
-Access (C14 group 5) - setHrRole/toggleHr/addHr, real server-first via POST /api/attendance/section-access
-======================================================================
-[ok] setHrRole() saves the real, pre-seeded non-owner HRUSERS[1] (cw.access@test.com) via the real route, resending its unchanged name/active alongside the new permission (full-triple convention)
-[ok] toggleHr() disables the same real record via the real route, resending its just-changed permission unchanged rather than resetting it back to the seeded default
-[ok] addHr() creates a brand-new real section-access record via the real route once its own built-in validation passes, and the original (now-wrapped) demo function still pushes it into the real browser's own local HRUSERS afterward
-======================================================================
-Policy (C14 group 6) - setPol(wfhCap/plAnnual/pfCeiling/pfRate/esicLimit/esicEE/esicER/otMult/hrWa), real server-first via POST /api/attendance/policy, each as its own single-key partial PATCH
-======================================================================
-[ok] page load syncs POLICY's misc fields from the real server defaults (GET /api/attendance/policy), not the demo's own hardcoded literals
-[ok] setPol("wfhCap",...) saves via the real route as its own single-key PATCH, every other field on the real store stays at its default
-[ok] setPol("pfRate",...) saves the real fraction (12.5% -> 0.125), the demo's own plain-percentage number is never sent as a fraction itself
-[ok] setPol("esicEE",...) and setPol("esicER",...) each save their own real fraction independently
-[ok] setPol("hrWa",...) saves the real digits-only string, type "text" so no Number() conversion is attempted
-[ok] a server-side rejection (hrWa too short) never reaches the original demo setPol - POLICY.hrWa (local) stays at the last real, saved value, never the rejected one
-[ok] RESTORE GUARD: restore()'s own localStorage merge can never leave POLICY's misc fields clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old demo defaults) in localStorage and calling restore(), the page re-syncs every misc field back to the real server values
-[ok] cleanup: restore misc policy defaults for any later suite run against this same store
-======================================================================
-Audit Trail (C15 REAL DATA ONLY, 2026-12) - real server feed, no demo seed, filters, employee name resolution
-======================================================================
-[ok] go('audit') shows no demo seed names inside the Audit Trail card itself (#view) - scoped to #view since this minimal test server never serves demo.css, so the pre-existing, CSS-hidden "body.wi .top{display:none!important}" legacy .chipu/#uname chip - a real but genuinely invisible identity widget in the real served page - would otherwise be a false positive here, unrelated to anything this suite changed
-[ok] go('audit') re-fetches the real combined feed (wrapGo) - AUDIT is non-empty
-[ok] every audit entry is real - at least one real face-template action (CW2) and one real policy action are present
-[ok] filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")
-[ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
-[ok] clearAuditFilter() resets every filter field and restores the full unfiltered feed
-======================================================================
-coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own NAV_C today (same structural gap - these views only exist in NAV_E, the employee/manager self-service nav, not the HR console's own NAV_C)
-======================================================================
-[ok] coAct is defensively wrapped anyway (same convention as apBridgeWrite.js wrapping saveOda/saveSites before they were reachable) - flagged in PROGRESS_REPORT.md for a real reachability decision, not a behavioral test this round
-[ok] cancelReq/resubmit/photoM id-quoting fix is present in the shared engine (even though unreachable from the console's own nav)
+(check-attendance-payroll-console-write-bridge.js flaked on
+2026-12-11T08:17:49.917Z on `setPol("faceLive",...)` - failed once, passed on
+a lone solo retry. Investigated further rather than accepting "flaky" at face
+value (standing rule): a plain standalone re-run ALSO failed once on the exact
+same check before passing 3 more times in a row (4/5 overall). The test
+already correctly uses `pollUntil` (never a fixed sleep) across 3 sequential
+`setPol` blocks, each with a 4000ms/100ms window - genuinely a bit tight under
+real CPU load (the SQL sub-agent was running concurrently), same
+contention-sensitivity class already seen elsewhere in this file (e.g.
+check-whatsapp-poll-scheduler.js's own prior 900ms->2500ms widening for an
+identical reason). Widened all 3 windows 4000ms -> 6000ms. Verified clean
+across 4 consecutive standalone runs (65/65 every time) after the fix. Removed
+per this file's own rule above.)
 
-63 passed, 2 failed
-Failures:
- - setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were
- - RESTORE GUARD: restore()'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones
-```
-
-## check-whatsapp-engine.js
-Flaked on 2026-12-11T07:37:16.986Z - failed once, passed on a lone solo retry.
-```
-[ok] checkOutgoingSendGuards: with opts.automaticSend explicitly FALSE, still never blocked (only automaticSend === true opts in)
-[ok] recordOutgoingSend: with NO opts, never records anything into the local dedupe/frequency store at all (confirmed via the automaticSend:true guard seeing zero prior sends right after)
-— opt-in guards, with automaticSend:true (the ONLY way a caller can reach them) —
-[whatsapp] blocked a duplicate automatic send to 910000007002 - the exact same content was already sent within the last 6 hours
-[ok] checkOutgoingSendGuards: automaticSend:true - the SAME content to the SAME recipient IS blocked within the 6h window (genuine automatic repeats, e.g. a retry/restart, still caught)
-[ok] checkOutgoingSendGuards: automaticSend:true - DIFFERENT content to the SAME recipient is never blocked by the content guard
-[ok] checkOutgoingSendGuards: automaticSend:true - the SAME content to a DIFFERENT recipient is never blocked by the content guard
-[whatsapp] send-frequency circuit breaker tripped for 910000007005 - pausing auto-sends, alerting owner
-[ok] checkOutgoingSendGuards: automaticSend:true - the 4th send to the same recipient within 10 minutes trips the frequency circuit breaker and alerts the owner (a genuine send-loop, e.g. the Nov 28 pattern)
-[whatsapp] send-frequency circuit breaker tripped for 910000007005b - pausing auto-sends, alerting owner
-[ok] checkOutgoingSendGuards: automaticSend:true + skipContentDedup:true skips ONLY the content check, the frequency breaker still applies (confirmOrRecoverSend's own legitimate tracked resend opts into exactly this combination)
-— point 2: a normal multi-message conversation (several DISTINCT fresh incoming messages in a row) never trips the breaker, since none of them opt into automaticSend —
-[ok] sendWhatsAppChunked: 6 distinct fresh replies in a row to the same recipient (greeting/question/column answer/"Excel-e dao"/thanks, incl. a repeated exact phrase) - every single one sends, the breaker never trips because none of these are automaticSend
-[ok] sendWhatsAppChunked: the SAME question asked twice, 5 minutes apart (simulated via an explicit call each time, no automaticSend) - both get a real reply, never blocked as a duplicate (point 1)
-— point 3: multi-file replies (2 PDFs in one turn, or an Excel resend) are never treated as duplicates or as a burst, since sendHrDataQueryListDocument opts into neither guard at all —
-[ok] sendHrDataQueryListDocument: the SAME list requested twice in a row (e.g. "Sangam & Triveni" -> 2 PDFs, or a resend) - both documents actually send, never blocked
-— point 4: the Idempotency-Key must differ for genuinely different sends, and match ONLY for a true retry of the same send —
-[ok] deterministicIdempotencyKey: the SAME (phone, text, kind, triggerKey) always produces the SAME key
-[ok] deterministicIdempotencyKey: a DIFFERENT text (same triggerKey) produces a DIFFERENT key
-[ok] deterministicIdempotencyKey: a DIFFERENT recipient (same text/triggerKey) produces a DIFFERENT key
-[ok] deterministicIdempotencyKey: a DIFFERENT kind (text vs doc) produces a DIFFERENT key even for the same phone/text/triggerKey
-[ok] deterministicIdempotencyKey: a DIFFERENT triggerKey (e.g. a genuinely new incoming message) produces a DIFFERENT key even for IDENTICAL phone/text/kind - the actual Nov 28 root-cause fix (a content-only key would make the gateway silently refuse a second genuinely-new identical-text send)
-[ok] deterministicIdempotencyKey: with NO triggerKey at all (the safe default), two separate calls for the identical (phone, text, kind) produce DIFFERENT keys - never silently falls back to a content-only key
-[ok] sendWhatsAppChunked: passes a deterministic Idempotency-Key through to the real gateway send, built from the given triggerKey
-[ok] sendWhatsAppChunked: an owner-triggered Resend (no triggerKey given, e.g. the Resend button) never collides with a genuinely different send - two separate calls with the same text but no triggerKey get different keys, so the gateway itself never conflates them
-[ok] confirmOrRecoverSend: a RETRY of one specific tracked send (delivery check never confirms -> triggers a resend) reuses the EXACT SAME Idempotency-Key as the original send - a false delivery-confirmation negative can never cause a real double-send at the gateway layer
-— point 5: a send the breaker or the hold-and-alert path stops is a real "blocked send" Action-needed card, never silently dropped —
-[whatsapp] send-frequency circuit breaker tripped for 910000007014 - pausing auto-sends, alerting owner
-[ok] checkOutgoingSendGuards tripping the frequency breaker creates a real, listable blocked-send record (reason: frequency_breaker)
-[ok] listActionNeededItems surfaces a pending blocked send as kind: "blocked_send"
-[ok] dismissBlockedSend: removes it from the pending list for good
-[whatsapp] send-frequency circuit breaker tripped for 910000007015 - pausing auto-sends, alerting owner
-[ok] sendBlockedSendAnyway: sends the EXACT held-back text (owner's own override) and then clears the card
-1062/1063 passed, 1 FAILED
-Failed checks:
- - LIVE INCIDENT FIX (919830025114): a queued auto-reply RE-CHECKS the never-auto toggle at ACTUAL send time, not just decision time - flipped ON during the delayed-send window, the reply never reaches the real gateway, a draft is created instead (TIMED OUT after 15s)
-Skipped 162 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
-Real API calls: 0 · cost $0.0000
-======================================================================
-```
+(check-whatsapp-engine.js flaked on 2026-12-11T07:37:16.986Z on "LIVE INCIDENT
+FIX (919830025114): a queued auto-reply RE-CHECKS the never-auto toggle at
+ACTUAL send time" - TIMED OUT after its 15s cap, failed once, passed on a lone
+solo retry. Investigated the test itself: it has no fixed sleep or tight
+wall-clock margin (uses `processDueAutoSends()` directly against a real Redis
+zset, no hand-written wait) - the 15s cap is this suite's own generic
+per-check timeout, not a tunable window belonging to this test. Confirmed via
+a full standalone re-run of the whole 1063-check suite: 1063/1063 passed clean,
+same CPU-contention-under-the-full-gate pattern as every other entry in this
+file, not a reproducible bug. Removed per this file's own rule above.)

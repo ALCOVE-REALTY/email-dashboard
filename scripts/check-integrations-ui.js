@@ -452,6 +452,13 @@ async function pollUntil(fn, timeoutMs, intervalMs) {
   await pollUntil(async () => (await page.locator('.wf-pro-toast').last().textContent().catch(() => null) || '').includes('TWC_API_URL is not configured'), 5000, 100);
   const missingUrlToastText = await page.locator('.wf-pro-toast').last().textContent().catch(() => null);
   check('A missing TWC_API_URL on the server shows a clear, specific error toast (never a silent no-op)', (missingUrlToastText || '').includes('TWC_API_URL is not configured'));
+  // LIVE FLAKE (2026-12-11, caught by the full gate, not a solo run) - the
+  // banner is populated by its own separate twcLoadAndRenderFailure() fetch
+  // (public/workforce.js), independent of the toast's own update timing -
+  // under contention that extra round-trip can still be in flight the
+  // instant after the toast's own pollUntil above resolves. Wait for the
+  // banner's own real state instead of assuming it updates in lockstep.
+  await pollUntil(async () => (await page.locator('#twcFailureText').textContent().catch(() => null) || '').includes('TWC_API_URL is not configured'), 5000, 100);
   check('The Action-needed banner names the missing-URL reason', (await page.locator('#twcFailureText').textContent() || '').includes('TWC_API_URL is not configured'));
 
   // Scenario D (REWORKED, 2026-11, direct instruction) - Sync now no

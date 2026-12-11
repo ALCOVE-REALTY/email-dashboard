@@ -79,6 +79,7 @@ const UI_CONCURRENCY = 4;
 const FLAKY_LOG_PATH = path.join(__dirname, 'flaky-tests.md');
 
 const DETERMINISTIC_SUITES = [
+  'check-git-tracked-deps.js',
   'check-data-access.js',
   'check-whatsapp-document-send.js',
   'check-pdf-report-pagination.js',
