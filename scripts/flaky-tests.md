@@ -810,3 +810,30 @@ per-check timeout, not a tunable window belonging to this test. Confirmed via
 a full standalone re-run of the whole 1063-check suite: 1063/1063 passed clean,
 same CPU-contention-under-the-full-gate pattern as every other entry in this
 file, not a reproducible bug. Removed per this file's own rule above.)
+
+(check-attendance-payroll-console-write-bridge.js flaked repeatedly on
+2026-12-11 across several gate runs and standalone re-runs, on the Face +
+Matching settings (C14 group 4) setPol() block - NOT the same thing as the
+earlier same-day entry above (that one really was a tight pollUntil window,
+fixed by widening 4000ms->6000ms and removed). This one kept recurring even
+after widening those SAME windows again, 6000ms->10000ms - which itself
+proved it was never a "needs more time" problem, confirmed by 2 standalone
+5-run batches each still failing ~1-in-5, with a DIFFERENT one of the 3
+setPol() checks failing each time (faceLive once, spoofMode another time) -
+ruling out anything specific to one field.
+
+REAL ROOT CAUSE (a genuine test-harness bug, not a product bug): this
+suite's own `policyService` import reads the real store DIRECTLY in this
+Node process, so its poll can see a write as "done" a few ms before the
+BROWSER (a separate JS environment, across a real HTTP round trip) has run
+its own fetch-promise `.then()` that updates the page's local POLICY
+object. Each of these 3 setPol() calls resends the OTHER 2 fields read
+from that SAME local POLICY object (apConsoleBridgeWrite.js's "full-triple"
+convention) - so firing the next setPol() call the instant the server-side
+poll succeeds, before the browser's own POLICY has caught up, resends a
+STALE value for whichever field was "just" changed, silently reverting it.
+Fixed by also waiting on the BROWSER's own POLICY object (not just the
+server) before advancing to the next setPol() call - verified clean across
+2 separate 5-run standalone batches (10/10) after the fix. Removed per this
+file's own rule above.)
+```

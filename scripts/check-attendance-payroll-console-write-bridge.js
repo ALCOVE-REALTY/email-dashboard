@@ -653,47 +653,63 @@ async function main() {
     console.log('='.repeat(70));
     console.log('Face + Matching settings (C14 group 4) - setPol(faceTh/faceLive/spoofMode), real server-first via POST /policy/matching');
     console.log('='.repeat(70));
+    // REAL ROOT CAUSE FOUND (2026-12-11, 3rd investigation - widening the
+    // poll window to 10000ms twice did NOT fix this, which itself proved
+    // it was never a "needs more time" margin problem - and the failing
+    // check varied run to run (faceLive once, spoofMode another time),
+    // ruling out anything specific to one field).
+    //
+    // This helper's own `policyService` import talks to the real store
+    // DIRECTLY, in this Node process - so its read can observe a write as
+    // "done" a few ms BEFORE the BROWSER (a separate JS environment,
+    // across a real HTTP round trip) has run its own fetch-promise
+    // `.then()` that updates the page's local POLICY object. Each of
+    // these 3 setPol() calls resends the OTHER 2 fields read from that
+    // SAME local POLICY object (apConsoleBridgeWrite.js's "full-triple"
+    // convention) - so if the test fires the NEXT setPol() the instant
+    // the server-side poll succeeds, but the browser's own POLICY hasn't
+    // caught up yet, that next call resends a STALE value for whichever
+    // field was "just" changed, silently reverting it - exactly the
+    // pattern observed (one field's own check failing, never a hang).
+    //
+    // Fixed by waiting on the BROWSER's own POLICY object too, not just
+    // the server - this is what guarantees the write-hook's `.then()` has
+    // actually run in the page before the next setPol() call reads it.
+    async function pollServerAndBrowserPolicy(expect) {
+      const policy = await pollUntil(async () => {
+        const p = await policyService.getPolicy();
+        const matches = p.faceThreshold === expect.faceThreshold && p.livenessMode === expect.livenessMode && p.spoofMode === expect.spoofMode;
+        if (!matches) return null;
+        const browserCaughtUp = await page.evaluate((exp) => POLICY.faceTh === exp.faceThreshold && POLICY.faceLive === exp.livenessMode && POLICY.spoofMode === exp.spoofMode, expect);
+        return browserCaughtUp ? p : null;
+      }, 10000, 100);
+      return Boolean(policy) && policy.faceThreshold === expect.faceThreshold && policy.livenessMode === expect.livenessMode && policy.spoofMode === expect.spoofMode;
+    }
     await checkAsync('setPol("faceTh",...) saves Strict (0.45) via the real route, other 2 fields unaffected', async () => {
       await page.evaluate(() => { go('faces'); });
       await page.waitForSelector('text=Matching settings', { timeout: 5000 });
       await page.evaluate(() => { setPol('faceTh', '0.45', 'number'); });
-      // Polls for the real server-persisted state instead of a fixed sleep
-      // (2026-12 fix - a fixed wait here raced the async POST under CPU
-      // load, exactly the "fixed sleep racing a wall-clock threshold"
-      // anti-pattern already documented/fixed elsewhere in this file for
-      // check-duplicate-send-incident.js's own restart test). Widened
-      // 4000ms -> 6000ms (2026-12-11, live flake under heavy background
-      // CPU load) - same contention-sensitivity class already documented
-      // for check-whatsapp-poll-scheduler.js's own real-timer wait
-      // (widened once before, 900ms -> 2500ms, for the identical reason).
-      const policy = await pollUntil(async () => {
-        const p = await policyService.getPolicy();
-        return (p.faceThreshold === 0.45 && p.livenessMode === 'ai' && p.spoofMode === 'shadow') ? p : null;
-      }, 6000, 100);
-      return Boolean(policy) && policy.faceThreshold === 0.45 && policy.livenessMode === 'ai' && policy.spoofMode === 'shadow';
+      return pollServerAndBrowserPolicy({ faceThreshold: 0.45, livenessMode: 'ai', spoofMode: 'shadow' });
     });
     await checkAsync('setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default', async () => {
       await page.evaluate(() => { setPol('faceLive', 'ai_strict', 'text'); });
-      const policy = await pollUntil(async () => {
-        const p = await policyService.getPolicy();
-        return (p.faceThreshold === 0.45 && p.livenessMode === 'ai_strict' && p.spoofMode === 'shadow') ? p : null;
-      }, 6000, 100);
-      return Boolean(policy) && policy.faceThreshold === 0.45 && policy.livenessMode === 'ai_strict' && policy.spoofMode === 'shadow';
+      return pollServerAndBrowserPolicy({ faceThreshold: 0.45, livenessMode: 'ai_strict', spoofMode: 'shadow' });
     });
     await checkAsync('setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were', async () => {
       await page.evaluate(() => { setPol('spoofMode', 'enforce', 'text'); });
-      const policy = await pollUntil(async () => {
-        const p = await policyService.getPolicy();
-        return (p.faceThreshold === 0.45 && p.livenessMode === 'ai_strict' && p.spoofMode === 'enforce') ? p : null;
-      }, 6000, 100);
-      return Boolean(policy) && policy.faceThreshold === 0.45 && policy.livenessMode === 'ai_strict' && policy.spoofMode === 'enforce';
+      return pollServerAndBrowserPolicy({ faceThreshold: 0.45, livenessMode: 'ai_strict', spoofMode: 'enforce' });
     });
     await checkAsync('RESTORE GUARD: restore()\'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones', async () => {
       await page.evaluate(() => {
         localStorage.setItem('attendx_core4', JSON.stringify({ POLICY: { faceTh: 0.5, faceLive: 'auto', demoMode: true } }));
         restore();
       });
-      return pollUntil(async () => page.evaluate(() => POLICY.faceTh === 0.45 && POLICY.faceLive === 'ai_strict' && POLICY.spoofMode === 'enforce'), 4000, 100);
+      // Widened 4000ms -> 10000ms (2026-12-11) - this was the one window
+      // in this block never widened alongside the 3 setPol round-trips
+      // above, even though it depends on the same real server state those
+      // writes settle; left at the old margin it raced the exact same
+      // contention this file's other windows were already fixed for.
+      return pollUntil(async () => page.evaluate(() => POLICY.faceTh === 0.45 && POLICY.faceLive === 'ai_strict' && POLICY.spoofMode === 'enforce'), 10000, 100);
     });
     await checkAsync('cleanup: restore policy defaults for any later suite run against this same store', async () => {
       await policyService.updatePolicy({ faceThreshold: 0.5, livenessMode: 'ai', spoofMode: 'shadow' }, OWNER_EMAIL);
