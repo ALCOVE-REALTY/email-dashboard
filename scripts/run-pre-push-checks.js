@@ -49,13 +49,24 @@
 // it must only ever contain checks with a real pass/fail verdict against
 // a fixed, mocked state: no fixed sleeps, no wall-clock thresholds, no
 // live-data dependencies. Page-open-speed/performance checks
-// (scripts/check-subh-pages-open-speed.js) and any future live-data
-// diagnostic are NOT suitable for that (a speed check's own "pass" is a
-// number against a budget, which is a measurement to report, not a fixed
-// state to gate a push on) - they run separately via `npm run check:perf`
-// / `npm run check:live`, reporting their numbers without ever blocking
-// a push. A new check belongs in THIS file only if it asserts a real,
+// (scripts/check-subh-pages-open-speed.js) and any live-data diagnostic
+// are NOT suitable for that (a speed check's own "pass" is a number
+// against a budget, which is a measurement to report, not a fixed state
+// to gate a push on) - they run separately via `npm run check:perf` /
+// `npm run check:live`, reporting their numbers without ever blocking a
+// push. A new check belongs in THIS file only if it asserts a real,
 // deterministic pass/fail against mocked/fake state.
+//
+// `npm run check:live` (2026-12, direct instruction) -
+// scripts/check-whatsapp-own-id-live.js is the first script in this slot:
+// the "own Aadhaar/PAN" section used to live inside check-whatsapp-engine.js
+// but was moved out after it flaked once under full gate parallelism (its
+// setup does a REAL Google Sheets read against the real employee directory
+// - there is no mocked equivalent, since the whole point is testing the
+// real phone-match gate against real data). Confirmed via an immediate
+// solo re-run passing clean with zero code changes: live-data contention
+// under gate concurrency, not a real/flaky bug. A future live-data
+// diagnostic goes here too, never folded back into check:all.
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
 

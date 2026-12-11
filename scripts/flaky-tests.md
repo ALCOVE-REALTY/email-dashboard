@@ -457,6 +457,33 @@ Real API calls: 0 · cost $0.0000
 ======================================================================
 ```
 
+(check-mail-compose-ui.js flaked AGAIN on 2026-12-11T07:09:02.778Z on the SAME
+single check as 2026-12-05 below ("...and does so WITHOUT waiting for the
+(400ms-delayed) network response") - same known root cause (a real wall-clock
+margin against a mocked delay, genuinely sensitive to whatever else the machine
+is doing - this run coincided with a SQL-migration sub-agent doing npm
+install + its own test suite concurrently, more contention than usual).
+Passed its own lone solo retry, re-confirmed via a clean standalone re-run
+(2026-12-11, 23/23). Not touched by this session's actual changes (face/SFace
+work + flaky-gate-scope fix). The underlying wall-clock-margin DESIGN issue is
+real and not nothing - see "Separately flagged, not fixed" below - but it is
+not a reproducible test/app bug, so per this file's own rule the occurrence
+itself is removed again.
+
+**Separately flagged, not fixed (2026-12-11):** this assertion checks a
+POINT-IN-TIME ABSENCE right after a click, racing a real `setTimeout(...,
+400ms)` inside the mock route handler (`installDefaultsMock` in
+check-mail-compose-ui.js) - under enough contention, real wall-clock time
+could elapse between the click and the read for the mock to have already
+resolved, which is exactly CLAUDE.md's own named "no wall-clock thresholds"
+anti-pattern (the same class check-integrations-ui.js already had 3 spots of,
+fixed with a `pollUntil` helper). Proportionate fix here is bigger: the shared
+`delayMs` mechanism that `installDefaultsMock` uses is relied on by MULTIPLE
+scenarios in that file, not just this one - restructuring it into an
+externally-controllable release-gate (the `releaseSyncNow()` pattern already
+used elsewhere in check-integrations-ui.js) needs its own scoped pass, not a
+quick swap. Flagging for a future pass rather than fixing inline here.)
+
 (check-mail-compose-ui.js flaked on 2026-12-05T10:26:38.163Z on "...and does so
 WITHOUT waiting for the (400ms-delayed) network response" - a timing-margin check
 against a mocked delay, sensitive to CPU load; passed on its own lone solo retry,
@@ -594,6 +621,27 @@ standalone re-run (50/50, user-directed quick check). Not touched by the
 attendance-payroll C14 group 3 work this gate run was for. Removed per this
 file's own rule above.)
 
+(check-whatsapp-poll-scheduler.js flaked AGAIN on 2026-12-11T07:35:37.813Z - the
+SAME pollOnce/pollEvents call-count checks after the real 2500ms recursive-tick
+wait (`check-whatsapp-poll-scheduler.js`'s own comment already documents this
+exact wait was widened once before, from 900ms, for exactly this reason). This
+gate run was unusually slow overall (638s vs. the normal ~400s) - a SQL-migration
+sub-agent was running its own build/tests concurrently in a separate worktree,
+on top of the normal 80-suite parallel load. Passed its own lone solo retry,
+re-confirmed via a clean standalone re-run (2026-12-11, 50/50). Not touched by
+this session's changes (face/SFace work + flaky-gate-scope fix). Removed per
+this file's own rule above.
+
+**Worth flagging (2026-12-11), not acted on without being asked**: this is now
+the 3rd documented occurrence of this exact test hitting its real-time wait
+window under contention (2026-12-05, 2026-12-09, 2026-12-11), and the wait was
+already widened once (900ms -> 2500ms) for the same reason. Widening it again,
+or replacing the fixed wait with a real completion-signal poll (the same fix
+already applied to check-attendance-payroll-console-write-bridge.js's and
+check-integrations-ui.js's own fixed-sleep flakes earlier this session), would
+likely stop this specific suite from recurring here - a scoped follow-up, not
+done as part of this unrelated flaky-gate-scope task.)
+
 (check-subh-panel-ui.js flaked on 2026-12-09T05:32:00.142Z on the SAME "Letter
 settings: Send test to me" loading-state/success-tick timing checks documented
 flaking repeatedly elsewhere in this file; passed on its own lone solo retry,
@@ -622,48 +670,56 @@ clean standalone re-run (1083/1083). Not touched by the attendance-payroll C14
 group 3 work this gate run (3/3) was for. Removed per this file's own rule above.)
 
 ## check-integrations-ui.js
-Flaked on 2026-12-10T05:58:30.193Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-11T07:08:25.188Z - failed once, passed on a lone solo retry.
 ```
-[ok] Detail sheet has a collapsed "Technical details" section (HTTP status, sample payload, mapping) - present but not on the main view
-[ok] Detail sheet fits the screen width at 384px (no text cut off on the right)
-[ok] Detail sheet closes
-[ok] A real HTTP 500 shows an error toast with the EXACT reason (HTTP status + response text), never a generic one
-[FAIL] Sync Now button returns to its normal state after a failure (never stuck busy)
-[ok] A persistent Action-needed banner appears naming the exact failure reason
-[ok] The Action-needed banner has a Retry button
-[ok] The Action-needed banner survives a full page reload (durable, Redis-backed, not just an in-memory toast)
-[ok] Retry re-runs the sync and, on success, clears the Action-needed banner
-[ok] Retry shows the normal success toast on a successful retry
-[ok] A missing TWC_API_URL on the server shows a clear, specific error toast (never a silent no-op)
-[ok] The Action-needed banner names the missing-URL reason
-[ok] A failure starting the sync job shows a clear error toast, never a silent no-op or an unhandled rejection
-[ok] Sync Now button recovers after a failed start (never stuck busy forever)
-[ok] "Test with one employee" section is gone from the Together We Can page
-[ok] Auto-sync starts in the plain editor (off, unticked), no summary row shown
-[ok] Auto-sync time field + Save are hidden while disabled (default)
-[ok] Checking "Automatically sync once a day" reveals the time field + Save button
-[ok] #twcSaveSettingsBtn is present and not clipped at 384px width
-[ok] Save shows a spinner inside the button while in flight
-[ok] After Save, the row collapses to "Daily sync at <time> · Edit"
-[ok] The summary shows the real saved time
-[ok] "Edit" re-opens the editor, pre-ticked with the time field showing
-[ok] Unticking saves immediately (no Save tap needed) and the time field disappears
-[ok] Emp Code field is pre-filled with the current saved mapping ("New Emp. No.")
-[ok] A saved mapping value that no longer exists in the live headers (a renamed/vanished column) is still shown as the current value, never silently swapped to something else
-[ok] Reusing the SAME global select-enhancer Org Chart uses (workforce-ui-enhance.js), not a second copy of any dropdown logic
-[ok] Tapping the trigger opens the popup dropdown list (same component as Org Chart's own department picker)
-[ok] The dropdown has its own SEARCH BOX with an icon (same look as the Org Chart/Employee Data search boxes), since there are more than 8 real headers
-[ok] Typing in the search box filters the list to matching LIVE headers (search, never hand-typed free text)
-[ok] Picking a list item fills the field and closes the dropdown
-[ok] Item 7(b): Save field mapping shows a spinner inside the button while in flight
-[ok] Saving the field mapping shows a success toast
-[ok] After saving, the field reflects the NEW value (re-rendered from the server's own confirmed response, not just left as-is)
-[ok] No JS error was thrown through opening Integrations, Preview, Sync Now, the employee picker, Test-one or Field mapping
-62/63 passed, 1 FAILED
-Failed checks:
- - Sync Now button returns to its normal state after a failure (never stuck busy)
-Real API calls: 0 · cost $0.0000
+[ok] page loaded with the ☰ menu button present
+[ok] drawer opens with an "Integrations" entry (registered exactly like SUBH Settings)
+[ok] ☰ menu order: Data Quality -> Integrations -> SUBH Settings -> Profile
+[ok] Integrations view becomes visible (not a blank page)
+[ok] Integrations opens to the LIST (one card per integration), not the detail page directly
+[ok] The "Together We Can" list card shows its real status line ("Last synced <time> · OK/Failed", or "Not synced yet")
+[ok] The "Together We Can" card spans the FULL width of the list panel (same left/right margins as the screen/other list cards), never stopping short on the right
+[ok] The list sits a bit lower than the generic 10px convention - at least 14px of real space under the heading
+[ok] Tapping the card opens the current Together We Can detail page
+[ok] "Together We Can" card is present
+[ok] The back button from the detail page returns to the LIST (not Dashboard)
+[ok] #twcPreviewBtn is present and not clipped at 384px width
+[ok] #twcSyncNowBtn is present and not clipped at 384px width
+[ok] #twcAutoSyncEnabled is present and not clipped at 384px width
+[ok] Preview shows the counts line (ACTIVE/INACTIVE/NOTICE PERIOD) without sending anything
+[ok] Preview shows the "changed since last successful sync" count + short list
+[ok] Preview shows the full warnings list (missing HOD + unknown status)
+[ok] Sync Now button shows a spinner and is disabled while the sync is in flight
+[ok] Sync Now button returns to its normal (non-busy) state after success
+SUITE CRASHED page.waitForFunction: Timeout 15000ms exceeded.
+    at C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-integrations-ui.js:332:14 {
+  log: [],
+  name: 'TimeoutError'
+}
 ```
+
+**NOTE (2026-12-11): this file's own `recordFlaky()` REPLACES a suite's prior
+section on a later re-flake rather than appending - this silently erased an
+earlier, already-written investigation note for THIS suite's Sync-Now-button
+fixed-sleep bug (found and fixed the same day, confirmed 63/63 clean across 4
+repeat runs before this later, unrelated re-flake happened). That investigation
+and fix are real and still in the code (see `scripts/check-integrations-ui.js`'s
+own `pollUntil` helper + the 3 spots it replaced) - only this doc file's record
+of it was lost. Flagging the replace-vs-append behavior itself as worth fixing
+separately (`run-pre-push-checks.js`'s `recordFlaky`), since a "fixed" entry can
+currently vanish without a trace the moment the same suite flakes again for an
+unrelated reason.
+
+**THIS run's failure (2026-12-11T07:08:25.188Z) is a DIFFERENT location**
+(`check-integrations-ui.js:332`, `page.waitForFunction(...)` waiting for the
+sync-success toast's own final text) - already a real-state wait, not a fixed
+sleep, so there is no test-authoring bug to fix here. This run happened while a
+SQL-migration sub-agent was ALSO running heavily in its own worktree (npm
+install + its own test suite) concurrently with all 80 gate suites - genuinely
+more CPU contention than a normal gate run. Confirmed via 1 standalone re-run:
+63/63 clean. Treated as the expected "flaky, not broken" case the solo-retry
+safety valve exists for (CLAUDE.md's own gate-hardening rule) - not fixed
+further, since the wait is already correctly state-based.
 
 ## check-whatsapp-document-send.js
 Flaked on 2026-12-09T10:31:02.582Z - failed once, passed on a lone solo retry.
@@ -709,53 +765,10 @@ Failed checks:
 ======================================================================
 ```
 
-## check-whatsapp-poll-scheduler.js
-Flaked on 2026-12-09T10:31:22.481Z - failed once, passed on a lone solo retry.
-```
-[ok] the backgrounded job still records a normal heartbeat once it finishes
-[ok] a second firing of the SAME job while the first is still in flight is skipped outright - never double-started
-[ok] once the first run finishes, its own onResult still fires exactly once
-[ok] after the in-flight run finishes, the same job name can run again normally (never permanently locked out)
-[ok] recordProcessStart returns the incremented today-count
-[ok] getProcessStartInfo reflects the same start just recorded (commit id, same count)
-[ok] a shutdown reason recorded before this start surfaces as previousShutdownReason
-[ok] restarts-today keeps incrementing across multiple starts in the same IST day
-[ok] a later start with no NEW shutdown reason recorded shows previousShutdownReason: null - the earlier one was consumed, never repeated
-[ok] recordProcessStart surfaces the last activity breadcrumb recorded before an uncatchable death, with a real elapsed time
-[ok] a later start with no NEW breadcrumb since the last start still re-reports the SAME last-known breadcrumb (never silently disappears) - acceptable: a stale breadcrumb is still better evidence than none, and a real incident is diagnosed from the FIRST start after it, not a much later one
-======================================================================
-CRASH LOOP (2026-11-23) fix - richer shutdown evidence + unhandledRejection no longer kills the process
-======================================================================
-[ok] installProcessExitDiagnostics actually attached a NEW unhandledRejection listener
-[ok] an unhandled rejection does NOT call process.exit - the live reply pipeline must keep running
-[ok] the rejection is still recorded as non-fatal crash evidence, tagged kind:rejection, with uptime/memory captured
-[ok] an uncaughtException still exits the process (unchanged - continuing after one risks acting on corrupted state)
-[ok] the exception is recorded with its own stack captured, tagged kind:exception
-[ok] a SIGTERM still exits cleanly (code 0, unchanged)
-[ok] a SIGTERM is recorded with kind:signal and NO stack - the card's own cue that this was not an application error, likely a host-initiated stop
-[ok] listRecentShutdowns is capped (never grows unbounded) - at most 5 entries after many more than 5 were recorded
-======================================================================
-HARDENING (2026-11-24, direct instruction) - single-instance KV lease (point 4) + graceful shutdown draining (point 3)
-======================================================================
-[ok] with no existing lease, a fresh instance acquires it and its real tick work (pollOnce) proceeds normally
-[ok] the lease key in Redis now holds a real instance id (not empty/null) after acquisition
-[ok] LIVE CONCERN (direct instruction, point 4) - while ANOTHER instance holds the lease, this one never calls pollOnce (stays in standby) - protects against a duplicate app instance double-processing messages
-[ok] the OTHER instance's lease is left completely untouched (never stolen/overwritten) by the standby instance
-[ok] setup: this instance holds the lease and its tick is running before shutdown is simulated
-[ok] setup: the lease key holds THIS instance's own id before shutdown
-[ok] HARDENING, point 3 (graceful shutdown) - the drain hook releases this instance's own lease immediately on SIGTERM, rather than waiting out its 30s TTL, so a replacement process can take over right away
-[ok] after the drain hook runs, this instance never schedules/accepts further tick work (shuttingDown stops the recursive chain)
-======================================================================
-48/50 passed
-Failed checks:
- - pollOnce() was actually called (the tick ran) -- calls: 0
- - pollEvents() (new-gateway backup polling) is actually called by the scheduler's fast tick - was NEVER wired in before this fix -- calls: 0
-======================================================================
-```
-
 ## check-subh-panel-ui.js
-Flaked on 2026-12-09T10:33:06.916Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-11T07:39:02.377Z - failed once, passed on a lone solo retry.
 ```
+[ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
 [ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
 [ok] Settings history: its own top-level view (#settingsHistoryView) is visible
@@ -791,47 +804,16 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
 [ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-318/320 passed, 2 FAILED
+319/320 passed, 1 FAILED
 Failed checks:
  - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
- - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(238, 240, 255)"}
 ```
 
 ## check-attendance-payroll-console-write-bridge.js
-Flaked on 2026-12-10T10:51:40.189Z under the full gate (group-6 closure run),
-on `setPol("faceLive",...)` (C14 group 4, Face + Matching settings) - NOT a
-CPU-contention artifact, a genuine bug in the test's own timing: it waited a
-FIXED 400ms sleep for the real server-side POST to persist before reading
-`policyService.getPolicy()` back - the exact "fixed sleep racing a wall-clock
-threshold" anti-pattern this file's own rule already warns about (see the
-`check-duplicate-send-incident.js` entry above). Confirmed by running the
-suite standalone (no gate contention at all): it STILL failed, on a DIFFERENT
-assertion each time ("clicking Approve shows a spinner..." once, clean the
-next two times) - different specific assertion failing each run is the
-tell-tale sign of a genuine timing race, not noise from one marginal check.
-Fixed by replacing all 4 fixed `waitForTimeout(400/500)` calls in the Face +
-Matching settings section (`faceTh`/`faceLive`/`spoofMode`/the RESTORE GUARD)
-with `pollUntil` (the same real-completion-signal helper already used for the
-Policy/C14-group-6 section), polling the real server state instead of
-guessing a sleep duration. Re-run 3x standalone clean (65/65 each time) after
-the fix; the one unrelated "Approve spinner" failure seen during
-investigation did not recur across any of the 3 clean runs, consistent with
-transient ambient load on this machine rather than a reproducible bug - kept
-here (not removed) since the faceLive timing fix itself is a real bug fix,
-like the closeStaleRecords and check-duplicate-send-incident.js entries above.
-
-UPDATE 2026-12-10T11:35:58.409Z (full gate, FACE SWAP MID-CAPTURE FIX batch):
-flaked again under the gate, failed once on the SAME "Approve spinner" check
-noted above as pre-existing ambient noise (NOT `setPol("faceLive",...)`,
-which passed clean - the fix above holds, no regression). Re-ran standalone
-3x immediately after: 65/65 clean every time, no failure of any kind -
-confirms this is still the same already-identified transient-ambient-load
-item, not a new or reintroduced bug. Investigated per standing rule rather
-than assumed.
+Flaked on 2026-12-11T07:39:40.761Z - failed once, passed on a lone solo retry.
 ```
-[ok] setPol("faceLive",...) saves "ai_strict" via the real route, resending the already-changed faceTh alongside it (full-triple convention) rather than resetting it back to the default
-[ok] setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were
-[ok] RESTORE GUARD: restore()'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones
+[FAIL] setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were
+[FAIL] RESTORE GUARD: restore()'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones
 [ok] cleanup: restore policy defaults for any later suite run against this same store
 ======================================================================
 Access (C14 group 5) - setHrRole/toggleHr/addHr, real server-first via POST /api/attendance/section-access
@@ -865,13 +847,14 @@ coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own N
 [ok] coAct is defensively wrapped anyway (same convention as apBridgeWrite.js wrapping saveOda/saveSites before they were reachable) - flagged in PROGRESS_REPORT.md for a real reachability decision, not a behavioral test this round
 [ok] cancelReq/resubmit/photoM id-quoting fix is present in the shared engine (even though unreachable from the console's own nav)
 
-64 passed, 1 failed
+63 passed, 2 failed
 Failures:
- - clicking Approve shows a spinner on the button while the real server call is in flight, then the row shows Approved - with the real server record actually updated
+ - setPol("spoofMode",...) saves "enforce" via the real route, the 2 already-changed fields stay as they were
+ - RESTORE GUARD: restore()'s own localStorage merge can never leave POLICY.faceTh/faceLive/spoofMode clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old "auto" value, no spoofMode at all) in localStorage and calling restore(), the page re-syncs those 3 fields back to the real server values, never the bogus local ones
 ```
 
 ## check-whatsapp-engine.js
-Flaked on 2026-12-11T06:36:25.896Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-11T07:37:16.986Z - failed once, passed on a lone solo retry.
 ```
 [ok] checkOutgoingSendGuards: with opts.automaticSend explicitly FALSE, still never blocked (only automaticSend === true opts in)
 [ok] recordOutgoingSend: with NO opts, never records anything into the local dedupe/frequency store at all (confirmed via the automaticSend:true guard seeing zero prior sends right after)
@@ -906,10 +889,10 @@ Flaked on 2026-12-11T06:36:25.896Z - failed once, passed on a lone solo retry.
 [ok] dismissBlockedSend: removes it from the pending list for good
 [whatsapp] send-frequency circuit breaker tripped for 910000007015 - pausing auto-sends, alerting owner
 [ok] sendBlockedSendAnyway: sends the EXACT held-back text (owner's own override) and then clears the card
-1082/1083 passed, 1 FAILED
+1062/1063 passed, 1 FAILED
 Failed checks:
- - own Aadhaar (banglish) from the registered number -> sent DIRECTLY, no approval card left behind, and the audit log never contains the real value
-Skipped 165 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
+ - LIVE INCIDENT FIX (919830025114): a queued auto-reply RE-CHECKS the never-auto toggle at ACTUAL send time, not just decision time - flipped ON during the delayed-send window, the reply never reaches the real gateway, a draft is created instead (TIMED OUT after 15s)
+Skipped 162 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
 Real API calls: 0 · cost $0.0000
 ======================================================================
 ```

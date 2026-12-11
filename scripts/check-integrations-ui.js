@@ -59,6 +59,22 @@ function check(label, ok, detail) {
   else { fail++; failures.push(label + (detail ? ' -- ' + detail : '')); console.log('[FAIL] ' + label + (detail ? ' -- ' + detail : '')); }
 }
 
+// Waits for a real state instead of a fixed sleep (2026-12, found live - a
+// fixed waitForTimeout(350) after clicking Sync Now flaked once under full
+// pre-push gate CPU contention: 350ms wasn't always enough for the mocked
+// start->poll-status round trip to finish and the button to re-enable under
+// heavy concurrent headless-Chromium load). Same convention already used in
+// scripts/check-attendance-payroll-console-write-bridge.js's own pollUntil.
+async function pollUntil(fn, timeoutMs, intervalMs) {
+  const deadline = Date.now() + (timeoutMs || 5000);
+  for (;;) {
+    const result = await fn();
+    if (result) return result;
+    if (Date.now() >= deadline) return result;
+    await new Promise((r) => setTimeout(r, intervalMs || 100));
+  }
+}
+
 (async () => {
   const server = await startStaticServer();
   const port = server.address().port;
@@ -373,7 +389,7 @@ function check(label, ok, detail) {
     });
   });
   await page.click('#twcSyncNowBtn');
-  await page.waitForTimeout(350);
+  await pollUntil(async () => (await page.locator('#twcSyncNowBtn').isEnabled()) && (await page.locator('.wf-pro-toast').last().textContent().catch(() => null) || '').includes('HTTP 500'), 5000, 100);
   const errToastText = await page.locator('.wf-pro-toast').last().textContent().catch(() => null);
   check('A real HTTP 500 shows an error toast with the EXACT reason (HTTP status + response text), never a generic one', (errToastText || '').includes('HTTP 500') && (errToastText || '').includes('internal server error at Together We Can'));
   check('Sync Now button returns to its normal state after a failure (never stuck busy)', await page.locator('#twcSyncNowBtn').isEnabled());
@@ -410,7 +426,7 @@ function check(label, ok, detail) {
     });
   });
   await page.click('#twcFailureRetryBtn');
-  await page.waitForTimeout(350);
+  await pollUntil(async () => !(await page.locator('#twcFailureBanner').isVisible()), 5000, 100);
   check('Retry re-runs the sync and, on success, clears the Action-needed banner', !(await page.locator('#twcFailureBanner').isVisible()));
   const retryToastText = await page.locator('.wf-pro-toast').last().textContent().catch(() => null);
   check('Retry shows the normal success toast on a successful retry', (retryToastText || '').includes('Synced'));
@@ -433,7 +449,7 @@ function check(label, ok, detail) {
     });
   });
   await page.click('#twcSyncNowBtn');
-  await page.waitForTimeout(350);
+  await pollUntil(async () => (await page.locator('.wf-pro-toast').last().textContent().catch(() => null) || '').includes('TWC_API_URL is not configured'), 5000, 100);
   const missingUrlToastText = await page.locator('.wf-pro-toast').last().textContent().catch(() => null);
   check('A missing TWC_API_URL on the server shows a clear, specific error toast (never a silent no-op)', (missingUrlToastText || '').includes('TWC_API_URL is not configured'));
   check('The Action-needed banner names the missing-URL reason', (await page.locator('#twcFailureText').textContent() || '').includes('TWC_API_URL is not configured'));
