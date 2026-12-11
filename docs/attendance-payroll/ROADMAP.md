@@ -85,7 +85,7 @@ Go-live checklist (direct instruction, 2026-12) — C21 mount-er AGE, real produ
   3. Local dev store-er jonno ekta notun script: scripts/ap-reset-transactional.js — age ekta full backup (store.backup-<datetime>.json) banabe, tarpor shudhu #1-er list clear korbe, #2 (config) untouched thakbe; --dry-run flag dile shudhu "ki muchbe" list dekhabe, kichu muchbe na. Production Redis-e ei script KOKHONO chalano jabe na — AP_LOCAL_STORE=1 na thakle refuse kore. Production go-live-er jonno eta diye na — production-er jonno ALADA checklist + amar explicit OK + alada real backup lagbe, ei script shudhu local dev store-er jonno.
   4. Ami explicit bolle-i local-e eta chalabe — chalanor AGE --dry-run-er output amake dekhate hobe, amar OK na pawa porjonto real run na.
   5. Go-live-er age console-e ekta notun "Setup status" card (HR-er nijer checklist dashboard, apFaces/apLocations/apShifts-er moto nijer own view): office location (≥1 ache kina), face registered count / total employee, leave opening balance upload hoyeche kina (Excel import — ekhono na thakle eta notun kore banao: columns emp code, PL, SL, CL ityadi; Payroll/Owner only access, settingsAuditLog-e audit), shift assign coverage (koto % employee-r real shift assignment ache).
-  6. MySQL (2026-12, direct instruction) — live-er AGE `docs/attendance-payroll/sql/000_drop_test_ap_tables.sql` diye shob `test_ap_*` table drop korte hobe (alcove_attendance production database-e local/test kaj-er jonno banano, go-live-e r dorkar nei). Real `ap_*` table-e production data migration/load shudhu amar explicit OK + ekta real backup soho - kokhono nijer theke na.
+  6. MySQL (2026-12, direct instruction) — live-er AGE `docs/attendance-payroll/sql/000_drop_test_ap_tables.sql` diye shob `test_ap_*` table drop korte hobe (alcove_attendance production database-e local/test kaj-er jonno banano, go-live-e r dorkar nei). Real `ap_*` table-e production data migration/load shudhu amar explicit OK + ekta real backup soho - kokhono nijer theke na. Pilot-er `pilot_ap_*` table-o (nijer schema: `003_kv_schema_pilot.sql`) — pilot-er real employee-der data ALADA kore (explicit OK + backup soho) `ap_*`-e migrate/re-register kora-r POR, `docs/attendance-payroll/sql/000_drop_pilot_ap_tables.sql` diye drop korte hobe, go-live-er AGE.
   7. Main-e merge-er AGE regression check (2026-12, direct instruction): (a) SUBH - WhatsApp reply flow + ID request flow (own Aadhaar/PAN exception) manually re-tested, not just the automated suites; (b) WI-r baki section-gulo (dashboard, mediclaim, interview panel, ityadi - AP-r baire shob) staging/local-e click-test kora, not assumed unaffected just because AP-r file change bole mone hocche; (c) `git diff main...feature/attendance-payroll --stat` (ba merge-base-theke) diye AP-r BAIRE (non `attendancePayroll`/`attendx` path) kono file change thakle shei list-ta amake dekhano, explicit - merge-er age, every time, not just once early in the branch's life.
 
 C21 — WI menu "Attendance & Payroll" → demo-copy console mount-er exact diff (file, line) AMAKE DEKHABE — anumoti chara mount na. Tarpor hand-built console unused (delete na).
@@ -100,6 +100,28 @@ payroll runs manually in Excel instead. SQL driver/migration runs IN PARALLEL wi
 the pilot (see "Parallel rules" in CLAUDE.md for the one-time SQL-only sub-agent
 exception this authorized) and must finish before full go-live, not before the
 pilot starts.
+
+Pilot setup (2026-12, direct instruction) — "Pilot SQL KV adapter-e, ekhon-er store-e
+na kore, pilot_ prefix diye": pilot runs on the SAME generic SQL KV adapter (apKvSqlClient.js)
+every ap_*Service.js already talks to via apStore.js, not Redis/Upstash/subh-store at
+all, so no later Redis->SQL migration is ever needed for the pilot's own small
+dataset (its own first real dry run of the real migration path, once SQL is ready
+for everyone else). Env vars to SET in the Alcove Deploy dashboard for the pilot
+container (names + value TYPE only - never a secret value here):
+  - `AP_KV_SQL_ENABLED=1` (routes apStore.js's getClient() to the SQL KV adapter)
+  - `AP_PILOT_MODE=1` (new structural guard, apSqlClient.js - refuses ANY other
+    prefix while set, and refuses to combine with AP_LOCAL_STORE=1)
+  - `AP_DB_TABLE_PREFIX=pilot_ap_` (must be exactly this string)
+  - `AP_SQL_HOST` / `AP_SQL_PORT` / `AP_SQL_USER` / `AP_SQL_PASSWORD` / `AP_SQL_DATABASE`
+    (the real alcove_attendance MySQL connection - same 5 vars production will use,
+    just pointed at the same DB with these pilot_ tables already created via
+    `docs/attendance-payroll/sql/003_kv_schema_pilot.sql`)
+  - `AP_LOCAL_STORE` must stay UNSET (pilot is real usage, not a disposable local/test
+    run - the guard throws if both are set).
+Before go-live: pilot's real employees are migrated/re-registered into the real
+`ap_*` tables (separate, explicit-OK step, own backup), then
+`000_drop_pilot_ap_tables.sql` removes the now-redundant `pilot_ap_*` tables - see
+the Go-live checklist's MySQL item above.
 
 Phase 2 (post go-live) — Payroll:
   1. C14 group 7: Payroll doStep (run/lock) + exports (CSV, Payroll/Owner only, audit).

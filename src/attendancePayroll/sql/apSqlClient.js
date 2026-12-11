@@ -18,9 +18,23 @@ const apStore = require('../apStore');
 
 const PRODUCTION_PREFIX = 'ap_';
 const TEST_PREFIX = 'test_ap_';
+// PILOT_PREFIX (2026-12, direct instruction - "Pilot SQL KV adapter-e
+// alada prefix: pilot_ap_kv / pilot_ap_sets - Redis/Upstash/subh-store
+// na"). A THIRD, distinct context from both local/test (AP_LOCAL_STORE=1,
+// a disposable dev/CI run against test_ap_*) and production (ap_*) - the
+// real pilot's 5-7 employees, against the SAME alcove_attendance
+// database as production, in their own pilot_ap_* tables so pilot data
+// never mixes with either the real production rows or a throwaway test
+// run. Never combined with AP_LOCAL_STORE - pilot is real usage that
+// must survive a restart, not a disposable test run.
+const PILOT_PREFIX = 'pilot_ap_';
 
 function isLocalOrTestContext() {
   return apStore.isLocalStoreEnabled();
+}
+
+function isPilotModeEnabled() {
+  return process.env.AP_PILOT_MODE === '1';
 }
 
 // Pure, synchronous, no network/DB access - safe to call from a
@@ -28,17 +42,25 @@ function isLocalOrTestContext() {
 function resolveTablePrefix() {
   const configured = String(process.env.AP_DB_TABLE_PREFIX || '').trim();
   if (!configured) {
-    throw new Error('AP_DB_TABLE_PREFIX is not configured - set it to "' + TEST_PREFIX + '" for local/test or "' + PRODUCTION_PREFIX + '" for production.');
+    throw new Error('AP_DB_TABLE_PREFIX is not configured - set it to "' + TEST_PREFIX + '" for local/test, "' + PILOT_PREFIX + '" for the pilot, or "' + PRODUCTION_PREFIX + '" for production.');
   }
-  if (configured !== PRODUCTION_PREFIX && configured !== TEST_PREFIX) {
-    throw new Error('AP_DB_TABLE_PREFIX must be exactly "' + PRODUCTION_PREFIX + '" or "' + TEST_PREFIX + '" - got: ' + configured);
+  if (configured !== PRODUCTION_PREFIX && configured !== TEST_PREFIX && configured !== PILOT_PREFIX) {
+    throw new Error('AP_DB_TABLE_PREFIX must be exactly "' + PRODUCTION_PREFIX + '", "' + TEST_PREFIX + '", or "' + PILOT_PREFIX + '" - got: ' + configured);
   }
   const localOrTest = isLocalOrTestContext();
-  if (localOrTest && configured === PRODUCTION_PREFIX) {
-    throw new Error('AP_DB_TABLE_PREFIX="' + PRODUCTION_PREFIX + '" (production) while AP_LOCAL_STORE=1 (local/test mode) - refusing to connect. Use "' + TEST_PREFIX + '" locally.');
+  const pilot = isPilotModeEnabled();
+  if (localOrTest && pilot) {
+    throw new Error('AP_LOCAL_STORE=1 (local/test) and AP_PILOT_MODE=1 (pilot) cannot both be set - pilot is real usage that must survive a restart, never a disposable test run.');
   }
-  if (!localOrTest && configured === TEST_PREFIX) {
-    throw new Error('AP_DB_TABLE_PREFIX="' + TEST_PREFIX + '" (test) while NOT in local/test mode - refusing to connect in what looks like production. Use "' + PRODUCTION_PREFIX + '" in production.');
+  if (localOrTest && configured !== TEST_PREFIX) {
+    const label = configured === PRODUCTION_PREFIX ? ' (production)' : '';
+    throw new Error('AP_DB_TABLE_PREFIX="' + configured + '"' + label + ' while AP_LOCAL_STORE=1 (local/test mode) - refusing to connect. Use "' + TEST_PREFIX + '" locally.');
+  }
+  if (pilot && configured !== PILOT_PREFIX) {
+    throw new Error('AP_DB_TABLE_PREFIX="' + configured + '" while AP_PILOT_MODE=1 (pilot mode) - refusing to connect. Use "' + PILOT_PREFIX + '" for the pilot.');
+  }
+  if (!localOrTest && !pilot && configured !== PRODUCTION_PREFIX) {
+    throw new Error('AP_DB_TABLE_PREFIX="' + configured + '" while NOT in local/test or pilot mode (production-like) - refusing to connect in what looks like production. Use "' + PRODUCTION_PREFIX + '" in production.');
   }
   return configured;
 }
@@ -105,6 +127,6 @@ function resetForTests() {
 }
 
 module.exports = {
-  resolveTablePrefix, tableName, getPool, resetForTests,
-  PRODUCTION_PREFIX, TEST_PREFIX
+  resolveTablePrefix, tableName, getPool, resetForTests, isPilotModeEnabled,
+  PRODUCTION_PREFIX, TEST_PREFIX, PILOT_PREFIX
 };
