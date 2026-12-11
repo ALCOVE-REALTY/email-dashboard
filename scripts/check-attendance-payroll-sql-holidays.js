@@ -1,3 +1,10 @@
+// SUPERSEDED (2026-12, strategy-pivot round) - kept as a working
+// reference/validation case, not deleted; see apHolidaysSqlService.js's
+// own superseded notice. The actual plan for holidays (and every other
+// config-shaped store) is the generic KV adapter - see
+// scripts/check-attendance-payroll-sql-kv.js /
+// scripts/check-attendance-payroll-kv-holidays-parity.js instead.
+//
 // Attendance & Payroll - SQL driver/migration round: test suite for
 // src/attendancePayroll/sql/apHolidaysSqlService.js and the bulk-insert
 // path scripts/ap-migrate-holidays-to-sql.js relies on.

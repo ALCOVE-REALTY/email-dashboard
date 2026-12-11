@@ -1,3 +1,20 @@
+// SUPERSEDED (2026-12, strategy-pivot round, owner-approved) - this
+// bespoke per-store table/service was the FIRST reference migration,
+// but the approved strategy is now a generic KV adapter
+// (src/attendancePayroll/sql/apKvSqlClient.js + ap_kv/ap_sets) that every
+// config-shaped store (holidays included) rides through via apStore.js
+// with ZERO store-specific SQL code - see
+// scripts/check-attendance-payroll-kv-holidays-parity.js for the proof
+// that apHolidaysService.js's own exact call sequence behaves
+// identically against that generic adapter. This file, its migration
+// script, and its own check script are kept as-is (not deleted) - an
+// extra, already-working, already-tested reference/validation case for
+// "what a bespoke per-store SQL service looks like", and because
+// deleting someone else's already-reviewed, committed work without a
+// correctness reason seemed like the wrong call to make unilaterally.
+// They are simply no longer the plan - do not build the other 13
+// config-shaped stores this way; see this round's final report.
+//
 // Attendance & Payroll - ap_holidays / test_ap_holidays SQL-backed service
 // (2026-12, SQL driver/migration round - the first reference migration,
 // chosen as the simplest ap_*Service for this exact reason: one small

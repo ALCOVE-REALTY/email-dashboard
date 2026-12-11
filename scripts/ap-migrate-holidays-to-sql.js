@@ -1,3 +1,11 @@
+// SUPERSEDED (2026-12, strategy-pivot round) - the approved plan is now
+// a generic KV adapter (src/attendancePayroll/sql/apKvSqlClient.js), and
+// holidays rides through it via apStore.js with no bespoke table of its
+// own. This script is kept (not deleted) as a working reference for a
+// per-store Redis->SQL migration shape, but is not the path holidays
+// will actually take - see apHolidaysSqlService.js's own superseded
+// notice and this round's final report.
+//
 // Attendance & Payroll - ONE-TIME migration: copies every real holiday
 // record from the Redis-backed ap_holidays store
 // (src/attendancePayroll/apHolidaysService.js) into the SQL
