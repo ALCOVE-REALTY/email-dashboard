@@ -393,8 +393,8 @@ router.post('/faces', async (req, res) => {
   // faceTemplateService.registerFace() itself, which test fixtures across
   // this codebase call directly with AP_LOCAL_STORE deliberately off.
   if (!apStore.isLocalStoreEnabled()) return res.status(400).json({ ok: false, error: 'Face registration is only available on a local test store for now (AP_LOCAL_STORE=1) - ask before enabling it against real employee data.' });
-  const { empCode, descriptor, quality, consent, source } = req.body || {};
-  const result = await faceTemplateService.registerFace({ empCode, descriptor, quality, consent, registeredBy: req.hrUser.email, source });
+  const { empCode, descriptor, quality, consent, source, photoJpeg } = req.body || {};
+  const result = await faceTemplateService.registerFace({ empCode, descriptor, quality, consent, registeredBy: req.hrUser.email, source, photoJpeg });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });

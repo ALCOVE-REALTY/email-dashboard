@@ -911,6 +911,7 @@
 
   let apFacePendingDescriptor = null;
   let apFacePendingThumb = null;
+  let apFacePendingPhotoJpeg = null;
 
   // LIVE BUG FIX (2026-12, direct instruction): a single fixed inputSize
   // (416) missed real photos where the face fills more of the frame (the
@@ -1141,7 +1142,7 @@
     const registerBtn = document.getElementById('apFaceRegisterBtn');
     registerBtn.disabled = true;
     registerBtn.classList.remove('is-success', 'is-error');
-    apFacePendingDescriptor = null;
+    apFacePendingDescriptor = null; apFacePendingPhotoJpeg = null;
     statusEl.textContent = 'Loading face engine…';
     const ok = await loadFaceApi();
     if (!ok) { statusEl.textContent = 'Face engine could not load.'; return; }
@@ -1165,6 +1166,14 @@
       const sz = Math.min(box.width + pad * 2, src.width - sx, src.height - sy);
       canvas.getContext('2d').drawImage(src, sx, sy, sz, sz, 0, 0, 96, 96);
       apFacePendingThumb = canvas.toDataURL('image/jpeg', 0.7);
+      // Server verification template (2026-12, B's minimal plumbing,
+      // direct instruction) - the SAME scaled photo face-api.js just
+      // analyzed (src, max 800px long side) is re-sent so the server can
+      // build its own SFace template from it. This REVERSES the earlier
+      // "no photo is ever sent to the server" rule below at Save time -
+      // registration is HR-photo-upload-only (never a live camera), and a
+      // server-side verification template cannot exist without it.
+      apFacePendingPhotoJpeg = src.toDataURL('image/jpeg', 0.85);
       apFacePendingDescriptor = Array.from(r.descriptor).map((n) => +n.toFixed(4));
       const preview = document.getElementById('apFaceThumbPreview');
       preview.src = apFacePendingThumb; preview.hidden = false;
@@ -1187,13 +1196,16 @@
     if (!consent) { errEl.textContent = "Tick the employee's consent box first."; errEl.hidden = false; return; }
     withBusy(apFaceRegisterBtn, () => fetch('/api/attendance/faces', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      // No photo is ever sent to the server (direct instruction) - the
-      // thumbnail captured above is only a local, in-browser preview before
-      // saving (apFaceThumbPreview), never persisted anywhere.
-      body: JSON.stringify({ empCode, descriptor: apFacePendingDescriptor, quality: 90, consent })
+      // photoJpeg (2026-12, B's minimal plumbing, direct instruction) - the
+      // scaled photo IS now sent, once, so the server can build its own
+      // SFace verification template from it (face-api.js's descriptor and
+      // SFace's embedding are two unrelated models - one cannot be derived
+      // from the other). The 96px apFacePendingThumb stays local-preview-only,
+      // unchanged.
+      body: JSON.stringify({ empCode, descriptor: apFacePendingDescriptor, quality: 90, consent, photoJpeg: apFacePendingPhotoJpeg })
     }).then((r) => r.json()).then((result) => { if (!result.ok) throw new Error(result.error || 'Could not save.'); return result; }),
       () => {
-        apFacePendingDescriptor = null; apFacePendingThumb = null;
+        apFacePendingDescriptor = null; apFacePendingThumb = null; apFacePendingPhotoJpeg = null;
         document.getElementById('apFaceThumbPreview').hidden = true;
         document.getElementById('apFaceDetectStatus').textContent = 'Registered.';
         document.getElementById('apFaceConsentInput').checked = false;

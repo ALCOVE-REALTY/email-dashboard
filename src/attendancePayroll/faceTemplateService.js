@@ -1,13 +1,22 @@
 // Attendance & Payroll (WI) - Phase 2: Face Registration (handover §6d).
-// The 128-float face-api.js descriptor is the one piece of biometric data
-// here, and it is ALWAYS AES-256-GCM encrypted at rest with
+// Two separately-encrypted templates per employee (2026-12, direct
+// instruction, B's minimal plumbing): `templates` (face-api.js 128-float
+// descriptors, the instant client-side punch gate) and `sfaceTemplates`
+// (SFace embeddings, the server-side verification engine - see
+// faceRecognitionService.js) - two unrelated models, one cannot be derived
+// from the other. Both are ALWAYS AES-256-GCM encrypted at rest with
 // AP_FACE_ENCRYPTION_KEY (a new env var - never hard-coded, see
-// .env.example). No camera image is ever stored - only a small thumbnail
-// (already cropped/resized client-side to 96px by the browser, same as
-// the demo) for HR to visually confirm who a registration belongs to.
+// .env.example). Registration is an HR PHOTO UPLOAD ONLY (never a live
+// camera, confirmed final) - the uploaded photo itself is used ONLY
+// in-memory, once, to compute the SFace embedding below, and is NEVER
+// stored - only a small thumbnail (already cropped/resized client-side to
+// 96px by the browser, same as the demo) for HR to visually confirm who a
+// registration belongs to.
 const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const cryptoUtil = require('./cryptoUtil');
+const imageDecodeService = require('./imageDecodeService');
+const faceRecognitionService = require('./faceRecognitionService');
 
 const PREFIX = 'ap-face-template:';
 const EMP_CODES_KEY = 'ap-face-template-emp-codes';
@@ -65,15 +74,22 @@ function newTemplateId() {
 // script is needed and no existing stored face is ever invalidated.
 function normalizeMeta(record) {
   if (!record) return null;
-  if (Array.isArray(record.templates)) return record;
-  if (!record.templateEncrypted) return Object.assign({}, record, { templates: [] });
-  return Object.assign({}, record, {
+  // sfaceTemplates (2026-12, B's minimal plumbing) - a SEPARATE array, own
+  // embedding space, never mixed with the face-api `templates` above.
+  // Defaulted to [] here so every older record (registered before this
+  // field existed) reads back cleanly with no migration needed - exactly
+  // the same back-compat convention the legacy single-template branch
+  // below already uses.
+  const withSface = Array.isArray(record.sfaceTemplates) ? record : Object.assign({}, record, { sfaceTemplates: [] });
+  if (Array.isArray(withSface.templates)) return withSface;
+  if (!withSface.templateEncrypted) return Object.assign({}, withSface, { templates: [] });
+  return Object.assign({}, withSface, {
     templates: [{
       id: newTemplateId(),
-      templateEncrypted: record.templateEncrypted,
-      quality: record.quality || null,
+      templateEncrypted: withSface.templateEncrypted,
+      quality: withSface.quality || null,
       source: 'legacy',
-      addedAt: record.registeredAt || Date.now()
+      addedAt: withSface.registeredAt || Date.now()
     }]
   });
 }
@@ -142,6 +158,32 @@ function validateDescriptor(descriptor) {
   return Array.isArray(descriptor) && descriptor.length === DESCRIPTOR_LENGTH && descriptor.every((n) => typeof n === 'number' && Number.isFinite(n));
 }
 
+// SFace server-side template, computed from the SAME uploaded HR photo the
+// face-api.js descriptor above already comes from (2026-12, direct
+// instruction - "ek registration-e DUTO template", B's minimal plumbing).
+// Registration here is ALWAYS an HR photo upload (never a live camera -
+// confirmed final), so this is the ONLY place an SFace template can ever
+// be produced today; item #12's later adaptive live-template rolling-add
+// is a separate, not-yet-built addition on top of this.
+function dataUrlToBuffer(dataUrl) {
+  const match = /^data:image\/jpeg;base64,(.+)$/.exec(String(dataUrl || '').trim());
+  if (!match) return null;
+  try { return Buffer.from(match[1], 'base64'); } catch (err) { return null; }
+}
+
+async function computeSfaceTemplateFromPhoto(photoJpegDataUrl) {
+  const buf = dataUrlToBuffer(photoJpegDataUrl);
+  if (!buf) return { ok: false, error: 'Photo must be a JPEG data URL.' };
+  const decoded = imageDecodeService.decodeJpeg(buf);
+  if (!decoded.ok) return { ok: false, error: decoded.error };
+  const { canvas, faces } = await faceRecognitionService.detectFaces(decoded.data, decoded.width, decoded.height, faceRecognitionService.DEFAULT_SCORE_THRESHOLD);
+  if (!faces.length) return { ok: false, error: 'Could not find a face in this photo for the server verification template.' };
+  if (faces.length > 1) return { ok: false, error: 'More than one face was found in this photo - it must show only this employee.' };
+  const embedding = await faceRecognitionService.embedFace(canvas, faces[0]);
+  if (!embedding) return { ok: false, error: 'Could not build a server verification template from this photo.' };
+  return { ok: true, embedding: Array.from(embedding) };
+}
+
 // Checked by punchService.recordPunch BEFORE verifyMatchBestOfN ever runs
 // (see FRAME_IDENTITY_CONSISTENCY_THRESHOLD's own comment above) - purely
 // internal to the submitted batch, no stored template needed at all: if any
@@ -167,7 +209,7 @@ function assessFrameIdentityConsistency(liveDescriptors) {
   return { consistent: maxDistance <= FRAME_IDENTITY_CONSISTENCY_THRESHOLD, maxDistance, pairs };
 }
 
-async function registerFace({ empCode, descriptor, quality, consent, registeredBy, source }) {
+async function registerFace({ empCode, descriptor, quality, consent, registeredBy, source, photoJpeg }) {
   // NOTE: the "local test store only" restriction (direct instruction,
   // 2026-12) is enforced at the HTTP route layer (attendancePayrollRoutes.js),
   // not here - this function is also called directly by test fixtures
@@ -180,6 +222,22 @@ async function registerFace({ empCode, descriptor, quality, consent, registeredB
   const dup = await findNearestOther(descriptor, empCode);
   if (dup && dup.distance < DUPLICATE_DISTANCE_THRESHOLD) {
     return { ok: false, error: 'This face appears to already be registered to another employee.' };
+  }
+  // SFace server-side template (2026-12, B's minimal plumbing) - computed
+  // from the SAME uploaded photo, BEFORE anything is saved, so a photo
+  // that face-api.js accepted but YuNet/SFace can't use (a genuine
+  // disagreement between the two detectors) fails the WHOLE registration
+  // rather than silently leaving an employee with a working client-side
+  // gate and no server verification template at all. `photoJpeg` is
+  // OPTIONAL here (not at the real registration page, which always
+  // provides one) only so every pre-existing direct-call test fixture
+  // keeps working unchanged - omitting it simply skips the SFace side,
+  // same as before this change existed.
+  let sfaceEmbedding = null;
+  if (photoJpeg) {
+    const sfaceResult = await computeSfaceTemplateFromPhoto(photoJpeg);
+    if (!sfaceResult.ok) return { ok: false, error: sfaceResult.error };
+    sfaceEmbedding = sfaceResult.embedding;
   }
   const before = normalizeMeta(await getMeta(empCode));
   // FACE PUNCH BUG FIX (2026-12) - ADD a template (up to
@@ -201,9 +259,27 @@ async function registerFace({ empCode, descriptor, quality, consent, registeredB
     source: source || 'upload',
     addedAt: Date.now()
   });
+  // sfaceTemplates - unlike the face-api `templates` array above, there is
+  // only ever ONE 'upload'-sourced entry (one current HR photo at a time);
+  // a re-register with a new photo REPLACES it, never appends. Item #12's
+  // planned adaptive rolling-add of up to 3 'live'-sourced entries is a
+  // separate, not-yet-built addition that will append alongside this one
+  // without touching it - this array shape is deliberately chosen now so
+  // that addition won't need a schema migration later.
+  let sfaceTemplates = before ? before.sfaceTemplates.filter((t) => t.source !== 'upload') : [];
+  if (sfaceEmbedding) {
+    sfaceTemplates = sfaceTemplates.concat([{
+      id: newTemplateId(),
+      templateEncrypted: encryptDescriptor(sfaceEmbedding),
+      model: 'sface-v1',
+      source: 'upload',
+      addedAt: Date.now()
+    }]);
+  }
   const record = {
     empCode,
     templates,
+    sfaceTemplates,
     consentBy: registeredBy || null,
     consentAt: Date.now(),
     registeredBy: registeredBy || null,
@@ -336,5 +412,6 @@ module.exports = {
   descriptorDistance, validateDescriptor, normalizeMeta,
   listMeta, getMeta, registerFace, removeFace, findNearestOther, verifyMatch, verifyMatchBestOfN,
   assessFrameIdentityConsistency,
-  templateForensics
+  templateForensics,
+  computeSfaceTemplateFromPhoto, decryptDescriptor
 };

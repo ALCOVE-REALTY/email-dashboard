@@ -272,6 +272,105 @@ async function main() {
     await checkAsync('removeFace fails cleanly for someone never registered', async () => (await faceTemplateService.removeFace('E3', 'owner@test.local')).ok === false);
 
     console.log('='.repeat(70));
+    console.log('SFace server-side template from the uploaded photo - B\'s minimal plumbing (2026-12, direct instruction)');
+    console.log('='.repeat(70));
+    {
+      // Mocked at the module-reference level (same convention this repo
+      // already uses for sheetsAuth/driveTemplatesService etc.) - both
+      // faceRecognitionService and imageDecodeService are required as
+      // whole module objects inside faceTemplateService.js, never
+      // destructured, so overwriting a method here is what the real
+      // internal call sees too.
+      const imageDecodeService = require('../src/attendancePayroll/imageDecodeService');
+      const faceRecognitionService = require('../src/attendancePayroll/faceRecognitionService');
+      const origDecodeJpeg = imageDecodeService.decodeJpeg;
+      const origDetectFaces = faceRecognitionService.detectFaces;
+      const origEmbedFace = faceRecognitionService.embedFace;
+      const mockState = { facesCount: 1, embedFails: false };
+      imageDecodeService.decodeJpeg = () => ({ ok: true, data: new Uint8Array(4), width: 1, height: 1 });
+      faceRecognitionService.detectFaces = async () => ({
+        canvas: new Uint8Array(1), scale: 1,
+        faces: new Array(mockState.facesCount).fill(0).map(() => ({ x: 0, y: 0, w: 1, h: 1, score: 0.9, landmarks: [] }))
+      });
+      faceRecognitionService.embedFace = async () => (mockState.embedFails ? null : new Float32Array(128).fill(0.5));
+      const PHOTO = 'data:image/jpeg;base64,ZmFrZQ=='; // content is irrelevant - decodeJpeg is mocked above
+      // A descriptor genuinely far from every other descriptor already used
+      // in this suite (DESC_A/DESC_A_NEAR/DESC_B) - these SFace-path tests
+      // must fail or succeed for the reason THEY are testing, never get
+      // intercepted first by the pre-existing duplicate-face check above.
+      const DESC_SFACE_TEST = new Array(128).fill(0).map((_, i) => 0.5 + i * 0.0001);
+      const DESC_SFACE_TEST_NEG = new Array(128).fill(0).map((_, i) => -0.5 - i * 0.0001); // genuinely far from every other descriptor, including DESC_SFACE_TEST itself
+      // Throwaway empCodes never referenced anywhere else in this file -
+      // E1-E4 each carry later assumptions (E3 in particular is the fixed
+      // "never registered" sentinel for templateForensics below). Two
+      // distinct codes: SFACE_TEST_EMP gets a REAL successful registration
+      // (no photo) further down, so the negative-path tests after it use
+      // their OWN separate, still-untouched code - otherwise a "before/
+      // after === null" assertion would wrongly see that earlier success.
+      const SFACE_TEST_EMP = 'E_SFACE_NOPHOTO';
+      const SFACE_TEST_EMP_NEG = 'E_SFACE_NEGATIVE';
+
+      try {
+        await checkAsync('computeSfaceTemplateFromPhoto rejects a malformed (non-data-URL) photo string', async () => (await faceTemplateService.computeSfaceTemplateFromPhoto('not-a-data-url')).ok === false);
+        await checkAsync('registerFace with no photoJpeg at all skips SFace entirely (back-compat - every pre-existing direct caller)', async () => {
+          const r = await faceTemplateService.registerFace({ empCode: SFACE_TEST_EMP, descriptor: DESC_SFACE_TEST, consent: true, registeredBy: 'owner@test.local' });
+          const meta = faceTemplateService.normalizeMeta(await faceTemplateService.getMeta(SFACE_TEST_EMP));
+          return r.ok === true && Array.isArray(meta.sfaceTemplates) && meta.sfaceTemplates.length === 0;
+        });
+        await checkAsync('registerFace with a photo containing exactly one face stores an encrypted sfaceTemplates entry', async () => {
+          mockState.facesCount = 1; mockState.embedFails = false;
+          const r = await faceTemplateService.registerFace({ empCode: 'E4', descriptor: DESC_A.map((n) => n - 0.2), consent: true, registeredBy: 'owner@test.local', photoJpeg: PHOTO });
+          const meta = faceTemplateService.normalizeMeta(await faceTemplateService.getMeta('E4'));
+          return r.ok === true && meta.sfaceTemplates.length === 1
+            && meta.sfaceTemplates[0].source === 'upload' && meta.sfaceTemplates[0].model === 'sface-v1'
+            && typeof meta.sfaceTemplates[0].templateEncrypted === 'string';
+        });
+        await checkAsync('that stored sfaceTemplates entry decrypts back to the real embedding, never a raw plaintext anywhere else', async () => {
+          const meta = faceTemplateService.normalizeMeta(await faceTemplateService.getMeta('E4'));
+          const decrypted = faceTemplateService.decryptDescriptor(meta.sfaceTemplates[0].templateEncrypted);
+          return Array.isArray(decrypted) && decrypted.length === 128 && decrypted[0] === 0.5;
+        });
+        await checkAsync('a photo with NO detectable face rejects the WHOLE registration - nothing saved at all, not even the face-api descriptor', async () => {
+          mockState.facesCount = 0;
+          const before = await faceTemplateService.getMeta(SFACE_TEST_EMP_NEG);
+          const r = await faceTemplateService.registerFace({ empCode: SFACE_TEST_EMP_NEG, descriptor: DESC_SFACE_TEST_NEG, consent: true, registeredBy: 'owner@test.local', photoJpeg: PHOTO });
+          const after = await faceTemplateService.getMeta(SFACE_TEST_EMP_NEG);
+          return r.ok === false && /find a face/i.test(r.error || '') && before === null && after === null;
+        });
+        await checkAsync('a photo with 2+ detected faces also rejects the whole registration', async () => {
+          mockState.facesCount = 2;
+          const r = await faceTemplateService.registerFace({ empCode: SFACE_TEST_EMP_NEG, descriptor: DESC_SFACE_TEST_NEG, consent: true, registeredBy: 'owner@test.local', photoJpeg: PHOTO });
+          return r.ok === false && /more than one face/i.test(r.error || '');
+        });
+        await checkAsync('an alignment/embed failure on an otherwise-single-face photo also rejects the whole registration', async () => {
+          mockState.facesCount = 1; mockState.embedFails = true;
+          const r = await faceTemplateService.registerFace({ empCode: SFACE_TEST_EMP_NEG, descriptor: DESC_SFACE_TEST_NEG, consent: true, registeredBy: 'owner@test.local', photoJpeg: PHOTO });
+          return r.ok === false;
+        });
+        await checkAsync('re-registering with a NEW photo REPLACES the one upload-sourced sfaceTemplates entry, never appends a second one', async () => {
+          mockState.facesCount = 1; mockState.embedFails = false;
+          faceRecognitionService.embedFace = async () => new Float32Array(128).fill(0.9); // a different embedding this time
+          const r = await faceTemplateService.registerFace({ empCode: 'E4', descriptor: DESC_A.map((n) => n - 0.2), consent: true, registeredBy: 'owner@test.local', photoJpeg: PHOTO });
+          const meta = faceTemplateService.normalizeMeta(await faceTemplateService.getMeta('E4'));
+          const decrypted = faceTemplateService.decryptDescriptor(meta.sfaceTemplates[0].templateEncrypted);
+          // Approximate, not ===: the mocked embedding is a Float32Array,
+          // so 0.9 round-trips as ~0.8999999761581421 through real float32
+          // precision - that is correct fidelity, not a bug.
+          return r.ok === true && meta.sfaceTemplates.length === 1 && Math.abs(decrypted[0] - 0.9) < 0.001;
+        });
+        check('normalizeMeta back-compat: a stored record with no sfaceTemplates field at all reads back with sfaceTemplates: []', (() => {
+          const legacy = { empCode: 'OLD1', templateEncrypted: 'x', registeredAt: 1 };
+          const normalized = faceTemplateService.normalizeMeta(legacy);
+          return Array.isArray(normalized.sfaceTemplates) && normalized.sfaceTemplates.length === 0;
+        })());
+      } finally {
+        imageDecodeService.decodeJpeg = origDecodeJpeg;
+        faceRecognitionService.detectFaces = origDetectFaces;
+        faceRecognitionService.embedFace = origEmbedFace;
+      }
+    }
+
+    console.log('='.repeat(70));
     console.log('Face match incident forensics - templateForensics (2026-12, live incident AR000356)');
     console.log('='.repeat(70));
     await checkAsync('registerFace for E1 again (same employee, a slightly different frame) ADDS a second template rather than replacing the first', async () => {

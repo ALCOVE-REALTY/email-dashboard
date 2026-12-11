@@ -869,3 +869,47 @@ coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own N
 Failures:
  - clicking Approve shows a spinner on the button while the real server call is in flight, then the row shows Approved - with the real server record actually updated
 ```
+
+## check-whatsapp-engine.js
+Flaked on 2026-12-11T06:36:25.896Z - failed once, passed on a lone solo retry.
+```
+[ok] checkOutgoingSendGuards: with opts.automaticSend explicitly FALSE, still never blocked (only automaticSend === true opts in)
+[ok] recordOutgoingSend: with NO opts, never records anything into the local dedupe/frequency store at all (confirmed via the automaticSend:true guard seeing zero prior sends right after)
+— opt-in guards, with automaticSend:true (the ONLY way a caller can reach them) —
+[whatsapp] blocked a duplicate automatic send to 910000007002 - the exact same content was already sent within the last 6 hours
+[ok] checkOutgoingSendGuards: automaticSend:true - the SAME content to the SAME recipient IS blocked within the 6h window (genuine automatic repeats, e.g. a retry/restart, still caught)
+[ok] checkOutgoingSendGuards: automaticSend:true - DIFFERENT content to the SAME recipient is never blocked by the content guard
+[ok] checkOutgoingSendGuards: automaticSend:true - the SAME content to a DIFFERENT recipient is never blocked by the content guard
+[whatsapp] send-frequency circuit breaker tripped for 910000007005 - pausing auto-sends, alerting owner
+[ok] checkOutgoingSendGuards: automaticSend:true - the 4th send to the same recipient within 10 minutes trips the frequency circuit breaker and alerts the owner (a genuine send-loop, e.g. the Nov 28 pattern)
+[whatsapp] send-frequency circuit breaker tripped for 910000007005b - pausing auto-sends, alerting owner
+[ok] checkOutgoingSendGuards: automaticSend:true + skipContentDedup:true skips ONLY the content check, the frequency breaker still applies (confirmOrRecoverSend's own legitimate tracked resend opts into exactly this combination)
+— point 2: a normal multi-message conversation (several DISTINCT fresh incoming messages in a row) never trips the breaker, since none of them opt into automaticSend —
+[ok] sendWhatsAppChunked: 6 distinct fresh replies in a row to the same recipient (greeting/question/column answer/"Excel-e dao"/thanks, incl. a repeated exact phrase) - every single one sends, the breaker never trips because none of these are automaticSend
+[ok] sendWhatsAppChunked: the SAME question asked twice, 5 minutes apart (simulated via an explicit call each time, no automaticSend) - both get a real reply, never blocked as a duplicate (point 1)
+— point 3: multi-file replies (2 PDFs in one turn, or an Excel resend) are never treated as duplicates or as a burst, since sendHrDataQueryListDocument opts into neither guard at all —
+[ok] sendHrDataQueryListDocument: the SAME list requested twice in a row (e.g. "Sangam & Triveni" -> 2 PDFs, or a resend) - both documents actually send, never blocked
+— point 4: the Idempotency-Key must differ for genuinely different sends, and match ONLY for a true retry of the same send —
+[ok] deterministicIdempotencyKey: the SAME (phone, text, kind, triggerKey) always produces the SAME key
+[ok] deterministicIdempotencyKey: a DIFFERENT text (same triggerKey) produces a DIFFERENT key
+[ok] deterministicIdempotencyKey: a DIFFERENT recipient (same text/triggerKey) produces a DIFFERENT key
+[ok] deterministicIdempotencyKey: a DIFFERENT kind (text vs doc) produces a DIFFERENT key even for the same phone/text/triggerKey
+[ok] deterministicIdempotencyKey: a DIFFERENT triggerKey (e.g. a genuinely new incoming message) produces a DIFFERENT key even for IDENTICAL phone/text/kind - the actual Nov 28 root-cause fix (a content-only key would make the gateway silently refuse a second genuinely-new identical-text send)
+[ok] deterministicIdempotencyKey: with NO triggerKey at all (the safe default), two separate calls for the identical (phone, text, kind) produce DIFFERENT keys - never silently falls back to a content-only key
+[ok] sendWhatsAppChunked: passes a deterministic Idempotency-Key through to the real gateway send, built from the given triggerKey
+[ok] sendWhatsAppChunked: an owner-triggered Resend (no triggerKey given, e.g. the Resend button) never collides with a genuinely different send - two separate calls with the same text but no triggerKey get different keys, so the gateway itself never conflates them
+[ok] confirmOrRecoverSend: a RETRY of one specific tracked send (delivery check never confirms -> triggers a resend) reuses the EXACT SAME Idempotency-Key as the original send - a false delivery-confirmation negative can never cause a real double-send at the gateway layer
+— point 5: a send the breaker or the hold-and-alert path stops is a real "blocked send" Action-needed card, never silently dropped —
+[whatsapp] send-frequency circuit breaker tripped for 910000007014 - pausing auto-sends, alerting owner
+[ok] checkOutgoingSendGuards tripping the frequency breaker creates a real, listable blocked-send record (reason: frequency_breaker)
+[ok] listActionNeededItems surfaces a pending blocked send as kind: "blocked_send"
+[ok] dismissBlockedSend: removes it from the pending list for good
+[whatsapp] send-frequency circuit breaker tripped for 910000007015 - pausing auto-sends, alerting owner
+[ok] sendBlockedSendAnyway: sends the EXACT held-back text (owner's own override) and then clears the card
+1082/1083 passed, 1 FAILED
+Failed checks:
+ - own Aadhaar (banglish) from the registered number -> sent DIRECTLY, no approval card left behind, and the audit log never contains the real value
+Skipped 165 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
+Real API calls: 0 · cost $0.0000
+======================================================================
+```
