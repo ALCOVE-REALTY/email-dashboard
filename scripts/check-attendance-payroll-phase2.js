@@ -466,6 +466,23 @@ async function main() {
       await sectionAccessService.upsertAccess({ email: 'payrollonly@test.local', permission: 'Payroll only', active: true, by: process.env.AP_OWNER_EMAIL });
       return (await callRoute(attendancePayrollRoutes, 'get', '/shift-rules', { email: 'payrollonly@test.local' })).status === 403;
     });
+    await checkAsync('POST /shift-rules/assignment - a retro effectiveFrom (before the current pay cycle) is rejected for Full access (not Owner)', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'post', '/shift-rules/assignment', { email: 'full@test.local', body: { effectiveFrom: '2020-01-01', empCode: 'E1', policyCode: 'HO' } });
+      return res.status === 403 && /Owner/.test(res.body.error);
+    });
+    await checkAsync('POST /shift-rules/assignment - the SAME retro effectiveFrom succeeds for the real Owner', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'post', '/shift-rules/assignment', { email: process.env.AP_OWNER_EMAIL, body: { effectiveFrom: '2020-01-01', empCode: 'E1', policyCode: 'HO' } });
+      return res.status !== 403 && res.body.ok === true;
+    });
+    await checkAsync('POST /shift-rules/assignment - a non-retro effectiveFrom (this pay cycle) is NOT blocked for Full access', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'post', '/shift-rules/assignment', { email: 'full@test.local', body: { effectiveFrom: payCycleService.currentCycleStartYmd(), empCode: 'E1', policyCode: 'HO' } });
+      return res.status !== 403;
+    });
+    await checkAsync('POST /shift-rules/bulk-assign - a retro effectiveFrom is rejected for Full access, succeeds for Owner', async () => {
+      const blocked = await callRoute(attendancePayrollRoutes, 'post', '/shift-rules/bulk-assign', { email: 'full@test.local', body: { effectiveFrom: '2020-01-01', empCodes: ['E1'], policyCode: 'HO' } });
+      const allowed = await callRoute(attendancePayrollRoutes, 'post', '/shift-rules/bulk-assign', { email: process.env.AP_OWNER_EMAIL, body: { effectiveFrom: '2020-01-01', empCodes: ['E1'], policyCode: 'HO' } });
+      return blocked.status === 403 && /Owner/.test(blocked.body.error) && allowed.status !== 403 && allowed.body.ok === true;
+    });
     await checkAsync('GET /faces - Full access reaches it (apFaces is not restricted to any narrower role)', async () => (await callRoute(attendancePayrollRoutes, 'get', '/faces', { email: 'full@test.local' })).status !== 403);
     await checkAsync('GET /faces/:empCode/debug - Full access gets 403 (Owner-only, stricter than the normal apFaces view gate)', async () => (await callRoute(attendancePayrollRoutes, 'get', '/faces/:empCode/debug', { email: 'full@test.local', params: { empCode: 'E1' } })).status === 403);
     await checkAsync('GET /faces/:empCode/debug - the real Owner reaches it and gets the real pairwise-distance forensics for E1 (2 templates)', async () => {

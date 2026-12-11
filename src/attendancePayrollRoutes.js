@@ -359,10 +359,23 @@ router.delete('/shift-rules/policies/:code', async (req, res) => {
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });
+// Retro effective-date gate (2026-12, direct instruction) - an effectiveFrom
+// before the current pay cycle's own start is a real retroactive change to
+// attendance that's already been worked; only the Owner may do this. "This
+// pay cycle"/"Next pay cycle" (the two values the client's own effSel()
+// dropdown has always offered elsewhere in Shift Rules) are never retro by
+// this definition, so this is additive - it only blocks a date earlier than
+// what every existing caller could already reach.
+function isRetroEffectiveFrom(effectiveFrom) {
+  return Boolean(effectiveFrom) && effectiveFrom < payCycleService.currentCycleStartYmd();
+}
 router.post('/shift-rules/assignment', async (req, res) => {
   const access = await gateView(req, res, 'apShifts', { write: true });
   if (!access) return;
   const { effectiveFrom, empCode, policyCode, shiftOverride } = req.body || {};
+  if (isRetroEffectiveFrom(effectiveFrom) && !access.isOwner) {
+    return res.status(403).json({ ok: false, error: 'Only the Owner can set an effective date before the current pay cycle.' });
+  }
   const result = await ruleVersionEngine.setAssignment({ effectiveFrom, empCode, policyCode: policyCode || null, shiftOverride: shiftOverride || null, by: req.hrUser.email });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
@@ -371,6 +384,9 @@ router.post('/shift-rules/bulk-assign', async (req, res) => {
   const access = await gateView(req, res, 'apShifts', { write: true });
   if (!access) return;
   const { effectiveFrom, empCodes, policyCode, shiftOverride } = req.body || {};
+  if (isRetroEffectiveFrom(effectiveFrom) && !access.isOwner) {
+    return res.status(403).json({ ok: false, error: 'Only the Owner can set an effective date before the current pay cycle.' });
+  }
   const results = await ruleVersionEngine.bulkAssign({ effectiveFrom, empCodes: empCodes || [], policyCode: policyCode || null, shiftOverride: shiftOverride || null, by: req.hrUser.email });
   res.json({ ok: true, results });
 });
