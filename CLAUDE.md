@@ -145,6 +145,33 @@ Phase 2, built AFTER go-live, with its own impact check/gate cadence/acceptance
 pass when it starts - not before. A short status report is due at the end of
 every group, before moving to the next one.
 
+## demo-engine.js approved-patch whitelist — sign-off rule (2026-12, direct
+instruction)
+
+`scripts/check-attendance-payroll-demo-sync.js`'s `patches` array (see its own
+header comment) is the whitelist of every documented, approved difference between
+the pristine source (`docs/attendance-payroll/Alcove_AttendX_Employee_App.html`)
+and the real served copy (`public/attendx-demo/demo-engine.js`). Adding a NEW entry
+to it is split into two tiers, by what the change actually touches:
+
+- **A pure UI/text/design fix** (wording, a clipped dropdown's width, a CSS-only
+  layout tweak, anything a user would only ever notice by looking at the screen,
+  with no change to matching/security/data logic) - **no separate ask needed** to
+  add its own patch entry to this whitelist going forward. Still: a real-page
+  screenshot proving the fix before commit (unchanged), and a row added to
+  PROGRESS_REPORT.md's "Demo JS changes" table + the group's own status report -
+  these stay mandatory, just without an extra approval round purely for touching
+  the whitelist array itself.
+- **A logic/security/face-matching/punch-flow change** (anything that changes what
+  gets sent to the server, how identity/liveness/anti-spoof is judged, or any
+  existing flow's behavior, not just its screen) - **explicit sign-off required
+  first**, exactly as before - show the diff, wait for an explicit OK, then add the
+  patch entry.
+
+This narrows (does not replace) the original 2026-12 "get my OK before adding
+anything new to the approved-patch list" instruction, which still applies in full
+to the second tier above.
+
 ## Sub-agent/fork scope — HARD RULE (2026-11, direct instruction)
 
 Found live: a research-only fork, spawned purely to read code and report back, went

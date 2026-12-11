@@ -291,7 +291,20 @@ async function buildFaces(empCodes) {
   const faces = {};
   for (const empCode of empCodes) {
     const meta = await faceTemplateService.getMeta(empCode).catch(() => null);
-    if (meta) faces[empCode] = { demo: false, on: payCycleService.ymd(new Date(meta.registeredAt)) };
+    if (meta) {
+      // by/q feed demo-engine.js's V.faces row() meta text ("<by> ·
+      // <date> · quality <q>%") - before this, neither was ever set here,
+      // so that text always rendered "undefined · <date>" (bug C1, 2026-12).
+      const latestTemplate = meta.templates && meta.templates.length
+        ? meta.templates[meta.templates.length - 1]
+        : null;
+      faces[empCode] = {
+        demo: false,
+        on: payCycleService.ymd(new Date(meta.registeredAt)),
+        by: meta.registeredBy || 'HR',
+        q: latestTemplate && latestTemplate.quality != null ? latestTemplate.quality : null
+      };
+    }
   }
   return faces;
 }
