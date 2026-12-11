@@ -51,6 +51,7 @@
     "exceljs": "^4.4.0",
     "express": "^4.19.2",
     "googleapis": "^140.0.1",
+    "jpeg-js": "0.4.4",
     "multer": "^2.4.0",
     "mysql2": "3.26.4",
     "onnxruntime-node": "1.31.1",
