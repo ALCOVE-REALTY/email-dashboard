@@ -16,3 +16,4 @@ scripts/.claude-replay-cache/
 /data/
 docs/backups/
 .local-store/
+.claude/worktrees/
