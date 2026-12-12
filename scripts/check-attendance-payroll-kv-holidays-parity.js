@@ -188,7 +188,17 @@ async function main() {
   console.log('='.repeat(70));
 }
 
-main().catch((err) => {
-  console.error('SUITE CRASHED:', describeError(err));
-  process.exitCode = 1;
-});
+// A real mysql2 pool's open sockets otherwise keep the process alive
+// forever after main() resolves (same fix already applied to every
+// other SQL check script in this round - check-attendance-payroll-sql-
+// holidays.js / -kv.js / -punches.js / -outdoor-requests.js / -audit.js /
+// -leave-requests.js - this file was the one missed, found live while
+// re-running the full suite against real test_ap_* credentials for the
+// first time: it hung indefinitely instead of exiting). An explicit
+// exit after main() settles is the fix, not a workaround.
+main()
+  .then(() => process.exit(process.exitCode || 0))
+  .catch((err) => {
+    console.error('SUITE CRASHED:', describeError(err));
+    process.exit(1);
+  });
