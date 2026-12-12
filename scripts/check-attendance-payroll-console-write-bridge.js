@@ -404,9 +404,27 @@ async function main() {
       const rec = all.find((a) => a.id === odaForRevoke.record.id);
       return Boolean(rec && rec.revoked);
     });
+    await checkAsync('LIVE BUG FIX: "Grant access directly" (a <details>/<summary> section) stays OPEN across a full re-render triggered by the Department filter, Clear, and a checkbox toggle - previously every render() rebuilt the <details> element from scratch with no open state tracked at all, so it silently collapsed on every filter/checkbox interaction (reported live, video provided)', async () => {
+      await page.evaluate(() => {
+        const d = document.querySelector('details');
+        d.querySelector('summary').click(); // real user interaction, not a raw DOM property set - exercises the real ontoggle handler
+      });
+      const openAfterClick = await page.evaluate(() => document.querySelector('details').open);
+      // Department filter change (full render())
+      await page.evaluate(() => { S.oda.dept = 'Finance'; render(); });
+      const openAfterFilter = await page.evaluate(() => document.querySelector('details').open);
+      // Checkbox toggle (full render())
+      await page.evaluate(() => { const cb = document.querySelector('#odaList input[type="checkbox"]'); if (cb) cb.click(); });
+      const openAfterCheckbox = await page.evaluate(() => document.querySelector('details').open);
+      // Clear (full render())
+      await page.evaluate(() => { odaClearFilter(); });
+      const openAfterClear = await page.evaluate(() => document.querySelector('details').open);
+      return openAfterClick === true && openAfterFilter === true && openAfterCheckbox === true && openAfterClear === true;
+    });
     await checkAsync('odaOpenApply([\'CW1\']) + odaConfirmApply([\'CW1\']) (single-row "Grant", real Bulk Assign component) grants real access via the real route', async () => {
-      // "Grant access directly" sits inside a collapsed <details> - open
-      // it first, same as a real HR user tapping the summary.
+      // "Grant access directly" sits inside a <details> - open it first,
+      // same as a real HR user tapping the summary (now stays open across
+      // renders per the fix above, but every test below starts fresh).
       await page.evaluate(() => { document.querySelectorAll('details').forEach((d) => { d.open = true; }); });
       await page.evaluate(() => { odaOpenApply(['CW1']); });
       await page.waitForSelector('#odaFrom', { timeout: 5000 });
