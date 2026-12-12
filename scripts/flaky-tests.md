@@ -789,49 +789,25 @@ Failed checks:
 ## check-subh-panel-ui.js
 Flaked on 2026-12-12 (full gate run, clean-env PowerShell re-run for Shift/Policy Bulk Assign) - failed once, passed on a lone solo retry. Not investigated this round per direct instruction - not blocking this commit.
 
-## check-attendance-payroll-console-write-bridge.js
-Flaked on 2026-12-12T08:41:36.781Z - failed once, passed on a lone solo retry.
-```
-======================================================================
-[ok] page load syncs POLICY's misc fields from the real server defaults (GET /api/attendance/policy), not the demo's own hardcoded literals
-[ok] setPol("wfhCap",...) saves via the real route as its own single-key PATCH, every other field on the real store stays at its default
-[ok] setPol("pfRate",...) saves the real fraction (12.5% -> 0.125), the demo's own plain-percentage number is never sent as a fraction itself
-[ok] setPol("esicEE",...) and setPol("esicER",...) each save their own real fraction independently
-[ok] setPol("hrWa",...) saves the real digits-only string, type "text" so no Number() conversion is attempted
-[ok] a server-side rejection (hrWa too short) never reaches the original demo setPol - POLICY.hrWa (local) stays at the last real, saved value, never the rejected one
-[ok] RESTORE GUARD: restore()'s own localStorage merge can never leave POLICY's misc fields clobbered with stale demo data - after seeding a bogus attendx_core4.POLICY (old demo defaults) in localStorage and calling restore(), the page re-syncs every misc field back to the real server values
-[ok] cleanup: restore misc policy defaults for any later suite run against this same store
-======================================================================
-Audit Trail (C15 REAL DATA ONLY, 2026-12) - real server feed, no demo seed, filters, employee name resolution
-======================================================================
-[ok] go('audit') shows no demo seed names inside the Audit Trail card itself (#view) - scoped to #view since this minimal test server never serves demo.css, so the pre-existing, CSS-hidden "body.wi .top{display:none!important}" legacy .chipu/#uname chip - a real but genuinely invisible identity widget in the real served page - would otherwise be a false positive here, unrelated to anything this suite changed
-[ok] go('audit') re-fetches the real combined feed (wrapGo) - AUDIT is non-empty
-[ok] every audit entry is real - at least one real face-template action (CW2) and one real policy action are present
-[ok] filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")
-[ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
-[ok] clearAuditFilter() resets every filter field and restores the full unfiltered feed
-======================================================================
-Device Management (C16, 2026-12) - dmConfirmReset single/bulk, client-side gates, real GET /employee-access/devices + /blocked-attempts, real reset write
-======================================================================
-[ok] go('deviceMgmt') refreshes real DEVROWS via GET /employee-access/devices - CW1 shows "Blocked attempt" (overrides Active - a recent block is more actionable to HR) and CW2 shows "Active"
-[ok] the Devices tab table actually renders both real employees by name/department, never a demo name
-[ok] dmSwitchTab('blocked') shows the real blocked-attempt via GET /employee-access/blocked-attempts, with a resolved employee name and the "another-device" reason (never a raw audit action string)
-[ok] dmConfirmReset() refuses with no reason selected - no request is ever sent, the real binding is untouched
-[ok] dmConfirmReset() refuses reason "Other" with no note - no request is ever sent
-[FAIL] dmConfirmReset() with a real reason genuinely resets the device via the real route, revoking the binding, then closes the modal and refreshes the real list
-[ok] bulk reset (10+) client gate: dmConfirmReset() with 11 codes and no typed count never sends a request - dmOpenResetModal itself never needs real DEVROWS rows to build its modal, so 11 synthetic codes exercise the pure client-side gate directly
-[ok] bulk reset (10+) with the correct typed count sends exactly one real POST /bulk-reset-device request
-[ok] a genuine bulk reset (CW1 + CW2, both real employees) resets both via one combined request, each getting its own separate real audit entry (never one merged entry for the whole batch)
-======================================================================
-coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own NAV_C today (same structural gap - these views only exist in NAV_E, the employee/manager self-service nav, not the HR console's own NAV_C)
-======================================================================
-[ok] coAct is defensively wrapped anyway (same convention as apBridgeWrite.js wrapping saveOda/saveSites before they were reachable) - flagged in PROGRESS_REPORT.md for a real reachability decision, not a behavioral test this round
-[ok] cancelReq/resubmit/photoM id-quoting fix is present in the shared engine (even though unreachable from the console's own nav)
-
-87 passed, 1 failed
-Failures:
- - dmConfirmReset() with a real reason genuinely resets the device via the real route, revoking the binding, then closes the modal and refreshes the real list
-```
+(check-attendance-payroll-console-write-bridge.js flaked on 2026-12-12T17:00:19.331Z
+with a real `EADDRINUSE: address already in use :::54881` crash - NOT CPU-contention
+noise, a genuine reproducible bug: this script (plus check-attendance-payroll-home-ui.js
+and check-attendance-payroll-face-detection-ui.js) used a HARDCODED fixed port instead
+of the OS-assigned ephemeral port (`listen(0, ...)` + `server.address().port`) every
+other UI check script in this repo already correctly uses - confirmed live via
+`Get-NetTCPConnection -LocalPort 54881` showing 9 sockets stuck in Windows' TimeWait
+state, a textbook Node-on-Windows port-reuse collision, not noise. Fixed (2026-12-12)
+by switching all 3 affected scripts to the ephemeral-port pattern - this structurally
+removes the possibility of this collision (there is no longer a fixed port to collide
+on). While investigating, also found and fixed a SEPARATE, previously-unlogged flake in
+this same script's Audit Trail filter tests (`applyAuditFilter`/`clearAuditFilter`): 3
+assertions used a fixed `waitForTimeout(500)` after triggering a real async
+fetch+render, instead of waiting for the real resulting state - replaced with
+`page.waitForFunction` polling the actual expected AUDIT content. Verified via 3
+consecutive clean standalone runs (89/89 each) plus a clean run of the FULL 81-suite
+parallel gate (all 3 previously-flaky scripts passed on their first try, no retry
+needed). Removed per this file's own rule above - a real bug, now fixed, not flaking
+again.)
 
 ## check-duplicate-send-incident.js
 Flaked on 2026-12-12T09:24:54.931Z - failed once, passed on a lone solo retry.
@@ -868,3 +844,12 @@ Failed checks:
 [redis] write failed (11 in a row): Unable to parse response body: simulated KV outage
 [redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
 ```
+
+(check-attendance-payroll-home-ui.js flaked on 2026-12-12T16:59:26.924Z with a real
+`EADDRINUSE: address already in use :::54873` crash - the SAME hardcoded-fixed-port
+root cause documented and fixed under check-attendance-payroll-console-write-bridge.js's
+own entry above (that entry also covers check-attendance-payroll-face-detection-ui.js,
+affected by the identical bug but not yet observed flaking). Fixed 2026-12-12 by
+switching to the ephemeral-port pattern. Verified via 1 clean standalone run (15/15)
+plus a clean run of the full 81-suite parallel gate. Removed per this file's own rule
+above.)

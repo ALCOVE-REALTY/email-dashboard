@@ -27,7 +27,7 @@ function check(label, condition) {
   else { fail++; failures.push(label); console.log('[FAIL]', label); }
 }
 
-const PORT = 54871;
+let PORT; // assigned from the OS-chosen ephemeral port once the server starts (see main()) - a hardcoded fixed port caused real EADDRINUSE flakes from Windows TCP TIME_WAIT on port reuse
 
 function startServer() {
   const server = http.createServer((req, res) => {
@@ -41,7 +41,7 @@ function startServer() {
       '<script>window.__exposeDetectBestForTest = true;</script>' +
       '<script src="/attendance-payroll.js"></script></body></html>');
   });
-  return new Promise((resolve) => server.listen(PORT, () => resolve(server)));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
 // A score-by-inputSize table defines the mocked face-api.js behavior for one
@@ -70,6 +70,7 @@ async function runScenario(page, scoreBySize) {
 
 async function main() {
   const server = await startServer();
+  PORT = server.address().port;
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();

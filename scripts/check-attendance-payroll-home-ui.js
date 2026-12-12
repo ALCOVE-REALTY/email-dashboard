@@ -38,7 +38,7 @@ function check(label, condition) {
   else { fail++; failures.push(label); console.log('[FAIL]', label); }
 }
 
-const PORT = 54873;
+let PORT; // assigned from the OS-chosen ephemeral port once the server starts (see main()) - a hardcoded fixed port caused real EADDRINUSE flakes from Windows TCP TIME_WAIT on port reuse
 const SD = '2026-12-07'; // a real Monday -> HO1 shift (09:00-18:30) for ME='ALC1042', per the demo's own seed roster
 const ts = (hm) => SD + 'T' + hm + ':00+05:30';
 
@@ -56,7 +56,7 @@ function startServer() {
     // so loading the file doesn't throw before those functions are ever called.
     res.end('<!doctype html><html><body><div id="uav" class="chipu"><span class="nm"></span></div><script src="/demo-engine.js"></script></body></html>');
   });
-  return new Promise((resolve) => server.listen(PORT, () => resolve(server)));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
 // Loads a fresh page with Date frozen at fakeIso (so TODAY/"now" are
@@ -99,6 +99,7 @@ async function readHomeState(browser, fakeIso, punches) {
 
 async function main() {
   const server = await startServer();
+  PORT = server.address().port;
   const browser = await chromium.launch();
   try {
     console.log('='.repeat(70));

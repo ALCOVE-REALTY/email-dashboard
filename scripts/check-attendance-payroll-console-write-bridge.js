@@ -41,7 +41,7 @@ async function pollUntil(fn, timeoutMs, intervalMs) {
   }
 }
 
-const PORT = 54881;
+let PORT; // assigned from the OS-chosen ephemeral port once the server starts (below) - a hardcoded fixed port caused real EADDRINUSE flakes from Windows TCP TIME_WAIT on port reuse
 // The demo's own client-side "who am I" (S.hrEmail) defaults to this exact
 // literal when no localStorage override exists (demo-engine.js's own `let
 // S={hrEmail:...||'subhodeep@alcoverealty.in'}`) - independent of whatever
@@ -170,7 +170,8 @@ async function main() {
   const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');
   app.use('/api/attendance', attendancePayrollRoutes);
   app.get('/', (req, res) => res.sendFile(path.join(__dirname, '..', 'src', 'views', 'attendance-payroll-console.html')));
-  const server = await new Promise((resolve) => { const s = app.listen(PORT, () => resolve(s)); });
+  const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  PORT = server.address().port;
 
   const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   try {
@@ -1065,7 +1066,7 @@ async function main() {
     await checkAsync('go(\'audit\') shows no demo seed names inside the Audit Trail card itself (#view) - scoped to #view since this minimal test server never serves demo.css, so the pre-existing, CSS-hidden "body.wi .top{display:none!important}" legacy .chipu/#uname chip - a real but genuinely invisible identity widget in the real served page - would otherwise be a false positive here, unrelated to anything this suite changed', async () => {
       await page.evaluate(() => { go('audit'); });
       await page.waitForSelector('text=Audit trail', { timeout: 5000 });
-      await page.waitForTimeout(500);
+      await page.waitForFunction(() => AUDIT.length > 0, { timeout: 5000 });
       const viewText = await page.evaluate(() => document.getElementById('view').innerText);
       return !/Priyanka Das|Rajarshi Basu|Arindam Saha/.test(viewText);
     });
@@ -1080,20 +1081,20 @@ async function main() {
     });
     await checkAsync('filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")', async () => {
       await page.evaluate(() => { S.af.empCode = 'CW2'; applyAuditFilter(); });
-      await page.waitForTimeout(500);
+      await page.waitForFunction(() => AUDIT.length > 0 && AUDIT.every((e) => e.empCode === 'CW2'), { timeout: 5000 });
       const entries = await page.evaluate(() => AUDIT.slice());
       return entries.length > 0 && entries.every((e) => e.empCode === 'CW2') && entries.some((e) => e.empName === 'Outdoor Tester');
     });
     await checkAsync('filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries', async () => {
       await page.evaluate(() => { S.af.empCode = ''; S.af.action = 'removed'; applyAuditFilter(); });
-      await page.waitForTimeout(500);
+      await page.waitForFunction(() => AUDIT.length > 0 && AUDIT.every((e) => /removed/i.test(e.a)), { timeout: 5000 });
       const entries = await page.evaluate(() => AUDIT.slice());
       return entries.length > 0 && entries.every((e) => /removed/i.test(e.a));
     });
     await checkAsync('clearAuditFilter() resets every filter field and restores the full unfiltered feed', async () => {
       const before = await page.evaluate(() => AUDIT.length);
       await page.evaluate(() => { clearAuditFilter(); });
-      await page.waitForTimeout(500);
+      await page.waitForFunction((beforeLen) => AUDIT.length > beforeLen, before, { timeout: 5000 });
       const afterLen = await page.evaluate(() => AUDIT.length);
       const af = await page.evaluate(() => Object.assign({}, S.af));
       return afterLen > before && !af.from && !af.to && !af.user && !af.action && !af.empCode;
