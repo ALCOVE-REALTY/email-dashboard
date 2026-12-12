@@ -37,6 +37,7 @@ const outdoorAccessService = require('./attendancePayroll/outdoorAccessService')
 const coLedgerService = require('./attendancePayroll/coLedgerService');
 const overviewService = require('./attendancePayroll/overviewService');
 const reportsService = require('./attendancePayroll/reportsService');
+const attendanceEngine = require('./attendancePayroll/attendanceEngine');
 const auditTrailService = require('./attendancePayroll/auditTrailService');
 const salaryService = require('./attendancePayroll/salaryService');
 const salaryFileService = require('./attendancePayroll/salaryFileService');
@@ -849,6 +850,57 @@ router.get('/reports/requests/export', async (req, res) => {
   const csv = reportsService.requestReportCsv(rows);
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', 'attachment; filename="request-report.csv"');
+  res.send(csv);
+});
+
+// Reports - Attendance (Punch IN/OUT) report (2026-12, direct instruction).
+// Access is DEPARTMENT-scoped for a non-full-access caller (explicitly
+// different from the request-report's TEAM scoping above, per direct
+// instruction - see reportsService.resolveHodDeptEmpCodes's own comment).
+router.get('/reports/attendance-summary/employees', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const scope = reportScopeFor(access, req);
+  res.json({ ok: true, fullAccess: scope.fullAccess, employees: await reportsService.attendanceReportEmployees(scope) });
+});
+router.get('/reports/attendance-summary/sites', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  res.json({ ok: true, sites: await reportsService.attendanceReportSites() });
+});
+function attendanceSummaryFilters(req) {
+  const { department, site, from, to } = req.query;
+  return { empCodes: parseEmpCodesParam(req.query.empCodes), department: department || 'All', site: site || 'All', from, to };
+}
+router.get('/reports/attendance-summary', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const filters = attendanceSummaryFilters(req);
+  if (!filters.from || !filters.to) return res.status(400).json({ ok: false, error: 'from and to are required.' });
+  const data = await reportsService.attendanceReportData(filters, reportScopeFor(access, req));
+  const dateList = attendanceEngine.dateRange(filters.from, filters.to);
+  res.json({ ok: true, from: data.from, to: data.to, dateList, dailyRows: data.dailyRows, employees: data.employees });
+});
+router.get('/reports/attendance-summary/export', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const filters = attendanceSummaryFilters(req);
+  if (!filters.from || !filters.to) return res.status(400).json({ ok: false, error: 'from and to are required.' });
+  const data = await reportsService.attendanceReportData(filters, reportScopeFor(access, req));
+  const dateList = attendanceEngine.dateRange(filters.from, filters.to);
+  const format = req.query.format === 'muster' ? 'muster' : 'daily';
+  const filetype = req.query.filetype === 'xlsx' ? 'xlsx' : 'csv';
+  if (filetype === 'xlsx') {
+    const buf = format === 'muster'
+      ? await reportsService.attendanceMusterXlsx(data.employees, dateList, data.from, data.to)
+      : await reportsService.attendanceDailyDetailXlsx(data.dailyRows, data.from, data.to);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="attendance-' + format + '.xlsx"');
+    return res.send(Buffer.from(buf));
+  }
+  const csv = format === 'muster' ? reportsService.attendanceMusterCsv(data.employees, dateList) : reportsService.attendanceDailyDetailCsv(data.dailyRows);
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="attendance-' + format + '.csv"');
   res.send(csv);
 });
 

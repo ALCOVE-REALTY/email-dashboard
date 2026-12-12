@@ -25,14 +25,25 @@ function findRouteHandler(router, method, routePath) {
   throw new Error('route not found: ' + method + ' ' + routePath);
 }
 function fakeRes() {
-  return { statusCode: 200, _json: null, status(code) { this.statusCode = code; return this; }, json(obj) { this._json = obj; return this; } };
+  return {
+    statusCode: 200, _json: null, _raw: null, _rawBuffer: null, _headers: {},
+    status(code) { this.statusCode = code; return this; },
+    json(obj) { this._json = obj; return this; },
+    setHeader(name, value) { this._headers[name.toLowerCase()] = value; return this; },
+    get _contentType() { return this._headers['content-type']; },
+    send(body) {
+      if (Buffer.isBuffer(body)) this._rawBuffer = body;
+      else this._raw = body;
+      return this;
+    }
+  };
 }
 async function callRoute(router, method, routePath, { query, email } = {}) {
   const handler = findRouteHandler(router, method, routePath);
   const req = { body: {}, query: query || {}, params: {}, hrUser: { email: email || '' } };
   const res = fakeRes();
   await handler(req, res);
-  return { status: res.statusCode, body: res._json };
+  return { status: res.statusCode, body: res._json, _raw: res._raw, _rawBuffer: res._rawBuffer, _contentType: res._contentType };
 }
 
 const RP_DEPT = 'ReportsPhase5Dept';
@@ -41,6 +52,13 @@ const RP_TEAM_IDS = Array.from({ length: 12 }, (_, i) => 'RP' + (i + 1));
 const FAKE_EMPLOYEES = [
   { employeeId: 'OV1', name: 'Overview Tester One', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'OV2', name: 'Overview Tester Two', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
+  // Attendance (Punch IN/OUT) report (2026-12) - department-scoped HOD
+  // fixture, deliberately in the SAME department as OV1/OV2 (Finance) so a
+  // department-scoped login can see them, distinct from the TEAM-scoped
+  // RPHOD/RP_TEAM_IDS fixture further below (a different scoping rule for
+  // a different report, per direct instruction - never conflated).
+  { employeeId: 'ATHOD', name: 'Attendance Report Hod Tester', department: 'Finance', status: 'ACTIVE', email: 'athod@ap-phase5-test.local', emailPersonal: '' },
+  { employeeId: 'ATLV1', name: 'Attendance Report Leave Tester', department: 'Finance', status: 'ACTIVE', contactNumber: '' },
   { employeeId: 'RPHOD', name: 'Reports Hod Tester', department: RP_DEPT, status: 'ACTIVE', email: 'rphod@ap-phase5-test.local', emailPersonal: '', hodEmpCode: '' },
   // hodEmpCode (2026-12 employee-wise HOD redesign) - each team member's own
   // Employee Data "HOD-1 ID" is RPHOD; this is a per-EMPLOYEE fact, never a
@@ -71,6 +89,8 @@ async function main() {
   const leaveRequestService = require('../src/attendancePayroll/leaveRequestService');
   const outdoorRequestService = require('../src/attendancePayroll/outdoorRequestService');
   const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');
+  const punchService = require('../src/attendancePayroll/punchService');
+  const leaveService = require('../src/attendancePayroll/leaveService');
 
   try {
     const EFF = payCycleService.currentCycleStartYmd();
@@ -154,7 +174,6 @@ async function main() {
     for (const id of RP_TEAM_IDS.concat(['RPX'])) {
       await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: id, policyCode: 'HO', by: 'owner@test.local' });
     }
-    const leaveService = require('../src/attendancePayroll/leaveService');
     await leaveService.creditLedger({ empCode: 'RP1', type: 'PL', days: 5, by: 'owner@test.local' });
     await leaveService.creditLedger({ empCode: 'RP2', type: 'PL', days: 5, by: 'owner@test.local' });
     await leaveService.creditLedger({ empCode: 'RPX', type: 'PL', days: 5, by: 'owner@test.local' });
@@ -237,6 +256,101 @@ async function main() {
       const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/requests/employees', { email: 'repfull-p5@test.local' });
       const ids = res.body.employees.map((e) => e.employeeId);
       return res.body.ok && res.body.fullAccess === true && ids.includes('RPX') && ids.includes('RPHOD');
+    });
+
+    console.log('='.repeat(70));
+    console.log('Reports - Attendance (Punch IN/OUT) report (2026-12) - daily detail, monthly muster, department scoping, OD display rule, CSV/XLSX export');
+    console.log('='.repeat(70));
+    await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'ATHOD', policyCode: 'HO', by: 'owner@test.local' });
+    await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'ATLV1', policyCode: 'HO', by: 'owner@test.local' });
+    await sectionAccessService.upsertAccess({ email: 'athod@ap-phase5-test.local', permission: 'Approvals only', active: true, by: 'owner@test.local' });
+
+    // A real seeded punch for OV1 on EFF, mode OUTDOOR, with a real
+    // face.spoofSuspected flag - direct store seed (punchService.saveRecord),
+    // bypassing the real face/GPS flow entirely, same convention the
+    // Reports Punch-site tests already used this session.
+    await punchService.saveRecord({
+      id: 'atseed-in-1', empCode: 'OV1', type: 'IN', serverTs: new Date(EFF + 'T09:03:00').getTime(), shiftDate: EFF,
+      lat: 0, lng: 0, accuracyM: 10, mode: 'OUTDOOR', officeId: null, distanceM: null,
+      outdoorAccessId: 'seed-access', duty: 'Official Work', site: 'Outdoor duty',
+      face: { score: 90, dist: 0.2, liveScore: 0.9, livenessMode: 'passive', spoofSuspected: true, frameConsistencyMax: 0.1 }
+    });
+    await punchService.saveRecord({
+      id: 'atseed-out-1', empCode: 'OV1', type: 'OUT', serverTs: new Date(EFF + 'T17:40:00').getTime(), shiftDate: EFF,
+      lat: 0, lng: 0, accuracyM: 10, mode: 'OUTDOOR', officeId: null, distanceM: null,
+      outdoorAccessId: 'seed-access', duty: 'Official Work', site: 'Outdoor duty',
+      face: { score: 92, dist: 0.18, liveScore: 0.91, livenessMode: 'passive', spoofSuspected: false, frameConsistencyMax: 0.1 }
+    });
+
+    // ATLV1: an approved full-day PL leave covering EFF - proves the Leave
+    // overlay's real status feeds this report directly (never a separate
+    // calculation), and the "Comp-off" vs "Leave (type)" label split.
+    await leaveService.creditLedger({ empCode: 'ATLV1', type: 'PL', days: 5, by: 'owner@test.local' });
+    const atlv1Req = await leaveRequestService.createRequest({ empCode: 'ATLV1', type: 'PL', session: 'full', from: EFF, to: EFF, reason: 'attendance report leave fixture' });
+    if (!atlv1Req.ok) throw new Error('fixture setup failed (ATLV1 leave): ' + atlv1Req.error);
+    await leaveRequestService.decideRequest(atlv1Req.record.id, 'Approved', 'owner@test.local');
+
+    await checkAsync('resolveHodDeptEmpCodes(athod) resolves the Finance department (OV1/OV2/ATHOD/ATLV1), never the ReportsPhase5Dept/Other-dept employees', async () => {
+      const dept = await reportsService.resolveHodDeptEmpCodes('athod@ap-phase5-test.local');
+      return dept.includes('OV1') && dept.includes('OV2') && dept.includes('ATHOD') && dept.includes('ATLV1') && !dept.includes('RPHOD') && !dept.includes('RPX');
+    });
+    await checkAsync('GET /reports/attendance-summary/employees - a department-scoped HOD sees only their own department, never RPHOD/RPX', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary/employees', { email: 'athod@ap-phase5-test.local' });
+      const ids = res.body.employees.map((e) => e.employeeId);
+      return res.body.ok && res.body.fullAccess === false && ids.includes('OV1') && !ids.includes('RPHOD') && !ids.includes('RPX');
+    });
+    await checkAsync('GET /reports/attendance-summary/employees - a Full access caller sees everyone, including a different department', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary/employees', { email: 'repfull-p5@test.local' });
+      const ids = res.body.employees.map((e) => e.employeeId);
+      return res.body.ok && res.body.fullAccess === true && ids.includes('OV1') && ids.includes('RPHOD');
+    });
+    await checkAsync('GET /reports/attendance-summary/sites includes the real seeded "Outdoor duty" site value', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary/sites', { email: 'repfull-p5@test.local' });
+      return res.body.ok && res.body.sites.includes('Outdoor duty');
+    });
+    await checkAsync('GET /reports/attendance-summary - Daily detail: OV1\'s EFF row is status Present (OD does not become a new status), First IN/Last OUT real times, Punch site "Outdoor duty", Face flag "under review" (real spoofSuspected flag from the seeded IN punch)', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary', { email: 'repfull-p5@test.local', query: { empCodes: 'OV1', from: EFF, to: EFF } });
+      const row = res.body.ok && res.body.dailyRows.find((r) => r.empCode === 'OV1' && r.date === EFF);
+      return Boolean(row) && row.status === 'Present' && row.firstIn === '09:03' && row.lastOut === '17:40' && row.punchSite === 'Outdoor duty' && row.faceFlag === 'under review';
+    });
+    await checkAsync('GET /reports/attendance-summary - Monthly muster: OV1\'s EFF date cell reads "OD" (the display-only override), but the trailing Present total still counts it (never double-bucketed, never excluded)', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary', { email: 'repfull-p5@test.local', query: { empCodes: 'OV1', from: EFF, to: EFF } });
+      const emp = res.body.ok && res.body.employees.find((e) => e.empCode === 'OV1');
+      const day = emp && emp.days.find((d) => d.date === EFF);
+      return Boolean(day) && day.musterCode === 'OD' && day.status === 'P' && emp.summary.P >= 1 && emp.odCount === 1;
+    });
+    await checkAsync('GET /reports/attendance-summary - ATLV1\'s approved full-day PL leave shows status "Leave (Privilege Leave)" (real label from the engine\'s own lt field, never a separate calculation)', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary', { email: 'repfull-p5@test.local', query: { empCodes: 'ATLV1', from: EFF, to: EFF } });
+      const row = res.body.ok && res.body.dailyRows.find((r) => r.empCode === 'ATLV1' && r.date === EFF);
+      return Boolean(row) && /^Leave \(/.test(row.status);
+    });
+    await checkAsync('GET /reports/attendance-summary - Site filter narrows Daily detail to only the matching site (OV1\'s "Outdoor duty" row survives, ATLV1\'s leave-day row with no punch does not)', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary', { email: 'repfull-p5@test.local', query: { empCodes: 'OV1,ATLV1', from: EFF, to: EFF, site: 'Outdoor duty' } });
+      return res.body.ok && res.body.dailyRows.length === 1 && res.body.dailyRows[0].empCode === 'OV1';
+    });
+    await checkAsync('GET /reports/attendance-summary - a department-scoped HOD never sees an outsider\'s row even if explicitly asked for', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary', { email: 'athod@ap-phase5-test.local', query: { empCodes: 'OV1,RPX', from: EFF, to: EFF } });
+      return res.body.ok && res.body.dailyRows.every((r) => r.empCode !== 'RPX');
+    });
+    await checkAsync('GET /reports/attendance-summary - missing from/to returns 400, not a crash', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary', { email: 'repfull-p5@test.local', query: {} });
+      return res.status === 400;
+    });
+    await checkAsync('GET /reports/attendance-summary/export (daily, CSV) - real header row + exactly the Daily detail row count', async () => {
+      const jsonRes = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary', { email: 'repfull-p5@test.local', query: { empCodes: 'OV1', from: EFF, to: EFF } });
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary/export', { email: 'repfull-p5@test.local', query: { empCodes: 'OV1', from: EFF, to: EFF, format: 'daily' } });
+      const lines = res._raw.split('\n');
+      return res.status === 200 && lines[0] === 'Employee Code,Name,Department,Date,Shift,First IN,Last OUT,Worked hrs,Late (min),Early out (min),Status,Punch site,Face flag' &&
+        lines.length === jsonRes.body.dailyRows.length + 1;
+    });
+    await checkAsync('GET /reports/attendance-summary/export (muster, CSV) - header includes every date column plus the trailing totals', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary/export', { email: 'repfull-p5@test.local', query: { empCodes: 'OV1', from: EFF, to: EFF, format: 'muster' } });
+      const headerCols = res._raw.split('\n')[0].split(',');
+      return res.status === 200 && headerCols.includes(EFF) && headerCols[headerCols.length - 1] === 'Total worked hrs';
+    });
+    await checkAsync('GET /reports/attendance-summary/export (daily, XLSX) - a real non-empty .xlsx buffer, correct content-type', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/reports/attendance-summary/export', { email: 'repfull-p5@test.local', query: { empCodes: 'OV1', from: EFF, to: EFF, format: 'daily', filetype: 'xlsx' } });
+      return res.status === 200 && res._contentType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' && res._rawBuffer && res._rawBuffer.length > 1000;
     });
 
     if (origOwnerEmail === undefined) delete process.env.AP_OWNER_EMAIL; else process.env.AP_OWNER_EMAIL = origOwnerEmail;

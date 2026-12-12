@@ -37,6 +37,8 @@ const leaveRequestService = require('./leaveRequestService');
 const outdoorRequestService = require('./outdoorRequestService');
 const leaveService = require('./leaveService');
 const hodService = require('./hodService');
+const punchService = require('./punchService');
+const payCycleService = require('./payCycleService');
 
 async function employeeAttendanceReport(empCode, from, to) {
   const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
@@ -45,6 +47,189 @@ async function employeeAttendanceReport(empCode, from, to) {
   const policy = await ruleVersionEngine.policyOf(empCode, to);
   const summary = attendanceEngine.summ(empCode, days, policy);
   return { empCode, empName: emp ? emp.name : empCode, from, to, days, summary };
+}
+
+// Attendance (Punch IN/OUT) report (2026-12, direct instruction) - a new
+// Reports type, distinct from the single-employee employeeAttendanceReport
+// above (kept as-is, untouched). One real engine call per employee per
+// date (evalRange/summ, exactly hubohu - no separate calculation) feeds
+// BOTH output formats the owner asked for: "Daily detail" is a flat row
+// per (employee, date); "Monthly muster" is the SAME per-employee `days`
+// array pivoted into one column per date - never a second computation.
+
+const STATUS_LABELS = { P: 'Present', HD: 'Half day', A: 'Absent', MP: 'Absent (missing punch)', WFH: 'WFH', H: 'Holiday', WO: 'Weekly off', NA: 'Not applicable' };
+
+// OD (Outdoor Duty) is deliberately NOT a new day-status (direct
+// instruction, 2026-12) - a day worked from an outdoor-duty punch is
+// still status 'P' internally (counted in Present for payroll/summ), and
+// is ONLY ever shown as "OD" in the Monthly Muster's per-date cell / as
+// "Outdoor duty" in the Daily Detail's own Punch site column - never a
+// change to evalDay/summ's real output.
+function statusLabelFor(status, lt, ltName) {
+  if (status === 'L') return lt === 'CO' ? 'Comp-off' : 'Leave (' + (ltName[lt] || lt) + ')';
+  return STATUS_LABELS[status] || status;
+}
+// The Monthly Muster's single-letter/code per date cell - same OD
+// override rule as statusLabelFor, applied to the short code instead.
+function musterCode(status, lt, isOutdoor) {
+  if (status === 'P' && isOutdoor) return 'OD';
+  if (status === 'L') return lt === 'CO' ? 'CO' : 'L';
+  return status;
+}
+
+function fmtHHMM(mins) {
+  if (mins == null) return '';
+  const total = Math.round(mins) % 1440;
+  const h = Math.floor(((total % 1440) + 1440) % 1440 / 60), m = Math.floor((((total % 1440) + 1440) % 1440) % 60);
+  return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+}
+
+// Department-based HOD scoping for THIS report only (direct instruction,
+// 2026-12 - "HOD shudhu nijer department", explicitly DIFFERENT from the
+// existing request-report's TEAM-based scoping above (resolveHodTeamEmpCodes,
+// direct-reports only) - never conflated with it. Same safe-failure-
+// direction convention: an unresolvable email or an employee with no
+// department gets an EMPTY set, never "everyone". Department comparison
+// is normalized (employeeService.normalizeKey / the standing
+// "normalize before comparing people/HR-sheet values" rule), via each
+// department - computed FRESH via employeeService.normalizeKey, never
+// read from a possibly-absent precomputed `departmentKey` (a real parsed
+// row has one, but a test fixture or any other employee-shaped object may
+// not - per this repo's own standing "normalize before comparing" rule).
+async function resolveHodDeptEmpCodes(hrEmail) {
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  const normalized = String(hrEmail || '').trim().toLowerCase();
+  if (!normalized) return [];
+  const me = (employees || []).find((e) =>
+    (e.email && e.email.toLowerCase() === normalized) || (e.emailPersonal && e.emailPersonal.toLowerCase() === normalized));
+  const myDeptKey = me && employeeService.normalizeKey(me.department);
+  if (!myDeptKey) return [];
+  return (employees || []).filter((e) => employeeService.normalizeKey(e.department) === myDeptKey).map((e) => e.employeeId);
+}
+
+// The employee-picker list for THIS report - department-scoped (not
+// team-scoped) for a non-full-access caller, per the access rule above.
+async function attendanceReportEmployees(scope) {
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  const active = (employees || []).filter((e) => e.status === 'ACTIVE');
+  let list = active;
+  if (!scope || !scope.fullAccess) {
+    const dept = new Set(await resolveHodDeptEmpCodes(scope && scope.hrEmail));
+    list = active.filter((e) => dept.has(e.employeeId));
+  }
+  return list.map((e) => ({ employeeId: e.employeeId, name: e.name, department: e.department }));
+}
+
+// Every real site value seen in real punch data, for the Site filter's
+// own dropdown - naturally includes "Home (WFH)"/"Outdoor duty" alongside
+// real office names, since punchService.resolveMode already resolves
+// those exact strings onto every punch record's own `site` field.
+async function attendanceReportSites() {
+  const all = await punchService.listRecords();
+  return [...new Set(all.map((p) => p.site).filter(Boolean))].sort();
+}
+
+// `filters`: { empCodes: string[], department: string|'All' (only ever
+// applied for a fullAccess caller - a non-fullAccess caller is already
+// pinned to their own single department by resolveHodDeptEmpCodes), site:
+// string|'All', from, to }. `scope`: { fullAccess, hrEmail }, resolved by
+// the route exactly like the existing request-report's reportScopeFor.
+async function attendanceReportData(filters, scope) {
+  const { empCodes, department, site, from, to } = filters || {};
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  const empByCode = new Map((employees || []).map((e) => [e.employeeId, e]));
+
+  let allowed = (employees || []).filter((e) => e.status === 'ACTIVE');
+  if (!scope || !scope.fullAccess) {
+    const dept = new Set(await resolveHodDeptEmpCodes(scope && scope.hrEmail));
+    allowed = allowed.filter((e) => dept.has(e.employeeId));
+  } else if (department && department !== 'All') {
+    const deptKey = employeeService.normalizeKey(department);
+    allowed = allowed.filter((e) => employeeService.normalizeKey(e.department) === deptKey);
+  }
+  if (Array.isArray(empCodes) && empCodes.length) {
+    const want = new Set(empCodes);
+    allowed = allowed.filter((e) => want.has(e.employeeId));
+  }
+
+  const leaveTypes = await leaveService.listLeaveTypes();
+  const ltName = {};
+  (leaveTypes || []).forEach((t) => { ltName[t.code] = t.name; });
+
+  // One pass over every real punch in range, grouped by empCode|shiftDate -
+  // the representative punch for a day's display is its first IN (or, for
+  // a day with no IN at all, its earliest punch of any type).
+  const allPunches = (await punchService.listRecords()).filter((p) => p.shiftDate >= from && p.shiftDate <= to);
+  const punchByDay = new Map();
+  allPunches.sort((a, b) => a.serverTs - b.serverTs).forEach((p) => {
+    const key = p.empCode + '|' + p.shiftDate;
+    const existing = punchByDay.get(key);
+    if (!existing || (existing.type !== 'IN' && p.type === 'IN')) punchByDay.set(key, p);
+  });
+
+  const employeesOut = [];
+  for (const emp of allowed) {
+    const days = await attendanceEngine.evalRange(emp.employeeId, from, to);
+    const policy = await ruleVersionEngine.policyOf(emp.employeeId, to);
+    const summary = attendanceEngine.summ(emp.employeeId, days, policy);
+    let odCount = 0;
+    days.forEach((d) => {
+      const punch = punchByDay.get(emp.employeeId + '|' + d.date);
+      d.punchSite = punch ? punch.site : null;
+      d.punchMode = punch ? punch.mode : null;
+      d.faceFlag = punch ? (punch.face && punch.face.spoofSuspected ? 'under review' : 'ok') : null;
+      d.isOutdoor = d.status === 'P' && d.punchMode === 'OUTDOOR';
+      if (d.isOutdoor) odCount++;
+      d.earlyMin = (d.outM != null && d.shiftEndMin != null && d.outM < d.shiftEndMin) ? Math.round(d.shiftEndMin - d.outM) : 0;
+      d.statusLabel = statusLabelFor(d.status, d.lt, ltName);
+      d.musterCode = musterCode(d.status, d.lt, d.isOutdoor);
+    });
+    const totalWorkedHrs = Math.round(days.reduce((a, d) => a + (d.work || 0), 0) * 100) / 100;
+    employeesOut.push({ empCode: emp.employeeId, empName: emp.name, department: emp.department || '', days, summary, odCount, totalWorkedHrs });
+  }
+
+  // Site filter (direct instruction) applies to the DAILY DETAIL rows
+  // only (a day with no matching site is dropped from that employee's own
+  // day list) - never used to exclude a whole employee from the report,
+  // since Monthly Muster still needs that employee's FULL set of days for
+  // correct totals.
+  let flatRows = [];
+  employeesOut.forEach((e) => {
+    e.days.forEach((d) => {
+      if (site && site !== 'All' && d.punchSite !== site) return;
+      flatRows.push({
+        empCode: e.empCode, empName: e.empName, department: e.department, date: d.date,
+        shiftCode: d.shiftCode || '', firstIn: fmtHHMM(d.inM), lastOut: fmtHHMM(d.outM),
+        workedHrs: Math.round((d.work || 0) * 100) / 100, lateMin: d.lateMin || 0, earlyMin: d.earlyMin,
+        status: d.statusLabel, punchSite: d.punchSite || '', faceFlag: d.faceFlag || ''
+      });
+    });
+  });
+
+  return { from, to, employees: employeesOut, dailyRows: flatRows };
+}
+
+function attendanceDailyDetailCsv(dailyRows) {
+  const headers = ['Employee Code', 'Name', 'Department', 'Date', 'Shift', 'First IN', 'Last OUT', 'Worked hrs', 'Late (min)', 'Early out (min)', 'Status', 'Punch site', 'Face flag'];
+  const body = dailyRows.map((r) => [r.empCode, r.empName, r.department, r.date, r.shiftCode, r.firstIn, r.lastOut, r.workedHrs, r.lateMin, r.earlyMin, r.status, r.punchSite, r.faceFlag]);
+  return toCsv(headers, body);
+}
+
+// Monthly Muster: one row per employee, one column per date (the per-date
+// musterCode), trailing totals. `dateList` is every date in [from,to]
+// (same dateRange the engine itself iterates) so every employee's row
+// has one cell per date even on an OFF/holiday day.
+function attendanceMusterCsv(employeesOut, dateList) {
+  const headers = ['Employee Code', 'Name', 'Department'].concat(dateList).concat(['Present', 'Absent', 'Leave', 'WFH', 'OD', 'Late count', 'Total worked hrs']);
+  const body = employeesOut.map((e) => {
+    const byDate = new Map(e.days.map((d) => [d.date, d]));
+    const dateCells = dateList.map((ds) => { const d = byDate.get(ds); return d ? d.musterCode : ''; });
+    return [e.empCode, e.empName, e.department].concat(dateCells).concat([
+      e.summary.P || 0, e.summary.A || 0, e.summary.L || 0, e.summary.WFH || 0, e.odCount || 0,
+      e.summary.late || 0, e.totalWorkedHrs || 0
+    ]);
+  });
+  return toCsv(headers, body);
 }
 
 const REQUEST_TYPE_LABELS = { LeaveApply: 'Leave', WFHApply: 'WFH', ODApply: 'Outdoor Duty' };
@@ -185,7 +370,34 @@ function requestReportCsv(rows) {
   return toCsv(headers, body);
 }
 
+// XLSX exports (.xlsx - free, already-used `exceljs` dependency, MIT
+// licensed, no new library added) reuse the SAME {headers, body} shape
+// the CSV builders above already compute - one source of rows, two
+// output encodings, never a second calculation.
+const { buildTableExcelBuffer } = require('../tableExcelReport');
+
+async function attendanceDailyDetailXlsx(dailyRows, from, to) {
+  const columns = ['Employee Code', 'Name', 'Department', 'Date', 'Shift', 'First IN', 'Last OUT', 'Worked hrs', 'Late (min)', 'Early out (min)', 'Status', 'Punch site', 'Face flag'];
+  const rows = dailyRows.map((r) => [r.empCode, r.empName, r.department, r.date, r.shiftCode, r.firstIn, r.lastOut, r.workedHrs, r.lateMin, r.earlyMin, r.status, r.punchSite, r.faceFlag]);
+  return buildTableExcelBuffer({ title: 'Attendance Report - Daily detail', subtitle: from + ' to ' + to, columns, rows });
+}
+
+async function attendanceMusterXlsx(employeesOut, dateList, from, to) {
+  const columns = ['Employee Code', 'Name', 'Department'].concat(dateList).concat(['Present', 'Absent', 'Leave', 'WFH', 'OD', 'Late count', 'Total worked hrs']);
+  const rows = employeesOut.map((e) => {
+    const byDate = new Map(e.days.map((d) => [d.date, d]));
+    const dateCells = dateList.map((ds) => { const d = byDate.get(ds); return d ? d.musterCode : ''; });
+    return [e.empCode, e.empName, e.department].concat(dateCells).concat([
+      e.summary.P || 0, e.summary.A || 0, e.summary.L || 0, e.summary.WFH || 0, e.odCount || 0,
+      e.summary.late || 0, e.totalWorkedHrs || 0
+    ]);
+  });
+  return buildTableExcelBuffer({ title: 'Attendance Report - Monthly muster', subtitle: from + ' to ' + to, columns, rows });
+}
+
 module.exports = {
   employeeAttendanceReport, listRequestReport, requestReportCsv,
-  reportableEmployees, resolveHodTeamEmpCodes, REQUEST_TYPE_LABELS
+  reportableEmployees, resolveHodTeamEmpCodes, REQUEST_TYPE_LABELS,
+  attendanceReportEmployees, attendanceReportSites, attendanceReportData, resolveHodDeptEmpCodes,
+  attendanceDailyDetailCsv, attendanceMusterCsv, attendanceDailyDetailXlsx, attendanceMusterXlsx
 };

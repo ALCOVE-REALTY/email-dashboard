@@ -243,6 +243,10 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
   const sMin = t2m(shift.s);
   let eMin = t2m(shift.e);
   if (eMin <= sMin) eMin += 24 * 60; // overnight shift (e.g. S2) - end time wraps past midnight on the same minute scale
+  // Additive only (Attendance Report, 2026-12) - the scheduled shift-end
+  // minute, same "expose what evalDay already computes internally" pattern
+  // as shiftCode/inM/outM above. Nothing existing reads this.
+  r.shiftEndMin = eMin;
 
   if (!ses.length) { r.status = 'A'; r.why.push('No punch and no approved leave -> Absent'); return await applyOverlays(empCode, ds, r, shift); }
   const firstIn = ses[0].i;
