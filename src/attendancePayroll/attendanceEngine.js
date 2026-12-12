@@ -131,6 +131,54 @@ async function applyWfhOverlay(empCode, ds, day, shift) {
   return d;
 }
 
+// Leave overlay (direct instruction, 2026-12) - closes a real pre-existing
+// gap: evalDay never accounted for approved Leave at all, so an employee
+// on approved full-day leave with no punch was silently counted Absent,
+// not Leave (confirmed, before this fix, to affect overviewService's
+// Today counts the same way - neither a real payroll run nor any real HR
+// decision had actually happened against this gap yet, per the separate
+// impact check). Ported from the demo's own getDaysRaw (see this file's
+// header) HUBOHU, including its exact collapse-to-a-whole-status
+// behaviour for a half-day leave (confirmed, direct instruction: NOT a
+// fractional 0.5P+0.5L split bucket - that shape is reserved for the
+// half-WFH+half-leave combo applyWfhOverlay already handles below).
+// Full-day leave is a SEPARATE, earlier short-circuit inside evalDay
+// itself (a full-leave day needs no punch data at all, matching the
+// demo's own leaveOn()+'!sh.off' check before any session is even read);
+// this function only ever handles the half-day blend, called from each of
+// evalDay's non-off-day return paths via applyOverlays below, same
+// calling convention as applyWfhOverlay.
+async function applyLeaveOverlay(empCode, ds, day, shift) {
+  if (shift.off) return day;
+  const halfLeave = await leaveRequestService.approvedHalfLeaveFor(empCode, ds);
+  if (!halfLeave) return day;
+  const d = day;
+  d.lt = halfLeave.type;
+  d.lses = halfLeave.session;
+  const hl = (halfLeave.session === 'h1' ? '1st' : '2nd') + ' half ' + halfLeave.type;
+  if (d.status === 'HD' || d.status === 'MP') {
+    d.status = 'P';
+    d.why.push('Approved ' + hl + ' covers the other half -> Present (paid)');
+  } else if (d.status === 'A') {
+    d.status = 'HD';
+    d.why.push('Approved ' + hl + ' -> 0.5 paid, 0.5 LOP');
+  } else {
+    d.why.push(hl);
+  }
+  return d;
+}
+
+// Applies the Leave overlay BEFORE the WFH overlay, matching the demo's
+// own getDaysRaw ordering (its half-leave blend runs, unconditionally,
+// ahead of the WFH block) - safe regardless of order because
+// applyWfhOverlay's own half-WFH+half-leave branch (above) always
+// OVERWRITES whatever status applyLeaveOverlay already set when both an
+// approved half-WFH and an approved half-leave exist the same day.
+async function applyOverlays(empCode, ds, day, shift) {
+  await applyLeaveOverlay(empCode, ds, day, shift);
+  return await applyWfhOverlay(empCode, ds, day, shift);
+}
+
 // Ported from the demo's own evalDay (see this file's header). `ctx`
 // ({graceUsed}) is threaded across a whole cycle's worth of calls by the
 // caller (summ/coLedger) so grace occasions are capped per CYCLE, not
@@ -144,6 +192,22 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
   const policy = await ruleVersionEngine.policyOf(empCode, ds);
   const r = { date: ds, status: 'NA', work: 0, late: false, lateMin: 0, grace: false, lateMark: false, ot: 0, co: 0, coWhy: '', reqOut: null, why: [] };
   if (!shift || !policy) { r.why.push('No shift/policy assigned for this date.'); return r; }
+
+  // Leave overlay (direct instruction, 2026-12) - full-day short-circuit,
+  // BEFORE any punch/session data is even read, matching the demo's own
+  // getDaysRaw ordering exactly (a full-leave day needs no punch at all).
+  // Off-days are untouched by Leave (same as the half-day blend below) -
+  // the day is already off regardless of any leave approved on it.
+  if (!shift.off) {
+    const fullLeave = await leaveRequestService.approvedFullLeaveFor(empCode, ds);
+    if (fullLeave) {
+      r.status = 'L';
+      r.lt = fullLeave.type;
+      r.shiftCode = shift.code || null;
+      r.why.push('Approved ' + fullLeave.type + ' - On Leave, excluded from LOP');
+      return r;
+    }
+  }
 
   const ses = fiLo(sessionsOverride || await getSessionsForDate(empCode, ds));
   const done = ses.filter((x) => x.o != null && x.o > x.i);
@@ -173,19 +237,19 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
     } else if (open.length) {
       r.why.push('Single punch on an off day - no hours, no Comp-off');
     }
-    return await applyWfhOverlay(empCode, ds, r, shift);
+    return await applyOverlays(empCode, ds, r, shift);
   }
 
   const sMin = t2m(shift.s);
   let eMin = t2m(shift.e);
   if (eMin <= sMin) eMin += 24 * 60; // overnight shift (e.g. S2) - end time wraps past midnight on the same minute scale
 
-  if (!ses.length) { r.status = 'A'; r.why.push('No punch and no approved leave -> Absent'); return await applyWfhOverlay(empCode, ds, r, shift); }
+  if (!ses.length) { r.status = 'A'; r.why.push('No punch and no approved leave -> Absent'); return await applyOverlays(empCode, ds, r, shift); }
   const firstIn = ses[0].i;
   if (!done.length) {
     r.status = 'MP';
     r.why.push('Only IN punch - OUT missing -> counted as ' + ((policy.pxLop == null ? 1 : policy.pxLop) === 0.5 ? 'Half Day (0.5 LOP)' : 'Absent (1 LOP)') + ' as per policy (no regularization)');
-    return await applyWfhOverlay(empCode, ds, r, shift);
+    return await applyOverlays(empCode, ds, r, shift);
   }
   r.work = done.reduce((a, x) => a + Math.max(0, x.o - Math.max(x.i, sMin)), 0) / 60;
   r.reqOut = Math.max(firstIn, sMin) + shift.req * 60;
@@ -231,7 +295,7 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
         ' (rule: >=' + policy.otHalf + 'h = 0.5, >=' + policy.otFull + 'h = 1)');
     }
   }
-  return await applyWfhOverlay(empCode, ds, r, shift);
+  return await applyOverlays(empCode, ds, r, shift);
 }
 
 // Every calendar date in [fromYmd, toYmd] inclusive, ascending.

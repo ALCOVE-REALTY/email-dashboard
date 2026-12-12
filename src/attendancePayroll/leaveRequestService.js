@@ -79,6 +79,18 @@ async function approvedHalfLeaveFor(empCode, dateStr) {
   return all.find((r) => r.empCode === empCode && r.type !== 'WFH' && r.status === 'Approved' && r.session !== 'full' && r.from === dateStr && r.to === dateStr) || null;
 }
 
+// An Approved, NON-WFH, FULL-session leave record covering dateStr (or
+// null) - Leave overlay (direct instruction, 2026-12): attendanceEngine's
+// evalDay short-circuits on this BEFORE any punch evaluation, mirroring
+// the demo's own leaveOn()+getDaysRaw's full-day branch. A full-day leave
+// CAN span several dates (unlike the half-day, single-date-only shape
+// above), so this is a range match like wfhApprovedRecordFor, not an
+// exact-date one.
+async function approvedFullLeaveFor(empCode, dateStr) {
+  const all = await listRecords();
+  return all.find((r) => r.empCode === empCode && r.type !== 'WFH' && r.status === 'Approved' && r.session === 'full' && r.from <= dateStr && dateStr <= r.to) || null;
+}
+
 // Working days (per the employee's own roster, non-off days) in
 // [from, to] inclusive - "days = working days of the employee's own
 // shift roster (no sandwich rule)" per the handover's Leave section.
@@ -342,7 +354,7 @@ async function resubmitRequest(id, by) {
 module.exports = {
   PREFIX, IDS_KEY, REQUEST_TYPES,
   listRecords, listForEmployee, getRecord, isWfhApprovedToday,
-  wfhApprovedRecordFor, approvedHalfLeaveFor,
+  wfhApprovedRecordFor, approvedHalfLeaveFor, approvedFullLeaveFor,
   workingDaysCount, offDaysCount, availableBalanceFor, createRequest, decideRequest, previewRequest,
   wfhMonthlyUsed, wfhCapFlagFor, cancelRequest, resubmitRequest
 };

@@ -411,6 +411,86 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('Leave overlay (direct instruction, 2026-12) - full-day short-circuit to L, half-day blend (hubohu demo port, no fractional split), LOP exclusion');
+    console.log('='.repeat(70));
+    const LV_FULL_NO_PUNCH = addDaysLocal(MON, 4); // Fri
+    const LV_HALF_HD_PUNCH = addDaysLocal(MON, 8); // next-week Tue
+    const LV_HALF_ABSENT = addDaysLocal(MON, 9); // next-week Wed
+    await checkAsync('credit PL for the Leave-overlay tests', async () => (await leaveService.creditLedger({ empCode: 'WFH1E', type: 'PL', days: 5, remark: 'seed for Leave overlay tests', by: 'owner@test.local' })) && true);
+
+    // L1: full-day approved PL, no punch at all -> status 'L', never 'A',
+    // and the balance is committed by exactly the working-days count.
+    let lvFullId;
+    await checkAsync('full-day PL request: a real balance commitment, not yet Approved -> evalDay still Absent', async () => {
+      const availBefore = await leaveRequestService.availableBalanceFor('WFH1E', 'PL', null);
+      const r = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'PL', session: 'full', from: LV_FULL_NO_PUNCH, to: LV_FULL_NO_PUNCH, reason: 'full-day leave, no punch', by: 'WFH1E' });
+      lvFullId = r.record && r.record.id;
+      if (!r.ok) return false;
+      const availAfter = await leaveRequestService.availableBalanceFor('WFH1E', 'PL', null);
+      const d = await attendanceEngine.evalDay('WFH1E', LV_FULL_NO_PUNCH, null, []);
+      return Math.abs((availBefore - availAfter) - 1) < 0.001 && d.status === 'A';
+    });
+    await checkAsync('...Approved -> evalDay status is L (not A), excluded from LOP, lt is the leave type', async () => {
+      const dec = await leaveRequestService.decideRequest(lvFullId, 'Approved', 'hod-wfh1@test.local');
+      if (!dec.ok) return false;
+      const d = await attendanceEngine.evalDay('WFH1E', LV_FULL_NO_PUNCH, null, []);
+      if (d.status !== 'L' || d.lt !== 'PL') return false;
+      const s = attendanceEngine.summ('WFH1E', [d], { pxLop: 1 });
+      return s.L === 1 && s.A === 0 && s.lop === 0 && s.payable === 1 && s.attPct === 100;
+    });
+
+    // L2: half-day approved PL + a real HD-worth punch for the other half
+    // -> HUBOHU demo port = collapses to whole 'P' (full Present), NOT a
+    // 0.5/0.5 split (confirmed, direct instruction: the fractional split
+    // shape is reserved for the half-WFH+half-leave combo in E6 above).
+    await checkAsync('half-day PL + an HD-worth real punch for the other half -> whole P (paid, no LOP, no split)', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'PL', session: 'h1', from: LV_HALF_HD_PUNCH, to: LV_HALF_HD_PUNCH, reason: 'half-day leave + half worked', by: 'WFH1E' });
+      if (!r.ok) return false;
+      const dec = await leaveRequestService.decideRequest(r.record.id, 'Approved', 'hod-wfh1@test.local');
+      if (!dec.ok) return false;
+      const d = await attendanceEngine.evalDay('WFH1E', LV_HALF_HD_PUNCH, null, [{ i: 540, o: 840 }]); // 09:00-14:00, 5h -> HD baseline
+      if (d.status !== 'P' || d.split) return false;
+      const s = attendanceEngine.summ('WFH1E', [d], { pxLop: 1 });
+      return s.P === 1 && s.lop === 0 && s.payable === 1;
+    });
+
+    // L3: half-day approved PL + no punch at all (other half absent) ->
+    // HUBOHU demo port = whole 'HD' (0.5 paid + 0.5 LOP), matching the
+    // half-WFH+absent case's own shape (E4).
+    await checkAsync('half-day PL + no punch at all (other half absent) -> whole HD (0.5 paid, 0.5 LOP)', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'PL', session: 'h2', from: LV_HALF_ABSENT, to: LV_HALF_ABSENT, reason: 'half-day leave, other half absent', by: 'WFH1E' });
+      if (!r.ok) return false;
+      const dec = await leaveRequestService.decideRequest(r.record.id, 'Approved', 'hod-wfh1@test.local');
+      if (!dec.ok) return false;
+      const d = await attendanceEngine.evalDay('WFH1E', LV_HALF_ABSENT, null, []);
+      if (d.status !== 'HD' || d.split) return false;
+      const s = attendanceEngine.summ('WFH1E', [d], { pxLop: 1 });
+      return s.HD === 1 && s.lop === 0.5 && s.payable === 0.5;
+    });
+
+    // L4: a full-day leave never applies on an off-day (the day is
+    // already off regardless) - matching the demo's own '!sh.off' guard,
+    // same as the WFH overlay's identical guard already tested above. A
+    // single-day off-date request can't even be created (workingDaysCount
+    // is 0, createRequest itself rejects it before this ever reaches the
+    // engine) - the real case is a multi-day range spanning a weekend.
+    const LV_SPAN_FROM = addDaysLocal(MON, 11); // next-week Fri
+    const LV_SPAN_OFF_SUN = addDaysLocal(MON, 13); // the Sunday inside that range
+    const LV_SPAN_TO = addDaysLocal(MON, 14); // the following Mon
+    await checkAsync('a full-day leave spanning a weekend does not turn the weekly-off Sunday inside it into L', async () => {
+      const r = await leaveRequestService.createRequest({ empCode: 'WFH1E', type: 'PL', session: 'full', from: LV_SPAN_FROM, to: LV_SPAN_TO, reason: 'spans a weekend', by: 'WFH1E' });
+      if (!r.ok) return false;
+      const dec = await leaveRequestService.decideRequest(r.record.id, 'Approved', 'hod-wfh1@test.local');
+      if (!dec.ok) return false;
+      const d = await attendanceEngine.evalDay('WFH1E', LV_SPAN_OFF_SUN, null, []);
+      // 'WO' (weekly off) or 'H' (holiday) - either is a real off-day status,
+      // whichever this test fixture's own holiday calendar happens to mark
+      // this particular Sunday as; the only thing under test is that it's
+      // NEVER 'L' (a full-day leave spanning the off-day must not override it).
+      return d.status === 'WO' || d.status === 'H';
+    });
+
+    console.log('='.repeat(70));
     console.log('GAP FIX - Comp-off approval: worked-hours credits need HOD approval (WFH credits stay auto-Approved)');
     console.log('='.repeat(70));
     // attendanceEngine.evalRange is stubbed for this block only - a real
