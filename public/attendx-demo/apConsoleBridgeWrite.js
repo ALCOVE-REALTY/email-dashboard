@@ -436,32 +436,32 @@
     };
   }
 
-  function wrapSetAssign() {
-    if (typeof setAssign !== 'function') return;
-    var origSetAssign = setAssign;
-    setAssign = function (id, k, v) {
+  // Shift/Policy Bulk Assign (2026-12, direct instruction) - setAssign/
+  // bulkShift are gone from demo-engine.js, replaced by ONE commit function,
+  // saConfirmApply(codes), used for both a single-row "Change" and a
+  // multi-row "Change selected (N)" - same single/bulk unification Device
+  // Management's dmConfirmReset already established. This wrap re-checks
+  // saOpenApply()'s own client-side gates (policy required, effective date
+  // required, 10+ typed-count) before ever sending the real request - never
+  // trusts the modal's own gate alone, same posture as wrapDmConfirmReset.
+  function wrapSaConfirmApply() {
+    if (typeof saConfirmApply !== 'function') return;
+    var origSaConfirmApply = saConfirmApply;
+    saConfirmApply = function (codes) {
       var args = arguments;
-      var ef = viewFrom();
-      var a = Object.assign({}, asgOf(id, ef));
-      a[k] = v;
-      if (!a.sh) delete a.sh;
+      var g = byId('saPolicy').value, sh = byId('saShift').value, ef = byId('saEf').value;
+      if (!g) { if (typeof toast === 'function') toast('Select a policy'); return; }
+      if (!ef) { if (typeof toast === 'function') toast('Select an effective date'); return; }
+      if (codes.length > 10) {
+        var countEl = byId('saCountConfirm');
+        if (!countEl || countEl.value.trim() !== String(codes.length)) {
+          if (typeof toast === 'function') toast('Type ' + codes.length + ' to confirm');
+          return;
+        }
+      }
       runButtonAction(function () {
-        return postJson('/api/attendance/shift-rules/assignment', { effectiveFrom: ef, empCode: id, policyCode: a.grp, shiftOverride: a.sh || null });
-      }).then(function () { origSetAssign.apply(this, args); return refreshRv(); }).catch(function () {});
-    };
-  }
-
-  function wrapBulkShift() {
-    if (typeof bulkShift !== 'function') return;
-    var origBulkShift = bulkShift;
-    bulkShift = function () {
-      var args = arguments;
-      var a = byId('ba').value, g = byId('bg').value, sh = byId('bs').value;
-      var list = EMPS.filter(function (e) { return a === 'ALL' || e.dept === a; });
-      var ef = viewFrom();
-      runButtonAction(function () {
-        return postJson('/api/attendance/shift-rules/bulk-assign', { effectiveFrom: ef, empCodes: list.map(function (e) { return e.id; }), policyCode: g, shiftOverride: sh || null });
-      }).then(function () { origBulkShift.apply(this, args); return refreshRv(); }).catch(function () {});
+        return postJson('/api/attendance/shift-rules/bulk-assign', { effectiveFrom: ef, empCodes: codes, policyCode: g, shiftOverride: sh || null });
+      }).then(function () { origSaConfirmApply.apply(this, args); return refreshRv(); }).catch(function () {});
     };
   }
 
@@ -1001,8 +1001,7 @@
   wrapDelShift();
   wrapSaveGrp();
   wrapDelGrp();
-  wrapSetAssign();
-  wrapBulkShift();
+  wrapSaConfirmApply();
   wrapAddHol();
   wrapDelHol();
   wrapRenHol();

@@ -339,3 +339,68 @@ triggered this):
     forever skip kore jabe, which is wrong.
 
 Niyom: prottek commit-e related suite + full gate 1x; prottek group shesh-e full gate 3x. Port 3000 server stop/restart korbe na (lagle amake bolo); test-e alada port + temp store/temp CSV. Push/deploy na. Prottek group shesh-e chhoto report.
+
+## Pending work list (updated 2026-12-11, direct instruction) — order + ETA
+
+SQL sub-agent status check (2026-12-11): **4/4 normalized stores done**, each its
+own commit in the agent's worktree, "real verified w/ adversarial tests" -
+`punches` (round 1), `outdoor_requests` (round 2), `audit` (round 3),
+`leave_requests` (round 4) - plus the earlier generic KV adapter + holidays
+reference migration. Not yet merged into `feature/attendance-payroll` (main
+session's own job per the parallel rules - merge → full gate → commit).
+
+Order (go-live scope only - Payroll/C14 group 7/Salary Master stay Phase 2,
+unchanged):
+
+1. **Shift/Policy Bulk Assign** (search/filter/checkbox-table/bulk-action-bar/
+   confirm-popup/result+CSV/per-employee-audit, replacing per-row auto-save
+   dropdowns) + the already-uncommitted `punchService.js` outside-location
+   message fix, committed together. ETA ~3-4 hr. **IN PROGRESS NOW.**
+2. **Leave credit Bulk Assign** (PL/opening-balance only; BL/ML stay
+   single-employee; "Add (credit)" vs "Set opening balance" mode). ETA ~2-3 hr.
+3. **Outdoor Access grant Bulk Assign**. ETA ~1.5-2 hr.
+4. **Office location — Reports only** (no per-employee allowed-locations
+   restriction; decision: any employee may punch at any configured site,
+   unchanged). "Punch site" column (promoted from subtext) + a Site filter
+   dropdown on the Reports/live-punch-audit screen. ETA ~30-60 min.
+5. **Device Management bug fix**: hide the Reset button for a "Not bound" row
+   (only Active/Blocked rows can be reset) - small, bundle with whichever of
+   1-4 is committing around the same time.
+6. **Item A — Bulk photo registration** (multi-photo/zip upload, per-photo
+   quality check + preview table, dual template register, CSV pass/fail
+   report, progress bar). ETA ~1 day.
+7. **Face B — async SFace verify queue** (server-side queue, adaptive ~3s
+   wait vs. "Punch recorded - verifying…", background fail → "Under review" +
+   HR Flagged + alert, no auto-void). ETA ~2-3 days.
+8. **FACE_SECURITY.md go-live items** (from the threat-model doc, priority
+   order already confirmed): #4 server one-time nonce (no more client-trusted
+   `attemptId`), #9 multiple-face-in-frame reject ("Only one face please"),
+   #3 virtual-camera/desktop-punch block, #2 step-up liveness challenge wired
+   into default mode for the borderline score band only, #5 basic GPS minimum-
+   accuracy reject. ETA ~1.5-2 days total.
+9. **Pilot setup**: merge the SQL sub-agent's 4 normalized stores + KV
+   adapter into this branch (full gate before commit, per the parallel
+   rules), `pilot_ap_kv`/`pilot_ap_sets` + normalized `pilot_` prefix tables,
+   prefix guard (`pilot_` only in pilot env, `test_ap_` only in test,
+   `ap_` only in production - wrong prefix refused), pilot env var list (see
+   below), pilot_* drop script for before go-live. ETA ~1 day.
+10. **D24** (AttendX spinners), **go-live reset script + Setup status card**,
+    **daily backup** (Sheet export/JSON), **regression check** (SUBH reply/ID
+    flow + WI's other sections, click-tested in staging/local; a
+    `main`-branch diff review for any file outside Attendance & Payroll).
+    ETA ~1 day combined.
+11. **C19 → C20 → C21** (style parity + screenshot acceptance across 14+
+    sub-views, then the real WI menu mount). ETA ~2-3 days.
+
+**Pilot-minimum** (items that must be done before the pilot can start,
+flagged separately per direct instruction): **1, 2, 3, 4, 5, 9, and the
+regression-check half of item 10** - items 6/7/8 (bulk photo registration,
+async SFace queue, the FACE_SECURITY go-live hardening) and C19/C20/C21 are
+NOT required to start the pilot, since the pilot runs on the CURRENT
+(face-api.js, synchronous, shadow-mode-as-is) punch flow with real pilot
+employees - those items harden the punch flow for the FULL population launch,
+not the 5-7-person pilot itself.
+
+Total go-live-scope ETA from here: **~1.5-2 weeks**, SQL-merge and
+C19/C20/C21's screenshot-acceptance work being the two most unpredictable
+pieces.

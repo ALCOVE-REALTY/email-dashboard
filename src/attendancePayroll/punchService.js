@@ -510,7 +510,11 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   // calendar day this punch is physically happening), independent of
   // `shiftDate` (which can be YESTERDAY for an overnight carry-forward).
   const modeResult = await resolveMode(empCode, lat, lng, accuracyM, todayYmd);
-  if (!modeResult.mode) { await logRejection(empCode, 'outside_location'); return { ok: false, error: 'You are not in a registered office location, and no WFH/outdoor access applies today.' }; }
+  // Message kept byte-identical to the client's own pre-flight copy
+  // (demo-engine.js's "You are outside the office location." text, shown
+  // before a punch is even submitted) - direct instruction, 2026-12, so an
+  // employee never sees two different wordings for the same real rejection.
+  if (!modeResult.mode) { await logRejection(empCode, 'outside_location'); return { ok: false, error: 'You are outside the office location.' }; }
 
   const record = {
     id: newId(), empCode, type, serverTs: now, shiftDate,

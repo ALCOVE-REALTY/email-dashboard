@@ -380,7 +380,7 @@ async function main() {
     });
 
     console.log('='.repeat(70));
-    console.log('Shift Rules (C14 group 1) - saveShift/delShift/saveGrp/delGrp/setAssign/bulkShift/restore, real server-first');
+    console.log('Shift Rules (C14 group 1) - saveShift/delShift/saveGrp/delGrp/saOpenApply+saConfirmApply (Bulk Assign)/restore, real server-first');
     console.log('='.repeat(70));
     await checkAsync('shiftForm() + saveShift(null) creates a brand-new shift via the real route - the real server version reflects it (never just a local optimistic copy)', async () => {
       await page.evaluate(() => { go('shifts'); });
@@ -462,22 +462,72 @@ async function main() {
       const version = await ruleVersionEngine.versionInForce(EFF);
       return !version.policies.TESTPOL;
     });
-    await checkAsync('setAssign(\'CW1\',\'grp\',\'SALES\') assigns CW1 to the real SALES policy via the real route', async () => {
-      await page.evaluate(() => { setAssign('CW1', 'grp', 'SALES'); });
+    await checkAsync('saOpenApply([\'CW1\']) + saConfirmApply([\'CW1\']) assigns CW1 to the real SALES policy via the real route (single-row "Change" path)', async () => {
+      await page.evaluate(() => { saOpenApply(['CW1']); });
+      await page.waitForSelector('#saPolicy', { timeout: 5000 });
+      await page.evaluate((ef) => {
+        document.getElementById('saPolicy').value = 'SALES';
+        document.getElementById('saEf').value = ef;
+        saConfirmApply(['CW1']);
+      }, EFF);
       await page.waitForTimeout(400);
       const version = await ruleVersionEngine.versionInForce(EFF);
       return version.assignments.CW1 && version.assignments.CW1.policyCode === 'SALES';
     });
-    await checkAsync('bulkShift() assigns the whole Finance department (CW1 + CW2) to SITE via the real route', async () => {
-      await page.evaluate(() => {
-        document.getElementById('ba').value = 'Finance';
-        document.getElementById('bg').value = 'SITE';
-        document.getElementById('bs').value = '';
-        return bulkShift();
-      });
+    await checkAsync('saConfirmApply() refuses with no policy selected - no request is ever sent, server state unchanged', async () => {
+      let requestSeen = false;
+      await page.route('**/shift-rules/bulk-assign', async (route) => { requestSeen = true; await route.continue(); });
+      await page.evaluate(() => { saOpenApply(['CW2']); });
+      await page.waitForSelector('#saPolicy', { timeout: 5000 });
+      await page.evaluate((ef) => { document.getElementById('saEf').value = ef; saConfirmApply(['CW2']); }, EFF);
+      await page.waitForTimeout(400);
+      await page.unroute('**/shift-rules/bulk-assign');
+      const version = await ruleVersionEngine.versionInForce(EFF);
+      return !requestSeen && (!version.assignments.CW2 || version.assignments.CW2.policyCode !== 'SITE');
+    });
+    await checkAsync('bulk saConfirmApply([\'CW1\',\'CW2\']) ("Change selected (N)" path) assigns both Finance employees to SITE via one real bulk-assign request, each getting its own separate real audit entry', async () => {
+      await page.evaluate(() => { saOpenApply(['CW1', 'CW2']); });
+      await page.waitForSelector('#saPolicy', { timeout: 5000 });
+      await page.evaluate((ef) => {
+        document.getElementById('saPolicy').value = 'SITE';
+        document.getElementById('saEf').value = ef;
+        saConfirmApply(['CW1', 'CW2']);
+      }, EFF);
       await page.waitForTimeout(400);
       const version = await ruleVersionEngine.versionInForce(EFF);
       return version.assignments.CW1.policyCode === 'SITE' && version.assignments.CW2.policyCode === 'SITE';
+    });
+    await checkAsync('bulk saConfirmApply() with 11 codes and no typed count never sends a request - the pure client-side 10+ gate', async () => {
+      let requestSeen = false;
+      await page.route('**/shift-rules/bulk-assign', async (route) => { requestSeen = true; await route.continue(); });
+      const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
+      await page.evaluate((codes) => { saOpenApply(codes); }, codes);
+      await page.waitForSelector('#saCountConfirm', { timeout: 5000 });
+      await page.evaluate((args) => {
+        document.getElementById('saPolicy').value = 'SITE';
+        document.getElementById('saEf').value = args.ef;
+        saConfirmApply(args.codes);
+      }, { ef: EFF, codes });
+      await page.waitForTimeout(400);
+      await page.unroute('**/shift-rules/bulk-assign');
+      await page.evaluate(() => { closeM(); });
+      return !requestSeen;
+    });
+    await checkAsync('bulk saConfirmApply() with 11 codes and the correct typed count sends exactly one real POST /shift-rules/bulk-assign request', async () => {
+      let requestCount = 0;
+      await page.route('**/shift-rules/bulk-assign', async (route) => { requestCount++; await route.continue(); });
+      const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
+      await page.evaluate((codes) => { saOpenApply(codes); }, codes);
+      await page.waitForSelector('#saCountConfirm', { timeout: 5000 });
+      await page.evaluate((args) => {
+        document.getElementById('saPolicy').value = 'SITE';
+        document.getElementById('saEf').value = args.ef;
+        document.getElementById('saCountConfirm').value = String(args.codes.length);
+        saConfirmApply(args.codes);
+      }, { ef: EFF, codes });
+      await page.waitForTimeout(500);
+      await page.unroute('**/shift-rules/bulk-assign');
+      return requestCount === 1;
     });
     await checkAsync('RESTORE GUARD: restore()\'s own localStorage merge can never leave RV clobbered with stale demo data - after seeding a bogus attendx_core4.RV in localStorage and calling restore() (the WI topbar\'s own "Refresh" action), the page\'s RV is re-synced back to the real server copy, never the bogus local one', async () => {
       await page.evaluate(() => {

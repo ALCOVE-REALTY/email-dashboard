@@ -743,9 +743,8 @@ Failed checks:
 ```
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-11T07:39:02.377Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-12T05:49:17.202Z - failed once, passed on a lone solo retry.
 ```
-[ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
 [ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
 [ok] Settings history: its own top-level view (#settingsHistoryView) is visible
@@ -781,59 +780,11 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
 [ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-319/320 passed, 1 FAILED
+318/320 passed, 2 FAILED
 Failed checks:
  - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
+ - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(212, 233, 237)"}
 ```
 
-(check-attendance-payroll-console-write-bridge.js flaked on
-2026-12-11T08:17:49.917Z on `setPol("faceLive",...)` - failed once, passed on
-a lone solo retry. Investigated further rather than accepting "flaky" at face
-value (standing rule): a plain standalone re-run ALSO failed once on the exact
-same check before passing 3 more times in a row (4/5 overall). The test
-already correctly uses `pollUntil` (never a fixed sleep) across 3 sequential
-`setPol` blocks, each with a 4000ms/100ms window - genuinely a bit tight under
-real CPU load (the SQL sub-agent was running concurrently), same
-contention-sensitivity class already seen elsewhere in this file (e.g.
-check-whatsapp-poll-scheduler.js's own prior 900ms->2500ms widening for an
-identical reason). Widened all 3 windows 4000ms -> 6000ms. Verified clean
-across 4 consecutive standalone runs (65/65 every time) after the fix. Removed
-per this file's own rule above.)
-
-(check-whatsapp-engine.js flaked on 2026-12-11T07:37:16.986Z on "LIVE INCIDENT
-FIX (919830025114): a queued auto-reply RE-CHECKS the never-auto toggle at
-ACTUAL send time" - TIMED OUT after its 15s cap, failed once, passed on a lone
-solo retry. Investigated the test itself: it has no fixed sleep or tight
-wall-clock margin (uses `processDueAutoSends()` directly against a real Redis
-zset, no hand-written wait) - the 15s cap is this suite's own generic
-per-check timeout, not a tunable window belonging to this test. Confirmed via
-a full standalone re-run of the whole 1063-check suite: 1063/1063 passed clean,
-same CPU-contention-under-the-full-gate pattern as every other entry in this
-file, not a reproducible bug. Removed per this file's own rule above.)
-
-(check-attendance-payroll-console-write-bridge.js flaked repeatedly on
-2026-12-11 across several gate runs and standalone re-runs, on the Face +
-Matching settings (C14 group 4) setPol() block - NOT the same thing as the
-earlier same-day entry above (that one really was a tight pollUntil window,
-fixed by widening 4000ms->6000ms and removed). This one kept recurring even
-after widening those SAME windows again, 6000ms->10000ms - which itself
-proved it was never a "needs more time" problem, confirmed by 2 standalone
-5-run batches each still failing ~1-in-5, with a DIFFERENT one of the 3
-setPol() checks failing each time (faceLive once, spoofMode another time) -
-ruling out anything specific to one field.
-
-REAL ROOT CAUSE (a genuine test-harness bug, not a product bug): this
-suite's own `policyService` import reads the real store DIRECTLY in this
-Node process, so its poll can see a write as "done" a few ms before the
-BROWSER (a separate JS environment, across a real HTTP round trip) has run
-its own fetch-promise `.then()` that updates the page's local POLICY
-object. Each of these 3 setPol() calls resends the OTHER 2 fields read
-from that SAME local POLICY object (apConsoleBridgeWrite.js's "full-triple"
-convention) - so firing the next setPol() call the instant the server-side
-poll succeeds, before the browser's own POLICY has caught up, resends a
-STALE value for whichever field was "just" changed, silently reverting it.
-Fixed by also waiting on the BROWSER's own POLICY object (not just the
-server) before advancing to the next setPol() call - verified clean across
-2 separate 5-run standalone batches (10/10) after the fix. Removed per this
-file's own rule above.)
-```
+## check-subh-panel-ui.js
+Flaked on 2026-12-12 (full gate run, clean-env PowerShell re-run for Shift/Policy Bulk Assign) - failed once, passed on a lone solo retry. Not investigated this round per direct instruction - not blocking this commit.
