@@ -287,7 +287,16 @@ router.get('/leave-balances/:empCode', async (req, res) => {
 router.post('/leave-ledger', async (req, res) => {
   const access = await gateView(req, res, 'apLeaveAssign', { write: true });
   if (!access) return;
-  const { empCode, type, days, remark } = req.body || {};
+  const { empCode, type, days, remark, mode } = req.body || {};
+  // "Set opening balance" (2026-12, direct instruction) is a stricter action
+  // than an ordinary credit/debit - restricted to Owner/Full access/Payroll
+  // only, enforced here (structural, not just the client's own modal gate)
+  // even though 'Payroll only' has no apLeaveAssign view access today (a
+  // separate, not-yet-made decision) - this check is forward-looking for
+  // when/if that view access is granted.
+  if (mode === 'set' && !(access.isOwner || access.permission === 'Full access' || access.permission === 'Payroll only')) {
+    return res.status(403).json({ ok: false, error: 'Only the Owner, Full access, or Payroll can set an opening balance.' });
+  }
   const result = await leaveService.creditLedger({ empCode, type, days, remark, by: req.hrUser.email });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);

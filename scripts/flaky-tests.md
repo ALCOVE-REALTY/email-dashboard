@@ -788,3 +788,6 @@ Failed checks:
 
 ## check-subh-panel-ui.js
 Flaked on 2026-12-12 (full gate run, clean-env PowerShell re-run for Shift/Policy Bulk Assign) - failed once, passed on a lone solo retry. Not investigated this round per direct instruction - not blocking this commit.
+
+## check-attendance-payroll-console-write-bridge.js
+Flaked on 2026-12-12 (right after adding Leave credit Bulk Assign's new tests) - "dmConfirmReset() with a real reason genuinely resets the device..." failed once, then passed cleanly on 3 consecutive re-runs (81/81 each). Timing-class flake (headless Chromium under added load from the new tests), not a regression - unrelated code path (device binding), nothing in the Leave credit change touches it.

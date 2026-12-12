@@ -224,26 +224,90 @@ async function main() {
     check('no uncaught JS error was thrown on the page through either act() path', pageErrors.length === 0);
 
     console.log('='.repeat(70));
-    console.log('assignLeave() - real credit, per-employee POST /leave-ledger');
+    console.log('assignLeave() (BL/ML, unchanged single-employee flow) + laOpenApply/laConfirmApply (PL Bulk Assign) - real credit, per-employee POST /leave-ledger');
     console.log('='.repeat(70));
-    await checkAsync('crediting 3 PL days to CW1 via the real Leave Assignment form POSTs to the real route and the real ledger reflects it', async () => {
-      await page.evaluate(() => { go('leaveassign'); S.lvCat = undefined; });
-      await page.waitForSelector('#la', { timeout: 5000 });
+    await checkAsync('laOpenApply([\'CW1\']) + laConfirmApply([\'CW1\']) (single-row "Change", Add mode) credits 3 PL days to CW1 via the real route and the real ledger reflects it', async () => {
+      await page.evaluate(() => { S.laT = 'PL'; S.laMode = 'add'; go('leaveassign'); });
+      await page.waitForSelector('#laList', { timeout: 5000 });
+      await page.evaluate(() => { laOpenApply(['CW1']); });
+      await page.waitForSelector('#laVal', { timeout: 5000 });
       await page.evaluate(() => {
-        document.getElementById('la').value = 'E:CW1';
-        document.getElementById('ld').value = '3';
-        document.getElementById('lr2').value = 'Round 27 UI test credit';
-        return assignLeave('PL');
+        document.getElementById('laVal').value = '3';
+        document.getElementById('laRemark').value = 'Round 27 UI test credit';
+        laConfirmApply(['CW1']);
       });
       await page.waitForTimeout(300);
       const ledger = await leaveService.listLedger({ empCode: 'CW1' });
       return ledger.some((r) => r.type === 'PL' && r.days === 3 && r.remark === 'Round 27 UI test credit');
     });
-    await checkAsync('ROUND 28 FIX: after assignLeave() succeeds, the page\'s own LADJ global is replaced with the real server-side ledger (afterCreate(\'ladj\',...)) - the just-credited row\'s id is the real server id, never origAssignLeave\'s own local Date.now()+Math.random() shadow id (LADJ rows have no edit/delete action in this UI, so this is proven directly against the page\'s own state rather than via a follow-up click)', async () => {
+    await checkAsync('ROUND 28 FIX (still holds under the new flow): after laConfirmApply() succeeds, the page\'s own LADJ global is replaced with the real server-side ledger (afterCreate(\'ladj\',...)) - the just-credited row\'s id is the real server id, never origLaConfirmApply\'s own local Date.now()+Math.random() shadow id', async () => {
       const realLedger = await leaveService.listLedger({ empCode: 'CW1' });
       const realRow = realLedger.find((r) => r.remark === 'Round 27 UI test credit');
       if (!realRow) return false;
       return page.evaluate((realId) => LADJ.some((r) => String(r.id) === String(realId)), realRow.id);
+    });
+    await checkAsync('bulk laConfirmApply([\'CW1\',\'CW2\']) ("Change selected (N)" path, Add mode) credits both via one combined request, each getting its own separate real ledger entry', async () => {
+      await page.evaluate(() => { laOpenApply(['CW1', 'CW2']); });
+      await page.waitForSelector('#laVal', { timeout: 5000 });
+      await page.evaluate(() => {
+        document.getElementById('laVal').value = '1';
+        document.getElementById('laRemark').value = 'Bulk PL add test';
+        laConfirmApply(['CW1', 'CW2']);
+      });
+      await page.waitForTimeout(400);
+      const l1 = await leaveService.listLedger({ empCode: 'CW1' });
+      const l2 = await leaveService.listLedger({ empCode: 'CW2' });
+      return l1.some((r) => r.remark === 'Bulk PL add test' && r.days === 1) && l2.some((r) => r.remark === 'Bulk PL add test' && r.days === 1);
+    });
+    await checkAsync('"Set opening balance" mode computes the REAL per-employee delta from the real current PL avail (the page\'s own balances(id).PL.avail - the richer client figure, NOT the server\'s raw ladj sum), not a flat days value - setting CW1 to exactly 10 credits only the real difference', async () => {
+      const rawBefore = await leaveService.balancesFor('CW1');
+      const clientAvailBefore = await page.evaluate(() => balances('CW1').PL.avail);
+      await page.evaluate(() => { S.laMode = 'set'; laOpenApply(['CW1']); });
+      await page.waitForSelector('#laVal', { timeout: 5000 });
+      await page.evaluate(() => {
+        document.getElementById('laVal').value = '10';
+        document.getElementById('laRemark').value = 'Opening balance test';
+        laConfirmApply(['CW1']);
+      });
+      await page.waitForTimeout(400);
+      const rawAfter = await leaveService.balancesFor('CW1');
+      const expectedDelta = Math.round((10 - clientAvailBefore) * 10) / 10;
+      const ledger = await leaveService.listLedger({ empCode: 'CW1' });
+      const row = ledger.find((r) => /Opening balance test/.test(r.remark));
+      return Boolean(row) && row.days === expectedDelta && rawAfter.PL === rawBefore.PL + expectedDelta;
+    });
+    await checkAsync('"Set opening balance" to the SAME value again is a no-op - delta is 0, no new ledger entry, and the request is never even sent (client-side "no change needed" short-circuit)', async () => {
+      const rawBefore = await leaveService.balancesFor('CW1');
+      const clientAvailBefore = await page.evaluate(() => balances('CW1').PL.avail);
+      let requestSeen = false;
+      await page.route('**/leave-ledger', async (route) => { requestSeen = true; await route.continue(); });
+      await page.evaluate(() => { S.laMode = 'set'; laOpenApply(['CW1']); });
+      await page.waitForSelector('#laVal', { timeout: 5000 });
+      await page.evaluate((v) => {
+        document.getElementById('laVal').value = String(v);
+        document.getElementById('laRemark').value = 'No-op opening balance test';
+        laConfirmApply(['CW1']);
+      }, clientAvailBefore);
+      await page.waitForTimeout(300);
+      await page.unroute('**/leave-ledger');
+      const rawAfter = await leaveService.balancesFor('CW1');
+      return !requestSeen && rawAfter.PL === rawBefore.PL;
+    });
+    await checkAsync('bulk laConfirmApply() with 11 codes and no typed count never sends a request - the pure client-side 10+ gate (same as Device Management/Shift Policy)', async () => {
+      let requestSeen = false;
+      await page.route('**/leave-ledger', async (route) => { requestSeen = true; await route.continue(); });
+      const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
+      await page.evaluate((codes) => { S.laMode = 'add'; laOpenApply(codes); }, codes);
+      await page.waitForSelector('#laCountConfirm', { timeout: 5000 });
+      await page.evaluate((codes) => {
+        document.getElementById('laVal').value = '1';
+        document.getElementById('laRemark').value = 'Bulk gate test';
+        laConfirmApply(codes);
+      }, codes);
+      await page.waitForTimeout(400);
+      await page.unroute('**/leave-ledger');
+      await page.evaluate(() => { closeM(); });
+      return !requestSeen;
     });
 
     console.log('='.repeat(70));

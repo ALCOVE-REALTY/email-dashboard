@@ -208,6 +208,49 @@
     };
   }
 
+  // PL Bulk Assign (2026-12, direct instruction) - laOpenApply/laConfirmApply
+  // single-vs-bulk flow, same pattern as Shift/Policy's saOpenApply/
+  // saConfirmApply. "Set opening balance" is a per-employee computed delta
+  // (target - that employee's own current PL avail, read via the real,
+  // already-templated balances()/LADJ - never trusted from stale client
+  // state) sent as an ordinary PL credit with mode:'set' - the server route
+  // re-checks the Owner/Full-access/Payroll-only gate for that mode itself
+  // (structural safety, not just this wrap's own re-validation of the
+  // modal's gates below).
+  function wrapLaConfirmApply() {
+    if (typeof laConfirmApply !== 'function') return;
+    var origLaConfirmApply = laConfirmApply;
+    laConfirmApply = function (codes) {
+      var args = arguments;
+      var mode = S.laMode || 'add';
+      var valEl = byId('laVal'), rmEl = byId('laRemark');
+      var val = valEl ? Number(valEl.value) : NaN;
+      var rm = rmEl ? rmEl.value.trim() : '';
+      if (!isFinite(val) || (mode === 'add' && val === 0)) { if (typeof toast === 'function') toast('Enter a value'); return; }
+      if (!rm) { if (typeof toast === 'function') toast('Remark is mandatory'); return; }
+      if (codes.length > 10) {
+        var countEl = byId('laCountConfirm');
+        if (!countEl || countEl.value.trim() !== String(codes.length)) {
+          if (typeof toast === 'function') toast('Type ' + codes.length + ' to confirm');
+          return;
+        }
+      }
+      var targets = codes.map(function (id) {
+        if (mode === 'set') { return { id: id, days: r1(val - balances(id).PL.avail) }; }
+        return { id: id, days: val };
+      }).filter(function (t) { return t.days !== 0; });
+      if (!targets.length) { if (typeof toast === 'function') toast('No change needed — already at that balance'); return; }
+      runButtonAction(function () {
+        return Promise.all(targets.map(function (t) {
+          return postJson('/api/attendance/leave-ledger', { empCode: t.id, type: 'PL', days: t.days, remark: rm, mode: mode });
+        }));
+      }).then(function () {
+        origLaConfirmApply.apply(this, args);
+        return afterCreate('ladj', function (data) { LADJ = data.ladj; });
+      }).catch(function () {});
+    };
+  }
+
   // ---------------- OUTDOOR DUTY ----------------
 
   // odrApprove(id, edited) - `edited` reads #ef<id>/#et<id>/#er<id> itself
@@ -992,6 +1035,7 @@
   wrapAct();
   wrapCoAct();
   wrapAssignLeave();
+  wrapLaConfirmApply();
   wrapOdrApprove();
   wrapOdrReject();
   wrapOdrNotify();

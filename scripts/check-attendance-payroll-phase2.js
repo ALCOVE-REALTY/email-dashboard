@@ -483,6 +483,23 @@ async function main() {
       const allowed = await callRoute(attendancePayrollRoutes, 'post', '/shift-rules/bulk-assign', { email: process.env.AP_OWNER_EMAIL, body: { effectiveFrom: '2020-01-01', empCodes: ['E1'], policyCode: 'HO' } });
       return blocked.status === 403 && /Owner/.test(blocked.body.error) && allowed.status !== 403 && allowed.body.ok === true;
     });
+    await checkAsync('POST /leave-ledger - mode:"set" (opening balance) succeeds for Full access, an ordinary credit (no mode) is unaffected by the new gate', async () => {
+      const setRes = await callRoute(attendancePayrollRoutes, 'post', '/leave-ledger', { email: 'full@test.local', body: { empCode: 'E1', type: 'PL', days: 2, remark: 'Opening balance gate test', mode: 'set' } });
+      const addRes = await callRoute(attendancePayrollRoutes, 'post', '/leave-ledger', { email: 'full@test.local', body: { empCode: 'E1', type: 'PL', days: 1, remark: 'Ordinary credit, no mode' } });
+      return setRes.status !== 403 && setRes.body.ok === true && addRes.status !== 403 && addRes.body.ok === true;
+    });
+    await checkAsync('POST /leave-ledger - mode:"set" also succeeds for the real Owner', async () => {
+      const r = await callRoute(attendancePayrollRoutes, 'post', '/leave-ledger', { email: process.env.AP_OWNER_EMAIL, body: { empCode: 'E1', type: 'PL', days: 1, remark: 'Owner opening balance gate test', mode: 'set' } });
+      return r.status !== 403 && r.body.ok === true;
+    });
+    // No "mode:'set' is BLOCKED for some role" test exists here on purpose:
+    // apLeaveAssign's own allowedViews (sectionAccessService.js) grants it to
+    // ONLY Owner and Full access today - the same gap already confirmed and
+    // left as-is (2026-12 direct instruction) for 'Payroll only'. Every role
+    // that could even reach this route today is already allowed for 'set',
+    // so this gate is intentionally forward-looking, not yet exercisable by
+    // a genuine 403 case - re-visit this test once a role's view access
+    // actually changes.
     await checkAsync('GET /faces - Full access reaches it (apFaces is not restricted to any narrower role)', async () => (await callRoute(attendancePayrollRoutes, 'get', '/faces', { email: 'full@test.local' })).status !== 403);
     await checkAsync('GET /faces/:empCode/debug - Full access gets 403 (Owner-only, stricter than the normal apFaces view gate)', async () => (await callRoute(attendancePayrollRoutes, 'get', '/faces/:empCode/debug', { email: 'full@test.local', params: { empCode: 'E1' } })).status === 403);
     await checkAsync('GET /faces/:empCode/debug - the real Owner reaches it and gets the real pairwise-distance forensics for E1 (2 templates)', async () => {
