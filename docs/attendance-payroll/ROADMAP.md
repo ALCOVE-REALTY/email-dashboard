@@ -428,6 +428,78 @@ NOT required to start the pilot, since the pilot runs on the CURRENT
 employees - those items harden the punch flow for the FULL population launch,
 not the 5-7-person pilot itself.
 
-Total go-live-scope ETA from here: **~1.5-2 weeks**, SQL-merge and
-C19/C20/C21's screenshot-acceptance work being the two most unpredictable
-pieces.
+Total go-live-scope ETA from here (superseded by the parallel-work plan
+below, kept here for the original serial-order reference): **~1.5-2 weeks**,
+SQL-merge and C19/C20/C21's screenshot-acceptance work being the two most
+unpredictable pieces.
+
+## Safety tag + parallel work (2026-12-12, direct instruction)
+
+**Local-only git tag `safe-before-parallel-2026-12-12`** (annotated, NOT
+pushed) created at commit `1c897ae` (the Outdoor Access collapse-bug fix -
+the last clean, committed, fully-gated work before this parallel batch
+started) - a rollback point to come back to (with Subhodeep's explicit OK)
+if anything in the parallel batch below goes wrong.
+
+**Parallel rules broadened** (direct instruction, this entry widens
+`CLAUDE.md`'s "Parallel rules — SQL driver/migration ONLY" section, which
+until now was a one-time SQL-only exception to the project's blanket
+no-sub-agents rule) - **3-way split for the employee-app go-live push**:
+
+- **Main session (Claude, this session)** - owns every shared/server file
+  (`punchService.js`, `apStore.js`, `attendancePayrollRoutes.js`/
+  `attendxRoutes.js`, `apConsoleBridgeWrite.js`, `faceTemplateService.js`,
+  and anything else both agents' work would otherwise collide on). Order:
+  (1) finish the in-flight batch - Leave overlay fix in `attendanceEngine.js`
+  + the new Attendance Report feature + the Outdoor Access bulk-grant
+  collapse-bug fix (already committed `1c897ae` - carried here as the
+  pre-parallel baseline, not re-done); (2) Face B - async SFace verify
+  queue + punchService wiring + "Under review" + HR alert; (3)
+  FACE_SECURITY.md server-side items only - #4 server one-time nonce, #5
+  GPS minimum-accuracy reject, #2 step-up liveness (server side); (4) merge
+  BOTH agents' work (SQL + UI) into this branch, regenerate the demo-sync
+  patch whitelist, run the full gate, commit - main session only, per the
+  rule below.
+- **Agent 1 (SQL)** - already running in its own worktree/branch, under the
+  pre-existing narrow exception (unchanged scope): SQL driver + migration
+  only. 4/4 normalized stores done (see above); next is getting the KV
+  adapter + all 4 normalized stores merge-ready, `test_ap_*` MySQL tables
+  only (never production `ap_*`), a merge plan + diff summary handed to
+  main session - the agent never merges itself.
+- **Agent 2 (UI)** - NEW, its own worktree/branch: D24 (AttendX spinners),
+  Bulk photo registration UI (Item A - if a new server API is needed, the
+  agent writes the interface/contract and hands it to main session rather
+  than adding server code itself), FACE_SECURITY.md client-side items only
+  (#9 multi-face-in-frame reject, #3 virtual-camera label + desktop-punch
+  block), then C19 style-parity work. Touches ONLY its own feature's hunk
+  in `demo-engine.js` each time (never another feature's lines), one
+  commit per feature, any shared-server-file need is listed back to main
+  session rather than edited directly.
+
+**Standing rules for this 3-way split** (direct instruction):
+1. At most ONE CPU-heavy job (full gate / a benchmark / a face-model run)
+   running anywhere across all 3 sessions at a time - an agent runs only
+   its OWN related suite day-to-day; the FULL gate runs only in the main
+   session, and only right before a merge.
+2. **Merge happens in the main session only** - merge an agent's branch in
+   → run the full gate → commit on a clean pass, or revert the merge on a
+   failed gate. Neither agent ever merges into `feature/attendance-payroll`
+   itself.
+3. Off-limits to both agents, same as always: port 3000, the real
+   `store.json`/production DB, `git push`, merging to `main`, deploying.
+4. Each agent reports a short status twice a day (what's done, what's
+   left, any blocker) - not a running narration, two checkpoints.
+5. **C21 (the real WI menu mount) - its diff is shown to Subhodeep BEFORE
+   it's applied**, not folded silently into a routine commit.
+
+**Revised total ETA** (parallel, superseding the serial ~1.5-2 week figure
+above): main session's own queue (Leave overlay + Attendance Report, Face
+B, FACE_SECURITY server items, then the 2 merges + final gate) is
+~4-5 days; Agent 2's queue (D24 + bulk photo UI + FACE_SECURITY client
+items + C19) running concurrently is ~3-4 days; Agent 1's SQL merge-ready
+handoff is largely already done, finishing in ~1 day. Critical path is
+main session's own sequential work plus the 2 merge/gate passes at the
+end (not fully parallelizable, since both agents' work lands through main
+session one at a time) - **~5-6 days to the same go-live-scope finish
+line**, down from ~1.5-2 weeks serial, with C19/C20/C21 screenshot-
+acceptance remaining the least predictable single piece.

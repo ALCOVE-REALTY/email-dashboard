@@ -195,31 +195,58 @@ do any part of it, research-only or otherwise. This supersedes the general rule 
 project specifically: here, the answer to "should I spawn a helper for this" is always
 no, full stop.
 
-## Parallel rules — SQL driver/migration ONLY (2026-12, direct instruction,
-bounded override of the "No sub-agents" rule above)
+## Parallel rules — SQL driver/migration + UI agent (2026-12, direct
+instruction, bounded override of the "No sub-agents" rule above)
 
 The blanket "No sub-agents/background agents" rule above still applies to EVERY
-other task in this project. This is a narrow, explicit, one-time exception for the
-SQL driver/migration work only - NOT a general re-authorization. A future request
-for a different parallel agent needs its own fresh, explicit sign-off; this entry
-does not imply standing permission (confirmed directly: scoped to "Shudhu SQL
-driver/migration", not a general loosening).
+other task in this project. This is a narrow, explicit exception for exactly
+TWO named parallel agents (SQL driver/migration, and - widened 2026-12-12,
+direct instruction, "ei 2 agent" - a second, UI-only agent for the employee-app
+go-live push), each in its own isolated git worktree/branch - NOT a general
+re-authorization. A future request for a DIFFERENT parallel agent, or a third
+one beyond these two, needs its own fresh, explicit sign-off; this entry does
+not imply standing permission.
 
-1. Main session (Claude) keeps all shared files: `apConsoleBridgeWrite.js`,
-   `demo-engine.js`, `attendancePayrollRoutes.js`, `apStore.js`, `punchService.js`,
-   plus Attendance & Payroll's face-recognition "B" work (the async SFace queue).
-2. One agent, in its own isolated git worktree/branch: SQL driver + migration only,
-   touching only its own new files (sql driver, migrations, tests). A needed
-   shared-file change is listed back to the main session - the agent never edits a
-   shared file directly.
-3. The agent's own tests: a separate port, a temp store, MySQL `test_ap_*` tables
-   only - never production `ap_*`, never the real `store.json`, never port 3000.
-4. CPU-heavy work: one at a time across BOTH sessions - the agent asks the main
-   session before starting anything heavy. The existing laptop-overload/heavy-job
-   rule applies to it too.
-5. Merge: main session only - merge → full gate → commit on a clean pass, revert
-   the merge on failure.
-6. Push / merge to main / deploy: Subhodeep's explicit OK only, same as always.
+A local-only git tag, `safe-before-parallel-2026-12-12` (not pushed), marks the
+last clean commit before this 3-way split started - see ROADMAP.md's "Safety
+tag + parallel work" section for the rollback point and the full task split.
+
+1. Main session (Claude) keeps all shared/server files: `apConsoleBridgeWrite.js`,
+   `demo-engine.js`'s own shared scaffolding, `attendancePayrollRoutes.js`/
+   `attendxRoutes.js`, `apStore.js`, `punchService.js`, `faceTemplateService.js`,
+   plus Attendance & Payroll's face-recognition "B" work (the async SFace queue)
+   and the FACE_SECURITY.md SERVER-side items (#4 nonce, #5 GPS min-accuracy,
+   #2 step-up server side).
+2. **Agent 1 (SQL)**, in its own isolated git worktree/branch: SQL driver +
+   migration only, touching only its own new files (sql driver, migrations,
+   tests). A needed shared-file change is listed back to the main session - the
+   agent never edits a shared file directly.
+3. **Agent 2 (UI)**, in its own isolated git worktree/branch: D24 (AttendX
+   spinners), Bulk photo registration UI (Item A - writes the server API
+   interface/contract and hands it to main session if one is needed, never
+   adds server code itself), FACE_SECURITY.md CLIENT-side items only (#9
+   multi-face-in-frame reject, #3 virtual-camera label + desktop-punch block),
+   then C19 style-parity work. Touches ONLY its own feature's own hunk in
+   `demo-engine.js` each time (never another feature's lines, never a shared
+   server file), one commit per feature. **C21 (the real WI menu mount) - its
+   diff is shown to Subhodeep BEFORE being applied**, not folded silently into
+   a routine commit.
+4. Each agent's own tests: SQL - a separate port, MySQL `test_ap_*` tables only
+   (never production `ap_*`); UI - the normal `check-*.js`/headless-UI
+   convention against a fake store, same as every other test in this project.
+   Neither agent ever touches the real `store.json` or port 3000.
+5. CPU-heavy work: at most ONE across ALL THREE sessions (main + both agents)
+   at a time - an agent runs only its own related suite day-to-day; the agent
+   asks the main session before starting anything genuinely heavy (a full
+   gate, a benchmark, a face-model run). The existing laptop-overload/heavy-job
+   rule applies to both agents too.
+6. Merge: main session only - merge an agent's branch in → full gate → commit
+   on a clean pass, revert the merge on failure. Neither agent ever merges into
+   `feature/attendance-payroll` itself.
+7. Push / merge to main / deploy: Subhodeep's explicit OK only, same as always -
+   this applies to both agents, with zero exception.
+8. Each agent reports a short status twice a day (what's done, what's left, any
+   blocker) - two checkpoints, not a running narration.
 
 ## Every SUBH section page opens instantly — STANDING RULE (2026-11, direct instruction)
 
