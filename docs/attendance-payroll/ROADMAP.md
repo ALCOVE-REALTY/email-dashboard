@@ -244,6 +244,65 @@ shudhu Subhodeep DB details dile shuru, nijer theke na):
       `001_schema.sql` tables, and which parts (e.g. `leaveRequestService.js`'s own
       balance/cap-math aggregate queries) are flagged as genuinely needing real data
       to verify correctly rather than being guessed at with no DB to check against.
+    - **DONE, real-verified (normalized-stores round 1-4/4)**: all 4 - punches,
+      outdoor_requests, audit, leave_requests - are now built as real SQL services
+      (`src/attendancePayroll/sql/apPunchesSqlService.js` /
+      `apOutdoorRequestsSqlService.js` / `apAuditSqlService.js` /
+      `apLeaveRequestsSqlService.js`), each real-verified against the actual
+      `test_ap_*` tables. See each one's own commit for details. NOT wired into
+      any `ap_*Service.js`/route yet - same isolation convention as holidays/KV.
+  - **Merge-readiness pass (2026-12, same parallel worktree agent, after real
+    `test_ap_*` MySQL credentials became available in this worktree's own
+    `.env.local`)** - re-ran every one of this round's 7
+    `check-attendance-payroll-{sql-*,kv-holidays-parity}.js` suites for the
+    FIRST time against a real connection (previous rounds' own "0 skipped"
+    results only applied to `check-attendance-payroll-sql-leave-requests.js`,
+    which force-sets `AP_LOCAL_STORE=1` itself for its own roster/ledger
+    fixture needs and so was the only suite that happened to pick up the real
+    credentials already present in `.env.local` - every other suite still
+    needs `AP_LOCAL_STORE=1` set in the ambient environment to actually
+    connect, by design, same structural guard as always):
+    - All 7 pass clean against real `test_ap_*` tables when run with
+      `AP_LOCAL_STORE=1` set: holidays 16/16, generic KV 29/29 (incl. the
+      real concurrent nx-claim/incr proofs, now against THIS repo's own
+      `test_ap_kv`/`test_ap_sets`, not just the earlier disposable scratch
+      MySQL instance), punches 11/11, outdoor-requests 11/11, audit 12/12,
+      leave-requests 31/31 (1 skipped - pre-existing, unrelated
+      `./imageDecodeService` gap, not this round's code), kv-holidays-parity
+      8/8 (confirmed byte-identical between the local-file client and
+      `apKvSqlClient` for real, not just against the earlier scratch instance).
+    - **Real bug found + fixed**: `check-attendance-payroll-kv-holidays-
+      parity.js` was the one suite in this round that never got the
+      explicit `process.exit()` fix the other 6 suites already carry (a
+      real mysql2 pool's open sockets keep the process alive forever after
+      `main()` resolves) - it always LOOKED like a clean skip before (no
+      real credentials were ever available to exercise this path until
+      now), so the hang was never actually observed. Fixed with the same
+      `main().then(() => process.exit(...)).catch(...)` pattern; re-
+      verified clean exit under an explicit timeout.
+    - One isolated, non-reproducing flake was observed once in
+      `check-attendance-payroll-sql-leave-requests.js`
+      (`wfhApprovedRecordFor` boundary case) during a run that happened to
+      coincide with the kv-holidays-parity hang above still running in the
+      background against the same MySQL instance - 9 of 10 total runs since
+      (across this pass) were clean. Not logged to `scripts/flaky-tests.md`
+      (that file is explicitly scoped to the full `run-pre-push-checks.js`
+      gate, which this isolated-worktree SQL suite is not part of yet) -
+      flagged here instead as a watch item for whoever wires this suite
+      into the real gate.
+    - **Schema gap confirmed, still open**: the real production `ap_punches`
+      table (created earlier, before `frame_consistency_max` was added to
+      `001_schema.sql` in the punches round) almost certainly still lacks
+      that column for real in `alcove_attendance` - `001_schema.sql` itself
+      already has the fix, but the matching `ALTER TABLE ap_punches ADD
+      COLUMN frame_consistency_max DECIMAL(6,3) NULL` against the actual
+      production table has NOT been run (same as the punches round's own
+      commit already flagged) - needed before punches ever cuts over to SQL
+      in production. Not applied here (production DDL, main session's own
+      call + explicit sign-off).
+    - `apStore.js`'s own routing diff (the `AP_KV_SQL_ENABLED=1` branch) is
+      still not written into `apStore.js` itself (shared file) - see this
+      round's final report (SubagentHandback) for the exact diff text.
   - **Deploy = single container (IT confirmed 2026-12-10 for the current deployment;
     re-confirmation of whether this ever changes is PENDING with IT as of this same
     date - Subhodeep asked again specifically to be sure before anything below relies on
