@@ -89,6 +89,7 @@ async function main() {
   await ruleVersionEngine.setAssignment({ effectiveFrom: EFF, empCode: 'CW2', policyCode: 'HO', by: OWNER_EMAIL });
 
   const THIRD_MON = nextDateForWeekday(1, nextDateForWeekday(2, NEXT_MON, payCycleService), payCycleService); // the Monday after NEXT_MON
+  const CLEAN_MON = nextDateForWeekday(1, nextDateForWeekday(2, THIRD_MON, payCycleService), payCycleService); // the Monday after THIRD_MON - deliberately clean of every other seed below, for the Attendance Report tests
 
   await leaveService.creditLedger({ empCode: 'CW1', type: 'PL', days: 2, remark: 'seed', by: OWNER_EMAIL });
   const pendingLeave = await leaveRequestService.createRequest({ empCode: 'CW1', type: 'PL', from: MON, to: MON, reason: 'approve-me', by: 'CW1' });
@@ -127,6 +128,17 @@ async function main() {
   const punchService = require('../src/attendancePayroll/punchService');
   const punchSiteSeed = await punchService.saveRecord({
     id: 'seed-punch-1', empCode: 'CW1', type: 'IN', serverTs: Date.now(), shiftDate: MON,
+    lat: 22.5517, lng: 88.3516, accuracyM: 12, mode: 'OFFICE', officeId: siteSeed.record.id,
+    distanceM: 5, outdoorAccessId: null, duty: null, site: siteSeed.record.name,
+    face: { score: 92, dist: 0.3, liveScore: 0.95, livenessMode: 'ai', challenge: null, spoofSuspected: false, frameConsistencyMax: 0.1 },
+    clientTimestamp: new Date().toISOString()
+  });
+  // A SECOND real punch, on CLEAN_MON (deliberately clean of every leave/
+  // outdoor-request seed above) - for the Attendance Report tests below,
+  // which need a real server-computed "Present, punch-in but no OUT yet"
+  // day, not a day that collides with pendingLeave's own MON-to-MON window.
+  const arPunchSeed = await punchService.saveRecord({
+    id: 'ar-seed-punch-1', empCode: 'CW1', type: 'IN', serverTs: Date.now(), shiftDate: CLEAN_MON,
     lat: 22.5517, lng: 88.3516, accuracyM: 12, mode: 'OFFICE', officeId: siteSeed.record.id,
     distanceM: 5, outdoorAccessId: null, duty: null, site: siteSeed.record.name,
     face: { score: 92, dist: 0.3, liveScore: 0.95, livenessMode: 'ai', challenge: null, spoofSuspected: false, frameConsistencyMax: 0.1 },
@@ -857,6 +869,44 @@ async function main() {
       const viewText = await page.evaluate(() => document.getElementById('view').innerText);
       const reset = await page.evaluate(() => { S.rf.site = 'All'; render(); return true; });
       return reset && /No live punches yet/.test(viewText);
+    });
+
+    console.log('='.repeat(70));
+    console.log('Attendance Report (Decision 2, 2026-12) - console-only, server-fetched Daily Detail / Monthly Muster report - the ONE accepted exception to the templated-globals pattern (see CLAUDE.md), never a client-side evalDay port');
+    console.log('='.repeat(70));
+    await checkAsync('selecting "Attendance (Punch IN/OUT)" as the Request type fetches the real employee/site lists then the real report via reportsService\'s own route - the real seeded CW1 punch (IN at Seed Office on CLEAN_MON, no OUT yet) renders as one real Daily Detail row, with no fetch error', async () => {
+      await page.evaluate((mon) => { go('reports'); S.rf.from = mon; S.rf.to = mon; S.rf.type = 'AttendanceReport'; S.ar.emps = ['CW1']; arOnTypeChange(); render(); }, CLEAN_MON);
+      await page.waitForFunction(() => S.ar.loading === false && AR_META_LOADED === true, { timeout: 5000 });
+      const err = await page.evaluate(() => S.ar.error);
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      const rows = await page.evaluate(() => AR_ROWS.slice());
+      return !err && /Attendance \(Punch IN\/OUT\) report/.test(viewText) && rows.length === 1 && rows[0].empCode === 'CW1' && Boolean(rows[0].firstIn) && !rows[0].lastOut;
+    });
+    await checkAsync('arSetView(\'muster\') switches to the real Monthly Muster table - the SAME employee (CW1) appears with a real per-date musterCode row, computed by the SAME reportsService/attendanceEngine call, never a second client-side computation', async () => {
+      await page.evaluate(() => { arSetView('muster'); });
+      await page.waitForTimeout(200);
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      const emps = await page.evaluate(() => AR_EMPS_OUT.slice());
+      return /Monthly muster/.test(viewText) && emps.some((e) => e.empCode === 'CW1');
+    });
+    await checkAsync('Export CSV/XLSX build the real export URL with the correct format/filetype/date-range query params and hit the SAME real server export route - never a client-generated file', async () => {
+      const [download] = await Promise.all([
+        page.waitForEvent('download', { timeout: 5000 }),
+        page.evaluate(() => { arExport('muster', 'xlsx'); })
+      ]);
+      const url = download.url();
+      return /\/reports\/attendance-summary\/export/.test(url) && /format=muster/.test(url) && /filetype=xlsx/.test(url) && url.includes('from=' + CLEAN_MON) && url.includes('to=' + CLEAN_MON);
+    });
+    await checkAsync('an employee/sites fetch failure shows the real error card with a Retry button, never a silent blank report - Retry recovering once the route works again restores the real data', async () => {
+      await page.route('**/api/attendance/reports/attendance-summary/sites', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'simulated failure' }) }));
+      await page.evaluate(() => { AR_META_LOADED = false; arOnTypeChange(); });
+      await page.waitForFunction(() => S.ar.loading === false && Boolean(S.ar.error), { timeout: 5000 });
+      const errCardText = await page.evaluate(() => document.getElementById('view').innerText);
+      await page.unroute('**/api/attendance/reports/attendance-summary/sites');
+      await page.evaluate(() => { arFetch(); });
+      await page.waitForFunction(() => S.ar.loading === false && !S.ar.error, { timeout: 5000 });
+      const recovered = await page.evaluate(() => AR_ROWS.length > 0);
+      return /simulated failure/.test(errCardText) && recovered;
     });
 
     console.log('='.repeat(70));

@@ -172,6 +172,50 @@ This narrows (does not replace) the original 2026-12 "get my OK before adding
 anything new to the approved-patch list" instruction, which still applies in full
 to the second tier above.
 
+## Attendance Report — accepted exception to the V.xxx-view pattern (2026-12,
+direct instruction)
+
+Almost every Attendance & Payroll/AttendX screen (console + employee app) follows
+one architecture: `apBridgeService.js`/`apConsoleBridgeService.js` template real
+server data into `demo-engine.js`'s own top-level globals (EMPS/PUNCHES/LEAVES/
+RV/SITES/ODA/ODR/FACES/DEPTS/LADJ/PRIOR/HRUSERS/POLICY) once, server-side, before
+the script is ever served - every view (`V.xxx`) then just reads those
+already-real, already-in-memory globals client-side, with no further `fetch()`
+needed per view.
+
+**The Attendance Report (server-side `reportsService.attendanceReportData` +
+`/reports/attendance-summary/*` routes, with its own client-side `fetch()` from
+inside `V.reports`) is a deliberate, approved exception to that pattern** - not
+an oversight, not a second architecture that should eventually be unified away.
+Why:
+
+1. **Report and payroll must share one engine, so the numbers always match.**
+   `reportsService.attendanceReportData` calls the SAME `attendanceEngine.evalDay`/
+   `summ` the real payroll run uses - a client-side port of `evalDay` (reading the
+   bridged PUNCHES/RV globals and recomputing attendance status in the browser)
+   would be a SECOND implementation of that engine, and the two would eventually
+   drift (a late rule-version fix, a half-day threshold tweak) - a report
+   showing different numbers than the payslip it's supposed to explain is worse
+   than one extra network round trip.
+2. **Scale.** The bridged PUNCHES global is already one employee's (or, in the
+   console, the WHOLE scoped roster's) raw punch rows - a Daily Detail/Monthly
+   Muster report for up to 500 employees x a full pay cycle is exactly the kind
+   of bulk, filtered, paginated computation that belongs server-side, not
+   something to also hold fully expanded in every page's own in-memory globals
+   (see the "Scale note" in `docs/attendance-payroll/ROADMAP.md` for the related,
+   still-open question about PUNCHES itself being pared down for this same
+   reason).
+3. **One filtered fetch, not a growing client-side engine.** The report's own
+   filter/date-range/employee-scope/Daily-vs-Monthly toggle maps naturally to
+   query params on one route and one server-side computation pass - replicating
+   that filtering logic against an already-fully-loaded client array would just
+   be the same computation done twice, with no benefit.
+
+This is the ONLY view in Attendance & Payroll that works this way - every other
+report/screen stays on the templated-globals pattern above. A future screen
+needing the same kind of thing (a bulk, filtered, payroll-engine-backed report)
+should follow THIS pattern, not the templated-globals one.
+
 ## Sub-agent/fork scope — HARD RULE (2026-11, direct instruction)
 
 Found live: a research-only fork, spawned purely to read code and report back, went
