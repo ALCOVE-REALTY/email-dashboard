@@ -176,6 +176,38 @@ async function main() {
     if (!ready) { console.log('[FAIL] page never became ready - aborting'); process.exit(1); }
 
     console.log('='.repeat(70));
+    console.log('hrEmail identity bootstrap (2026-12 LIVE BUG FIX, real browser) - the real session email always overwrites localStorage.attendx_hruser on load, never just a fallback');
+    console.log('='.repeat(70));
+    await checkAsync('fresh browser (no attendx_hruser in localStorage at all) - hrUser() resolves to the REAL session owner, not an unmatched/undefined user', async () => {
+      const email = await page.evaluate(() => localStorage.getItem('attendx_hruser'));
+      const resolved = await page.evaluate(() => { const u = hrUser(); return u ? u.email : null; });
+      return email === OWNER_EMAIL && resolved === OWNER_EMAIL;
+    });
+    await checkAsync('stale localStorage with a DIFFERENT HR user\'s email (shared-PC scenario) - reloading the page overwrites it to the CURRENT real session owner, hrUser() never resolves to the stale other person', async () => {
+      await page.evaluate(() => { localStorage.setItem('attendx_hruser', 'someone.else@test.local'); });
+      await page.reload();
+      await page.waitForTimeout(2500);
+      const readyAgain = await page.evaluate(() => typeof act === 'function' && typeof EMPS !== 'undefined');
+      if (!readyAgain) return false;
+      const email = await page.evaluate(() => localStorage.getItem('attendx_hruser'));
+      const resolved = await page.evaluate(() => { const u = hrUser(); return u ? u.email : null; });
+      return email === OWNER_EMAIL && email !== 'someone.else@test.local' && resolved === OWNER_EMAIL;
+    });
+    // "S.hrEmail is display-only, the server never trusts a client-
+    // supplied identity" is proven structurally, not by a live test
+    // here: canSee()/hrUser() gate which VIEWS the client even renders
+    // (so deliberately mismatching S.hrEmail mid-test would break
+    // navigation itself, a self-defeating way to test this), but EVERY
+    // write route in attendancePayrollRoutes.js resolves "who did this"
+    // from req.hrUser.email alone (the real signed hrAuth session this
+    // test's own middleware fixes to OWNER_EMAIL) - confirmed by reading
+    // every route in that file: none of them ever reads an identity
+    // field from the request body. Every write test below this point
+    // already proves it in practice (each one's real server record/
+    // audit entry comes back attributed to OWNER_EMAIL, never anything
+    // the page's own JS state could have claimed).
+
+    console.log('='.repeat(70));
     console.log('act() - real server-first decide, click-driven (spinner proof)');
     console.log('='.repeat(70));
     await checkAsync('navigating to the real HR Leave Applications view shows the seeded Pending request with an Approve button', async () => {

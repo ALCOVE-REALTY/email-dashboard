@@ -170,6 +170,25 @@ async function buildTemplatedConsoleScript(hrEmail) {
   const meId = (me && me.employeeId) || (emps[0] && emps[0].id) || '';
   src = src.replace(/let ME=\(\(\)=>\{[\s\S]*?\}\)\(\);/, 'let ME=' + jsLiteral(meId) + ';');
 
+  // hrEmail (2026-12, live bug fix) - the demo's own "who's logged in"
+  // identity (HRUSERS.find(u=>u.email===S.hrEmail), used ONLY for which
+  // buttons/views this page SHOWS - every real write/read route already
+  // re-checks req.hrUser.email from the real signed hrAuth session,
+  // independent of this) used to rely on localStorage.attendx_hruser
+  // ALONE, falling back to a hardcoded literal only when it was empty -
+  // nothing ever seeded that key from the REAL session, so it silently
+  // broke for anyone whose browser never had it set (a first-ever visit)
+  // or who shared a PC with a stale OTHER HR user's email still in it.
+  // The real session email (this function's own `hrEmail` param, already
+  // authenticated by hrAuth.requireHrAuth before this ever runs) now
+  // ALWAYS overwrites localStorage on load - never just a fallback - so a
+  // fresh browser, a stale/shared-PC value, or switching accounts on the
+  // same browser all correctly show the CURRENT real user, every load.
+  src = src.replace(
+    /hrEmail:\(\(\)=>\{try\{return localStorage\.getItem\('attendx_hruser'\)\|\|'owner@yourcompany\.example'\}catch\(_\)\{return 'owner@yourcompany\.example'\}\}\)\(\)/,
+    'hrEmail:(()=>{try{localStorage.setItem(\'attendx_hruser\',' + jsLiteral(hrEmail) + ')}catch(_){}return ' + jsLiteral(hrEmail) + '})()'
+  );
+
   src = src.replace(/const EMPS=\[[\s\S]*?\];\nconst UPPER=/, 'const EMPS=' + jsLiteral(emps) + ';\nconst UPPER=');
   src = src.replace(
     /let PUNCHES=\[\];try\{PUNCHES=JSON\.parse\(localStorage\.getItem\('attendx_punches'\)\|\|'\[\]'\)\}catch\(_\)\{\}/,

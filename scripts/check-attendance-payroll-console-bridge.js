@@ -199,6 +199,30 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('hrEmail identity bootstrap (2026-12 LIVE BUG FIX) - the real session email always overwrites localStorage, never just a fallback');
+    console.log('='.repeat(70));
+    await checkAsync('the templated script ALWAYS overwrites localStorage.attendx_hruser with the real session email (never a conditional/fallback form) - covers a fresh browser with nothing stored yet', async () => {
+      fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
+      const t = await apConsoleBridgeService.buildTemplatedConsoleScript('owner@alcoverealty.in');
+      new Function(t.script); // eslint-disable-line no-new-func
+      return t.script.includes("localStorage.setItem('attendx_hruser',\"owner@alcoverealty.in\")") &&
+        t.script.includes('return "owner@alcoverealty.in"})()') &&
+        !t.script.includes('owner@yourcompany.example'); // the demo's own placeholder default never survives templating
+    });
+    await checkAsync('a DIFFERENT real session email templates to that SAME different email, not a hardcoded value - covers a shared PC whose localStorage still has a stale OTHER HR user\'s email: the templated code unconditionally overwrites it to the CURRENT real session on load, never leaves the stale one in place', async () => {
+      fakeAccess = { permission: 'Approvals only', active: true, isOwner: false, readOnly: true, allowedViews: [] };
+      const t = await apConsoleBridgeService.buildTemplatedConsoleScript('hod.finance@alcoverealty.in');
+      new Function(t.script); // eslint-disable-line no-new-func
+      return t.script.includes("localStorage.setItem('attendx_hruser',\"hod.finance@alcoverealty.in\")") &&
+        t.script.includes('return "hod.finance@alcoverealty.in"})()');
+    });
+    await checkAsync('no active section-access grant (no real session reaching this far) -> ok:false, no script at all - never templates an hrEmail for someone with no access', async () => {
+      fakeAccess = { permission: null, active: false, isOwner: false, readOnly: false, allowedViews: [] };
+      const result = await apConsoleBridgeService.buildTemplatedConsoleScript('stranger@alcoverealty.in');
+      return result.ok === false && !result.script;
+    });
+
+    console.log('='.repeat(70));
     console.log('Routes - GET /console-preview and /console-engine.js (gate + real wiring)');
     console.log('='.repeat(70));
     const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');
