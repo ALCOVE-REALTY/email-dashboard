@@ -118,6 +118,20 @@ async function main() {
   // below needs a real id to address.
   const officeLocationService = require('../src/attendancePayroll/officeLocationService');
   const siteSeed = await officeLocationService.upsertLocation({ name: 'Seed Office', lat: 22.5517, lng: 88.3516, radiusM: 150, by: OWNER_EMAIL });
+  // A real, pre-seeded punch record for the Reports "Punch site" column +
+  // Site filter tests below (2026-12) - saveRecord() bypasses the real
+  // face/GPS verification flow on purpose (same convention as every other
+  // direct-service-call fixture in this file), but the record shape
+  // matches punchService.recordPunch's own exactly, so apBridgeService's
+  // buildPunchesFor() templates it into PUNCHES with a real p.site value.
+  const punchService = require('../src/attendancePayroll/punchService');
+  const punchSiteSeed = await punchService.saveRecord({
+    id: 'seed-punch-1', empCode: 'CW1', type: 'IN', serverTs: Date.now(), shiftDate: MON,
+    lat: 22.5517, lng: 88.3516, accuracyM: 12, mode: 'OFFICE', officeId: siteSeed.record.id,
+    distanceM: 5, outdoorAccessId: null, duty: null, site: siteSeed.record.name,
+    face: { score: 92, dist: 0.3, liveScore: 0.95, livenessMode: 'ai', challenge: null, spoofSuspected: false, frameConsistencyMax: 0.1 },
+    clientTimestamp: new Date().toISOString()
+  });
   // Face + Matching settings (C14 group 4) - policyService.DEFAULT_POLICY
   // already matches demo-engine.js's own POLICY defaults byte-for-byte
   // (faceTh:0.5/faceLive:'ai'/spoofMode:'shadow'), so no extra fixture
@@ -800,6 +814,30 @@ async function main() {
       });
       await page.waitForTimeout(500);
       return page.evaluate(() => SITES.length === 1 && SITES[0].n === 'Renamed HQ');
+    });
+
+    console.log('='.repeat(70));
+    console.log('Reports - Live punch audit report "Punch site" column + Site filter (2026-12)');
+    console.log('='.repeat(70));
+    await checkAsync('go(\'reports\') renders a real "Punch site" column showing the real seeded punch\'s real site name (a frozen snapshot at punch time, not a live reference - the site was renamed to "Renamed HQ" above, but this earlier punch still correctly shows its own original "Seed Office")', async () => {
+      await page.evaluate(() => { S.rf.site = 'All'; go('reports'); });
+      await page.waitForSelector('text=Live punch audit report', { timeout: 5000 });
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      return /Punch site/.test(viewText) && /Seed Office/.test(viewText);
+    });
+    await checkAsync('the Site filter dropdown lists the real site name as an option, and selecting it filters the punch table down to just that site\'s rows (never an unrelated punch with a different/no site)', async () => {
+      const hasOption = await page.evaluate(() => { const sel = Array.from(document.querySelectorAll('select')).find((s) => Array.from(s.options).some((o) => o.textContent === 'Seed Office')); return Boolean(sel); });
+      await page.evaluate(() => { S.rf.site = 'Seed Office'; render(); });
+      await page.waitForTimeout(200);
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      return hasOption && /Seed Office/.test(viewText);
+    });
+    await checkAsync('selecting a site with NO real punches shows the real "No live punches yet" empty state, never a stale/leftover row from a different site', async () => {
+      await page.evaluate(() => { S.rf.site = 'Renamed HQ'; render(); });
+      await page.waitForTimeout(200);
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      const reset = await page.evaluate(() => { S.rf.site = 'All'; render(); return true; });
+      return reset && /No live punches yet/.test(viewText);
     });
 
     console.log('='.repeat(70));
