@@ -223,6 +223,27 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('LIVE BUG FIX - SITES/ODA (and every other real-backed global) localStorage override, widened per direct instruction ("shob variable check koro, shudhu SITES/ODA na") - same fix as the employee-app bridge, applied identically here');
+    console.log('='.repeat(70));
+    await checkAsync('restore() is narrowed to COAPP/WISH only in the console-bridged script too - every real-backed field is dropped from its own localStorage fold-in', async () => {
+      fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
+      const t = await apConsoleBridgeService.buildTemplatedConsoleScript('owner@alcoverealty.in');
+      return t.script.includes("function restore(){try{const o=JSON.parse(localStorage.getItem('attendx_core4')||'null');if(!o)return;if(o.COAPP)COAPP=o.COAPP;if(o.WISH)WISH=o.WISH}catch(_){}}") &&
+        !t.script.includes("const rd=(k,d)=>");
+    });
+    await checkAsync('SITES\'/ODA\'s own standalone inline restores and the storage listener\'s FACES-specific re-read are all gone in the console-bridged script too', async () => {
+      fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
+      const t = await apConsoleBridgeService.buildTemplatedConsoleScript('owner@alcoverealty.in');
+      return !t.script.includes('if(Array.isArray(sv)&&sv.length)SITES=sv') && !t.script.includes('if(Array.isArray(ov))ODA=ov') &&
+        !t.script.includes("e.key==='attendx_faces'");
+    });
+    await checkAsync('every stale real-backed localStorage key is explicitly deleted on load in the console-bridged script too ("purono stale localStorage key muche dao")', async () => {
+      fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
+      const t = await apConsoleBridgeService.buildTemplatedConsoleScript('owner@alcoverealty.in');
+      return t.script.includes("try{['attendx_sites','attendx_oda','attendx_odr','attendx_punches','attendx_faces'].forEach(function(k){localStorage.removeItem(k)})}catch(_){}\nrestore();if(!emp(ME))ME='ALC1042';");
+    });
+
+    console.log('='.repeat(70));
     console.log('Routes - GET /console-preview and /console-engine.js (gate + real wiring)');
     console.log('='.repeat(70));
     const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');

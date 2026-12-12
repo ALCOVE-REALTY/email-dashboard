@@ -309,6 +309,63 @@ async function buildFaces(empCodes) {
   return faces;
 }
 
+// Real-backed demo globals (ME/EMPS/PUNCHES/LEAVES/HOL/HOLT/RV/SITES/ODA/
+// ODR/FACES/DEPTS/LADJ/PRIOR/POLICY/HRUSERS) are all templated with real
+// server data above - but the demo's own client-side persist()/restore()
+// pair, plus two standalone per-key restores (SITES/ODA's own inline
+// try/catch, sitting right after each one's own declaration) and a
+// cross-tab 'storage' event re-read of FACES, would otherwise silently
+// overwrite that real data with whatever a browser's own stale
+// localStorage happens to hold from an earlier demo visit - live bug
+// found 2026-12 (SITES/ODA only), then widened per direct instruction
+// ("shob variable check koro, shudhu SITES/ODA na" - check every
+// variable, not just SITES/ODA) and found to ALSO affect LEAVES/POLICY/
+// DEPTS/HOL/HOLT/RV/LADJ/HRUSERS/AUDIT (all folded back in from the same
+// `attendx_core4` blob by restore() on every single page load) and
+// PUNCHES (restore()'s own separate `rd()` re-read). COAPP/WISH are the
+// only two fields in that blob with no real server equivalent at all
+// (explicitly deferred/local-only - see apConsoleBridgeService.js's own
+// "Wish/setWish lukano" comment) - restore() is narrowed to touch ONLY
+// these two going forward, never any of the real-backed fields above.
+// "Server-templated real data always wins" (direct instruction) - applied
+// as the LAST step on every templated copy (console + employee app),
+// after every individual var substitution above:
+//   1. restore() is narrowed to COAPP/WISH only.
+//   2. SITES'/ODA's own standalone inline restores (outside restore(),
+//      never reached by the declaration-replacing regexes above - this is
+//      the exact original live bug) are removed outright.
+//   3. The 'storage' event listener's own FACES-specific re-read (a
+//      second, independent path to the same bug class, reachable only
+//      with another browser tab open) is removed the same way.
+//   4. Every stale key this used to read is explicitly deleted on load
+//      (direct instruction, "purono stale localStorage key muche dao") -
+//      so a browser that visited an earlier demo build never has a stale
+//      value sitting around to confuse a future debugging session, even
+//      though steps 1-3 above already make them inert either way.
+function neutralizeLocalStorageOverrides(src) {
+  src = src.split(
+    "try{const sv=JSON.parse(localStorage.getItem('attendx_sites')||'null');if(Array.isArray(sv)&&sv.length)SITES=sv}catch(_){}"
+  ).join('');
+  src = src.split(
+    "try{const ov=JSON.parse(localStorage.getItem('attendx_oda')||'null');if(Array.isArray(ov))ODA=ov}catch(_){}"
+  ).join('');
+  src = src.split(
+    "function restore(){try{const o=JSON.parse(localStorage.getItem('attendx_core4')||'null');if(!o)return;if(o.LEAVES){LEAVES=o.LEAVES;LID=Math.max(LID,...LEAVES.map(l=>+l.id||0))}if(o.POLICY){Object.assign(POLICY,o.POLICY);if(POLICY.faceLive!=='ai'&&POLICY.faceLive!=='ai_strict'){POLICY.faceLive='ai'}POLICY.faceLiveV2=1}if(o.DEPTS)DEPTS=o.DEPTS;if(o.HOL)HOL=o.HOL;if(o.HOLT)HOLT=o.HOLT;if(o.RV&&o.RV.length){RV=o.RV;syncRV()}if(o.COAPP)COAPP=o.COAPP;if(o.LADJ)LADJ=o.LADJ;if(o.HRUSERS)HRUSERS=o.HRUSERS;if(o.WISH)WISH=o.WISH;if(o.AUDIT)AUDIT=o.AUDIT}catch(_){}\n" +
+    " const rd=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k)||'null');return Array.isArray(v)?v:d}catch(_){return d}};SITES=rd('attendx_sites',SITES);ODA=rd('attendx_oda',ODA);ODR=rd('attendx_odr',ODR);PUNCHES=rd('attendx_punches',PUNCHES)}"
+  ).join(
+    "function restore(){try{const o=JSON.parse(localStorage.getItem('attendx_core4')||'null');if(!o)return;if(o.COAPP)COAPP=o.COAPP;if(o.WISH)WISH=o.WISH}catch(_){}}"
+  );
+  src = src.split(
+    "window.addEventListener('storage',e=>{if(e.key&&e.key.startsWith('attendx_')&&e.key!=='attendx_me'&&e.key!=='attendx_hruser'){if(e.key==='attendx_faces'){try{FACES=JSON.parse(e.newValue||'{}')}catch(_){}}restore();render()}});"
+  ).join(
+    "window.addEventListener('storage',e=>{if(e.key&&e.key.startsWith('attendx_')&&e.key!=='attendx_me'&&e.key!=='attendx_hruser'){restore();render()}});"
+  );
+  src = src.split("restore();if(!emp(ME))ME='ALC1042';").join(
+    "try{['attendx_sites','attendx_oda','attendx_odr','attendx_punches','attendx_faces'].forEach(function(k){localStorage.removeItem(k)})}catch(_){}\nrestore();if(!emp(ME))ME='ALC1042';"
+  );
+  return src;
+}
+
 // Builds the templated engine script for ONE logged-in employee -
 // substitutes ME/EMPS/PUNCHES (and, best-effort, LEAVES for THIS
 // employee's own department window) with real data; every other global
@@ -480,6 +537,8 @@ async function buildTemplatedEngineScript(empCode) {
       ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:' + jsLiteral(realPolicy.hrWhatsappNumber) + ',otMult:' + jsLiteral(realPolicy.otMultiplier) + '};'
   );
 
+  src = neutralizeLocalStorageOverrides(src);
+
   return {
     script: src, me, emps, demoModeAllowed,
     rvBridged: rv.length > 0, sitesBridged: sites.length > 0,
@@ -490,5 +549,6 @@ async function buildTemplatedEngineScript(empCode) {
 
 module.exports = {
   buildTemplatedEngineScript, buildEmpsAndMgrMap, buildPunchesFor, buildDepts, buildLadj, buildPrior,
-  buildRv, buildSites, buildOutdoor, buildFaces, buildHolidays, jsLiteral, ENGINE_TEMPLATE_PATH
+  buildRv, buildSites, buildOutdoor, buildFaces, buildHolidays, jsLiteral, ENGINE_TEMPLATE_PATH,
+  neutralizeLocalStorageOverrides
 };

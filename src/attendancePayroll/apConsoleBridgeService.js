@@ -37,7 +37,7 @@ const policyService = require('./policyService');
 const apBridge = require('./apBridgeService');
 const { normalizePhone } = require('../whatsappGatewayFacade');
 
-const { jsLiteral, ENGINE_TEMPLATE_PATH } = apBridge;
+const { jsLiteral, ENGINE_TEMPLATE_PATH, neutralizeLocalStorageOverrides } = apBridge;
 
 // Only these 3 permission tiers may ever see salary (gross pay) figures -
 // Approvals only / View only never do, in the console exactly like every
@@ -294,6 +294,14 @@ async function buildTemplatedConsoleScript(hrEmail) {
       ',esicEE:' + jsLiteral(realPolicy.esicEeRate * 100) + ',esicER:' + jsLiteral(realPolicy.esicErRate * 100) +
       ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:' + jsLiteral(realPolicy.hrWhatsappNumber) + ',otMult:' + jsLiteral(realPolicy.otMultiplier) + '};'
   );
+
+  // SITES/ODA localStorage bug fix, widened to every real-backed variable
+  // (direct instruction, 2026-12 - "server-templated real data shob shomoy
+  // jitbe") - see apBridgeService.js's own neutralizeLocalStorageOverrides
+  // header comment for the full explanation; applied identically here so
+  // the console's own templated copy never lets a stale browser
+  // localStorage override the real data above either.
+  src = neutralizeLocalStorageOverrides(src);
 
   return {
     ok: true, script: src, access, empCount: emps.length, includeSalary,

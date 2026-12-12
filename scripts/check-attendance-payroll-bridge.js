@@ -270,6 +270,36 @@ async function main() {
       await policyService.updatePolicy({ plAnnual: 15, otMultiplier: 0, hrWhatsappNumber: '919830000001' }, 'owner@test.local'); // restore defaults for tests below
       return matches;
     });
+
+    console.log('='.repeat(70));
+    console.log('LIVE BUG FIX - SITES/ODA (and every other real-backed global) localStorage override, widened per direct instruction ("shob variable check koro, shudhu SITES/ODA na")');
+    console.log('='.repeat(70));
+    await checkAsync('restore() is narrowed to COAPP/WISH only - every real-backed field (LEAVES/POLICY/DEPTS/HOL/HOLT/RV/LADJ/HRUSERS/AUDIT) is dropped from its own localStorage fold-in', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.script.includes("function restore(){try{const o=JSON.parse(localStorage.getItem('attendx_core4')||'null');if(!o)return;if(o.COAPP)COAPP=o.COAPP;if(o.WISH)WISH=o.WISH}catch(_){}}") &&
+        !r.script.includes('LID=Math.max(LID') && !r.script.includes('if(o.LEAVES)') && !r.script.includes('if(o.POLICY)') &&
+        !r.script.includes('if(o.AUDIT)AUDIT=o.AUDIT');
+    });
+    await checkAsync('restore()\'s own separate rd()-based re-read of SITES/ODA/ODR/PUNCHES is gone entirely (this is what used to stomp the real templated values AFTER load, every single time, regardless of the original SITES/ODA regex-boundary bug)', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return !r.script.includes("const rd=(k,d)=>");
+    });
+    await checkAsync('the original live bug - SITES\' own standalone inline restore (sitting right after its declaration, never reached by the declaration-replacing regex) is removed outright', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return !r.script.includes('if(Array.isArray(sv)&&sv.length)SITES=sv');
+    });
+    await checkAsync('the same bug shape for ODA (its own standalone inline restore, physically AFTER ODR\'s own regex-consumed block) is removed outright', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return !r.script.includes('if(Array.isArray(ov))ODA=ov');
+    });
+    await checkAsync('the cross-tab \'storage\' event listener\'s own FACES-specific re-read (a second, independent path to the same bug class) is removed - restore() itself still runs on a storage event (now narrowed to COAPP/WISH, harmless)', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return !r.script.includes("e.key==='attendx_faces'") && r.script.includes("window.addEventListener('storage',e=>{if(e.key&&e.key.startsWith('attendx_')&&e.key!=='attendx_me'&&e.key!=='attendx_hruser'){restore();render()}});");
+    });
+    await checkAsync('every stale real-backed localStorage key is explicitly deleted on load (direct instruction, "purono stale localStorage key muche dao"), right before restore() runs', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.script.includes("try{['attendx_sites','attendx_oda','attendx_odr','attendx_punches','attendx_faces'].forEach(function(k){localStorage.removeItem(k)})}catch(_){}\nrestore();if(!emp(ME))ME='ALC1042';");
+    });
   } finally {
     salaryService.grossInForce = origGrossInForce;
   }
