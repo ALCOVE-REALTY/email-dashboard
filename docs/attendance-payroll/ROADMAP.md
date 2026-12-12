@@ -704,3 +704,31 @@ end (not fully parallelizable, since both agents' work lands through main
 session one at a time) - **~5-6 days to the same go-live-scope finish
 line**, down from ~1.5-2 weeks serial, with C19/C20/C21 screenshot-
 acceptance remaining the least predictable single piece.
+
+## Scale note - page-load templating cost at real headcount (2026-12, flagged per
+direct instruction - "ekhon fix na", not a blocker for go-live, just written
+down before it's forgotten)
+
+`apBridgeService.buildPunchesFor`/`apConsoleBridgeService.buildTemplatedConsoleScript`
+pull up to 500 punch records PER employee (`punchService.listForEmployee(empCode,
+{ limit: 500 })`), for every employee in scope, on EVERY page load of the employee
+app or the console - the console's own scope can be the FULL active roster (Owner/
+Full access). At real headcount (500 employees x a month or more of real punch
+history each, two punches/day), this is a meaningfully heavier per-request payload
+and server-side JSON-stringify/regex-template cost than today's test fixtures ever
+exercise - nothing has actually been measured against real production-scale data
+yet, so this is a flagged risk, not a confirmed regression.
+
+Before go-live, decide one of:
+1. **Date-window the bridged punches** - only the current pay cycle + the
+   previous one (matches how Reports/payroll already reason about "in force"
+   data), rather than a flat `limit: 500`.
+2. **Pagination/lazy-load** - template only a small recent window up front, with
+   the demo's own existing views (Overview/calendar) lazy-fetching older months
+   via a real route instead of expecting everything already in-memory.
+
+Either option needs its own impact check before being built (it touches
+`buildPunchesFor` and `buildConsoleEmps`'s callers, i.e. every view that reads
+`PUNCHES` - `getDaysRaw`'s own `const real=PUNCHES.some(...)` check in particular
+needs to keep working correctly for a date outside the bridged window). Tracked
+here so it isn't rediscovered cold during a real go-live load test.
