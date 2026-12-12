@@ -349,37 +349,64 @@ own commit in the agent's worktree, "real verified w/ adversarial tests" -
 reference migration. Not yet merged into `feature/attendance-payroll` (main
 session's own job per the parallel rules - merge → full gate → commit).
 
-Order (go-live scope only - Payroll/C14 group 7/Salary Master stay Phase 2,
-unchanged):
+**Branch-cadence note (2026-12-12, direct instruction)**: items 1-4 below (the
+4 Bulk Assign/Reports screens) are each their own individual item, not a
+numbered C14 "group" - the standing "3 consecutive clean full gate" closure
+rule is deferred for them specifically, to be done ONCE, together, right
+before the merge/push/deploy step (not after each one). Every item still got
+its own related-suite + 1x full-gate-clean commit, per the always-applicable
+per-commit rule.
 
-1. **Shift/Policy Bulk Assign** (search/filter/checkbox-table/bulk-action-bar/
-   confirm-popup/result+CSV/per-employee-audit, replacing per-row auto-save
-   dropdowns) + the already-uncommitted `punchService.js` outside-location
-   message fix, committed together. ETA ~3-4 hr. **IN PROGRESS NOW.**
-2. **Leave credit Bulk Assign** (PL/opening-balance only; BL/ML stay
-   single-employee; "Add (credit)" vs "Set opening balance" mode). ETA ~2-3 hr.
-3. **Outdoor Access grant Bulk Assign**. ETA ~1.5-2 hr.
-4. **Office location — Reports only** (no per-employee allowed-locations
-   restriction; decision: any employee may punch at any configured site,
-   unchanged). "Punch site" column (promoted from subtext) + a Site filter
-   dropdown on the Reports/live-punch-audit screen. ETA ~30-60 min.
-5. **Device Management bug fix**: hide the Reset button for a "Not bound" row
-   (only Active/Blocked rows can be reset) - small, bundle with whichever of
-   1-4 is committing around the same time.
-6. **Item A — Bulk photo registration** (multi-photo/zip upload, per-photo
+1. ✅ DONE (`42585ba`) - **Shift/Policy Bulk Assign** (search/filter/checkbox-
+   table/bulk-action-bar/confirm-popup/result/per-employee-audit, replacing
+   per-row auto-save dropdowns) + the outside-location message fix, committed
+   together.
+2. ✅ DONE (`f99864e`) - **Leave credit Bulk Assign** (PL/opening-balance
+   only; BL/ML stay single-employee; "Add (credit)" vs "Set opening balance"
+   mode).
+3. ✅ DONE (`829321b`) - **Outdoor Access grant Bulk Assign**, real overlap
+   checking moved server-side (`hasOverlap`/`bulkGrantAccess`).
+4. ✅ DONE (`1480764`) - **Reports "Punch site" column + Site filter**
+   (pure UI, promoted from subtext).
+5. ✅ DONE - Device Management's "Not bound" row Reset-button hide, bundled
+   into item 1's commit.
+
+**Device Management flaky-test fix (2026-12-12, direct instruction - root
+cause + fix, not assumed)**: `check-attendance-payroll-console-write-bridge.js`
+had been flaking intermittently (dmConfirmReset's real-reset check, then also
+addHr()'s own check) across several of the gate runs for items 1-4 above.
+Root cause (same class, 2 separate instances): a direct Node-side store read
+(`deviceBindingService.getBinding`/`sectionAccessService.getAccessRecord`,
+bypassing the browser/HTTP entirely) can resolve the instant the server's own
+write lands - this can be BEFORE the browser has even finished processing
+that same request's HTTP response and run its own `.then()` chain (closing
+the modal / pushing to local `HRUSERS`). A one-shot snapshot read of the
+client-side state right after the (fast) server-side poll resolved was
+checking a completion signal that hadn't actually completed yet - worse under
+real CPU contention (more parallel Chromium instances as this test file
+grew). Fixed by polling BOTH sides' own real state independently (same
+`pollUntil` helper, 5s budget each), never a fixed sleep or a one-shot read.
+Proven: 8 consecutive solo runs clean (88/88 each) + clean under the full
+gate's own real parallel load, twice.
+
+Next, in this order (direct instruction, 2026-12-12):
+
+6. **Face B — async SFace verify queue** (server-side queue, adaptive ~3s
+   wait vs. "Punch recorded - verifying…", background fail → "Under review" +
+   HR Flagged + alert, no auto-void; dual-template registration already
+   built). ETA ~2-3 days.
+7. **Item A — Bulk photo registration** (multi-photo/zip upload, per-photo
    quality check + preview table, dual template register, CSV pass/fail
    report, progress bar). ETA ~1 day.
-7. **Face B — async SFace verify queue** (server-side queue, adaptive ~3s
-   wait vs. "Punch recorded - verifying…", background fail → "Under review" +
-   HR Flagged + alert, no auto-void). ETA ~2-3 days.
 8. **FACE_SECURITY.md go-live items** (from the threat-model doc, priority
    order already confirmed): #4 server one-time nonce (no more client-trusted
    `attemptId`), #9 multiple-face-in-frame reject ("Only one face please"),
    #3 virtual-camera/desktop-punch block, #2 step-up liveness challenge wired
    into default mode for the borderline score band only, #5 basic GPS minimum-
    accuracy reject. ETA ~1.5-2 days total.
-9. **Pilot setup**: merge the SQL sub-agent's 4 normalized stores + KV
-   adapter into this branch (full gate before commit, per the parallel
+9. **SQL sub-agent status + merge plan**: merge the SQL sub-agent's 4
+   normalized stores + KV adapter into this branch (full gate before commit,
+   per the parallel
    rules), `pilot_ap_kv`/`pilot_ap_sets` + normalized `pilot_` prefix tables,
    prefix guard (`pilot_` only in pilot env, `test_ap_` only in test,
    `ap_` only in production - wrong prefix refused), pilot env var list (see

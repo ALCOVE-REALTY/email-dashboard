@@ -962,10 +962,24 @@ async function main() {
         document.getElementById('hp').value = 'View only';
         addHr();
       });
-      await page.waitForTimeout(400);
-      const record = await sectionAccessService.getAccessRecord('new.grantee@test.com');
-      const localCount = await page.evaluate(() => HRUSERS.filter((u) => u.email === 'new.grantee@test.com').length);
-      return record && record.permission === 'View only' && record.name === 'New Grantee' && record.active === true && localCount === 1;
+      // ROOT CAUSE investigated, not assumed (2026-12, same class as the
+      // dmConfirmReset fix above): a fixed 400ms sleep assumed the whole
+      // server-first chain (POST -> origAddHr()'s own local HRUSERS push)
+      // always completes that fast - under the full gate's real CPU
+      // contention it sometimes doesn't, and this test read both the real
+      // server record AND the client-side HRUSERS state as one-shot
+      // snapshots right after the fixed sleep, with no real completion
+      // signal for either. Fixed by polling each side's own real state
+      // independently, same pattern as the dmConfirmReset fix.
+      const record = await pollUntil(async () => {
+        const r = await sectionAccessService.getAccessRecord('new.grantee@test.com');
+        return r || null;
+      }, 5000, 150);
+      const localCount = await pollUntil(async () => {
+        const n = await page.evaluate(() => HRUSERS.filter((u) => u.email === 'new.grantee@test.com').length);
+        return n > 0 ? n : null;
+      }, 5000, 150);
+      return Boolean(record) && record.permission === 'View only' && record.name === 'New Grantee' && record.active === true && localCount === 1;
     });
 
     console.log('='.repeat(70));
@@ -1138,8 +1152,24 @@ async function main() {
         const b = await deviceBindingService.getBinding('CW1');
         return b ? null : { cleared: true };
       }, 5000, 150);
-      const modalHidden = await page.evaluate(() => document.getElementById('modal').classList.contains('hidden'));
-      return Boolean(binding) && modalHidden;
+      // ROOT CAUSE of the real, recurring flake here (2026-12, properly
+      // investigated, not assumed): this poll reads the REAL store
+      // directly, Node-side, bypassing the browser/HTTP entirely - it can
+      // resolve the instant the server's own write lands, which can be
+      // BEFORE the browser has even finished processing that same POST's
+      // HTTP response and run its own .then() chain (closeM() happens
+      // only after that chain runs). Under CPU contention (a bigger test
+      // suite, more parallel Chromium instances), that browser-side delay
+      // grows enough to lose this race - a bare one-shot read of the
+      // modal's class list right after the STORE poll resolves was
+      // checking a client-side completion signal before it had actually
+      // completed. Fixed by polling the modal's own real state too,
+      // instead of a fixed sleep or a single snapshot read.
+      const modalHidden = await pollUntil(async () => {
+        const hidden = await page.evaluate(() => document.getElementById('modal').classList.contains('hidden'));
+        return hidden ? { hidden: true } : null;
+      }, 5000, 150);
+      return Boolean(binding) && Boolean(modalHidden);
     });
     await checkAsync('bulk reset (10+) client gate: dmConfirmReset() with 11 codes and no typed count never sends a request - dmOpenResetModal itself never needs real DEVROWS rows to build its modal, so 11 synthetic codes exercise the pure client-side gate directly', async () => {
       let requestSeen = false;

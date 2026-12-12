@@ -832,3 +832,39 @@ coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own N
 Failures:
  - dmConfirmReset() with a real reason genuinely resets the device via the real route, revoking the binding, then closes the modal and refreshes the real list
 ```
+
+## check-duplicate-send-incident.js
+Flaked on 2026-12-12T09:24:54.931Z - failed once, passed on a lone solo retry.
+```
+Using a local in-memory fake Upstash store (http://127.0.0.1:59142) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+======================================================================
+LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
+======================================================================
+[ok] a message is processed exactly once across 3 poll ticks while KV writes are failing throughout (the local fallback keeps the dedup guarantee working)
+[FAIL] on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved 
+[redis] recovered after 12 failure(s)
+[ok] once KV recovers mid-incident, the message stays correctly marked (no re-send on recovery either)
+======================================================================
+localDedupeStore - the fallback module itself
+======================================================================
+[ok] markHandled/isHandled round-trip purely in-process
+[ok] wasContentSentRecently/recordContentSent: a 6h window correctly reports a recent match and never a different hash
+[ok] recentSendCount/recordSend: counts sends within the window, excludes a different phone
+======================================================================
+5/6 passed, 1 FAILED
+Failed checks:
+ - on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved
+======================================================================
+[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (2 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (6 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (9 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (11 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
+```
