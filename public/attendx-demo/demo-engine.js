@@ -91,7 +91,7 @@ let LEAVES=[
  {id:16,emp:'ALC1057',type:'WFH',ses:'h1',from:'2026-12-09',to:'2026-12-09',days:0.5,reason:'Child\'s school PTM in the morning',plan:'Customer follow-up calls (12 leads)',status:'Pending',applied:'2026-12-03',trail:[tr('Applied','Priyanka Das','03 Dec')]},
  {id:12,emp:'ALC1113',type:'BL',ses:'full',from:'2026-11-04',to:'2026-11-05',days:2,reason:'Father passed away',status:'Approved',applied:'2026-11-06',trail:[tr('Applied','Rakesh Shaw','06 Nov'),tr('Approved','Rajarshi Basu','06 Nov')]}];
 let REGS=[];
-let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'owner@yourcompany.example'}catch(_){return 'owner@yourcompany.example'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}},sa:{dept:'All',pol:'All',sel:{}},la:{dept:'All',sel:{}},laMode:'add'};
+let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'owner@yourcompany.example'}catch(_){return 'owner@yourcompany.example'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}},sa:{dept:'All',pol:'All',sel:{}},la:{dept:'All',sel:{}},laMode:'add',oda:{dept:'All',sel:{}}};
 const nowT=()=>{const d=new Date();return '02 Dec 2026 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
 const UNAME={emp:'Arindam Saha',mgr:'Rajarshi Basu',hr:'HR Admin'};
 /* ---------- LIVE PUNCH ENGINE (tamper-proof) ---------- */
@@ -1243,12 +1243,50 @@ V.access=()=>{const t=S.hrO||'pending';const counts={pending:ODR.filter(r=>r.sta
   <div style="font-size:12.5px;margin-top:3px"><b>${fd(a.from)}${a.to!==a.from?' – '+fd(a.to):''}</b> · ${odaDays(a)} day(s) · ${a.duty}</div><div class="muted" style="font-size:12px">${a.place}</div><div class="trail">${a.ref} · granted by ${a.by} on ${fd(a.on)}${a.revoked?' · revoked '+a.revoked:''} · ${used} outdoor punch(es)</div>
   ${st==='Active'||st==='Scheduled'?`<div class="row" style="margin-top:8px"><button class="btn sm no" onclick="odaRevoke('${a.id}')">Revoke now</button></div>`:''}</div>`}).join('')||'<div class="muted">No access granted yet</div>'}</div></div>
  <details class="card"><summary style="cursor:pointer;font-weight:700;color:var(--navy)">Grant access directly (without an app request)</summary><div class="form mt">
- <div class="full"><label>Employee *</label><select class="inp" id="oe" onchange="odaPrev()">${EMPS.map(e=>`<option value="${e.id}">${e.name} · ${e.id} · ${e.site}</option>`).join('')}</select></div>
- <div><label>From date *</label><input type="date" class="inp" id="of" value="${td}" min="${td}" onchange="odaPrev()"></div><div><label>To date *</label><input type="date" class="inp" id="ot" value="${ymd(addD(TODAY,1))}" min="${td}" onchange="odaPrev()"></div>
- <div class="full"><label>Duty type *</label><select class="inp" id="oy">${DUTY.map(d=>`<option>${d}</option>`).join('')}</select></div>
- <div class="full"><label>Place *</label><input class="inp" id="op" placeholder="Place of official work"></div>
- <div class="full"><label>Reference *</label><input class="inp" id="or" placeholder="e.g. Phone call from employee, 03 Dec 10:15"></div>
- <div class="full" id="oprev"></div><div class="full"><button class="btn p" onclick="odaGrant()">🧭 Grant access</button></div></div></details>`};
+ <div class="full row" style="flex-wrap:wrap;gap:6px">
+  ${empSearchBar('odaQ',S.odaQ,'Search code or name','S.odaQ=this.value;odaListUpdate()')}
+  <select class="inp" style="width:auto" onchange="S.oda.dept=this.value;render()"><option ${S.oda.dept==='All'?'selected':''}>All</option>${[...new Set(EMPS.map(e=>e.dept))].map(d=>`<option ${S.oda.dept===d?'selected':''}>${d}</option>`).join('')}</select>
+  <button class="btn sm" onclick="odaClearFilter()">Clear</button><div style="flex:1"></div>
+  <button class="btn sm p" ${odaSelCount()?'':'disabled'} onclick="odaOpenApply(odaSelectedCodes())">Grant selected (${odaSelCount()})</button>
+ </div>
+ <div class="full" id="odaList">${odaListBody()}</div></div></details>`};
+function odaFiltered(){return EMPS.filter(e=>empSearchMatch(e,S.odaQ)&&(S.oda.dept==='All'||e.dept===S.oda.dept))}
+function odaSelCount(){return Object.keys(S.oda.sel).length}
+function odaSelectedCodes(){return Object.keys(S.oda.sel)}
+function odaToggleSel(id){if(S.oda.sel[id])delete S.oda.sel[id];else S.oda.sel[id]=1;render()}
+function odaSelectAllVisible(on){const rows=odaFiltered();if(on)rows.forEach(e=>S.oda.sel[e.id]=1);else rows.forEach(e=>delete S.oda.sel[e.id]);render()}
+function odaClearFilter(){S.odaQ='';S.oda.dept='All';render()}
+function odaExistingFor(id){return ODA.find(a=>a.emp===id&&!a.revoked&&odaStatus(a)!=='Expired')}
+function odaRowHtml(e){const ex=odaExistingFor(e.id);
+ return isM()?`<div class="hodr"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><label class="row" style="flex-wrap:nowrap;gap:6px;min-width:0"><input type="checkbox" ${S.oda.sel[e.id]?'checked':''} onchange="odaToggleSel('${e.id}')"><b>${e.name}</b></label></div><div class="muted" style="font-size:12px">${ex?'Has '+odaStatus(ex).toLowerCase()+' access: '+fd(ex.from)+' – '+fd(ex.to):'No current access'}</div><div class="row mt"><button class="btn sm" onclick="odaOpenApply(['${e.id}'])">Grant</button></div></div>`
+ :`<tr><td><input type="checkbox" ${S.oda.sel[e.id]?'checked':''} onchange="odaToggleSel('${e.id}')"></td><td style="position:sticky;left:0;background:var(--surface,#fff)"><b>${e.name}</b><div class="muted" style="font-size:11px">${e.dept}</div></td><td>${ex?'<span class="muted">'+odaStatus(ex)+' · '+fd(ex.from)+' – '+fd(ex.to)+'</span>':'<span class="muted">—</span>'}</td><td><button class="btn sm" onclick="odaOpenApply(['${e.id}'])">Grant</button></td></tr>`}
+function odaListBody(){const rows=odaFiltered();const allSel=rows.length>0&&rows.every(e=>S.oda.sel[e.id]);
+ return isM()?`<div class="hodl">${rows.length?rows.map(odaRowHtml).join(''):'<div class="note" style="text-align:center;padding:16px">No employee matches this filter.</div>'}</div>`
+ :`<div class="tw"><table><thead><tr><th><input type="checkbox" ${allSel?'checked':''} onchange="odaSelectAllVisible(this.checked)"></th><th style="position:sticky;left:0;background:var(--surface,#fff)">Employee</th><th>Current access</th><th></th></tr></thead><tbody>${rows.length?rows.map(odaRowHtml).join(''):'<tr><td colspan="4" class="muted" style="text-align:center;padding:16px">No employee matches this filter.</td></tr>'}</tbody></table></div>`}
+function odaListUpdate(){const el=$('#odaList');if(el)el.innerHTML=odaListBody()}
+function odaOpenApply(codes){const rows=codes.map(id=>{const e=emp(id);const ex=e?odaExistingFor(id):null;return {id,name:e?e.name:id,ex}});
+ const needsCount=codes.length>10,td=ymd(TODAY);
+ openM(`<div class="hd"><div><h3 style="margin:0;color:var(--navy)">Grant Outdoor Access${codes.length>1?' ('+codes.length+')':''}</h3><div class="muted" style="font-size:12px">${codes.length} employee${codes.length>1?'s':''} selected</div></div></div>
+ <div class="note mb" style="max-height:140px;overflow:auto">${rows.slice(0,15).map(r=>`${r.name}${r.ex?' — has '+odaStatus(r.ex).toLowerCase()+' access '+fd(r.ex.from)+' – '+fd(r.ex.to):''}`).join('<br>')}${rows.length>15?`<br><span class="muted">+${rows.length-15} more</span>`:''}</div>
+ <div class="form"><div><label>From date *</label><input type="date" class="inp" id="odaFrom" value="${td}" min="${td}"></div><div><label>To date *</label><input type="date" class="inp" id="odaTo" value="${ymd(addD(TODAY,1))}" min="${td}"></div>
+ <div class="full"><label>Duty type *</label><select class="inp" id="odaDuty">${DUTY.map(d=>`<option>${d}</option>`).join('')}</select></div>
+ <div class="full"><label>Place *</label><input class="inp" id="odaPlace" placeholder="Place of official work"></div>
+ <div class="full"><label>Reference *</label><input class="inp" id="odaRef" placeholder="e.g. Phone call from employee, 03 Dec 10:15"></div></div>
+ ${needsCount?`<div class="mt"><label class="muted" style="font-size:12px">Type <b>${codes.length}</b> to confirm granting access to this many employees</label><input type="text" class="inp" id="odaCountConfirm" placeholder="${codes.length}"></div>`:''}
+ <div class="row mt" style="justify-content:flex-end"><button class="btn" onclick="closeM()">Cancel</button><button class="btn p" onclick='odaConfirmApply(${JSON.stringify(codes)})'>🧭 Grant access</button></div>`)}
+function odaConfirmApply(codes){const f=$('#odaFrom').value,t=$('#odaTo').value,duty=$('#odaDuty').value,pl=$('#odaPlace').value.trim(),rf=$('#odaRef').value.trim();
+ if(!f||!t||t<f){toast('Check the dates');return}
+ if(f<ymd(TODAY)){toast('From date cannot be in the past');return}
+ if(!pl||!rf){toast('Place and reference are mandatory');return}
+ if(codes.length>10){const c=$('#odaCountConfirm');if(!c||c.value.trim()!==String(codes.length)){toast('Type '+codes.length+' to confirm');return}}
+ const targets=codes.filter(id=>!ODA.find(a=>a.emp===id&&!a.revoked&&a.from<=t&&a.to>=f));
+ const skipped=codes.length-targets.length;
+ if(!targets.length){toast('All selected employees already have an overlapping grant');closeM();return}
+ targets.forEach(id=>{ODA.push({id:Date.now()+Math.random(),emp:id,from:f,to:t,duty,place:pl,ref:rf,by:uname(),on:ymd(TODAY),revoked:null})});saveOda();
+ log(`Outdoor Duty Access granted to ${targets.length} employee(s) · ${fd(f)}${t!==f?' – '+fd(t):''} · ${duty} – ${pl}${skipped?' ('+skipped+' skipped - overlap)':''}`);
+ toast(`Access granted to ${targets.length} employee(s)${skipped?', '+skipped+' skipped (overlap)':''} · auto-closes after ${fd(t)}`);
+ codes.forEach(id=>delete S.oda.sel[id]);
+ closeM();render()}
 function odrApprove(id,edited){const r=ODR.find(x=>String(x.id)===String(id));let f=r.from,t=r.to;const td=ymd(TODAY);
  if(edited){f=$('#ef'+id).value;t=$('#et'+id).value;if(!f||!t||t<f){toast('Check the approved dates');return}const rm=$('#er'+id).value.trim();if(rm)r.remark=rm}
  if(f<td)f=td;if(t<f){toast('Requested dates are already over — use Edit or Reject');return}
@@ -1261,14 +1299,6 @@ function odrReject(id){const r=ODR.find(x=>String(x.id)===String(id));const rm=(
 function odrNotify(id){const r=ODR.find(x=>String(x.id)===String(id)),e=emp(r.emp);const ok=r.status==='Approved';
  const msg=ok?`Dear ${e.name.split(' ')[0]},\nYour Outdoor Duty Access request (ODR-${r.id}) is *approved* for ${fdy(r.apFrom)}${r.apTo!==r.apFrom?' – '+fdy(r.apTo):''}.${r.apFrom!==r.from||r.apTo!==r.to?'\n(Requested: '+fd(r.from)+' – '+fd(r.to)+')':''}\nYou can punch IN/OUT with live photo from ${r.place} on these dates. Access closes automatically after ${fd(r.apTo)}.${r.remark?'\nRemark: '+r.remark:''}\n\n– HR, Alcove`:`Dear ${e.name.split(' ')[0]},\nYour Outdoor Duty Access request (ODR-${r.id}) for ${fd(r.from)} – ${fd(r.to)} is *not approved*.${r.remark?'\nRemark: '+r.remark:''}\nPlease punch from your registered office location.\n\n– HR, Alcove`;
  window.open('https://wa.me/'+phoneOf(e)+'?text='+encodeURIComponent(msg),'_blank');log(`WhatsApp update sent to ${e.name} for ODR-${r.id}`);toast('WhatsApp opened for '+e.name.split(' ')[0])}
-function odaPrev(){const el=$('#oprev');if(!el)return;const f=$('#of').value,t=$('#ot').value,e=$('#oe').value;if(!f||!t||t<f){el.innerHTML='<div class="note b">To date must be on or after From date</div>';return}
- const n=Math.round((pd(t)-pd(f))/864e5)+1;const ov=ODA.find(a=>a.emp===e&&!a.revoked&&a.from<=t&&a.to>=f);
- el.innerHTML=`<div class="note ${n>7?'w':'o'}">Access for <b>${n} day(s)</b>: opens ${fdy(f)} 00:00 · closes automatically after ${fdy(t)} 23:59${n>7?' · longer than 7 days — double-check the request':''}</div>${ov?`<div class="note b mt">Overlaps an existing grant (${fd(ov.from)} – ${fd(ov.to)}). Revoke it or change dates.</div>`:''}`}
-function odaGrant(){const e=$('#oe').value,f=$('#of').value,t=$('#ot').value,pl=$('#op').value.trim(),rf=$('#or').value.trim();
- if(!f||!t||t<f){toast('Check the dates');return}if(f<ymd(TODAY)){toast('From date cannot be in the past');return}if(!pl||!rf){toast('Place and email reference are mandatory');return}
- if(ODA.find(a=>a.emp===e&&!a.revoked&&a.from<=t&&a.to>=f)){toast('Overlaps an existing grant for this employee');return}
- const a={id:Date.now(),emp:e,from:f,to:t,duty:$('#oy').value,place:pl,ref:rf,by:uname(),on:ymd(TODAY),revoked:null};ODA.push(a);saveOda();
- log(`Outdoor Duty Access granted to ${emp(e).name} · ${fd(f)} – ${fd(t)} · ${a.duty} – ${pl}`);toast(`Access granted to ${emp(e).name.split(' ')[0]} · auto-closes after ${fd(t)}`);render()}
 function odaRevoke(id){const a=ODA.find(x=>String(x.id)===String(id));a.revoked=fd(TODAY)+' by '+uname();saveOda();log(`Outdoor Duty Access revoked for ${emp(a.emp).name} (${fd(a.from)} – ${fd(a.to)})`);toast('Access revoked');render()}
 V.sites=()=>`<div class="note mb">Normal IN / OUT is accepted only inside these circles. Everyone else sees "You are not in office registered location".</div><div class="card"><div class="hd"><div><h3>Registered office locations (geo-fence master)</h3><div class="sub">Normal IN / OUT is accepted only inside one of these circles. HR sets each office's radius in metres or km; stand at the office and tap 📍 to capture the exact pin.</div></div><button class="btn sm t" onclick="addSite()">+ Add location</button></div>
  <div class="tw"><table><thead><tr><th>Office / site</th><th>Latitude</th><th>Longitude</th><th>Geo-fence radius</th><th></th></tr></thead><tbody>${SITES.map((x,i)=>`<tr><td><input class="inp" value="${x.n}" onchange="setSite(${i},'n',this.value)"></td><td><input class="inp" type="number" step="0.000001" value="${x.lat}" onchange="setSite(${i},'lat',this.value)" style="width:130px"></td><td><input class="inp" type="number" step="0.000001" value="${x.lng}" onchange="setSite(${i},'lng',this.value)" style="width:130px"></td><td><div class="row" style="flex-wrap:nowrap;gap:4px"><input class="inp" type="number" step="any" min="0.01" value="${x.ru==='km'?x.r/1000:x.r}" onchange="setRad(${i},this.value)" style="width:86px"><select class="inp" style="width:66px" onchange="setUnit(${i},this.value)"><option value="m" ${x.ru!=='km'?'selected':''}>m</option><option value="km" ${x.ru==='km'?'selected':''}>km</option></select></div></td><td class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="pinHere(${i})">📍 Use my location</button><a class="btn sm" href="https://maps.google.com/?q=${x.lat},${x.lng}" target="_blank" rel="noopener">Map</a>${SITES.length>1?`<button class="btn sm no" onclick="delSite(${i})">✕</button>`:''}</td></tr>`).join('')}</tbody></table></div><div class="muted" style="font-size:11.5px;margin-top:6px">Sample pins are approximate — capture the real pin at each office before go-live.</div></div></div>

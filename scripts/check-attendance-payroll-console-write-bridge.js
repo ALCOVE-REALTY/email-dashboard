@@ -343,7 +343,7 @@ async function main() {
     });
 
     console.log('='.repeat(70));
-    console.log('Outdoor Duty - odrApprove/odrReject/odaRevoke (real click-driven, server-first) + odaGrant (direct)');
+    console.log('Outdoor Duty - odrApprove/odrReject/odaRevoke (real click-driven, server-first) + odaOpenApply/odaConfirmApply (Bulk Assign, direct)');
     console.log('='.repeat(70));
     await checkAsync('clicking "✔ Approve" on the real Outdoor Duty Requests view approves via the real route and grants a real Outdoor Duty Access record', async () => {
       await page.evaluate(() => { go('access'); });
@@ -390,25 +390,59 @@ async function main() {
       const rec = all.find((a) => a.id === odaForRevoke.record.id);
       return Boolean(rec && rec.revoked);
     });
-    await checkAsync('odaGrant() (direct, Outdoor Access form fields filled - no id argument, so not affected by the id-quoting bug) grants real access via the real route', async () => {
+    await checkAsync('odaOpenApply([\'CW1\']) + odaConfirmApply([\'CW1\']) (single-row "Grant", real Bulk Assign component) grants real access via the real route', async () => {
       // "Grant access directly" sits inside a collapsed <details> - open
       // it first, same as a real HR user tapping the summary.
       await page.evaluate(() => { document.querySelectorAll('details').forEach((d) => { d.open = true; }); });
-      await page.waitForSelector('#oe', { timeout: 5000, state: 'visible' });
+      await page.evaluate(() => { odaOpenApply(['CW1']); });
+      await page.waitForSelector('#odaFrom', { timeout: 5000 });
       await page.evaluate(() => {
-        document.getElementById('oe').value = 'CW1';
-        document.getElementById('of').value = '2031-06-02';
-        document.getElementById('ot').value = '2031-06-02';
-        document.getElementById('oy').value = 'Official Work';
-        document.getElementById('op').value = 'Client site';
-        document.getElementById('or').value = 'ref-email-123';
-        return odaGrant();
+        document.getElementById('odaFrom').value = '2031-06-02';
+        document.getElementById('odaTo').value = '2031-06-02';
+        document.getElementById('odaDuty').value = 'Official Work';
+        document.getElementById('odaPlace').value = 'Client site';
+        document.getElementById('odaRef').value = 'ref-email-123';
+        odaConfirmApply(['CW1']);
       });
       await page.waitForTimeout(300);
       const all = await outdoorAccessService.listRecords();
       return all.some((a) => a.empCode === 'CW1' && a.from === '2031-06-02' && a.ref === 'ref-email-123');
     });
-    await checkAsync('ROUND 28 FIX: clicking "Revoke now" on the access grant JUST CREATED by odaGrant() above also succeeds - same local shadow-id class of bug (origOdaGrant\'s own local push also uses id:Date.now()), same afterCreate(\'oda\',...) refetch fix', async () => {
+    await checkAsync('bulk odaConfirmApply([\'CW1\',\'CW2\']) ("Grant selected (N)" path) grants both via one combined request, each getting its own separate real access record', async () => {
+      await page.evaluate(() => { odaOpenApply(['CW1', 'CW2']); });
+      await page.waitForSelector('#odaFrom', { timeout: 5000 });
+      await page.evaluate(() => {
+        document.getElementById('odaFrom').value = '2031-08-10';
+        document.getElementById('odaTo').value = '2031-08-10';
+        document.getElementById('odaDuty').value = 'Official Work';
+        document.getElementById('odaPlace').value = 'Bulk site';
+        document.getElementById('odaRef').value = 'ref-bulk-test';
+        odaConfirmApply(['CW1', 'CW2']);
+      });
+      await page.waitForTimeout(400);
+      const all = await outdoorAccessService.listRecords();
+      return all.some((a) => a.empCode === 'CW1' && a.ref === 'ref-bulk-test') && all.some((a) => a.empCode === 'CW2' && a.ref === 'ref-bulk-test');
+    });
+    await checkAsync('bulk odaConfirmApply() with 11 codes and no typed count never sends a request - the pure client-side 10+ gate', async () => {
+      let requestSeen = false;
+      await page.route('**/outdoor-access/bulk-grant', async (route) => { requestSeen = true; await route.continue(); });
+      const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
+      await page.evaluate((codes) => { odaOpenApply(codes); }, codes);
+      await page.waitForSelector('#odaCountConfirm', { timeout: 5000 });
+      await page.evaluate((codes) => {
+        document.getElementById('odaFrom').value = '2031-09-01';
+        document.getElementById('odaTo').value = '2031-09-01';
+        document.getElementById('odaDuty').value = 'Official Work';
+        document.getElementById('odaPlace').value = 'Gate test site';
+        document.getElementById('odaRef').value = 'ref-gate-test';
+        odaConfirmApply(codes);
+      }, codes);
+      await page.waitForTimeout(400);
+      await page.unroute('**/outdoor-access/bulk-grant');
+      await page.evaluate(() => { closeM(); });
+      return !requestSeen;
+    });
+    await checkAsync('ROUND 28 FIX: clicking "Revoke now" on the access grant JUST CREATED by odaConfirmApply() above also succeeds - same local shadow-id class of bug (origOdaConfirmApply\'s own local push also uses id:Date.now()+Math.random()), same afterCreate(\'oda\',...) refetch fix', async () => {
       const btn = page.locator('.rqc', { hasText: 'ref-email-123' }).locator('button:has-text("Revoke now")');
       await btn.waitFor({ state: 'visible', timeout: 5000 });
       await btn.click();
@@ -424,13 +458,16 @@ async function main() {
       try {
         await page.evaluate(() => {
           document.querySelectorAll('details').forEach((d) => { d.open = true; });
-          document.getElementById('oe').value = 'CW2';
-          document.getElementById('of').value = '2031-07-01';
-          document.getElementById('ot').value = '2031-07-01';
-          document.getElementById('oy').value = 'Official Work';
-          document.getElementById('op').value = 'Client site 2';
-          document.getElementById('or').value = 'ref-busy-test';
-          odaGrant(); // deliberately NOT awaited/returned - evaluate() must resolve immediately so the mid-flight state below can actually be observed
+          odaOpenApply(['CW2']);
+        });
+        await page.waitForSelector('#odaFrom', { timeout: 5000 });
+        await page.evaluate(() => {
+          document.getElementById('odaFrom').value = '2031-07-01';
+          document.getElementById('odaTo').value = '2031-07-01';
+          document.getElementById('odaDuty').value = 'Official Work';
+          document.getElementById('odaPlace').value = 'Client site 2';
+          document.getElementById('odaRef').value = 'ref-busy-test';
+          odaConfirmApply(['CW2']); // deliberately NOT awaited/returned - evaluate() must resolve immediately so the mid-flight state below can actually be observed
         });
         await page.waitForTimeout(300); // lets the server write + optimistic render land, while the refresh fetch itself is still held open above
         const midFlight = await page.evaluate(() => {

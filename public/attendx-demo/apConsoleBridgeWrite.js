@@ -75,8 +75,8 @@
   // instruction, 2026-12) ----------------
   //
   // A write-hook whose underlying ORIGINAL demo function creates a brand-new
-  // LOCAL record (odrApprove's own ODA push, odaGrant, assignLeave's own
-  // LADJ push) assigns it a throwaway client-generated id (Date.now()/
+  // LOCAL record (odrApprove's own ODA push, odaConfirmApply, assignLeave's
+  // own LADJ push) assigns it a throwaway client-generated id (Date.now()/
   // Date.now()+Math.random()) with no relationship to the real server id -
   // found live while testing odrApprove followed immediately by "Revoke
   // now" on that exact row, which 400'd with "That access grant no longer
@@ -324,22 +324,38 @@
     };
   }
 
-  function wrapOdaGrant() {
-    if (typeof odaGrant !== 'function') return;
-    var origOdaGrant = odaGrant;
-    odaGrant = function () {
+  // Outdoor Access Bulk Assign (2026-12, direct instruction) - odaGrant
+  // replaced by odaOpenApply/odaConfirmApply, same single-vs-bulk
+  // unification as Shift/Policy's saOpenApply/saConfirmApply - a single
+  // row's "Grant" and the page-level "Grant selected (N)" both funnel
+  // through this ONE commit function, always posting to the bulk route
+  // (even for one employee) so there is only ever one server code path.
+  function wrapOdaConfirmApply() {
+    if (typeof odaConfirmApply !== 'function') return;
+    var origOdaConfirmApply = odaConfirmApply;
+    odaConfirmApply = function (codes) {
       var args = arguments;
-      var eEl = byId('oe'), fEl = byId('of'), tEl = byId('ot'), yEl = byId('oy'), pEl = byId('op'), rEl = byId('or');
-      var empCode = eEl ? eEl.value : '', from = fEl ? fEl.value : '', to = tEl ? tEl.value : '';
-      var duty = yEl ? yEl.value : '', place = pEl ? pEl.value.trim() : '', ref = rEl ? rEl.value.trim() : '';
+      var fEl = byId('odaFrom'), tEl = byId('odaTo'), dEl = byId('odaDuty'), pEl = byId('odaPlace'), rEl = byId('odaRef');
+      var from = fEl ? fEl.value : '', to = tEl ? tEl.value : '';
+      var duty = dEl ? dEl.value : '', place = pEl ? pEl.value.trim() : '', ref = rEl ? rEl.value.trim() : '';
       if (!from || !to || to < from) { toast('Check the dates'); return; }
-      if (!place || !ref) { toast('Place and email reference are mandatory'); return; }
+      if (!place || !ref) { toast('Place and reference are mandatory'); return; }
+      if (codes.length > 10) {
+        var countEl = byId('odaCountConfirm');
+        if (!countEl || countEl.value.trim() !== String(codes.length)) {
+          toast('Type ' + codes.length + ' to confirm');
+          return;
+        }
+      }
       runButtonAction(function () {
-        return postJson('/api/attendance/outdoor-access', { empCode: empCode, from: from, to: to, duty: duty, place: place, ref: ref });
+        return postJson('/api/attendance/outdoor-access/bulk-grant', { empCodes: codes, from: from, to: to, duty: duty, place: place, ref: ref });
       }).then(function () {
-        origOdaGrant.apply(this, args);
-        // Same ODA local-shadow-id fix as odrApprove above - origOdaGrant's
-        // own local mutation also pushes a new row with id:Date.now().
+        origOdaConfirmApply.apply(this, args);
+        // Same ODA local-shadow-id fix as odrApprove above - the original
+        // function's own local mutation also pushes new rows with
+        // id:Date.now()+Math.random() - this refetch is also what corrects
+        // the local ODA array if the server skipped any employee for an
+        // overlap the client's own best-effort local check missed.
         return afterCreate('oda', function (data) { ODA = data.oda; });
       }).catch(function () {});
     };
@@ -1039,7 +1055,7 @@
   wrapOdrApprove();
   wrapOdrReject();
   wrapOdrNotify();
-  wrapOdaGrant();
+  wrapOdaConfirmApply();
   wrapOdaRevoke();
   wrapSaveShift();
   wrapDelShift();

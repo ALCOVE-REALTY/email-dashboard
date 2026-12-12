@@ -62,6 +62,34 @@ async function grantAccess({ empCode, from, to, duty, place, ref, by, requestId 
   return { ok: true, record };
 }
 
+// Any non-revoked grant for this employee whose [from,to] window overlaps
+// the given range - a general-purpose version of the demo's own client-side
+// odaPrev()/odaGrant() overlap check (a.from<=t&&a.to>=f), re-derived here
+// so bulkGrantAccess below can enforce it against the REAL current data,
+// never a stale client-side ODA array.
+async function hasOverlap(empCode, from, to) {
+  const all = await listRecords();
+  return all.some((a) => a.empCode === empCode && !a.revoked && a.from <= to && a.to >= from);
+}
+
+// Outdoor Access Bulk Assign (2026-12, direct instruction) - one shared
+// from/to/duty/place/ref applied to every selected employee, each via the
+// SAME grantAccess() above (so a single-employee grant and a bulk grant are
+// never two different code paths) - an employee who already has an
+// overlapping grant is skipped with its own clear error, never blocking
+// the rest of the batch.
+async function bulkGrantAccess({ empCodes, from, to, duty, place, ref, by }) {
+  const results = [];
+  for (const empCode of empCodes || []) {
+    if (await hasOverlap(empCode, from, to)) {
+      results.push({ empCode, ok: false, error: 'Overlaps an existing access grant for this employee.' });
+      continue;
+    }
+    results.push(Object.assign({ empCode }, await grantAccess({ empCode, from, to, duty, place, ref, by })));
+  }
+  return results;
+}
+
 async function revokeAccess(id, by) {
   const before = await getRecord(id);
   if (!before) return { ok: false, error: 'That access grant no longer exists.' };
@@ -71,4 +99,4 @@ async function revokeAccess(id, by) {
   return { ok: true };
 }
 
-module.exports = { PREFIX, IDS_KEY, listRecords, activeAccessToday, grantAccess, revokeAccess };
+module.exports = { PREFIX, IDS_KEY, listRecords, activeAccessToday, grantAccess, bulkGrantAccess, hasOverlap, revokeAccess };

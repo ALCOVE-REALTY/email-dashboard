@@ -765,6 +765,13 @@ router.post('/outdoor-access', async (req, res) => {
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });
+router.post('/outdoor-access/bulk-grant', async (req, res) => {
+  const access = await gateView(req, res, 'apOutdoor', { write: true });
+  if (!access) return;
+  const { empCodes, from, to, duty, place, ref } = req.body || {};
+  const results = await outdoorAccessService.bulkGrantAccess({ empCodes: empCodes || [], from, to, duty, place, ref, by: req.hrUser.email });
+  res.json({ ok: true, results });
+});
 router.post('/outdoor-access/:id/revoke', async (req, res) => {
   const access = await gateView(req, res, 'apOutdoor', { write: true });
   if (!access) return;

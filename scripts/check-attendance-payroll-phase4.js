@@ -542,6 +542,32 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('Outdoor Access Bulk Assign (2026-12) - bulkGrantAccess/hasOverlap, same grantAccess() under both single + bulk');
+    console.log('='.repeat(70));
+    await checkAsync('bulkGrantAccess grants every given employee code via the SAME grantAccess() a single grant uses, each its own real record', async () => {
+      const results = await outdoorAccessService.bulkGrantAccess({ empCodes: ['HO1E', 'SALE1E'], from: MON, to: MON, duty: 'Official Work', place: 'Bulk Office', ref: 'bulk-test-1', by: 'hr@test.local' });
+      const activeHo = await outdoorAccessService.activeAccessToday('HO1E', MON);
+      const activeSale = await outdoorAccessService.activeAccessToday('SALE1E', MON);
+      return results.every((r) => r.ok) && Boolean(activeHo) && activeHo.ref === 'bulk-test-1' && Boolean(activeSale) && activeSale.ref === 'bulk-test-1';
+    });
+    await checkAsync('hasOverlap is true for an employee with an active, non-revoked grant covering the given range', async () => {
+      return (await outdoorAccessService.hasOverlap('HO1E', MON, MON)) === true;
+    });
+    await checkAsync('bulkGrantAccess skips an employee whose existing grant overlaps - that employee gets ok:false with a clear error, the OTHER (non-overlapping) employee in the same batch still succeeds', async () => {
+      const results = await outdoorAccessService.bulkGrantAccess({ empCodes: ['HO1E', 'SITE1E'], from: MON, to: MON, duty: 'Official Work', place: 'Bulk Office 2', ref: 'bulk-test-2', by: 'hr@test.local' });
+      const ho = results.find((r) => r.empCode === 'HO1E');
+      const site = results.find((r) => r.empCode === 'SITE1E');
+      const activeSite = await outdoorAccessService.activeAccessToday('SITE1E', MON);
+      return ho.ok === false && /overlap/i.test(ho.error) && site.ok === true && Boolean(activeSite) && activeSite.ref === 'bulk-test-2';
+    });
+    await checkAsync('cleanup: revoke the bulk-test grants so later tests in this file see a clean slate', async () => {
+      const rows = await outdoorAccessService.listRecords();
+      const toRevoke = rows.filter((r) => r.ref === 'bulk-test-1' || r.ref === 'bulk-test-2');
+      await Promise.all(toRevoke.map((r) => outdoorAccessService.revokeAccess(r.id, 'hr@test.local')));
+      return toRevoke.length === 3;
+    });
+
+    console.log('='.repeat(70));
     console.log('Routes - leave/WFH/outdoor gating (handover §2), AttendX apply/list');
     console.log('='.repeat(70));
     const origOwnerEmail = process.env.AP_OWNER_EMAIL;
@@ -551,6 +577,18 @@ async function main() {
     await checkAsync('GET /leave-requests - Approvals only (has apLeave+apWfh) gets through', async () => (await callRoute(attendancePayrollRoutes, 'get', '/leave-requests', { email: 'approvals-p4@test.local' })).status !== 403);
     await checkAsync('GET /leave-requests - Payroll only (neither apLeave nor apWfh) gets 403', async () => (await callRoute(attendancePayrollRoutes, 'get', '/leave-requests', { email: 'payroll-p4@test.local' })).status === 403);
     await checkAsync('GET /outdoor-requests - Payroll only (no apOutdoor) gets 403', async () => (await callRoute(attendancePayrollRoutes, 'get', '/outdoor-requests', { email: 'payroll-p4@test.local' })).status === 403);
+    await checkAsync('POST /outdoor-access/bulk-grant - Payroll only (no apOutdoor write) gets 403, no record created', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'post', '/outdoor-access/bulk-grant', { email: 'payroll-p4@test.local', body: { empCodes: ['HO1E'], from: MON, to: MON, duty: 'Official Work', place: 'X', ref: 'gate-test' } });
+      return res.status === 403;
+    });
+    await checkAsync('POST /outdoor-access/bulk-grant - Approvals only (has apOutdoor write) succeeds, one real record per employee', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'post', '/outdoor-access/bulk-grant', { email: 'approvals-p4@test.local', body: { empCodes: ['HO1E', 'SALE1E'], from: MON, to: MON, duty: 'Official Work', place: 'Route Gate Test', ref: 'route-gate-test' } });
+      if (res.status === 403 || !res.body.ok) return false;
+      const rows = await outdoorAccessService.listRecords();
+      const mine = rows.filter((r) => r.ref === 'route-gate-test');
+      await Promise.all(mine.map((r) => outdoorAccessService.revokeAccess(r.id, 'hr@test.local')));
+      return res.body.results.every((r) => r.ok) && mine.length === 2;
+    });
     await checkAsync('GET /outdoor-requests - "odrNotify" write-hook: a decided request carries a REAL, freshly-normalized empPhone from Employee Data (10-digit "9830011223" -> "919830011223", never the raw sheet value)', async () => {
       const r = await outdoorRequestService.createRequest({ empCode: 'ODRNOTIFY1E', from: MON, to: MON, duty: 'Official Work', place: 'Salt Lake Office', reason: 'client visit' });
       await outdoorRequestService.decideRequest(r.record.id, 'Approved', { by: 'hr@test.local' });

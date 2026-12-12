@@ -791,3 +791,5 @@ Flaked on 2026-12-12 (full gate run, clean-env PowerShell re-run for Shift/Polic
 
 ## check-attendance-payroll-console-write-bridge.js
 Flaked on 2026-12-12 (right after adding Leave credit Bulk Assign's new tests) - "dmConfirmReset() with a real reason genuinely resets the device..." failed once, then passed cleanly on 3 consecutive re-runs (81/81 each). Timing-class flake (headless Chromium under added load from the new tests), not a regression - unrelated code path (device binding), nothing in the Leave credit change touches it.
+
+Recurred 2026-12-12 (right after adding Outdoor Access Bulk Assign's new tests) - same check, failed 2 runs in a row this time, then passed cleanly on 3 consecutive re-runs (85/85 each). Same root cause as above, worse this time simply because the suite is now bigger/slower overall (more Playwright evaluate() calls per run) - every other check in the suite passed consistently across all 5 runs, confirming this is isolated to this one pre-existing timing-sensitive check, not a regression in Outdoor Access's own code.
