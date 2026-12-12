@@ -63,6 +63,30 @@
 (function () {
   function idSet(arr) { return new Set((arr || []).map((x) => x.id)); }
 
+  // D24 (2026-12, AttendX spinner task) - a real failure of one of these
+  // background saves used to be entirely silent to the employee (console.
+  // error only) - the local optimistic state (LEAVES.push/ODR.push/status
+  // flip + the existing instant toast/render()) already succeeded and looks
+  // fine on screen, but the REAL record never reached the server, so HR
+  // would never see it. A visible "disable + spinner" affordance on these 4
+  // buttons would be a no-op in practice (lvSubmit/cancelReq/resubmit/
+  // odrSend are fully synchronous and end by calling render(), which
+  // replaces the whole view - including the very button that was clicked -
+  // in the SAME tick, before the browser ever gets a chance to paint a
+  // "busy" frame; there is no await anywhere in that path, so a second
+  // click can't race it either). What genuinely was missing, and IS fixed
+  // here, is the "error-e ... message" half of the ask: a real background
+  // failure now surfaces a plain-language toast (the demo's own existing
+  // `toast()` helper) so the employee knows their request may not have
+  // reached the server, instead of silently believing it did. This never
+  // touches the existing success path (same instant local update/toast/
+  // render() as before, unchanged) - purely additive on the previously-
+  // unhandled failure branch.
+  function notifySyncFailed(label) {
+    try { toast('⚠ Could not confirm your ' + label + ' with the server - please check it in History later, or contact HR if it doesn\'t show up.'); }
+    catch (err) { console.error('[AttendX bridge] toast unavailable for sync-failure notice', err); }
+  }
+
   function wrapPersist() {
     if (typeof persist !== 'function') return; // defensive - never throw if the demo's own shape ever changes
     let knownLeaveIds = idSet(LEAVES);
@@ -74,7 +98,7 @@
         fetch('/api/attendx/leave-requests', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: l.type, session: l.ses, from: l.from, to: l.to, reason: l.reason, workPlan: l.plan })
-        }).then((res) => res.json()).then((data) => {
+        }).then((res) => res.json().catch(() => ({})).then((data) => ({ httpOk: res.ok, data }))).then(({ httpOk, data }) => {
           // Local shadow-id fix (same class of bug as the WI console's own
           // odrApprove/odaGrant/assignLeave, direct instruction 2026-12):
           // lvSubmit()'s own local push assigns this row a throwaway,
@@ -87,13 +111,20 @@
           // LEAVES array needed (unlike the console, LEAVES here also
           // carries read-only colleague/department rows this bridge never
           // owns, so a full-array replace isn't a safe fit for this file).
-          if (data && data.ok && data.record && data.record.id != null) {
+          if (httpOk && data && data.ok && data.record && data.record.id != null) {
             knownLeaveIds.delete(l.id);
             l.id = data.record.id;
             knownLeaveIds.add(l.id);
             render();
+            return;
           }
-        }).catch((err) => console.error('[AttendX bridge] real leave-request save failed', err));
+          // D24 - a non-2xx response or a {ok:false} body (e.g. a server-side
+          // validation rule this bridge's own request shape didn't pre-check)
+          // used to be silently ignored here too, not just a network throw -
+          // same "employee believes it worked, HR never sees it" gap.
+          console.error('[AttendX bridge] real leave-request save rejected by server', httpOk, data);
+          notifySyncFailed(l.type === 'WFH' ? 'WFH request' : 'leave request');
+        }).catch((err) => { console.error('[AttendX bridge] real leave-request save failed', err); notifySyncFailed(l.type === 'WFH' ? 'WFH request' : 'leave request'); });
       });
       knownLeaveIds = idSet(LEAVES);
       return result;
@@ -116,7 +147,8 @@
         fetch('/api/attendx/outdoor-requests', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ from: r.from, to: r.to, duty: r.duty, place: r.place, reason: r.reason })
-        }).catch((err) => console.error('[AttendX bridge] real outdoor-request save failed', err));
+        }).then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); })
+          .catch((err) => { console.error('[AttendX bridge] real outdoor-request save failed', err); notifySyncFailed('outdoor duty access request'); });
       });
       knownOdrIds = idSet(ODR);
       return result;
@@ -142,7 +174,8 @@
         const result = origCancelReq.apply(this, arguments);
         if (k === 'L') {
           fetch('/api/attendx/leave-requests/' + encodeURIComponent(id) + '/cancel', { method: 'POST' })
-            .catch((err) => console.error('[AttendX bridge] real leave-request cancel failed', err));
+            .then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); })
+            .catch((err) => { console.error('[AttendX bridge] real leave-request cancel failed', err); notifySyncFailed('cancellation'); });
         }
         return result;
       };
@@ -153,7 +186,8 @@
         const result = origResubmit.apply(this, arguments);
         if (k === 'L') {
           fetch('/api/attendx/leave-requests/' + encodeURIComponent(id) + '/resubmit', { method: 'POST' })
-            .catch((err) => console.error('[AttendX bridge] real leave-request resubmit failed', err));
+            .then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); })
+            .catch((err) => { console.error('[AttendX bridge] real leave-request resubmit failed', err); notifySyncFailed('resubmit'); });
         }
         return result;
       };
