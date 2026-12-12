@@ -189,9 +189,13 @@ async function main() {
 }
 
 // A real mysql2 pool's open sockets otherwise keep the process alive
-// forever after main() resolves (same root cause the SQL sub-agent found
-// live, 2026-12, in check-attendance-payroll-sql-kv.js/sql-holidays.js).
-// An explicit exit after main() settles is the fix, not a workaround.
+// forever after main() resolves (same fix already applied to every
+// other SQL check script in this round - check-attendance-payroll-sql-
+// holidays.js / -kv.js / -punches.js / -outdoor-requests.js / -audit.js /
+// -leave-requests.js - this file was the one missed, found live while
+// re-running the full suite against real test_ap_* credentials for the
+// first time: it hung indefinitely instead of exiting). An explicit
+// exit after main() settles is the fix, not a workaround.
 main()
   .then(() => process.exit(process.exitCode || 0))
   .catch((err) => {

@@ -198,6 +198,207 @@ shudhu Subhodeep DB details dile shuru, nijer theke na):
   - Ei section shudhu documentation — baki SQL driver-er kaj (ap_*Service.js file-gulo
     actually SQL-e switch kora) ekhono likha hoyni; eta notun, alada, explicitly-approved
     step hisebe hobe.
+  - **First reference migration: holidays (2026-12, "Parallel rules - SQL driver/
+    migration ONLY" round, done by the explicitly-scoped parallel worktree agent, not
+    the main session)** - `ap_holidays`/`test_ap_holidays` picked as the simplest of
+    the 18 `ap_*Service` stores (one small table, a trivial `date` primary key, no
+    joins, no derived math) to prove the pattern before the other 17 follow in later,
+    separate rounds. Built, all NEW files (the pre-existing `src/attendancePayroll/
+    apHolidaysService.js` itself was deliberately left untouched - a shared-file change,
+    listed back to the main session instead of edited directly, per this round's own
+    isolation rules):
+    - `src/attendancePayroll/sql/apHolidaysSqlService.js` - a SQL-backed module mirroring
+      `apHolidaysService.js`'s own public surface exactly (same function names/argument/
+      return shapes, same closed-pay-cycle guard via `payCycleService`, same
+      `settingsAuditLog` group) so the eventual cutover at `apHolidaysService.js`'s own
+      call sites is a require()-swap, never a rewrite.
+    - `scripts/ap-migrate-holidays-to-sql.js` - the one-time Redis -> SQL copy: reads
+      every record from the real `apHolidaysService.listHolidays()`, inserts into SQL via
+      a single transactional `INSERT IGNORE` (idempotent - a date already in SQL is left
+      untouched, never re-inserted or thrown on), verifies (count + sampled field compare)
+      BEFORE touching Redis at all, then TTLs (never deletes) the old `ap-holiday:*`/
+      `ap-holiday-dates` Redis keys to `migrationHelper.GRACE_PERIOD_SECONDS` (30 days) -
+      same additive/verified/never-destructive/idempotent/logged shape as
+      `migrationHelper.runAdditiveMigration`, adapted for a Redis-to-SQL (not Redis-to-
+      Redis) move. Supports `--dry-run` (reads both sides, writes nothing). Refuses to
+      run against production (`AP_DB_TABLE_PREFIX=ap_`) without BOTH `--confirm-production`
+      and `AP_MIGRATE_PRODUCTION_CONFIRM=yes-migrate-production-holidays` set explicitly,
+      on top of `apSqlClient.js`'s own structural local/test-vs-production guard.
+    - `scripts/check-attendance-payroll-sql-holidays.js` - runs ONLY against
+      `test_ap_holidays` (refuses outright, before opening any connection, if
+      `AP_DB_TABLE_PREFIX` is ever anything but `test_ap_`); every row it writes is
+      tagged with its own reserved `check_source`/date range and cleaned up by that exact
+      tag at both start and end - never a `TRUNCATE` (that table also holds Subhodeep's
+      own real `check_source='local-test'` check data, which this suite must never
+      touch). With no real `AP_SQL_HOST`/`PORT`/`USER`/`PASSWORD`/`DATABASE` configured
+      (confirmed: NONE are configured in the isolated agent worktree this round's work
+      was done in - no `.env`/`.env.local` exists there at all) it SKIPS cleanly
+      (`[skip]`, exit 0), same convention as a real-model check with no test API key -
+      never fabricates a result. Genuine integration coverage against a real
+      `test_ap_holidays` connection still needs to be run once real `AP_SQL_*`
+      credentials are available (by the main session, or by a future round once given).
+    - `apSqlClient.js`'s `connectionLimit` bumped 5 -> 20 per this same section's own
+      note above (done directly - the one pre-approved shared-file change).
+    - Not done this round (shared-file changes, listed back rather than made directly):
+      wiring `apHolidaysService.js`'s own call sites over to
+      `apHolidaysSqlService.js` is still pending, explicitly deferred to the main
+      session's own judgment on timing/approval.
+  - **Strategy pivot: generic KV adapter (2026-12, owner-approved, done by the same
+    explicitly-scoped parallel worktree agent)** - "SQL sub-agent-ke generic
+    KV-adapter strategy-te redirect koro (ap_kv + version/transaction;
+    punches/leave/outdoor/audit normalized). Holidays-er kaj ja hoyeche reuse."
+    Replaces "one bespoke SQL table + service per `ap_*Service.js`" (too much
+    per-store work for 14 of the 18 stores, which are genuinely config-shaped) with
+    ONE generic key-value SQL backend implementing `apStore.js`'s exact 8-method
+    interface (get/set/del/mget/incr/sadd/srem/smembers), so those 14 stores need
+    ZERO code changes - they keep calling `apStore.getClient()` exactly as today.
+    Only the 4 genuinely high-volume/report-heavy stores (punches, leave_requests,
+    outdoor_requests, audit) still get real normalized per-service SQL code against
+    the EXISTING tables in `001_schema.sql` - NOT through the generic KV table.
+    - New: `docs/attendance-payroll/sql/003_kv_schema.sql` /
+      `003_kv_schema_test.sql` - two tables, `ap_kv` (`key` PK, `value` LONGTEXT,
+      `version`, `expires_at`, `updated_at`) and `ap_sets` (`(set_key, member)` PK,
+      `added_at` for insertion-order `smembers()`). Drop statements added to the
+      existing `000_drop_ap_tables.sql`/`000_drop_test_ap_tables.sql`.
+    - New: `src/attendancePayroll/sql/apKvSqlClient.js` - the 8-method client,
+      written by reading `apStore.js`'s own `makeLocalClient()` directly and
+      matching its reference semantics (including its documented lazy-expiry/incr
+      quirks) exactly. `set(key, value, {nx, ex})`'s nx claim is ONE atomic
+      `INSERT ... ON DUPLICATE KEY UPDATE` (not an explicit transaction) -
+      `expires_at IS NOT NULL AND expires_at <= NOW(3)` evaluated by MySQL itself,
+      inside the same statement that performs the write, so there's no read-then-
+      write window for a second claimant. `incr()` similarly avoids any explicit
+      transaction, using the `LAST_INSERT_ID(expr)`-inside-`ON DUPLICATE KEY UPDATE`
+      idiom to return the exact post-increment value atomically.
+    - **Two real, live bugs found and fixed only because this was actually
+      load-tested against a real (disposable, local-only, never
+      `alcove_attendance`) MySQL instance, not just reasoned about in comments**:
+      (1) `incr()`'s first version used `SELECT ... FOR UPDATE` + a separate
+      INSERT-or-UPDATE in an explicit transaction - individually correct, but
+      ~25-30 simultaneous `incr()` calls on one brand-new key reliably HUNG the
+      whole connection pool (many concurrent gap locks from the locking read, each
+      then blocking on the others' INSERT intention lock - a classic InnoDB
+      multi-party insert deadlock that exhausted the pool faster than the deadlock
+      detector could unwind it). Fixed by dropping the transaction entirely for the
+      single-statement `LAST_INSERT_ID` idiom above. (2) mysql2 enables the
+      `CLIENT_FOUND_ROWS` protocol flag BY DEFAULT, which made MySQL's own
+      `affectedRows` for `INSERT ... ON DUPLICATE KEY UPDATE` report 1 for BOTH a
+      fresh insert AND a no-op update, instead of the documented 0-for-no-change -
+      silently making EVERY simultaneous nx claim on an already-held key "win".
+      Fixed with `flags: '-FOUND_ROWS'` added to `apSqlClient.js`'s own pool config
+      (confirmed harmless to `INSERT IGNORE`/`DELETE`'s own `affectedRows`, used
+      elsewhere in this driver, which are unaffected by this flag either way).
+    - Real concurrency proof (not just a skip-cleanly structural test): since this
+      sandbox has no `AP_SQL_*` credentials either (same as the holidays round
+      above), verification used a temporary, disposable, LOCAL-ONLY MySQL instance
+      (`mysql-memory-server`, installed only in the agent's own scratch directory,
+      never added to this repo's `package.json`) running the real
+      `apKvSqlClient.js`/`apSqlClient.js` files unmodified. Results: 10 trials of 25
+      simultaneous `set(key, v, {nx:true})` calls on one brand-new key, and 10
+      trials of 25 simultaneous nx calls on one already-expired key, EVERY trial
+      landing exactly 1 winner; 5 trials of 25-30 simultaneous `incr()` calls on one
+      counter producing exactly `{1..N}` with no lost updates/duplicates, every
+      time; plus the holidays-parity sequence (below) matching byte-for-byte.
+    - New: `scripts/check-attendance-payroll-sql-kv.js` /
+      `scripts/check-attendance-payroll-kv-holidays-parity.js` - same `test_ap_`-only
+      structural guard + skip-cleanly-with-no-credentials convention as the
+      holidays round's own SQL check script; these are what re-proves the above
+      for real in THIS repo's own `test_ap_kv`/`test_ap_sets` once real credentials
+      exist - not yet run against them in this sandbox (none were available), only
+      against the disposable scratch instance described above.
+      `check-attendance-payroll-kv-holidays-parity.js` specifically proves step 2 of
+      this round's brief: replays `apHolidaysService.js`'s own exact Redis call
+      sequence (through `apStore.js`'s 8-method shape) against both the existing
+      local-file client and the new generic KV-SQL client, asserting identical
+      results - with zero changes to `apHolidaysService.js` itself.
+    - The earlier bespoke holidays-only work (`apHolidaysSqlService.js`,
+      `scripts/ap-migrate-holidays-to-sql.js`,
+      `scripts/check-attendance-payroll-sql-holidays.js`) is now SUPERSEDED, not
+      deleted - each file carries its own superseded notice pointing here. Kept as
+      a working reference for "what a bespoke per-store SQL service looks like",
+      not because it's still the plan.
+    - `src/attendancePayroll/sql/apSqlClient.js` changed (same file the holidays
+      round itself already modified for the connection-limit bump - a new file from
+      THIS SAME parallel round, never one of the 5 shared files, so editing it
+      directly is in scope): pool config now also passes `flags: '-FOUND_ROWS'`
+      (see live bug #2 above).
+    - **NOT wired into `apStore.js` yet** - the exact diff `apStore.js` needs to
+      actually route through `apKvSqlClient` (a new `AP_KV_SQL_ENABLED=1` branch,
+      checked before the existing `isLocalStoreEnabled()` branch, purely additive -
+      byte-identical default behavior otherwise) is written out in this round's own
+      final report for the main session to review and apply - `apStore.js` is a
+      shared file and was not edited directly, per this project's isolation rules.
+    - **Punches / leave_requests / outdoor_requests / audit - DESIGN ONLY, not
+      implemented** (secondary priority, explicitly not rushed) - see
+      `docs/attendance-payroll/sql/004_normalized_stores_DESIGN_ONLY.md` for why
+      each of these 4 doesn't fit the generic KV table (report-heavy/date-range/
+      aggregate queries the KV table structurally can't support well), a per-store
+      sketch of the real table/query mapping onto the already-existing
+      `001_schema.sql` tables, and which parts (e.g. `leaveRequestService.js`'s own
+      balance/cap-math aggregate queries) are flagged as genuinely needing real data
+      to verify correctly rather than being guessed at with no DB to check against.
+    - **DONE, real-verified (normalized-stores round 1-4/4)**: all 4 - punches,
+      outdoor_requests, audit, leave_requests - are now built as real SQL services
+      (`src/attendancePayroll/sql/apPunchesSqlService.js` /
+      `apOutdoorRequestsSqlService.js` / `apAuditSqlService.js` /
+      `apLeaveRequestsSqlService.js`), each real-verified against the actual
+      `test_ap_*` tables. See each one's own commit for details. NOT wired into
+      any `ap_*Service.js`/route yet - same isolation convention as holidays/KV.
+  - **Merge-readiness pass (2026-12, same parallel worktree agent, after real
+    `test_ap_*` MySQL credentials became available in this worktree's own
+    `.env.local`)** - re-ran every one of this round's 7
+    `check-attendance-payroll-{sql-*,kv-holidays-parity}.js` suites for the
+    FIRST time against a real connection (previous rounds' own "0 skipped"
+    results only applied to `check-attendance-payroll-sql-leave-requests.js`,
+    which force-sets `AP_LOCAL_STORE=1` itself for its own roster/ledger
+    fixture needs and so was the only suite that happened to pick up the real
+    credentials already present in `.env.local` - every other suite still
+    needs `AP_LOCAL_STORE=1` set in the ambient environment to actually
+    connect, by design, same structural guard as always):
+    - All 7 pass clean against real `test_ap_*` tables when run with
+      `AP_LOCAL_STORE=1` set: holidays 16/16, generic KV 29/29 (incl. the
+      real concurrent nx-claim/incr proofs, now against THIS repo's own
+      `test_ap_kv`/`test_ap_sets`, not just the earlier disposable scratch
+      MySQL instance), punches 11/11, outdoor-requests 11/11, audit 12/12,
+      leave-requests 31/31 (1 skipped - pre-existing, unrelated
+      `./imageDecodeService` gap, not this round's code), kv-holidays-parity
+      8/8 (confirmed byte-identical between the local-file client and
+      `apKvSqlClient` for real, not just against the earlier scratch instance).
+    - **Real bug found + fixed**: `check-attendance-payroll-kv-holidays-
+      parity.js` was the one suite in this round that never got the
+      explicit `process.exit()` fix the other 6 suites already carry (a
+      real mysql2 pool's open sockets keep the process alive forever after
+      `main()` resolves) - it always LOOKED like a clean skip before (no
+      real credentials were ever available to exercise this path until
+      now), so the hang was never actually observed. Fixed with the same
+      `main().then(() => process.exit(...)).catch(...)` pattern; re-
+      verified clean exit under an explicit timeout.
+    - One isolated, non-reproducing flake was observed once in
+      `check-attendance-payroll-sql-leave-requests.js`
+      (`wfhApprovedRecordFor` boundary case) during a run that happened to
+      coincide with the kv-holidays-parity hang above still running in the
+      background against the same MySQL instance - 9 of 10 total runs since
+      (across this pass) were clean. Not logged to `scripts/flaky-tests.md`
+      (that file is explicitly scoped to the full `run-pre-push-checks.js`
+      gate, which this isolated-worktree SQL suite is not part of yet) -
+      flagged here instead as a watch item for whoever wires this suite
+      into the real gate.
+    - **Schema gap confirmed, still open**: the real production `ap_punches`
+      table (created earlier, before `frame_consistency_max` was added to
+      `001_schema.sql` in the punches round) almost certainly still lacks
+      that column for real in `alcove_attendance` - `001_schema.sql` itself
+      already has the fix, but the matching `ALTER TABLE ap_punches ADD
+      COLUMN frame_consistency_max DECIMAL(6,3) NULL` against the actual
+      production table has NOT been run (same as the punches round's own
+      commit already flagged) - needed before punches ever cuts over to SQL
+      in production. Not applied here (production DDL, main session's own
+      call + explicit sign-off).
+    - `apStore.js`'s own routing diff (the `AP_KV_SQL_ENABLED=1` branch) -
+      this worktree branched before that diff was merged into
+      `feature/attendance-payroll` (it landed there separately, 2026-12-11,
+      as part of the strategy-pivot/pilot-mode work above) - confirmed
+      byte-identical to this round's own version once merged back
+      (2026-12-12), so no separate apply was needed.
   - **Deploy = single container (IT confirmed 2026-12-10 for the current deployment;
     re-confirmation of whether this ever changes is PENDING with IT as of this same
     date - Subhodeep asked again specifically to be sure before anything below relies on
