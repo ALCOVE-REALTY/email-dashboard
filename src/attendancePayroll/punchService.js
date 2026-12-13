@@ -41,9 +41,13 @@ const UNAUTHORIZED_FACE_MESSAGE = 'Unauthorized face found. Please check & try a
 // face-api descriptors above (640px long side, q0.8) - purely in-memory on
 // the server, never stored - used ONLY for the background SFace re-check.
 // This NEVER affects the accept/reject decision above (already made on
-// face-api's own verdict) - a missing/malformed sfaceFrames array (an
-// older, not-yet-updated client) just silently skips Face B entirely, zero
-// change in behavior.
+// face-api's own verdict). CORRECTION (2026-12, direct instruction): a
+// missing/short (0/1/2 frames)/corrupt-JPEG sfaceFrames submission is NEVER
+// a silent skip, including an older client that sends no sfaceFrames at
+// all - it flags the punch "Under review" (reason sface_frames_missing)
+// exactly like a real background mismatch, so HR sees it the same way via
+// Flagged Punches/the "N under review" badge. No client-side path can skip
+// SFace entirely.
 const SFACE_FRAME_COUNT = 3;
 const SFACE_ADAPTIVE_WAIT_MS = 3000;
 function decodeSfaceFrames(sfaceFrames) {
@@ -588,7 +592,20 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
         record.sface = { status: 'pending' };
         await saveRecord(Object.assign({}, record)); // persist the pending marker immediately - a reader (console/employee app) must never see no sface field at all while the background verify is still running
       }
+    } else {
+      // enqueue() never throws (by design) but can return null on a
+      // genuine store error - never a silent skip either, same "no
+      // client-side (or server-side) path can skip SFace" rule.
+      record.sface = await sfaceVerifyQueueService.flagMissingFrames(record.id, empCode, 'sface_enqueue_failed');
+      await saveRecord(Object.assign({}, record));
     }
+  } else {
+    // Direct instruction (2026-12): missing (0/1/2 frames) or corrupt-JPEG
+    // sfaceFrames - including an older client sending none at all - is
+    // NEVER a silent skip. Flags "Under review" exactly like a real
+    // background mismatch so HR sees it the same way.
+    record.sface = await sfaceVerifyQueueService.flagMissingFrames(record.id, empCode);
+    await saveRecord(Object.assign({}, record));
   }
 
   return { ok: true, record, debug: buildDebugPayload({ faceResult, liveness }) };

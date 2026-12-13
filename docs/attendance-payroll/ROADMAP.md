@@ -596,6 +596,13 @@ Next, in this order (direct instruction, 2026-12-12):
    wait vs. "Punch recorded - verifying…", background fail → "Under review" +
    HR Flagged + alert, no auto-void; dual-template registration already
    built). ETA ~2-3 days.
+   - **HR alert for this feature (2026-12, direct instruction) is the
+     Flagged Punches console page + a red "N under review" count badge in
+     the console - NOT a WhatsApp message.** WhatsApp notification for a
+     flagged/under-review punch is explicitly deferred to Phase 2 (a daily
+     digest, not a per-punch message) - "WhatsApp ekhon na (Phase 2 daily
+     digest-e likho)." Build no per-punch WhatsApp send path for Face B
+     until Phase 2 scope is actually started.
 7. **Item A — Bulk photo registration** (multi-photo/zip upload, per-photo
    quality check + preview table, dual template register, CSV pass/fail
    report, progress bar). ETA ~1 day.

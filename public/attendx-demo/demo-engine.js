@@ -152,6 +152,13 @@ const fOpts=(s,th)=>new faceapi.TinyFaceDetectorOptions({inputSize:s||224,scoreT
 const fDist=(a,b)=>{let s=0;for(let i=0;i<a.length;i++){const d=a[i]-b[i];s+=d*d}return Math.sqrt(s)};
 const fScore=d=>Math.max(0,Math.min(100,Math.round((1-d/1.2)*100)));
 const faceTh=()=>+POLICY.faceTh||0.5;
+/* Face B (2026-12, direct instruction) - a full-frame 640px-long-side JPEG
+   q0.8 (~200KB), captured at the SAME instant as a face-api descriptor
+   sample below (same video frame, same push) - purely in-memory here, sent
+   once per punch for the server's own background SFace re-check
+   (sfaceVerifyQueueService.js). Never stored/logged/cached client-side
+   beyond the one in-flight request. */
+function fullFrameJpeg640(video){const sw=video.videoWidth,sh=video.videoHeight;const scale=640/Math.max(sw,sh);const w=Math.max(1,Math.round(sw*scale)),h=Math.max(1,Math.round(sh*scale));const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(video,0,0,w,h);return c.toDataURL('image/jpeg',0.8)}
 function faceAntiSpoofCrop(video,box,scale,outSize){const srcW=video.videoWidth,srcH=video.videoHeight;const bw=box.width,bh=box.height;const sc=Math.min((srcH-1)/bh,Math.min((srcW-1)/bw,scale));const newW=bw*sc,newH=bh*sc;const cx=bw/2+box.x,cy=bh/2+box.y;let ltx=cx-newW/2,lty=cy-newH/2,rbx=cx+newW/2,rby=cy+newH/2;if(ltx<0){rbx-=ltx;ltx=0}if(lty<0){rby-=lty;lty=0}if(rbx>srcW-1){ltx-=rbx-srcW+1;rbx=srcW-1}if(rby>srcH-1){lty-=rby-srcH+1;rby=srcH-1}ltx=Math.max(0,Math.round(ltx));lty=Math.max(0,Math.round(lty));rbx=Math.min(srcW-1,Math.round(rbx));rby=Math.min(srcH-1,Math.round(rby));const cw=Math.max(1,rbx-ltx+1),ch=Math.max(1,rby-lty+1);const c=document.createElement('canvas');c.width=outSize;c.height=outSize;const ctx=c.getContext('2d');ctx.drawImage(video,ltx,lty,cw,ch,0,0,outSize,outSize);return ctx.getImageData(0,0,outSize,outSize).data}
 /* liveness signals from landmarks: eye openness (blink) and head-turn ratio */
 function fLive(lm){const p=lm.positions;const ear=(a,b,c,d,e,f)=>(Math.hypot(p[b].x-p[f].x,p[b].y-p[f].y)+Math.hypot(p[c].x-p[e].x,p[c].y-p[e].y))/(2*Math.hypot(p[a].x-p[d].x,p[a].y-p[d].y));
@@ -166,7 +173,7 @@ function renderDebugPanel(){if(!POLICY.debugPunch)return;const el=$('#pdbg');if(
 function debugServerNote(result){if(!POLICY.debugPunch||!result||!result.debug)return;const d=result.debug;const parts=[];if(Array.isArray(d.faceFrames))d.faceFrames.forEach((f,i)=>parts.push('frame'+(i+1)+' dist='+f.distance+(f.nearestOtherDistance!=null?' nearestOther='+f.nearestOtherDistance:'')+' matched='+f.matched));if(d.faceBestDistance!=null)parts.push('best='+d.faceBestDistance);if(d.faceError)parts.push('face error: '+d.faceError);if(d.antiSpoofAvgScore!=null)parts.push('antiSpoof avg='+d.antiSpoofAvgScore+(d.antiSpoofMinScore!=null?' min='+d.antiSpoofMinScore:''));if(result.error)parts.push('server said: '+result.error);debugNote('server reply — '+(parts.join(' · ')||'(no detail)'))}
 
 /* ---- punch flow ---- */
-let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,best:null,szi:0,done:false,frames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:null,dbg:[]};
+let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,best:null,szi:0,done:false,frames:[],sfaceFrames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:null,dbg:[]};
 /* CALIBRATION DROPDOWN PERSISTENCE (2026-12, direct instruction, live
    incident - AR000356 got auto-blocked again because every calibration
    test actually went to the real /punch endpoint: punchSheet() rebuilds
@@ -193,7 +200,7 @@ function stopCam(){CAM.loop=false;if(CAM.stream){CAM.stream.getTracks().forEach(
    the real template/distance is never bridged to the client (security rule, Round 12) -
    this is a pure accept/reject patience window, not a client-side match check. */
 function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's IN and OUT are already marked");return}if(type==='OUT'&&!todayState().i){toast('Punch IN first');return}
- stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,best:null,frames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:Date.now().toString(36)+Math.random().toString(36).slice(2,8),dbg:[],live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
+ stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,best:null,frames:[],sfaceFrames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:Date.now().toString(36)+Math.random().toString(36).slice(2,8),dbg:[],live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
  const reg=FACES[ME];
  openM(`<div class="fv"><div class="fvh"><button class="fvb" onclick="closeM()" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><div class="fvt"><b>Face Verification</b><span>Punch ${type}</span></div><button class="fvb" onclick="closeM();go('attendance')" aria-label="Attendance history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg></button></div>
  <div class="fvbody"><div class="camwrap" id="camwrap"><video id="pvid" autoplay playsinline muted></video><div class="fring" id="fring"><i></i><i></i><i></i><i></i></div><div class="fvok" id="fvok"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><div class="camst" id="camst">${reg?'Starting camera…':''}</div></div>
@@ -256,7 +263,7 @@ async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst
     the next capture always starts a clean, contiguous window - real security boundary is
     server-side assessFrameIdentityConsistency (faceTemplateService.js), this is defense
     in depth on the client */
- if(!r){if(CAM.frames.length&&!CAM.match){CAM.frames=[];CAM.lastCapture=0}if(!CAM.match){st.textContent='Position your face inside the frame';ring.className='fring';st.className='camst'}setTimeout(faceLoop,60);return}
+ if(!r){if(CAM.frames.length&&!CAM.match){CAM.frames=[];CAM.sfaceFrames=[];CAM.lastCapture=0}if(!CAM.match){st.textContent='Position your face inside the frame';ring.className='fring';st.className='camst'}setTimeout(faceLoop,60);return}
  const bw=r.detection.box.width/v.videoWidth;
  if(bw<.22){if(!CAM.match){st.textContent='Move a little closer';ring.className='fring warn';st.className='camst'}setTimeout(faceLoop,60);return}
  if(!CAM.match&&r.detection.score<.6){st.textContent='Face not clear — move to better light';ring.className='fring warn';st.className='camst'}
@@ -273,6 +280,7 @@ async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst
  const now2=performance.now(),minGap=CAM.challenge?350:300;
  if(!CAM.match&&CAM.frames.length<CAM.frameTarget&&now2-CAM.lastCapture>minGap){
   CAM.frames.push({descriptor:Array.from(r.descriptor),scale2p7Pixels:Array.from(faceAntiSpoofCrop(v,r.detection.box,2.7,80)),scale4p0Pixels:Array.from(faceAntiSpoofCrop(v,r.detection.box,4.0,80)),yaw:L.yaw});
+  if(CAM.sfaceFrames.length<3){try{CAM.sfaceFrames.push(fullFrameJpeg640(v))}catch(_){}}
   CAM.lastCapture=now2;
   if(CAM.frames.length>=CAM.frameTarget){CAM.match={ms:Math.round(performance.now()-CAM.t0)};fStep('fs1','ok')}}
  if(CAM.match){ring.className='fring ok';st.className='camst';if(lv.ok){fStep('fs2','ok')}else{st.textContent=CAM.challenge?'Turn your head '+CAM.challenge.direction+'…':'✓ '+emp(ME).name.split(' ')[0]+' · hold still';fStep('fs2','wait')}}
@@ -321,7 +329,7 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   catch(e){calResult={ok:false,error:'Could not reach the server — check connection and retry.'}}
   debugServerNote(calResult);
   toast(calResult.ok?`Calibration saved · match ${calResult.row.faceMatched} · live ${calResult.row.livenessAvgScore}`:(calResult.error||'Calibration failed'));
-  CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
+  CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
   return}
  const body={type:CAM.type,lat:CAM.pos.lat,lng:CAM.pos.lng,accuracyM:CAM.pos.acc,
   faceDescriptors:CAM.frames.map(f=>f.descriptor),
@@ -329,7 +337,8 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   challengeToken:CAM.challenge?CAM.challenge.token:undefined,
   challengeYaws:CAM.challenge?CAM.frames.map(f=>f.yaw):undefined,
   attemptId:CAM.attemptId,
-  clientTimestamp:new Date().toISOString()};
+  clientTimestamp:new Date().toISOString(),
+  sfaceFrames:CAM.sfaceFrames.length===3?CAM.sfaceFrames:undefined};
  CAM.tries=(CAM.tries||0)+1;
  let result;
  try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(res.status===401){location.href='/attendx?reason=device-reset';return}result=await res.json()}
@@ -337,7 +346,7 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
  debugServerNote(result);
  if(result&&result.requiresChallenge){
   CAM.challenge={token:result.challenge.token,direction:result.challenge.direction};
-  CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
+  CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
   const st2=$('#camst');if(st2)st2.textContent='One more check — turn your head '+CAM.challenge.direction+'…';
   const ring2=$('#fring');if(ring2)ring2.className='fring warn';
   faceLoop();return}
@@ -346,12 +355,12 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
      CAM.tries is cancelled back out (it was pre-incremented above, before the response was known)
      so this retry never contributes to the sticky-reject window below. */
   CAM.tries=Math.max(0,(CAM.tries||1)-1);
-  CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
+  CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
   const ring3=$('#fring');if(ring3)ring3.className='fring warn';
   const st3=$('#camst');if(st3){st3.textContent=result.error||'Face not clear — move to better light';st3.className='camst'}
   CAM.loop=true;faceLoop();return}
  if(!result||!result.ok){
-  CAM.frames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;CAM.challenge=null;CAM.frameTarget=3;
+  CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;CAM.challenge=null;CAM.frameTarget=3;
   /* STICKY, NO INSTANT FLIP (2026-12, direct instruction): within this window (at most 2
      real submissions, CAM.tries), a reject never shows the employee anything but a quiet
      "Verifying…" - the visible red "Unauthorized" state (camFail below) is reached only

@@ -4,8 +4,10 @@
 // (verifySfaceBestOfN/findNearestOtherSface/assessSfaceFrameConsistency),
 // sfaceVerifyQueueService (enqueue/encryption-at-rest/process/restart-
 // resume/timeout sweep/never-silent-pass), punchService.recordPunch's own
-// Face B wiring (adaptive wait, pending marker, zero behavior change for a
-// client that sends no sfaceFrames at all), and punchFlagService's
+// Face B wiring (adaptive wait, pending marker, missing/short/corrupt
+// sfaceFrames - including an older client sending none at all - always
+// flags "Under review" rather than silently skipping Face B), and
+// punchFlagService's
 // "Flagged Punches"/badge-count surfacing. Fully deterministic, zero real
 // ONNX/model inference (faceRecognitionWorkerPool.recognizeFace is stubbed
 // the same way antiSpoofService is stubbed in check-attendance-payroll-
@@ -185,7 +187,7 @@ async function main() {
     });
 
     console.log('='.repeat(70));
-    console.log('punchService.recordPunch - Face B wiring (adaptive wait, no sfaceFrames = zero behavior change)');
+    console.log('punchService.recordPunch - Face B wiring (adaptive wait, missing/malformed sfaceFrames always flags Under review)');
     console.log('='.repeat(70));
     // A controlled clock is needed through the rest of this suite - same
     // reason/technique as check-attendance-payroll-phase3.js: point 6's
@@ -199,9 +201,9 @@ async function main() {
     Date.now = () => fakeNow;
     function advanceClock(ms) { fakeNow += ms; }
 
-    await checkAsync('a client that sends NO sfaceFrames at all gets a normal accepted punch with no .sface field - zero change for an older client', async () => {
+    await checkAsync('CORRECTION (2026-12, direct instruction): a client that sends NO sfaceFrames at all (an older/un-updated client, 0 frames) still gets an accepted punch, but is flagged "Under review" (reason sface_frames_missing) - never a silent skip', async () => {
       const r = await punchService.recordPunch({ empCode: 'SF1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: FACE_API_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
-      return r.ok === true && r.record.sface === undefined;
+      return r.ok === true && r.record.sface && r.record.sface.status === 'under_review' && r.record.sface.reason === 'sface_frames_missing';
     });
     await checkAsync('recordPunch OUT (same day) - fast SFace match resolves within the adaptive wait: record.sface.status is "match" inline, no background pending left over', async () => {
       queueEmbeddings([SF1_SFACE_EMBEDDING.map((n) => n + 0.0001), SF1_SFACE_EMBEDDING.map((n) => n + 0.0002), SF1_SFACE_EMBEDDING.map((n) => n + 0.0003)]);
@@ -243,12 +245,22 @@ async function main() {
       const stored = await punchService.getRecord(r2.record.id);
       return stored.sface && stored.sface.status === 'under_review' && stored.sface.reason === 'sface_error';
     });
-    await checkAsync('malformed sfaceFrames (wrong count) is silently skipped - the punch is still accepted, no .sface field, no queue entry', async () => {
+    await checkAsync('CORRECTION (2026-12): malformed sfaceFrames (1 frame) is still accepted but flagged "Under review" (sface_frames_missing), never a silent skip, and never queued', async () => {
       advanceClock(70000);
       const before = (await sfaceVerifyQueueService.listJobIds()).length;
       const r = await punchService.recordPunch({ empCode: 'SF1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: FACE_API_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, sfaceFrames: [fakeJpegDataUrl('only-one')] });
       const after = (await sfaceVerifyQueueService.listJobIds()).length;
-      return r.ok === true && r.record.sface === undefined && after === before;
+      return r.ok === true && r.record.sface && r.record.sface.status === 'under_review' && r.record.sface.reason === 'sface_frames_missing' && after === before;
+    });
+    await checkAsync('CORRECTION (2026-12): malformed sfaceFrames (2 frames) also flags "Under review" (sface_frames_missing), never a silent skip', async () => {
+      advanceClock(70000);
+      const r = await punchService.recordPunch({ empCode: 'SF1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: FACE_API_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, sfaceFrames: [fakeJpegDataUrl('a'), fakeJpegDataUrl('b')] });
+      return r.ok === true && r.record.sface && r.record.sface.status === 'under_review' && r.record.sface.reason === 'sface_frames_missing';
+    });
+    await checkAsync('CORRECTION (2026-12): 3 frames present but one is a corrupt/non-JPEG-dataURL string also flags "Under review" (sface_frames_missing), never a silent skip', async () => {
+      advanceClock(70000);
+      const r = await punchService.recordPunch({ empCode: 'SF1', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: FACE_API_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, sfaceFrames: [fakeJpegDataUrl('a'), 'not-a-real-data-url', fakeJpegDataUrl('c')] });
+      return r.ok === true && r.record.sface && r.record.sface.status === 'under_review' && r.record.sface.reason === 'sface_frames_missing';
     });
 
     console.log('='.repeat(70));

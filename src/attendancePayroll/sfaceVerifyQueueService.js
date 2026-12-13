@@ -132,6 +132,27 @@ async function applySfaceResultToPunch(punchId, sfaceResult) {
   }
 }
 
+// A client that doesn't submit exactly 3 decodable full-JPEG frames at all
+// (an un-updated client, a dropped/corrupt frame, network truncation) is
+// NEVER a silent skip (CORRECTION, 2026-12, direct instruction - supersedes
+// the original "an older client just skips Face B" design) - it flags
+// "Under review" exactly like a real background mismatch, so HR sees it
+// the same way via Flagged Punches/the "N under review" badge. There is no
+// queue job for this case (nothing usable to even enqueue), so the caller
+// (punchService.recordPunch) writes the punch record's own `sface` field
+// directly with this result rather than going through enqueue/
+// applySfaceResultToPunch.
+async function flagMissingFrames(punchId, empCode, reason) {
+  const result = { status: 'under_review', reason: reason || 'sface_frames_missing', checkedAt: Date.now() };
+  await settingsAuditLog.logSettingsAudit(FLAG_AUDIT_GROUP, {
+    action: 'sface-under-review',
+    before: null,
+    after: { empCode, punchId, reason: result.reason },
+    source: 'auto'
+  }).catch(() => {});
+  return result;
+}
+
 // Runs the ACTUAL SFace verification for one job - decrypts its 3 frames
 // (in-memory only), decode+detect+embed each via the worker pool (off the
 // main thread), cross-frame-consistency + Best-of-N-against-own-template +
@@ -268,7 +289,7 @@ function displaySfaceStatus(record) {
 module.exports = {
   JOB_TTL_SECONDS, SWEEP_TIMEOUT_MS, TICK_INTERVAL_MS,
   enqueue, processJobNow, sweepAndProcessOneTick, startTicking, stopTicking,
-  displaySfaceStatus,
+  displaySfaceStatus, flagMissingFrames,
   // exported for tests only - direct unit coverage of the pure verify step
   runVerification, getJob, listJobIds
 };
