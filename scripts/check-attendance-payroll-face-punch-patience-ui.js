@@ -107,6 +107,23 @@ async function newPreparedPage(browser, origin) {
     // would once it found a match.
     window.startCam = async () => {};
     window.faceLoop = async () => {};
+    // FACE_SECURITY.md #3 (2026-12) - punchSheet() now blocks a non-mobile
+    // User-Agent before building the modal at all, unless POLICY.debugPunch
+    // is set (the local-dev exemption, same convention as the DEBUG PANEL /
+    // calibration dropdown). This suite's own headless Chromium is a
+    // desktop UA, and this suite is about the accept/reject state machine
+    // AFTER a match, not about that gate (already covered end to end by
+    // check-attendance-payroll-camera-security-ui.js) - exempted here so
+    // punchSheet() still opens the real modal this suite drives.
+    // POLICY.debugPunch=true also reveals the calibration-mode dropdown in
+    // the real modal (LAST_CAL_LABEL defaults to 'own_face') -
+    // confirmPunch() posts a calibration-mode request to a DIFFERENT route
+    // (/api/attendx/punch/calibrate) whenever that dropdown resolves to
+    // anything but '' - forced back to '' (Normal punch) so this suite's
+    // own route() mock of /api/attendx/punch still intercepts every
+    // submission, exactly as before this gate existed.
+    POLICY.debugPunch = true;
+    LAST_CAL_LABEL = '';
   });
   return page;
 }
