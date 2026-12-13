@@ -416,13 +416,13 @@ again."
 | 1 | Live-face swap / SFace | Cross-frame DONE; SFace PLANNED | Go-live | 1-2 days |
 | 2a | Step-up challenge wiring (default mode, borderline-only) | Mechanism EXISTS, not wired for this | Go-live | 2-3 hrs |
 | 2b | spoofMode → enforce | EXISTS (shadow default) | Pilot-er por (data-gated) | 0 (policy flip) |
-| 3 | Virtual camera | MISSING | Pilot-er por | 3-4 hrs |
+| 3 | Virtual camera | DONE (2026-12-13) | n/a | n/a |
 | 4 | Replay/nonce | MISSING | Go-live | 3-4 hrs |
 | 5 | GPS accuracy/speed/IP | PARTIAL | Go-live (a/b/c); Pilot (geo-IP db) | 4-5 hrs |
 | 6 | Buddy punching | DONE | n/a | n/a |
 | 7 | Brute force | DONE | n/a | n/a |
 | 8 | Low light guidance | DONE | n/a | n/a |
-| 9 | Multiple faces | MISSING | Go-live | 3-4 hrs |
+| 9 | Multiple faces | DONE (2026-12-13) | n/a | n/a |
 | 10 | Mask/sunglasses | MISSING | Go-live | 4-5 hrs |
 | 11 | Appearance drift alert | PARTIAL | Pilot-er por | ~1 day |
 | 12 | Registration quality gate | PARTIAL | Go-live | +1 day (3-angle flow) |

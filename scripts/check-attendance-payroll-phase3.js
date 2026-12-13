@@ -50,9 +50,16 @@ async function callAttendanceRoute(router, method, routePath, { body, params, qu
   await handler(req, res);
   return { status: res.statusCode, body: res._json };
 }
-async function callAttendxRoute(router, method, routePath, { body, params, query, empCode } = {}) {
+// FACE_SECURITY.md #3 (2026-12-13, direct instruction) - POST /punch now has
+// a server-side desktop User-Agent gate (see that section below) - every
+// PRE-EXISTING call site in this file is about something else entirely
+// (nonce/GPS/etc.) and must keep passing unchanged, so this default is a
+// realistic mobile UA unless a test explicitly opts into a different one via
+// the new `userAgent` option.
+const DEFAULT_MOBILE_UA = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
+async function callAttendxRoute(router, method, routePath, { body, params, query, empCode, userAgent } = {}) {
   const handler = findRouteHandler(router, method, routePath);
-  const req = { body: body || {}, query: query || {}, params: params || {}, apEmployee: empCode ? { empCode } : undefined, headers: {} };
+  const req = { body: body || {}, query: query || {}, params: params || {}, apEmployee: empCode ? { empCode } : undefined, headers: { 'user-agent': userAgent !== undefined ? userAgent : DEFAULT_MOBILE_UA } };
   const res = fakeRes();
   await handler(req, res);
   return { status: res.statusCode, body: res._json, sent: res._sent, sentFile: res._sentFile, redirectedTo: res._redirectedTo, contentType: res._contentType };
@@ -903,6 +910,52 @@ async function main() {
     await checkAsync('REPLAY: resubmitting the SAME already-used nonce (even with a byte-identical body) is rejected - single-use, closes the actual replay gap', async () => {
       const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', body: { type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: e7ValidNonce } });
       return res.status === 400 && res.body.ok === false;
+    });
+
+    console.log('='.repeat(70));
+    console.log('FACE_SECURITY.md #3 (2026-12-13, direct instruction) - server-side desktop User-Agent enforcement on POST /punch (the client\'s own isMobileUA() check is UX only, a modified client could lie)');
+    console.log('='.repeat(70));
+    await checkAsync('GET /api/attendx/debug-flags reports debugPunch:false by default (AP_LOCAL_STORE force-cleared for every test suite, same as a real production process would see)', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/debug-flags', {});
+      return res.body.debugPunch === false;
+    });
+    await checkAsync('GET /api/attendx/debug-flags reports debugPunch:true once AP_LOCAL_STORE=1 is set (non-production) - the SAME real flag the server-side punch gate below reads', async () => {
+      process.env.AP_LOCAL_STORE = '1';
+      try {
+        const res = await callAttendxRoute(attendxRoutes, 'get', '/debug-flags', {});
+        return res.body.debugPunch === true;
+      } finally {
+        delete process.env.AP_LOCAL_STORE;
+      }
+    });
+    await checkAsync('POST /punch from a desktop User-Agent is rejected (400) with desktopBlocked:true + "Please punch from your mobile phone.", never reaches recordPunch (no punch row created)', async () => {
+      const before = (await punchService.listForEmployee('E7')).length;
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', {
+        empCode: 'E7', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+        body: { type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: 'irrelevant-never-even-checked' }
+      });
+      const after = (await punchService.listForEmployee('E7')).length;
+      return res.status === 400 && res.body.ok === false && res.body.desktopBlocked === true && res.body.error === 'Please punch from your mobile phone.' && after === before;
+    });
+    await checkAsync('POST /punch with NO User-Agent header at all is also blocked (fails closed, same as a desktop UA)', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', userAgent: '', body: { type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES } });
+      return res.status === 400 && res.body.ok === false && res.body.desktopBlocked === true;
+    });
+    await checkAsync('the SAME desktop User-Agent is exempt once AP_LOCAL_STORE=1 (local test store, non-production) - the request proceeds past this gate (to the nonce check, which still correctly rejects the made-up nonce - proves this gate itself let it through rather than the whole route being a no-op)', async () => {
+      process.env.AP_LOCAL_STORE = '1';
+      try {
+        const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', {
+          empCode: 'E7', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+          body: { type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: 'still-garbage-but-past-the-desktop-gate' }
+        });
+        return res.status === 400 && res.body.desktopBlocked !== true && res.body.invalidNonce === true;
+      } finally {
+        delete process.env.AP_LOCAL_STORE;
+      }
+    });
+    await checkAsync('a real mobile User-Agent is never blocked by this gate (the normal, everyday case) - proceeds past it to the nonce check', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', body: { type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: 'still-garbage-but-past-the-desktop-gate' } });
+      return res.body.desktopBlocked !== true && res.body.invalidNonce === true;
     });
 
     console.log('='.repeat(70));

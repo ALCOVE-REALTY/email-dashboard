@@ -71,6 +71,16 @@ router.get('/demo-engine.js', employeeAuthService.requireEmployeeAuth, async (re
 router.get('/demo.css', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'demo.css'));
 });
+// FACE_SECURITY.md #3 (2026-12-13, direct instruction) - public/js/attendx.js
+// is a plain static asset (no server-side templating bridge like
+// demo-engine.js's own POLICY.debugPunch) - this tiny public route is its
+// equivalent: a real, non-sensitive boolean read from the SAME real source
+// of truth (punchService.debugPunchEnabled() - AP_LOCAL_STORE=1 AND
+// non-production), never a client-side hostname guess. No auth needed (same
+// posture as /demo.css above) - reveals nothing about any employee or data.
+router.get('/debug-flags', (req, res) => {
+  res.json({ debugPunch: punchService.debugPunchEnabled() });
+});
 router.get('/bridge-write.js', employeeAuthService.requireEmployeeAuth, (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'apBridgeWrite.js'));
 });
@@ -174,8 +184,25 @@ router.get('/punch/nonce', employeeAuthService.requireEmployeeAuth, async (req, 
 
 // The one punch endpoint - server time, server-side face re-verify, no
 // image stored, no edit/delete endpoint exists anywhere for any role.
+// FACE_SECURITY.md #3 (2026-12-13, direct instruction) - "server-e user-agent
+// desktop/virtual-camera hint" - the real security boundary for the
+// client's own isMobileUA() check (demo-engine.js/attendx.js's own copies
+// are UX only; a modified/hacked client could lie). Same mobile-UA
+// signature list as both clients' own isMobileUA(). There is no reliable
+// server-visible "virtual camera" signal without client cooperation (no
+// device label reaches the server) - a non-mobile User-Agent is the one
+// real, non-spoofable-by-omission signal available here.
+const MOBILE_UA_RE = /Android|iPhone|iPad|iPod|Mobile|BlackBerry|IEMobile|Opera Mini/i;
 router.post('/punch', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   const { type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId, sfaceFrames, nonce } = req.body || {};
+  // Exempt only on a genuine local test store (punchService.debugPunchEnabled()
+  // - AP_LOCAL_STORE=1 AND non-production), same gate the client reads via
+  // GET /debug-flags above to decide whether to even show its own UX check.
+  // Runs BEFORE the nonce check - cheapest gate first, same reasoning.
+  if (!punchService.debugPunchEnabled() && !MOBILE_UA_RE.test(req.headers['user-agent'] || '')) {
+    await punchService.logRejection(req.apEmployee.empCode, 'desktop_user_agent');
+    return res.status(400).json({ ok: false, desktopBlocked: true, error: 'Please punch from your mobile phone.' });
+  }
   // FACE_SECURITY.md #4 (direct instruction, 2026-12) - a missing/invalid/
   // reused/expired nonce is a network/replay-layer problem, never a face
   // mismatch - distinct wording ("Network issue", not "Unauthorized face

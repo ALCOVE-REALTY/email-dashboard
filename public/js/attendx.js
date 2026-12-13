@@ -369,6 +369,56 @@
     punchFootRetryCancel(type);
   }
 
+  // FACE_SECURITY.md #3 (2026-12) - desktop-punch block + virtual-camera
+  // label block. AttendX is meant mobile-only in production; a desktop
+  // browser trivially allows OBS/ManyCam/other virtual-camera rigs a
+  // phone's own camera app does not.
+  // CORRECTION (2026-12-13, direct instruction) - the original hostname
+  // check (localhost/127.0.0.1/::1) is the wrong signal: it fails to exempt
+  // a real local test unless literally served from "localhost", and could
+  // in principle be true on a prod-like setup too. Reads the SAME real
+  // server flag demo-engine.js's own POLICY.debugPunch bridges
+  // (punchService.debugPunchEnabled() - AP_LOCAL_STORE=1 AND non-production)
+  // via a tiny public GET /api/attendx/debug-flags route. Fetched once,
+  // lazily, cached for the rest of the page's life; fails CLOSED (no
+  // exemption, i.e. still blocks desktop) if the fetch itself fails -
+  // same "safe default" posture as every other check in this file.
+  let debugPunchCache = null;
+  async function debugPunchAllowed() {
+    if (debugPunchCache !== null) return debugPunchCache;
+    try {
+      const res = await fetch('/api/attendx/debug-flags');
+      const data = await res.json();
+      debugPunchCache = !!(data && data.debugPunch);
+    } catch (err) {
+      debugPunchCache = false;
+    }
+    return debugPunchCache;
+  }
+  function isMobileUA() {
+    try { if (navigator.userAgentData && typeof navigator.userAgentData.mobile === 'boolean') return navigator.userAgentData.mobile; } catch (err) { /* fall through to UA string */ }
+    return /Android|iPhone|iPad|iPod|Mobile|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+  }
+  // A real, if inherently incomplete, blocklist (a determined attacker can
+  // rename a virtual device) - same signatures as demo-engine.js's own
+  // VCAM_SIGNATURES.
+  const VCAM_SIGNATURES = /obs|manycam|virtual|droidcam|snap camera|iriun|epoccam|camtwist|xsplit/i;
+  async function isVirtualCam(stream) {
+    try {
+      const vt = stream.getVideoTracks()[0];
+      let label = (vt && vt.label) || '';
+      try {
+        const id = vt && vt.getSettings && vt.getSettings().deviceId;
+        if (id) {
+          const devs = await navigator.mediaDevices.enumerateDevices();
+          const d = devs.find((x) => x.kind === 'videoinput' && x.deviceId === id);
+          if (d && d.label) label = d.label;
+        }
+      } catch (err) { /* keep the track's own label */ }
+      return VCAM_SIGNATURES.test(label);
+    } catch (err) { return false; }
+  }
+
   function stopPunchCamera() {
     if (CAM) {
       if (CAM.clockTimer) clearInterval(CAM.clockTimer);
@@ -452,12 +502,21 @@
     if (!CAM || !CAM.loop) return;
     const video = document.getElementById('axPunchVideo');
     if (!video.videoWidth) { setTimeout(faceLoop, 80); return; }
-    let result = null;
+    // FACE_SECURITY.md #9 (2026-12) - multi-face-in-frame reject: same gap and
+    // same fix as demo-engine.js's own faceLoop (see that file's comment) -
+    // detectSingleFace silently returns only the highest-scoring face when 2+
+    // are present. detectAllFaces + a count check closes it here too, same
+    // confidence floor (scoreThreshold: 0.5, unchanged). A server-side
+    // facesDetected re-check is a punchService.js change - shared/out of this
+    // worktree's scope, left for the main session.
+    let results = [];
     try {
-      result = await window.faceapi.detectSingleFace(video, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 }))
-        .withFaceLandmarks(true).withFaceDescriptor();
+      results = await window.faceapi.detectAllFaces(video, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 }))
+        .withFaceLandmarks(true).withFaceDescriptors();
     } catch (err) { /* transient per-frame detection error - keep looping */ }
     if (!CAM || !CAM.loop) return;
+    if (results.length > 1) { camStatus('Only one face should be visible.', 'warn'); ringClass('warn'); setTimeout(faceLoop, 60); return; }
+    const result = results[0];
     if (!result) { camStatus('Position your face inside the circle'); ringClass(''); setTimeout(faceLoop, 60); return; }
     const bw = result.detection.box.width / video.videoWidth;
     if (bw < 0.22) { camStatus('Move a little closer'); ringClass('warn'); setTimeout(faceLoop, 60); return; }
@@ -497,6 +556,11 @@
     tick();
     CAM.clockTimer = setInterval(tick, 1000);
 
+    if (!(await debugPunchAllowed()) && !isMobileUA()) {
+      camFail('Please punch from your mobile phone.', type);
+      return;
+    }
+
     getLoc();
 
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -531,6 +595,11 @@
       return;
     }
     if (!CAM) { stream.getTracks().forEach((t) => t.stop()); return; }
+    if (!(await debugPunchAllowed()) && await isVirtualCam(stream)) {
+      stream.getTracks().forEach((t) => t.stop());
+      camFail("Virtual camera detected. Please use your phone's own camera to punch.", type);
+      return;
+    }
     CAM.stream = stream;
     const video = document.getElementById('axPunchVideo');
     video.srcObject = stream;
@@ -869,4 +938,21 @@
   })();
 
   checkSession();
+
+  // Test-only hook (same convention as attendance-payroll.js's own
+  // window.__exposeDetectBestForTest / window.__detectBestFaceForTest) -
+  // this whole file is one IIFE, so these pure helpers are otherwise
+  // unreachable from outside for a direct unit check. No-op unless a test
+  // harness explicitly opts in first.
+  if (window.__exposeAttendxSecurityTestHooks) {
+    window.__isMobileUAForTest = isMobileUA;
+    window.__isVirtualCamForTest = isVirtualCam;
+    window.__debugPunchAllowedForTest = debugPunchAllowed;
+    // faceLoop() itself reads/writes the closure-scoped CAM variable above,
+    // not window.CAM - a setter is needed so a test can seed it the same
+    // way startPunch() does, then call the real faceLoop() directly (the
+    // FACE_SECURITY.md #9 multi-face-in-frame reject added to it).
+    window.__setAttendxCAMForTest = (c) => { CAM = c; };
+    window.__attendxFaceLoopForTest = faceLoop;
+  }
 })();

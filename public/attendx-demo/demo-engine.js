@@ -199,7 +199,28 @@ function stopCam(){CAM.loop=false;if(CAM.stream){CAM.stream.getTracks().forEach(
    shouldCountRejectionForAttempt). CAM.best is intentionally never a real distance number -
    the real template/distance is never bridged to the client (security rule, Round 12) -
    this is a pure accept/reject patience window, not a client-side match check. */
+/* FACE_SECURITY.md #3 (2026-12) - desktop-punch block: AttendX is meant
+   mobile-only in production (a desktop browser trivially allows OBS/other
+   virtual-camera rigs a phone's own camera app does not). Exempt on a
+   local test store (POLICY.debugPunch - already gated server-side on
+   apStore.isLocalStoreEnabled() && non-production, the SAME convention
+   this file's own DEBUG PANEL / calibration dropdown already use, see
+   their own comments above) so local dev on a laptop isn't broken. */
+function isMobileUA(){try{if(navigator.userAgentData&&typeof navigator.userAgentData.mobile==='boolean')return navigator.userAgentData.mobile}catch(_){}return /Android|iPhone|iPad|iPod|Mobile|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent||'')}
+/* FACE_SECURITY.md #3 (2026-12) - virtual-camera (OBS/ManyCam/injected
+   video) label block: navigator.mediaDevices.enumerateDevices() is the
+   reliable way to read a device's real label (a track's own .label is kept
+   as a same-device fallback, in case enumerateDevices() ever returns a
+   device list without a matching id in some browser). A real, if
+   inherently incomplete, blocklist - a determined attacker can rename a
+   virtual device - closes the cheap, common case. Same POLICY.debugPunch
+   local-dev exemption as the desktop block above. */
+const VCAM_SIGNATURES=/obs|manycam|virtual|droidcam|snap camera|iriun|epoccam|camtwist|xsplit/i;
+async function isVirtualCam(stream){try{const vt=stream.getVideoTracks()[0];let label=vt&&vt.label||'';
+ try{const id=vt&&vt.getSettings&&vt.getSettings().deviceId;if(id){const devs=await navigator.mediaDevices.enumerateDevices();const d=devs.find(x=>x.kind==='videoinput'&&x.deviceId===id);if(d&&d.label)label=d.label}}catch(_){}
+ return VCAM_SIGNATURES.test(label)}catch(_){return false}}
 function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's IN and OUT are already marked");return}if(type==='OUT'&&!todayState().i){toast('Punch IN first');return}
+ if(!POLICY.debugPunch&&!isMobileUA()){toast('Please punch from your mobile phone.');return}
  stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,best:null,frames:[],sfaceFrames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:Date.now().toString(36)+Math.random().toString(36).slice(2,8),dbg:[],live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
  const reg=FACES[ME];
  openM(`<div class="fv"><div class="fvh"><button class="fvb" onclick="closeM()" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><div class="fvt"><b>Face Verification</b><span>Punch ${type}</span></div><button class="fvb" onclick="closeM();go('attendance')" aria-label="Attendance history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg></button></div>
@@ -234,7 +255,9 @@ function fvSync(){const lv=$('#plocv');if(lv&&!CAM.done){const p=CAM.pos,pl=$('#
 async function startCam(){const st=$('#camst');
  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){camFail('Camera is blocked in this viewer. Open the app in Chrome / Safari over HTTPS.');$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
  const eng=faceLoad();
- try{const sm=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480},height:{ideal:480}},audio:false});const v=$('#pvid');if(!v){sm.getTracks().forEach(t=>t.stop());return}CAM.stream=sm;v.srcObject=sm;try{await v.play()}catch(_){}
+ try{const sm=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480},height:{ideal:480}},audio:false});
+  if(!POLICY.debugPunch&&await isVirtualCam(sm)){sm.getTracks().forEach(t=>t.stop());camFail("Virtual camera detected. Please use your phone's own camera to punch.");$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
+  const v=$('#pvid');if(!v){sm.getTracks().forEach(t=>t.stop());return}CAM.stream=sm;v.srcObject=sm;try{await v.play()}catch(_){}
   if(FACE.st!=='ready'){st.textContent='Loading face engine…';st.className='camst'}
   const ok=await eng;if(!$('#pvid'))return;
   if(!ok){camFail('Face engine could not load ('+FACE.err+'). Check internet and retry.');$('#pbtns').innerHTML=`<button class="btn p" onclick="punchSheet('${CAM.type}')">↻ Retry</button><button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
@@ -255,14 +278,31 @@ function demoFace(){if(!CAM.pos){const s0=SITES[0];CAM.pos={lat:s0.lat,lng:s0.ln
 function camFail(m){const st=$('#camst');if(st){st.textContent=m;st.className='camst bad'}}
 async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst');if(!CAM.loop||!v){return}
  if(!v.videoWidth){setTimeout(faceLoop,80);return}
- let r=null;try{r=await faceapi.detectSingleFace(v,fOpts(224,.35)).withFaceLandmarks(true).withFaceDescriptor()}catch(e){}
- if(!r){try{r=await faceapi.detectSingleFace(v,fOpts(320,.35)).withFaceLandmarks(true).withFaceDescriptor()}catch(e){}}
+ let rs=[];try{rs=await faceapi.detectAllFaces(v,fOpts(224,.35)).withFaceLandmarks(true).withFaceDescriptors()}catch(e){}
+ if(!rs.length){try{rs=await faceapi.detectAllFaces(v,fOpts(320,.35)).withFaceLandmarks(true).withFaceDescriptors()}catch(e){}}
  if(!CAM.loop||!$('#pvid'))return;
  /* incident 18:04 fix, 2026-12-10 - a detection gap mid-capture (face moved out of frame,
     handed to someone else, etc.) discards any already-captured partial frame batch, so
     the next capture always starts a clean, contiguous window - real security boundary is
     server-side assessFrameIdentityConsistency (faceTemplateService.js), this is defense
     in depth on the client */
+ /* FACE_SECURITY.md #9 (2026-12) - multi-face-in-frame reject: detectSingleFace
+    silently returns only the HIGHEST-SCORING face when 2+ are present, hiding a
+    second person in frame (shoulder-surfing/proxy-punch) from both the employee
+    and the server (only one descriptor would ever be captured). Switched to
+    detectAllFaces (same confidence floor, fOpts' own scoreThreshold, already
+    filtering out a weak background face/poster) + a count check, mirroring the
+    same discard-partial-batch-on-gap pattern used for the 18:04 fix just above -
+    a 2nd person stepping into frame mid-capture can't leave a stale batch
+    sitting around either. Registration's own equivalent reject
+    (fregProcess/detectBestFace) already existed and is covered by
+    check-attendance-payroll-registration-multi-face-ui.js; this closes the
+    separate punch-capture gap FACE_SECURITY.md explicitly calls out. A
+    server-side facesDetected re-check (closing the "client lied" gap) is
+    listed in FACE_SECURITY.md as a follow-up touching punchService.js - a
+    shared file outside this worktree's scope, left for the main session. */
+ if(rs.length>1){if(CAM.frames.length&&!CAM.match){CAM.frames=[];CAM.sfaceFrames=[];CAM.lastCapture=0}if(!CAM.match){st.textContent='Only one face should be visible.';ring.className='fring warn';st.className='camst'}setTimeout(faceLoop,60);return}
+ const r=rs[0];
  if(!r){if(CAM.frames.length&&!CAM.match){CAM.frames=[];CAM.sfaceFrames=[];CAM.lastCapture=0}if(!CAM.match){st.textContent='Position your face inside the frame';ring.className='fring';st.className='camst'}setTimeout(faceLoop,60);return}
  const bw=r.detection.box.width/v.videoWidth;
  if(bw<.22){if(!CAM.match){st.textContent='Move a little closer';ring.className='fring warn';st.className='camst'}setTimeout(faceLoop,60);return}

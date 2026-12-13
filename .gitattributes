@@ -4,3 +4,12 @@
 # Windows checkout (core.autocrlf=true, the common Windows default)
 # would silently corrupt githooks/pre-push on checkout.
 githooks/* text eol=lf
+
+# apBridgeService.js's regex-based templating (buildTemplatedEngineScript)
+# matches literal `\n` against this file's raw text - a CRLF checkout
+# (core.autocrlf=true) breaks those regexes silently (they just fail to
+# match, leaving the pristine demo fixture data in place instead of the
+# real employee's data), with no syntax error to catch it. Bitten twice
+# live (once during a merge, once from a plain Windows checkout) before
+# this was pinned here.
+public/attendx-demo/demo-engine.js text eol=lf

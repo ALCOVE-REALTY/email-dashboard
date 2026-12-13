@@ -166,6 +166,16 @@ async function runVerification(job) {
   for (const buf of buffers) {
     try {
       const result = await faceRecognitionWorkerPool.recognizeFace(buf, 0.6);
+      // FACE_SECURITY.md #9 (2026-12-13, direct instruction) - this YuNet
+      // detection runs server-side on the real uploaded frame bytes, so it
+      // can never be fooled by a modified client the way the face-api.js
+      // client-side multi-face reject (demo-engine.js/attendx.js own
+      // faceLoop) could be - a genuine, non-spoofable second check. ANY of
+      // the 3 frames showing 2+ faces flags the whole punch for review,
+      // never a silent accept on a lucky single-face frame.
+      if (result.facesDetected > 1) {
+        return { status: 'under_review', reason: 'multi_face', facesDetected: result.facesDetected, checkedAt: Date.now() };
+      }
       embeddings.push(Array.from(result.embedding));
     } catch (err) {
       return { status: 'under_review', reason: 'sface_detect_failed', detail: err && err.message, checkedAt: Date.now() };

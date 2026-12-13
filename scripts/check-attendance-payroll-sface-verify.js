@@ -236,6 +236,26 @@ async function main() {
       const stored = await punchService.getRecord(r.record.id);
       return stored.sface && stored.sface.status === 'under_review' && stored.sface.reason === 'sface_frame_inconsistent';
     });
+    await checkAsync('FACE_SECURITY.md #9 (2026-12-13, direct instruction) - YuNet detecting a 2nd face in ANY of the 3 live SFace frames flags "Under review" (reason multi_face) - a genuine, server-side, non-spoofable-by-a-modified-client check, independent of (and a backstop for) the face-api.js client-side multi-face reject in demo-engine.js/attendx.js\'s own faceLoop', async () => {
+      advanceClock(70000);
+      const origRecognizeFaceLocal = faceRecognitionWorkerPool.recognizeFace;
+      let callCount = 0;
+      faceRecognitionWorkerPool.recognizeFace = async () => {
+        callCount++;
+        // the 2nd of the 3 frames is the one with a 2nd face - proves ANY
+        // frame triggers this, not just the first.
+        if (callCount === 2) return { embedding: Float32Array.from(SF1_SFACE_EMBEDDING), facesDetected: 2 };
+        return { embedding: Float32Array.from(SF1_SFACE_EMBEDDING), facesDetected: 1 };
+      };
+      try {
+        const r = await punchService.recordPunch({ empCode: 'SF1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: FACE_API_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, sfaceFrames: THREE_FAKE_FRAMES });
+        if (!r.ok) return false; // the punch itself must still be accepted - face-api's own verdict is untouched by Face B
+        const stored = await punchService.getRecord(r.record.id);
+        return stored.sface && stored.sface.status === 'under_review' && stored.sface.reason === 'multi_face' && stored.sface.facesDetected === 2;
+      } finally {
+        faceRecognitionWorkerPool.recognizeFace = origRecognizeFaceLocal;
+      }
+    });
     await checkAsync('an employee with no SFace template at all (SF3, pre-Face-B registration) still gets flagged "Under review", never a silent skip', async () => {
       queueEmbeddings([SF1_SFACE_EMBEDDING, SF1_SFACE_EMBEDDING, SF1_SFACE_EMBEDDING]); // content irrelevant - SF3 has zero sfaceTemplates to compare against
       // SF3 was registered with descriptor FACE_API_DESCRIPTOR.map(n=>n+10) - resend the SAME shape with small per-frame deltas so face-api's own accept still succeeds.
