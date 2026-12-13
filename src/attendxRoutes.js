@@ -20,6 +20,7 @@ const reportsService = require('./attendancePayroll/reportsService');
 const apHolidaysService = require('./attendancePayroll/apHolidaysService');
 const apBridgeService = require('./attendancePayroll/apBridgeService');
 const hodService = require('./attendancePayroll/hodService');
+const attemptNonceService = require('./attendancePayroll/attemptNonceService');
 const fs = require('fs');
 const path = require('path');
 
@@ -160,10 +161,35 @@ router.get('/punch/history', employeeAuthService.requireEmployeeAuth, async (req
   res.json({ ok: true, items: rows });
 });
 
+// FACE_SECURITY.md #4 (request replay/tampering, 2026-12) - a fresh,
+// single-use, short-TTL nonce the client fetches immediately before EVERY
+// real POST /punch attempt (the initial submission, and each
+// requiresChallenge/requiresBetterLight resubmission within the same
+// punchSheet() window - see attemptNonceService.js's own header for why
+// this is per-submission, not per-window).
+router.get('/punch/nonce', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const issued = await attemptNonceService.issueNonce(req.apEmployee.empCode);
+  res.json({ ok: true, nonce: issued.nonce, expiresInSeconds: issued.expiresInSeconds });
+});
+
 // The one punch endpoint - server time, server-side face re-verify, no
 // image stored, no edit/delete endpoint exists anywhere for any role.
 router.post('/punch', employeeAuthService.requireEmployeeAuth, async (req, res) => {
-  const { type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId, sfaceFrames } = req.body || {};
+  const { type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId, sfaceFrames, nonce } = req.body || {};
+  // FACE_SECURITY.md #4 (direct instruction, 2026-12) - a missing/invalid/
+  // reused/expired nonce is a network/replay-layer problem, never a face
+  // mismatch - distinct wording ("Network issue", not "Unauthorized face
+  // found") and `invalidNonce: true` so the client never treats it as a
+  // real face-verification attempt (demo-engine.js's confirmPunch() shows
+  // this immediately, outside the 2-try patience window, and does not count
+  // it). This check runs BEFORE punchService.recordPunch is ever called, so
+  // it structurally never reaches recordFaceMismatch/recordSpoofRejection -
+  // never counted toward the 10-fail cooldown or the 3-spoof/day auto-block.
+  const nonceOk = await attemptNonceService.consumeNonce(nonce, req.apEmployee.empCode);
+  if (!nonceOk) {
+    await punchService.logRejection(req.apEmployee.empCode, 'invalid_nonce');
+    return res.status(400).json({ ok: false, invalidNonce: true, error: 'Network issue — please try again.' });
+  }
   const result = await punchService.recordPunch({
     empCode: req.apEmployee.empCode, type, lat, lng, accuracyM,
     faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId, sfaceFrames

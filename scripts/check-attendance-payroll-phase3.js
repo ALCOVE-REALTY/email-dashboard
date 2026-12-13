@@ -93,7 +93,15 @@ const FAKE_EMPLOYEES = [
   // elsewhere) so toggling this one fixture's own status between ACTIVE/
   // INACTIVE mid-test can never silently change any other existing test's
   // expected numbers.
-  { employeeId: 'E6', name: 'Active Gate Test Employee', department: 'ActiveGateTestDept', status: 'ACTIVE', contactNumber: '9830000009' }
+  { employeeId: 'E6', name: 'Active Gate Test Employee', department: 'ActiveGateTestDept', status: 'ACTIVE', contactNumber: '9830000009' },
+  // Dedicated, isolated fixture (2026-12, FACE_SECURITY.md #4 nonce tests) -
+  // its own employee with no punch history from any earlier section, so the
+  // nonce-enforcement tests below never depend on E1-E6's own accumulated
+  // IN/OUT state at whatever point in the file they happen to run. Its own
+  // department (never 'Finance') for the same reason E6 above gets its own -
+  // a hardcoded Finance-roster assertion elsewhere (team-benchmark) must
+  // never silently pick this fixture up too.
+  { employeeId: 'E7', name: 'Nonce Test Employee', department: 'NonceTestDept', status: 'ACTIVE', contactNumber: '9830000010' }
 ];
 function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
 
@@ -135,6 +143,7 @@ async function main() {
   const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');
   const deviceBindingService = require('../src/attendancePayroll/deviceBindingService');
   const punchFlagService = require('../src/attendancePayroll/punchFlagService');
+  const attemptNonceService = require('../src/attendancePayroll/attemptNonceService');
 
   try {
     console.log('='.repeat(70));
@@ -841,6 +850,59 @@ async function main() {
     await checkAsync('the OUT after midnight still carries the SAME shiftDate as the overnight IN (point 3 - "OUT punch-er sd = oi diner shift date, overnight soho")', async () => {
       const r = await punchService.recordPunch({ empCode: 'E3', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E3_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       return r.ok === true && r.record.shiftDate === overnightIn.shiftDate;
+    });
+
+    console.log('='.repeat(70));
+    console.log('FACE_SECURITY.md #4 (request replay/tampering) - GET /punch/nonce + POST /punch nonce enforcement');
+    console.log('='.repeat(70));
+    const E7_DESCRIPTOR = new Array(128).fill(0).map((_, i) => 0.7 - i * 0.001);
+    const E7_LIVE_FRAMES = [0.0001, 0.0002, 0.0003].map((d) => E7_DESCRIPTOR.map((n) => n + d));
+    await faceTemplateService.registerFace({ empCode: 'E7', descriptor: E7_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
+    await checkAsync('GET /punch/nonce issues a real, single-use-shaped nonce for this employee', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'get', '/punch/nonce', { empCode: 'E7' });
+      return res.body.ok === true && typeof res.body.nonce === 'string' && res.body.nonce.length > 0 && res.body.expiresInSeconds === attemptNonceService.TTL_SECONDS;
+    });
+    await checkAsync('POST /punch with NO nonce at all is rejected (400) with invalidNonce:true + the distinct "Network issue" wording (never "Unauthorized face found" - this is not a face-mismatch attempt), never reaches recordPunch (no punch row is created)', async () => {
+      const before = (await punchService.listForEmployee('E7')).length;
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', body: { type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES } });
+      const after = (await punchService.listForEmployee('E7')).length;
+      return res.status === 400 && res.body.ok === false && res.body.invalidNonce === true && res.body.error === 'Network issue — please try again.' && after === before;
+    });
+    await checkAsync('POST /punch with a garbage/never-issued nonce is rejected (400) with invalidNonce:true', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', body: { type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: 'not-a-real-nonce' } });
+      return res.status === 400 && res.body.ok === false && res.body.invalidNonce === true;
+    });
+    await checkAsync('POST /punch with a nonce issued for a DIFFERENT employee is rejected (400) with invalidNonce:true - a nonce is bound to the employee it was issued to', async () => {
+      const issued = await callAttendxRoute(attendxRoutes, 'get', '/punch/nonce', { empCode: 'E1' });
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', body: { type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: issued.body.nonce } });
+      return res.status === 400 && res.body.ok === false && res.body.invalidNonce === true;
+    });
+    await checkAsync('POST /punch with a genuinely expired nonce is rejected (400) with invalidNonce:true', async () => {
+      const expired = await attemptNonceService.issueNonce('E7');
+      const redis = require('../src/attendancePayroll/apStore').getClient();
+      await redis.set('ap-punch-nonce:' + expired.nonce, JSON.stringify({ empCode: 'E7', createdAt: Date.now() - (attemptNonceService.TTL_SECONDS + 5) * 1000 }));
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', body: { type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: expired.nonce } });
+      return res.status === 400 && res.body.ok === false && res.body.invalidNonce === true;
+    });
+    await checkAsync('direct instruction (2026-12): repeated invalid-nonce rejections NEVER move the face-mismatch fail counter (only a genuine face mismatch counts) - 5 bad-nonce POSTs in a row leave the counter untouched', async () => {
+      const redis = require('../src/attendancePayroll/apStore').getClient();
+      await redis.del('ap-punch-face-fail:E7');
+      for (let i = 0; i < 5; i++) {
+        await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', body: { type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: 'still-garbage' } });
+      }
+      const failCount = await redis.get('ap-punch-face-fail:E7');
+      return failCount == null && (await punchService.getFaceLockRemainingMs('E7')) === 0;
+    });
+    let e7ValidNonce;
+    await checkAsync('POST /punch with a genuinely fresh, matching nonce is accepted (real punch recorded)', async () => {
+      const issued = await callAttendxRoute(attendxRoutes, 'get', '/punch/nonce', { empCode: 'E7' });
+      e7ValidNonce = issued.body.nonce;
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', body: { type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: e7ValidNonce } });
+      return res.status === 200 && res.body.ok === true;
+    });
+    await checkAsync('REPLAY: resubmitting the SAME already-used nonce (even with a byte-identical body) is rejected - single-use, closes the actual replay gap', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', body: { type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: e7ValidNonce } });
+      return res.status === 400 && res.body.ok === false;
     });
 
     antiSpoofService.assessLiveness = origAssessLiveness;

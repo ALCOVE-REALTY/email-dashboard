@@ -612,6 +612,29 @@ Next, in this order (direct instruction, 2026-12-12):
    #3 virtual-camera/desktop-punch block, #2 step-up liveness challenge wired
    into default mode for the borderline score band only, #5 basic GPS minimum-
    accuracy reject. ETA ~1.5-2 days total.
+   - **#4 nonce - DONE (2026-12)**: `src/attendancePayroll/attemptNonceService.js`
+     (same apStore convention as `challengeTokenService.js`) + a new
+     `GET /api/attendx/punch/nonce` route, consumed single-use at the
+     ROUTE layer (`attendxRoutes.js`'s `POST /punch`, before
+     `punchService.recordPunch` is ever called - never threaded through
+     `recordPunch`'s own signature, so none of its many existing direct-call
+     tests needed any change). One fresh nonce per REAL submission (not one
+     per `punchSheet()` window) - a `requiresChallenge`/`requiresBetterLight`
+     resubmission is its own distinct real request and must itself never be
+     replayable either. Client wiring is in `demo-engine.js` only (confirmed,
+     2026-12 direct instruction: AttendX hasn't gone live yet, so
+     `public/js/attendx.js`'s own `/api/attendx/punch` POST code is confirmed
+     dead - see the note right below).
+   - **`public/js/attendx.js`'s home/punch/attendance/analytics screens -
+     CONFIRMED DEAD CODE (2026-12)**: the file's own existing comment
+     (`checkSession()`, ~line 96) already said so - once a session exists, the
+     user is redirected straight to `/api/attendx/app` (the real demo-engine.js
+     app) before ever reaching these screens. `/attendx`'s LOGIN screen
+     (same file) is still the real, active entry point - only the
+     post-login screens (including this file's own separate `/api/attendx/punch`
+     POST call) are dead. Not deleted yet (no live users to risk, but also no
+     urgency) - a real cleanup pass (remove the dead screens, keep the login
+     view) is a separate, later task, not bundled into FACE_SECURITY work.
 9. **SQL sub-agent status + merge plan**: merge the SQL sub-agent's 4
    normalized stores + KV adapter into this branch (full gate before commit,
    per the parallel

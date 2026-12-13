@@ -233,6 +233,51 @@ async function main() {
       await page.close();
     }
 
+    console.log('='.repeat(70));
+    console.log('FACE_SECURITY.md #4 (request replay/tampering) - the real client wires a');
+    console.log('fresh server-issued nonce into every real submission, same as the server');
+    console.log('route-level proof in check-attendance-payroll-phase3.js');
+    console.log('='.repeat(70));
+    {
+      const page = await newPreparedPage(browser, origin);
+      let nonceCallCount = 0;
+      await page.route('**/api/attendx/punch/nonce', async (route) => {
+        nonceCallCount++;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, nonce: 'test-nonce-' + nonceCallCount, expiresInSeconds: 45 }) });
+      });
+      const bodies = routeOnce(page, [
+        { ok: true, record: { id: 'r3', type: 'IN', serverTs: Date.now(), shiftDate: '2026-12-08', lat: OFFICE_COORDS.latitude, lng: OFFICE_COORDS.longitude, accuracyM: 10, distanceM: 0, mode: 'OFFICE', site: 'The Curve', face: { score: 91, dist: 0.2, livenessMode: 'ai' } } }
+      ]);
+      await openFreshPunchSheet(page);
+      await setRealMatch(page);
+      await checkAsync('confirmPunch() fetches a fresh nonce BEFORE submitting, and sends the EXACT value the server issued (never a stale/hardcoded one)', async () => {
+        await page.evaluate(() => window.confirmPunch());
+        return nonceCallCount === 1 && bodies.length === 1 && bodies[0].nonce === 'test-nonce-1';
+      });
+      await page.close();
+    }
+    {
+      // A fetch failure for the nonce itself (network error, server down) must
+      // never crash confirmPunch() or silently omit the field in a way the
+      // server could misread as "valid" - it degrades to undefined, which the
+      // real server-side check (proven in check-attendance-payroll-phase3.js)
+      // correctly rejects as an expired/invalid request, never a bypass.
+      const page = await newPreparedPage(browser, origin);
+      await page.route('**/api/attendx/punch/nonce', async (route) => { await route.abort('failed'); });
+      const bodies = routeOnce(page, [
+        { ok: false, invalidNonce: true, error: 'Network issue — please try again.' }
+      ]);
+      await openFreshPunchSheet(page);
+      await setRealMatch(page);
+      await checkAsync('invalidNonce:true (direct instruction, 2026-12) shows the distinct "Network issue" wording IMMEDIATELY - never hidden behind the sticky 2-try patience window a genuine face mismatch uses, and never counted as a real try (CAM.tries stays 0, same as requiresBetterLight)', async () => {
+        await page.evaluate(() => window.confirmPunch());
+        const camst = await page.$eval('#camst', (el) => el.textContent);
+        const tries = await page.evaluate(() => CAM.tries);
+        return bodies.length === 1 && bodies[0].nonce === undefined && camst === 'Network issue — please try again.' && tries === 0;
+      });
+      await page.close();
+    }
+
     console.log('\n' + pass + ' passed, ' + fail + ' failed');
     if (failures.length) console.log('Failures:\n - ' + failures.join('\n - '));
   } finally {

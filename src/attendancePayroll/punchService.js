@@ -701,5 +701,10 @@ module.exports = {
   // Record-level read/write (2026-12, direct instruction - Owner-only void
   // route, punchFlagService.js's own voidPunch()) - plain CRUD, never the
   // face-matching logic itself, which stays untouched by this export.
-  getRecord, saveRecord
+  getRecord, saveRecord,
+  // FACE_SECURITY.md #4 (2026-12) - the route-layer nonce check (attendxRoutes.js)
+  // logs its own reject reason through this SAME reason-code mechanism every
+  // other rejection already uses, so item 17's eventual weekly report sees it
+  // too - exported, not duplicated, since it was already purely internal before.
+  logRejection
 };

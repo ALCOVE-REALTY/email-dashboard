@@ -331,6 +331,13 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   toast(calResult.ok?`Calibration saved · match ${calResult.row.faceMatched} · live ${calResult.row.livenessAvgScore}`:(calResult.error||'Calibration failed'));
   CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
   return}
+ /* FACE_SECURITY.md #4 (request replay/tampering, 2026-12) - a fresh, single-use nonce is
+    fetched right before THIS specific real submission (not once per punchSheet() window) -
+    a requiresChallenge/requiresBetterLight resubmission is its own distinct real request and
+    must never itself be replayable either. A fetch failure here just sends nonce:undefined,
+    which the server correctly rejects as an expired/invalid request - never a silent skip. */
+ let nonce;
+ try{const nres=await fetch('/api/attendx/punch/nonce');const njson=await nres.json();nonce=njson&&njson.ok?njson.nonce:undefined}catch(e){nonce=undefined}
  const body={type:CAM.type,lat:CAM.pos.lat,lng:CAM.pos.lng,accuracyM:CAM.pos.acc,
   faceDescriptors:CAM.frames.map(f=>f.descriptor),
   antiSpoofFrames:CAM.frames.map(f=>({scale2p7Pixels:f.scale2p7Pixels,scale4p0Pixels:f.scale4p0Pixels})),
@@ -338,7 +345,8 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   challengeYaws:CAM.challenge?CAM.frames.map(f=>f.yaw):undefined,
   attemptId:CAM.attemptId,
   clientTimestamp:new Date().toISOString(),
-  sfaceFrames:CAM.sfaceFrames.length===3?CAM.sfaceFrames:undefined};
+  sfaceFrames:CAM.sfaceFrames.length===3?CAM.sfaceFrames:undefined,
+  nonce};
  CAM.tries=(CAM.tries||0)+1;
  let result;
  try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(res.status===401){location.href='/attendx?reason=device-reset';return}result=await res.json()}
@@ -358,6 +366,17 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
   const ring3=$('#fring');if(ring3)ring3.className='fring warn';
   const st3=$('#camst');if(st3){st3.textContent=result.error||'Face not clear — move to better light';st3.className='camst'}
+  CAM.loop=true;faceLoop();return}
+ if(result&&result.invalidNonce){
+  /* FACE_SECURITY.md #4 (direct instruction, 2026-12) - a nonce problem is a network/replay-layer
+     issue, never a face mismatch: shown immediately (never hidden behind the sticky 2-try window
+     below), and CAM.tries is cancelled back out exactly like requiresBetterLight above, so it's
+     never counted as a real attempt (matches the server's own never-counts-toward-the-face-
+     mismatch/auto-block-counters guarantee - that check runs before recordPunch is ever reached). */
+  CAM.tries=Math.max(0,(CAM.tries||1)-1);
+  CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
+  const ring4=$('#fring');if(ring4)ring4.className='fring warn';
+  const st4=$('#camst');if(st4){st4.textContent=result.error||'Network issue — please try again.';st4.className='camst'}
   CAM.loop=true;faceLoop();return}
  if(!result||!result.ok){
   CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;CAM.challenge=null;CAM.frameTarget=3;
