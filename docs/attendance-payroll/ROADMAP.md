@@ -799,10 +799,15 @@ review"), FACE_SECURITY #3/#4/#5(basic)/#9, the production `debug-flags` 404
 hardening, dual-template SFace single+bulk registration, the 4 SQL normalized
 stores + generic KV adapter + pilot SQL KV-adapter setup (merged, `AP_KV_SQL_ENABLED`
 flag default OFF), Bulk Assign items 1-5, Attendance Report, Leave-overlay fix,
-Outdoor Access collapse-bug fix. **`FACE_SECURITY.md`'s own Summary table (#1,
-#4) is STALE** - says #1 "SFace PLANNED" and #4 "MISSING", both actually DONE -
-needs a quick table refresh (15 min, docs-only, bundle with the next FACE_SECURITY
-touch).
+Outdoor Access collapse-bug fix. **`FACE_SECURITY.md`'s own Summary table was
+checked and fixed this round (2026-12-13, done, not just flagged)**: #4 (nonce)
+was actually DONE, table said MISSING - fixed. #1 (SFace) is genuinely NOT fully
+done - the PRIMARY punch-accept/reject match is still face-api.js
+(`verifyMatchBestOfN`/`policy.faceThreshold`); SFace only runs as the async Face B
+secondary/background check so far - groundwork (dual-template registration, SFace
+embedding compute) is banked, making the eventual full swap cheaper, but the swap
+itself is still PLANNED, table corrected to say so precisely instead of claiming
+done.
 
 ### A. Pilot-blocking (must finish before the 5-7 person pilot starts)
 
@@ -826,12 +831,12 @@ slips by the same amount.
 | # | Item | Status | Owner | ETA |
 |---|---|---|---|---|
 | B1 | C19 (style-parity gap list + fix, per-view, no sign-off needed) → C20 (screenshot acceptance, exact-match bar) → C21 (WI menu mount, diff shown to Subhodeep before applying) | B1a: worktree just rebased, Agent 2 resuming full audit now; B1b/c not started | Agent 2 (UI) for C19 fixes; Main for C20 screenshot pass + C21 mount (shown for approval) | 2-3 days |
-| B2 | FACE_SECURITY #2a - step-up challenge wired into default mode, borderline band only | NOT STARTED - **starting now in Main session, parallel to Agent 2's C19** | Main | 2-4 hrs |
+| B2 | FACE_SECURITY #2a - step-up challenge wired into default mode, borderline band only | **CLOSED/SUPERSEDED (2026-12-13)** - researched before coding, found the Round 29 majority-vote redesign already replaced the single avg-score band this plan needed; asked Subhodeep how to redefine "borderline" for the new model - decision: majority-vote + shadow/enforce flagging already IS the borderline handling, no new code. `FACE_SECURITY.md` updated to reflect this. | Main | 0 - closed |
 | B3 | FACE_SECURITY #10 - Mask/sunglasses detection | MISSING | Main | 4-5 hrs |
 | B4 | FACE_SECURITY #12 - Registration quality gate, 3-angle flow | PARTIAL | Main (or Agent 2 if C19 finishes first) | ~1 day |
 | B5 | FACE_SECURITY #16 - Attack regression suite, index + finalize | PARTIAL (ongoing) | Main | 2-3 hrs |
 | B6 | FACE_SECURITY #17 - Weekly metrics (minimal go-live version; real alerting is post-pilot) | MISSING | Main | 3 hrs |
-| B7 | FACE_SECURITY.md Summary table refresh (#1, #4 stale rows) | Quick docs fix | Main | 15 min |
+| B7 | FACE_SECURITY.md Summary table refresh (#1/#2a/#4 stale rows) | DONE (2026-12-13) | Main | 0 - done |
 | B8 | SQL full production switch - migrate pilot's real employees into real `ap_*` tables (separate explicit-OK step + backup), drop `pilot_ap_*` (`000_drop_pilot_ap_tables.sql`), wire the 18 `ap_*Service.js` modules' `require()`-swap to the SQL-backed versions, flip `AP_KV_SQL_ENABLED=1` for production | Adapter built+merged; NOT wired/switched; migration not run | Main (+ Agent 1/SQL if still active, else absorbed into Main) | 0.5-1 day + explicit OK |
 | B9 | Leave opening balance Excel import (new upload endpoint: emp code/PL/SL/CL columns, Payroll/Owner-only, `settingsAuditLog` audit) - needs a license/cost check on an xlsx-parsing library first (Tech rules) | NOT STARTED | Main | 0.5-1 day |
 | B10 | `ap-reset-transactional.js` (local dev store reset, backup-first, dry-run default) + Setup status card (if not already done at A6) | NOT STARTED | Main | 0.5-1 day |

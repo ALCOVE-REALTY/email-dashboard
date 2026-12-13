@@ -52,19 +52,36 @@ its own tests + 1 clean gate), not calendar time waiting on anything else.
   `policy.spoofMode` defaults to `'shadow'` — a clear spoof-suspected verdict never
   blocks a punch today in production (only logs + HR-visible flag), by original
   design, pending real calibration data.
-- **Ki korte hobe**: (a) wire the EXISTING challenge mechanism into default `'ai'`
-  mode specifically for a borderline band (e.g. `livenessChallengeScore <= avgScore <
-  livenessPassScore`, both already-named policy fields) instead of only in
-  `'ai_strict'`'s always-on form; (b) once shadow-mode data (already being logged)
-  shows a safe threshold, flip `spoofMode` to `'enforce'` in production — **a
-  separate, explicit decision requiring Subhodeep's own OK, never silently flipped**
-  (already a hard rule in CLAUDE.md's Owner data safety / this feature's own
-  earlier approval).
-- **Priority**: Go-live-er age for (a) — the mechanism already exists, this is wiring
-  + one new test, cheap. The `spoofMode: 'enforce'` flip itself (b) is gated on real
-  pilot data, so it's **Pilot-er por** by necessity, not preference — flagging this
+- **#2a SUPERSEDED (2026-12-13, direct instruction)** — this item's original plan
+  ((a) below) assumed a single avg-score band (`livenessChallengeScore <= avgScore <
+  livenessPassScore`) for default `'ai'` mode. That band was real when this doc was
+  written, but the later **Round 29 calibration-driven redesign**
+  (`policyService.js`'s own comment, `punchService.js` lines 508-532) replaced it:
+  real AR000356 calibration data showed a genuinely-live face in low light and a
+  held-up photo occupy badly overlapping avg-score ranges, so no single band could
+  separate them. Default mode now decides liveness via a **per-frame majority
+  vote** against `livenessMajorityThreshold` instead — `livenessChallengeScore`/
+  `livenessPassScore` apply ONLY to `'ai_strict'`'s own hard-floor-then-challenge
+  flow now, not to default mode at all. Asked Subhodeep how to redefine "borderline"
+  for the majority-vote model before writing any step-up-wiring code (a real
+  security-model ambiguity, not a mechanical wiring job) — decision: **the
+  majority-vote + shadow/enforce flagging IS the borderline-handling mechanism
+  already; no new step-up path is added to default mode.** This item is closed as
+  superseded, not implemented. HR can still opt a site/employee into `'ai_strict'`
+  (always-on active challenge) directly if a specific case needs stronger
+  assurance - that existing escalation path is unchanged and sufficient.
+- **Ki korte hobe**: ~~(a) wire the EXISTING challenge mechanism into default `'ai'`
+  mode for a borderline band~~ — superseded, see above, not building this. (b) once
+  shadow-mode data (already being logged) shows a safe threshold, flip `spoofMode`
+  to `'enforce'` in production — **a separate, explicit decision requiring
+  Subhodeep's own OK, never silently flipped** (already a hard rule in CLAUDE.md's
+  Owner data safety / this feature's own earlier approval) - this half is
+  UNCHANGED/still pending, pilot-gated.
+- **Priority**: (a) CLOSED (superseded, no code). The `spoofMode: 'enforce'` flip
+  itself (b) is gated on real pilot data, so it's **Pilot-er por** by necessity, not
+  preference — flagging this
   split explicitly so "Go-live-age" doesn't wrongly imply enforce-by-launch.
-- **ETA**: (a) 2-3 hours. (b) 0 new code — a policy value change once data supports it.
+- **ETA**: (a) 0 — closed, no code. (b) 0 new code — a policy value change once data supports it.
 
 ### 3. Virtual camera (OBS/ManyCam) / injected video
 
@@ -413,11 +430,11 @@ again."
 
 | # | Item | Status | Priority | ETA |
 |---|---|---|---|---|
-| 1 | Live-face swap / SFace | Cross-frame DONE; SFace PLANNED | Go-live | 1-2 days |
-| 2a | Step-up challenge wiring (default mode, borderline-only) | Mechanism EXISTS, not wired for this | Go-live | 2-3 hrs |
+| 1 | Live-face swap / SFace | Cross-frame DONE; PRIMARY match still face-api.js (`verifyMatchBestOfN`/`faceThreshold`) - SFace only runs as the async Face B secondary/background check so far, NOT yet the engine deciding accept/reject. Groundwork (dual-template registration, SFace embedding compute, benchmark) now DONE, making the eventual full swap cheaper than scoped - swap itself still PLANNED | Go-live | 1-2 days (re-verified 2026-12-13 - unchanged from original estimate, groundwork already banked) |
+| 2a | Step-up challenge wiring (default mode, borderline-only) | **CLOSED/SUPERSEDED (2026-12-13)** - see item 2's own write-up above. The Round 29 majority-vote redesign replaced the single avg-score band this plan assumed; re-asked Subhodeep how to redefine "borderline" for the new model - decision: majority-vote + shadow/enforce flagging already IS the borderline handling, no new step-up path added to default mode. `'ai_strict'`'s existing always-on challenge remains the escalation path for a specific site/employee if ever needed | n/a | 0 - closed, no code |
 | 2b | spoofMode → enforce | EXISTS (shadow default) | Pilot-er por (data-gated) | 0 (policy flip) |
 | 3 | Virtual camera | DONE (2026-12-13) | n/a | n/a |
-| 4 | Replay/nonce | MISSING | Go-live | 3-4 hrs |
+| 4 | Replay/nonce | DONE (2026-12) - `attemptNonceService.js` + `GET /api/attendx/punch/nonce`, consumed single-use at the route layer before `punchService.recordPunch` | n/a | n/a |
 | 5 | GPS accuracy/speed/IP | PARTIAL | Go-live (a/b/c); Pilot (geo-IP db) | 4-5 hrs |
 | 6 | Buddy punching | DONE | n/a | n/a |
 | 7 | Brute force | DONE | n/a | n/a |
