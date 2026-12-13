@@ -36,6 +36,7 @@ const outdoorRequestService = require('./attendancePayroll/outdoorRequestService
 const outdoorAccessService = require('./attendancePayroll/outdoorAccessService');
 const coLedgerService = require('./attendancePayroll/coLedgerService');
 const overviewService = require('./attendancePayroll/overviewService');
+const setupStatusService = require('./attendancePayroll/setupStatusService');
 const reportsService = require('./attendancePayroll/reportsService');
 const attendanceEngine = require('./attendancePayroll/attendanceEngine');
 const auditTrailService = require('./attendancePayroll/auditTrailService');
@@ -832,6 +833,15 @@ router.get('/overview', async (req, res) => {
   const access = await gateView(req, res, 'apOverview');
   if (!access) return;
   res.json({ ok: true, summary: await overviewService.todaySummary() });
+});
+
+// Setup status (2026-12, pilot-blocking task 3) - Owner/Full access only,
+// same posture as apHods/apShifts/apLocations (not listed in any of the
+// 3 restricted permissions' own view arrays in sectionAccessService.js).
+router.get('/setup-status', async (req, res) => {
+  const access = await gateView(req, res, 'apSetup');
+  if (!access) return;
+  res.json({ ok: true, status: await setupStatusService.todayStatus() });
 });
 
 // ---------------- Reports (apReports) ----------------

@@ -34,7 +34,11 @@ const PERMISSIONS = ['Owner', 'Full access', 'Approvals only', 'Payroll only', '
 const GRANTABLE_PERMISSIONS = PERMISSIONS.filter((p) => p !== 'Owner');
 const ALL_VIEW_IDS = [
   'apOverview', 'apLeave', 'apWfh', 'apOutdoor', 'apHods', 'apShifts', 'apLeaveAssign',
-  'apLocations', 'apHolidays', 'apFaces', 'apPolicy', 'apSalary', 'apPayroll', 'apReports', 'apOrg', 'apAudit', 'apSectionAccess'
+  'apLocations', 'apHolidays', 'apFaces', 'apPolicy', 'apSalary', 'apPayroll', 'apReports', 'apOrg', 'apAudit', 'apSectionAccess',
+  // apSetup (2026-12, pilot-blocking task 3) - Owner/Full access only,
+  // same precedent as apHods/apShifts/apLocations: deliberately absent
+  // from every restricted permission's own array below.
+  'apSetup'
 ];
 const PERMISSION_VIEWS = {
   'Owner': 'all',
