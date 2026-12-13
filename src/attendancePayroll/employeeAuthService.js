@@ -62,6 +62,27 @@ async function findEmployeeByCode(empCode) {
   return (employees || []).find((e) => e.employeeId === empCode) || null;
 }
 
+// PILOT EMPLOYEE GATE (2026-12, direct instruction) - while AP_PILOT_MODE=1,
+// ONLY the named pilot employees (AP_PILOT_EMPLOYEES, comma-separated
+// employee codes) can log in at all - every other real employee's WhatsApp
+// OTP request / HR-generated one-time code is refused, even though their
+// Employee Data record is perfectly real and active. Structural, not a
+// prompt/convention - reusing apSqlClient.js's own isPilotModeEnabled()
+// env-var convention, since both must agree on when "pilot mode" is on.
+function isPilotModeEnabled() {
+  return process.env.AP_PILOT_MODE === '1';
+}
+function pilotAllowlist() {
+  return String(process.env.AP_PILOT_EMPLOYEES || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+function isEmployeeInPilot(empCode) {
+  if (!isPilotModeEnabled()) return true; // gate is a no-op outside pilot mode
+  return pilotAllowlist().includes(empCode);
+}
+
 function maskPhone(phone) {
   const s = String(phone || '');
   return s.length > 4 ? '•'.repeat(Math.max(0, s.length - 4)) + s.slice(-4) : s;
@@ -129,6 +150,17 @@ async function requestOtp(phoneInput) {
       // Dev-only, detailed message (your own instruction) - production
       // uses a generic message instead (below) so a wrong/guessed number
       // can never be used to learn whether it exists in Employee Data.
+      return { ok: false, error: 'Number not found in Employee Data — contact HR' };
+    }
+    return { ok: false, error: 'If this number is registered with HR, you will receive a login code shortly.' };
+  }
+  if (!isEmployeeInPilot(emp.employeeId)) {
+    // SAME generic message as the not-found branch above, deliberately -
+    // a real (but not-yet-in-pilot) employee's number must be
+    // indistinguishable from an unregistered one during the pilot, for
+    // the same reason the not-found branch already hides that detail.
+    if (devMode) {
+      console.log('[AttendX OTP][dev] ' + normalized + ' matched employee ' + emp.employeeId + ' but AP_PILOT_MODE=1 and they are not in AP_PILOT_EMPLOYEES - refusing.');
       return { ok: false, error: 'Number not found in Employee Data — contact HR' };
     }
     return { ok: false, error: 'If this number is registered with HR, you will receive a login code shortly.' };
@@ -288,6 +320,10 @@ async function revokeEmployeeSessions(empCode, by) {
 async function generateOneTimeCode(empCode, by) {
   const emp = await findEmployeeByCode(empCode);
   if (!emp) return { ok: false, error: 'Unknown employee code.' };
+  // PILOT EMPLOYEE GATE - HR already knows exactly who they're generating
+  // a code for here, so (unlike requestOtp's generic message above) a
+  // direct, clear reason is the right answer, not an obscured one.
+  if (!isEmployeeInPilot(empCode)) return { ok: false, error: 'This employee is not part of the active pilot group (AP_PILOT_EMPLOYEES).' };
   const code = randomOneTimeCode();
   const redis = getClient();
   if (!redis) return { ok: false, error: 'Store unavailable.' };

@@ -194,6 +194,49 @@ async function main() {
     const devUnknownResult = await employeeAuthService.requestOtp('9999999999');
     check('dev mode -> unknown number gets the specific dev message ("Number not found in Employee Data — contact HR")', /Number not found in Employee Data/.test(devUnknownResult.error));
     check('dev mode -> an unmatched-number lookup also logs the employees-loaded count (diagnostic for "is Sheets even connected")', lines.some((l) => /no employee matched .* among \d+ employees loaded/.test(l)));
+
+    // ---- PILOT EMPLOYEE GATE (2026-12, direct instruction) ----
+    // AP_PILOT_MODE=1 restricts login to ONLY the named AP_PILOT_EMPLOYEES,
+    // even for a perfectly real, active Employee Data record.
+    process.env.NODE_ENV = 'test';
+    try {
+      delete process.env.AP_PILOT_MODE;
+      delete process.env.AP_PILOT_EMPLOYEES;
+      await resetOtpRecord();
+      const noPilotModeResult = await employeeAuthService.requestOtp(PHONE);
+      check('AP_PILOT_MODE unset -> the gate is a no-op, a real employee not on any list still logs in normally', noPilotModeResult.ok === true);
+
+      process.env.AP_PILOT_MODE = '1';
+      process.env.AP_PILOT_EMPLOYEES = 'AR999999,AR888888'; // E1 deliberately NOT listed
+      await resetOtpRecord();
+      simulateLocalStoreFlag = false;
+      const notPilotResult = await employeeAuthService.requestOtp(PHONE);
+      check('AP_PILOT_MODE=1 + employee NOT in AP_PILOT_EMPLOYEES -> refused with the SAME generic message as an unmatched number (never reveals they exist but are not yet in pilot)', notPilotResult.ok === false && !/not found in Employee Data/i.test(notPilotResult.error));
+
+      simulateLocalStoreFlag = true;
+      await resetOtpRecord();
+      const devNotPilotResult = await employeeAuthService.requestOtp(PHONE);
+      check('AP_PILOT_MODE=1 + dev mode + employee NOT in AP_PILOT_EMPLOYEES -> dev mode gets the SAME "Number not found" message as a genuinely unmatched number (not a different, pilot-specific one) - still never reveals the real/pilot distinction', /Number not found in Employee Data/.test(devNotPilotResult.error));
+      simulateLocalStoreFlag = false;
+
+      process.env.AP_PILOT_EMPLOYEES = 'E1,AR888888';
+      await resetOtpRecord();
+      const isPilotResult = await employeeAuthService.requestOtp(PHONE);
+      check('AP_PILOT_MODE=1 + employee IS in AP_PILOT_EMPLOYEES -> logs in normally', isPilotResult.ok === true);
+
+      // generateOneTimeCode (HR fallback path) gets its own, direct message -
+      // HR already knows exactly who they're generating a code for here.
+      process.env.AP_PILOT_EMPLOYEES = 'AR999999';
+      const notPilotCodeResult = await employeeAuthService.generateOneTimeCode('E1', 'hr@test');
+      check('generateOneTimeCode: AP_PILOT_MODE=1 + empCode NOT in AP_PILOT_EMPLOYEES -> refused with a direct, specific reason (HR already knows who this is)', notPilotCodeResult.ok === false && /not part of the active pilot group/i.test(notPilotCodeResult.error));
+
+      process.env.AP_PILOT_EMPLOYEES = 'E1';
+      const isPilotCodeResult = await employeeAuthService.generateOneTimeCode('E1', 'hr@test');
+      check('generateOneTimeCode: AP_PILOT_MODE=1 + empCode IS in AP_PILOT_EMPLOYEES -> succeeds normally', isPilotCodeResult.ok === true && /^[A-Z0-9]+$/.test(isPilotCodeResult.code));
+    } finally {
+      delete process.env.AP_PILOT_MODE;
+      delete process.env.AP_PILOT_EMPLOYEES;
+    }
   } finally {
     employeeService.getEmployeeData = origGetEmployeeData;
     whatsappGatewayFacade.sendWhatsAppMessage = origSend;
