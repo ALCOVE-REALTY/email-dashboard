@@ -306,11 +306,20 @@ async function buildFaces(empCodes) {
       const latestTemplate = meta.templates && meta.templates.length
         ? meta.templates[meta.templates.length - 1]
         : null;
+      // sfaceOk (2026-12, direct instruction - dual-template server
+      // endpoint work, mandatory before go-live) - true once a REAL SFace
+      // embedding has been computed from an uploaded photo (single or
+      // bulk registration), never just because a face-api template
+      // exists. Feeds demo-engine.js's "Re-register needed" tag/filter so
+      // HR can find every employee registered before this wiring existed
+      // (who has a working face-api template but no server-side SFace
+      // verification template at all) and have them re-register.
       faces[empCode] = {
         demo: false,
         on: payCycleService.ymd(new Date(meta.registeredAt)),
         by: meta.registeredBy || 'HR',
-        q: latestTemplate && latestTemplate.quality != null ? latestTemplate.quality : null
+        q: latestTemplate && latestTemplate.quality != null ? latestTemplate.quality : null,
+        sfaceOk: Array.isArray(meta.sfaceTemplates) && meta.sfaceTemplates.length > 0
       };
     }
   }

@@ -303,7 +303,12 @@ async function registerFace({ empCode, descriptor, quality, consent, registeredB
     after: { empCode: record.empCode, registeredAt: record.registeredAt, templateCount: templates.length },
     source: registeredBy || null
   });
-  return { ok: true, record: { empCode, registeredAt: record.registeredAt, templateCount: templates.length } };
+  // sfaceOk (2026-12, direct instruction) - lets the client show instant
+  // feedback (clearing "Re-register needed") the moment a registration
+  // that sent a photo actually produced a real SFace template, without
+  // waiting for the next real page load's own apBridgeService.buildFaces
+  // bridge to reflect it.
+  return { ok: true, record: { empCode, registeredAt: record.registeredAt, templateCount: templates.length, sfaceOk: sfaceTemplates.length > 0 } };
 }
 
 async function removeFace(empCode, by) {

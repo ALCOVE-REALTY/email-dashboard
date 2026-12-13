@@ -621,6 +621,21 @@ standalone re-run (50/50, user-directed quick check). Not touched by the
 attendance-payroll C14 group 3 work this gate run was for. Removed per this
 file's own rule above.)
 
+(check-attendance-payroll-console-write-bridge.js flaked twice on 2026-12-13 -
+first standalone (not the full gate), then again under the full 83-suite
+parallel gate run immediately after - always the SAME check, "clicking
+Approve shows a spinner on the button while the real server call is in
+flight, then the row shows Approved". Pre-existing, unrelated to this
+session's dual-template/SFace single+bulk work (only touches fregSave/
+faceBulkSaveOne/Face Registration view code) - confirmed via a clean
+standalone re-run (103/103) right after the first flake, and the full gate's
+own solo retry passed too. A background UI agent (Agent 2,
+worktree-agent-ui-2026-12-12) was running its own test suites concurrently
+during the first occurrence, a plausible added CPU-contention source. Removed
+per this file's own rule above - the same recurring CPU-contention
+timing-assertion pattern documented repeatedly elsewhere in this file, not a
+reproducible bug.)
+
 (check-whatsapp-poll-scheduler.js flaked AGAIN on 2026-12-11T07:35:37.813Z - the
 SAME pollOnce/pollEvents call-count checks after the real 2500ms recursive-tick
 wait (`check-whatsapp-poll-scheduler.js`'s own comment already documents this
@@ -867,3 +882,47 @@ Flagged Punches console view, AttendX employee-app display - none of which touch
 whatsappAssistant.js/findOwnerEmployeeRecord at all). Removed per this file's own rule
 above - the SAME recurring CPU-contention pattern already documented twice earlier in
 this file for this exact test/mechanism, not a reproducible bug.)
+
+## check-attendance-payroll-console-write-bridge.js
+Flaked on 2026-12-13T11:10:11.637Z - failed once, passed on a lone solo retry.
+```
+[ok] cleanup: restore misc policy defaults for any later suite run against this same store
+======================================================================
+Audit Trail (C15 REAL DATA ONLY, 2026-12) - real server feed, no demo seed, filters, employee name resolution
+======================================================================
+[ok] go('audit') shows no demo seed names inside the Audit Trail card itself (#view) - scoped to #view since this minimal test server never serves demo.css, so the pre-existing, CSS-hidden "body.wi .top{display:none!important}" legacy .chipu/#uname chip - a real but genuinely invisible identity widget in the real served page - would otherwise be a false positive here, unrelated to anything this suite changed
+[ok] go('audit') re-fetches the real combined feed (wrapGo) - AUDIT is non-empty
+[ok] every audit entry is real - at least one real face-template action (CW2) and one real policy action are present
+[ok] filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")
+[ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
+[ok] clearAuditFilter() resets every filter field and restores the full unfiltered feed
+======================================================================
+Device Management (C16, 2026-12) - dmConfirmReset single/bulk, client-side gates, real GET /employee-access/devices + /blocked-attempts, real reset write
+======================================================================
+[ok] go('deviceMgmt') refreshes real DEVROWS via GET /employee-access/devices - CW1 shows "Blocked attempt" (overrides Active - a recent block is more actionable to HR) and CW2 shows "Active"
+[ok] the Devices tab table actually renders both real employees by name/department, never a demo name
+[ok] dmSwitchTab('blocked') shows the real blocked-attempt via GET /employee-access/blocked-attempts, with a resolved employee name and the "another-device" reason (never a raw audit action string)
+[ok] dmConfirmReset() refuses with no reason selected - no request is ever sent, the real binding is untouched
+[ok] dmConfirmReset() refuses reason "Other" with no note - no request is ever sent
+[ok] dmConfirmReset() with a real reason genuinely resets the device via the real route, revoking the binding, then closes the modal and refreshes the real list
+[ok] bulk reset (10+) client gate: dmConfirmReset() with 11 codes and no typed count never sends a request - dmOpenResetModal itself never needs real DEVROWS rows to build its modal, so 11 synthetic codes exercise the pure client-side gate directly
+[ok] bulk reset (10+) with the correct typed count sends exactly one real POST /bulk-reset-device request
+[ok] a genuine bulk reset (CW1 + CW2, both real employees) resets both via one combined request, each getting its own separate real audit entry (never one merged entry for the whole batch)
+======================================================================
+Flagged Punches (Face B, 2026-12) - flagAction() clear/block/unblock, real GET /flagged-punches, real write routes
+======================================================================
+[ok] go('flaggedPunches') refreshes real FLAGROWS via GET /flagged-punches - the real flaggedPunchSeed above shows up grouped under CW1, by real name, with its real reason
+[ok] flagAction('CW1','clear') sends a real POST to clear-punch-flag and refreshes FLAGROWS without throwing
+[ok] flagAction('CW1','block') accepts the confirm() dialog and sends a real POST to block-punch - CW1 is genuinely blocked afterward
+[ok] the refreshed Flagged Punches view now shows CW1 as "CURRENTLY BLOCKED"
+[ok] flagAction('CW1','unblock') sends a real POST to unblock-punch - CW1 is genuinely unblocked afterward
+======================================================================
+coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own NAV_C today (same structural gap - these views only exist in NAV_E, the employee/manager self-service nav, not the HR console's own NAV_C)
+======================================================================
+[ok] coAct is defensively wrapped anyway (same convention as apBridgeWrite.js wrapping saveOda/saveSites before they were reachable) - flagged in PROGRESS_REPORT.md for a real reachability decision, not a behavioral test this round
+[ok] cancelReq/resubmit/photoM id-quoting fix is present in the shared engine (even though unreachable from the console's own nav)
+
+102 passed, 1 failed
+Failures:
+ - clicking Approve shows a spinner on the button while the real server call is in flight, then the row shows Approved - with the real server record actually updated
+```

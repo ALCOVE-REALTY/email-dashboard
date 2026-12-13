@@ -1267,8 +1267,18 @@ function typHol(d,t){if(isLocked(d)){render();return}HOLT[d]=t;log(`Holiday type
    Screens with 400-500+ employees use a targeted DOM update (not render()) so the search input never loses focus mid-type. */
 function empSearchBar(id,val,ph,oninput){return `<div style="position:relative;flex:1;min-width:160px"><input type="search" class="inp" id="${id}" placeholder="${ph}" value="${(val||'').replace(/"/g,'&quot;')}" oninput="${oninput}" autocomplete="off" style="width:100%;background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:10px 12px 10px 34px;font:inherit;font-size:.85rem;color:var(--ink)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="var(--muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="position:absolute;left:11px;top:50%;transform:translateY(-50%);pointer-events:none"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>`}
 function empSearchMatch(e,q){if(!q)return true;const n=q.toLowerCase();return (e.id||'').toLowerCase().includes(n)||(e.name||'').toLowerCase().includes(n)||(e.dept||'').toLowerCase().includes(n)||(e.desig||'').toLowerCase().includes(n)}
-function faceRowHtml(e){const f=FACES[e.id];return {av:f&&f.thumb?`<img src="${f.thumb}" class="fthumb">`:`<div class="av">${ini(e.name)}</div>`,st:!f?'<span class="c warn">Not registered</span>':f.demo?'<span class="c grey">Demo sample</span>':'<span class="c ok">Registered</span>',meta:f?`${f.by} · ${fd(f.on)}${f.q?' · quality '+Math.round(f.q*100)+'%':''}`:'Cannot punch until registered',act:`<button class="btn sm ${f&&!f.demo?'':'p'}" onclick="faceReg('${e.id}')">${f&&!f.demo?'Re-register':'Register'}</button>${f?`<button class="btn sm no" onclick="faceDel('${e.id}')">Remove</button>`:''}`}}
-function faceListBody(){const rows=EMPS.filter(e=>empSearchMatch(e,S.faceQ));
+/* "Re-register needed" (2026-12, direct instruction) - an employee WAS
+   registered but has no sfaceTemplates on file yet (apBridgeService.js's
+   buildFaces sets sfaceOk from the real server meta) - true for every
+   real registration made before the dual-template server wiring existed,
+   since single/bulk registration never sent a photo to the server at
+   all until this task. Never shown for the demo fixture (f.demo===true
+   already has its own distinct badge and never had a real server record
+   to begin with). */
+function faceRowHtml(e){const f=FACES[e.id];const needsResface=f&&!f.demo&&!f.sfaceOk;
+ return {av:f&&f.thumb?`<img src="${f.thumb}" class="fthumb">`:`<div class="av">${ini(e.name)}</div>`,st:!f?'<span class="c warn">Not registered</span>':f.demo?'<span class="c grey">Demo sample</span>':needsResface?'<span class="c ok">Registered</span> <span class="c warn" style="margin-left:4px">Re-register needed</span>':'<span class="c ok">Registered</span>',meta:f?`${f.by} · ${fd(f.on)}${f.q?' · quality '+Math.round(f.q*100)+'%':''}`:'Cannot punch until registered',act:`<button class="btn sm ${f&&!f.demo?'':'p'}" onclick="faceReg('${e.id}')">${f&&!f.demo?'Re-register':'Register'}</button>${f?`<button class="btn sm no" onclick="faceDel('${e.id}')">Remove</button>`:''}`}}
+function faceNeedsResface(e){const f=FACES[e.id];return !!(f&&!f.demo&&!f.sfaceOk)}
+function faceListBody(){let rows=EMPS.filter(e=>empSearchMatch(e,S.faceQ));if(S.faceReregOnly)rows=rows.filter(faceNeedsResface);
  return isM()?`<div class="hodl">${rows.map(e=>{const r=faceRowHtml(e);return `<div class="hodr"><div class="row" style="flex-wrap:nowrap">${r.av}<div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:11.5px">${e.id} · ${e.dept}</div></div>${r.st}</div><div class="muted" style="font-size:11.5px">${r.meta}</div><div class="row">${r.act}</div></div>`}).join('')}</div>`
  :`<div class="tw"><table><thead><tr><th></th><th>Employee</th><th>Department</th><th>Status</th><th>Registered</th><th></th></tr></thead><tbody>${rows.map(e=>{const r=faceRowHtml(e);return `<tr><td>${r.av}</td><td><b>${e.name}</b><div class="muted" style="font-size:11px">${e.id}</div></td><td>${e.dept}</td><td>${r.st}</td><td class="muted">${r.meta}</td><td><div class="row" style="flex-wrap:nowrap">${r.act}</div></td></tr>`}).join('')}</tbody></table></div>`}
 function faceListUpdate(){const el=$('#faceEmpList');if(el)el.innerHTML=faceListBody()}
@@ -1278,11 +1288,11 @@ V.faces=()=>{if(FBULK.open)return V.faceBulk();
  <div class="grid g4 mb">${[['Registered',n+' / '+EMPS.length,'acc'],['Not registered',EMPS.length-n-dm,'red'],['Match strictness',+POLICY.faceTh<=.45?'Strict':'Standard',''],['Liveness check',POLICY.faceLive==='ai_strict'?'AI + challenge (strict)':'AI liveness','blue']].map(k=>`<div class="card kpi ${k[2]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('')}</div>
  <div class="card mb"><h3>Matching settings</h3><div class="rulel mt"><div><span>Match strictness</span><select class="inp" style="width:170px" onchange="setPol('faceTh',this.value,'number')"><option value="0.5" ${+POLICY.faceTh>.45?'selected':''}>Standard (0.50)</option><option value="0.45" ${+POLICY.faceTh<=.45?'selected':''}>Strict (0.45)</option></select></div><div><span>Liveness (anti-photo) check</span><select class="inp" style="width:320px;max-width:100%" onchange="setPol('faceLive',this.value,'text')"><option value="ai" ${POLICY.faceLive!=='ai_strict'?'selected':''}>AI liveness — no action needed (recommended)</option><option value="ai_strict" ${POLICY.faceLive==='ai_strict'?'selected':''}>AI + head-turn challenge (strict)</option></select></div><div><span>Anti-spoof enforcement</span><select class="inp" style="width:280px;max-width:100%" onchange="setPol('spoofMode',this.value,'text')"><option value="shadow" ${POLICY.spoofMode!=='enforce'?'selected':''}>Shadow — log only (recommended)</option><option value="enforce" ${POLICY.spoofMode==='enforce'?'selected':''}>Enforce — block suspected spoofs</option></select></div></div></div>
  <div class="card"><div class="hd"><div><h3>Employees</h3><div class="sub">Register from a clear front-facing photo (HR upload) · one face only · good light</div></div><div class="row" style="gap:14px;flex-wrap:nowrap"><a style="cursor:pointer;font-size:12.5px;font-weight:700;color:var(--navy);white-space:nowrap" onclick="faceBulkOpen()">Bulk register →</a><a style="cursor:pointer;font-size:12.5px;font-weight:700;color:var(--navy);white-space:nowrap" onclick="go('deviceMgmt')">Manage all devices →</a></div></div>
- <div class="row mb">${empSearchBar('faceQ',S.faceQ,'Search code or name','S.faceQ=this.value;faceListUpdate()')}</div>
+ <div class="row mb" style="flex-wrap:nowrap;gap:10px">${empSearchBar('faceQ',S.faceQ,'Search code or name','S.faceQ=this.value;faceListUpdate()')}<label class="row" style="flex-wrap:nowrap;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap"><input type="checkbox" ${S.faceReregOnly?'checked':''} onchange="S.faceReregOnly=this.checked;faceListUpdate()" style="width:16px;height:16px"> Needs re-register only</label></div>
  <div id="faceEmpList">${faceListBody()}</div></div>`};
-let FREG={id:null,stream:null};
+let FREG={id:null,stream:null,photo:null};
 function fregStop(){if(FREG.stream){FREG.stream.getTracks().forEach(t=>t.stop());FREG.stream=null}}
-function faceReg(id){const e=emp(id);fregStop();FREG.id=id;
+function faceReg(id){const e=emp(id);fregStop();FREG.id=id;FREG.photo=null;
  openM(`<div class="hd"><div><h3 style="margin:0;color:var(--navy)">Register face · ${e.name}</h3><div class="muted" style="font-size:12px">${e.id} · ${e.dept} · one-time registration</div></div></div>
  <div class="seg mb"><button class="on" id="frt1" onclick="fregTab(1)">Upload photo</button><button id="frt2" onclick="fregTab(2)">Live camera</button></div>
  <div id="frp1"><label class="btn" style="display:inline-flex;cursor:pointer">Choose photo<input type="file" accept="image/*" style="display:none" onchange="fregFile(this)"></label><div class="muted" style="font-size:11.5px;margin-top:6px">Clear front-facing photo, only this person, no cap / dark glasses</div></div>
@@ -1302,6 +1312,20 @@ async function fDetectBest(src){const W0=src.naturalWidth||src.videoWidth||src.w
  let best=null;for(const s of [320,224,416,512,160]){let a=[];try{a=await faceapi.detectAllFaces(c,fOpts(s)).withFaceLandmarks(true).withFaceDescriptors()}catch(e){}
   a=a.filter(x=>x.detection.score>=.5);const top=a.reduce((m,x)=>Math.max(m,x.detection.score),0);if(a.length&&(!best||top>best.top))best={all:a,top};if(best&&best.top>=.9)break}
  return {all:best?best.all:[],cv:c}}
+/* Registration SFace photo (2026-12, direct instruction - "single ar bulk
+   duto-i ek-i helper function use korbe") - a long-side-640px JPEG q0.8,
+   same convention as fullFrameJpeg640 above, built from the ALREADY-
+   DETECTED photo canvas (fDetectBest's own `cv`, already resized to
+   <=800px) so no extra decode is needed. Used ONLY to populate the one
+   in-flight `photoJpeg` field a registration POST sends to the server
+   (faceTemplateService.computeSfaceTemplateFromPhoto) - kept OUTSIDE
+   FREG.pending/it.pending (which get spread into the locally-persisted
+   FACES[id] record) so it is never itself saved/logged client-side,
+   mirroring the server's own "used once in-memory, never stored" rule.
+   Cleared (set back to null) by the real-server wrap once it has been
+   sent, whether the send succeeds or fails - never held onto longer than
+   the one in-flight request. */
+function facePhotoJpeg640(cv){const sw=cv.width,sh=cv.height;const scale=Math.min(1,640/Math.max(sw,sh));if(scale>=1)return cv.toDataURL('image/jpeg',.8);const c=document.createElement('canvas');c.width=Math.max(1,Math.round(sw*scale));c.height=Math.max(1,Math.round(sh*scale));c.getContext('2d').drawImage(cv,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.8)}
 async function fregProcess(src){const out=$('#frout');out.innerHTML='<div class="note"><span class="spin"></span> Checking photo…</div>';const ok=await faceLoad();
  if(!ok){out.innerHTML=`<div class="note b">Face engine could not load (${FACE.err}). Check internet and try again.</div>`;return}
  const det=await fDetectBest(src);let all=det.all;src=det.cv;
@@ -1313,7 +1337,7 @@ async function fregProcess(src){const out=$('#frout');out.innerHTML='<div class=
  if(q<.6){out.innerHTML='<div class="note b">Photo quality is low (blur / dark / side face). Use a clearer front-facing photo.</div>';return}
  const dup=fNearestOther(r.descriptor,FREG.id);if(dup&&dup.d<.45&&!FACES[dup.id].demo){out.innerHTML=`<div class="note b">This face is already registered for <b>${emp(dup.id).name}</b>. One face can belong to only one employee.</div>`;return}
  const c=document.createElement('canvas');c.width=c.height=96;const pad=bx.width*.35,sx=Math.max(0,bx.x-pad),sy=Math.max(0,bx.y-pad),sz=Math.min(bx.width+pad*2,W-sx,H-sy);c.getContext('2d').drawImage(src,sx,sy,sz,sz,0,0,96,96);
- FREG.pending={d:Array.from(r.descriptor).map(x=>+x.toFixed(4)),thumb:c.toDataURL('image/jpeg',.7),q};
+ FREG.pending={d:Array.from(r.descriptor).map(x=>+x.toFixed(4)),thumb:c.toDataURL('image/jpeg',.7),q};FREG.photo=facePhotoJpeg640(src);
  out.innerHTML=`<div class="row" style="flex-wrap:nowrap"><img src="${FREG.pending.thumb}" class="fthumb" style="width:64px;height:64px"><div style="flex:1"><span class="c ok">✓ One clear face found</span><div class="muted" style="font-size:11.5px">Quality ${Math.round(q*100)}% · template ready</div></div><button class="btn p" onclick="fregSave(this)">Save registration</button></div>`}
 function fregSave(btn){if(!FREG.pending)return;if(!$('#frc').checked){toast('Tick the consent box first');return}if(btn){btn.disabled=true;btn.innerHTML='<span class="spin"></span> Saving…'}const id=FREG.id,re=!!FACES[id]&&!FACES[id].demo;
  FACES[id]={...FREG.pending,on:ymd(TODAY),by:uname()};FREG.pending=null;saveFaces();log(`Face ${re?'re-registered':'registered'} for ${emp(id).name} (${id})`);fregStop();closeM();toast('Face registered for '+emp(id).name.split(' ')[0]);render()}
@@ -1331,13 +1355,14 @@ function faceDel(id){openM(`<h3 style="margin:0 0 8px;color:var(--navy)">Remove 
    already are in this file - the real server write for single-employee
    registration is wired by apConsoleBridgeWrite.js wrapping fregSave, not
    by this file calling the server directly (demo-engine.js never knows
-   about real routes, by design - see that file's own header); the matching
-   wrap for THIS function is not yet built (see this feature's own
-   hand-off notes to the main session). faceBulkRegisterAll() already
-   awaits/catches faceBulkSaveOne per item so that once a future wrap
-   makes it genuinely async (a real POST /api/attendance/faces per
-   employee, failing some), each item's CSV row already reflects the REAL
-   outcome with no further change needed here.
+   about real routes, by design - see that file's own header) - the real
+   wrap (apConsoleBridgeWrite.js's wrapFaceBulkSaveOne, 2026-12 - the
+   dual-template server endpoint work, mandatory before go-live) now makes
+   this genuinely async (a real POST /api/attendance/faces per employee,
+   sequentially, via faceBulkRegisterAll's own one-at-a-time loop - never
+   a worker pool). faceBulkRegisterAll() already awaits/catches
+   faceBulkSaveOne per item so each item's CSV row reflects the REAL
+   per-employee server outcome with no further change needed here.
    ZIP upload is intentionally NOT included this round - it would need a
    new client-side unzip library (none exists in this repo today, and
    CLAUDE.md's Tech rules require an explicit license/cost confirmation
@@ -1360,10 +1385,10 @@ function faceBulkProgress(){const n=FBULK.items.length,done=FBULK.items.filter(i
  return `<div style="background:var(--line);border-radius:999px;height:8px;overflow:hidden;margin:10px 0"><div style="height:100%;width:${pct}%;background:var(--navy)"></div></div><div class="muted" style="font-size:11.5px">${done} / ${n} checked</div>`}
 function faceBulkProgressUpdate(){const el=$('#fbulkProg');if(el)el.innerHTML=faceBulkProgress()}
 async function faceBulkPick(inp){const files=Array.from((inp&&inp.files)||[]);if(!files.length)return;
- FBULK.items=files.map(f=>({file:f,name:f.name,empId:(faceBulkGuess(f.name)||{}).id||null,status:'queued',thumb:null,quality:null,reason:null,pending:null}));
+ FBULK.items=files.map(f=>({file:f,name:f.name,empId:(faceBulkGuess(f.name)||{}).id||null,status:'queued',thumb:null,quality:null,reason:null,pending:null,photo:null}));
  faceBulkRenderTable();faceBulkProgressUpdate();
  await faceBulkCheckAll()}
-function faceBulkAssign(i,empId){const it=FBULK.items[i];if(!it)return;it.empId=empId||null;it.status='queued';it.reason=null;
+function faceBulkAssign(i,empId){const it=FBULK.items[i];if(!it)return;it.empId=empId||null;it.status='queued';it.reason=null;it.photo=null;
  faceBulkCheckOne(it).then(()=>{faceBulkRenderTable();faceBulkProgressUpdate()})}
 async function faceBulkCheckOne(it){
  if(!it.empId){it.status='unmatched';it.reason='Pick the employee above — it will be checked automatically.';return}
@@ -1382,7 +1407,7 @@ async function faceBulkCheckOne(it){
  const dup=fNearestOther(r.descriptor,it.empId);
  if(dup&&dup.d<.45&&FACES[dup.id]&&!FACES[dup.id].demo){it.status='failed';it.reason='Already registered for '+emp(dup.id).name+'.';return}
  const c=document.createElement('canvas');c.width=c.height=96;const pad=bx.width*.35,sx=Math.max(0,bx.x-pad),sy=Math.max(0,bx.y-pad),sz=Math.min(bx.width+pad*2,W-sx,H-sy);c.getContext('2d').drawImage(src,sx,sy,sz,sz,0,0,96,96);
- it.thumb=c.toDataURL('image/jpeg',.7);it.quality=q;it.pending={d:Array.from(r.descriptor).map(x=>+x.toFixed(4)),thumb:it.thumb,q};it.status='ready';it.reason=null}
+ it.thumb=c.toDataURL('image/jpeg',.7);it.quality=q;it.pending={d:Array.from(r.descriptor).map(x=>+x.toFixed(4)),thumb:it.thumb,q};it.photo=facePhotoJpeg640(src);it.status='ready';it.reason=null}
 async function faceBulkCheckAll(){for(const it of FBULK.items){await faceBulkCheckOne(it);faceBulkRenderTable();faceBulkProgressUpdate()}}
 function faceBulkSaveOne(empId,pending){const re=!!FACES[empId]&&!FACES[empId].demo;FACES[empId]={...pending,on:ymd(TODAY),by:uname()};saveFaces();log(`Face ${re?'re-registered':'registered'} for ${emp(empId).name} (${empId}) · bulk upload`);return !re}
 async function faceBulkRegisterAll(){

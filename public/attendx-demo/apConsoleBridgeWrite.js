@@ -715,6 +715,22 @@
   // special-cased here. No local-shadow-id refetch is needed (unlike
   // ODA/LADJ/SITES) - FACES is keyed by empCode, already the real id, so
   // origFregSave's own local mutation addresses the correct record as-is.
+  //
+  // photoJpeg (2026-12, direct instruction - dual-template server endpoint
+  // work, mandatory before go-live, "single ar bulk duto-i ek-i helper
+  // function use korbe") - FREG.photo (a <=640px JPEG, built by
+  // demo-engine.js's own facePhotoJpeg640, the SAME helper the bulk wrap
+  // below uses) is sent alongside the descriptor so the server can also
+  // compute a real SFace verification template (faceTemplateService.
+  // registerFace/computeSfaceTemplateFromPhoto) - exactly the same dual-
+  // template + quality-gate + no-photo-storage path the bulk endpoint
+  // uses, reused as-is, never a second server-side implementation.
+  // FREG.photo is read ONCE here and immediately cleared (success or
+  // failure) - it is never part of FREG.pending, so it can never end up
+  // spread into the locally-persisted FACES[id] record. On success,
+  // sfaceOk is stamped onto FREG.pending BEFORE origFregSave runs so the
+  // very next render shows the real badge state immediately, without
+  // waiting for a page reload to re-fetch it from the server.
   function wrapFregSave() {
     if (typeof fregSave !== 'function') return;
     var origFregSave = fregSave;
@@ -723,9 +739,53 @@
       if (!FREG.pending) return;
       if (!byId('frc').checked) { toast('Tick the consent box first'); return; }
       var id = FREG.id;
+      var photo = FREG.photo;
       runButtonAction(function () {
-        return postJson('/api/attendance/faces', { empCode: id, descriptor: FREG.pending.d, quality: FREG.pending.q, consent: true });
-      }).then(function () { origFregSave.apply(this, args); }).catch(function () {});
+        return postJson('/api/attendance/faces', { empCode: id, descriptor: FREG.pending.d, quality: FREG.pending.q, consent: true, photoJpeg: photo || undefined });
+      }).then(function (result) {
+        FREG.photo = null;
+        FREG.pending.sfaceOk = !!(result && result.record && result.record.sfaceOk);
+        origFregSave.apply(this, args);
+      }).catch(function () { FREG.photo = null; });
+    };
+  }
+
+  // faceBulkSaveOne(empId,pending) - Bulk photo registration's per-employee
+  // save (2026-12, dual-template server endpoint work, mandatory before
+  // go-live). The ORIGINAL function (demo-engine.js) stays a pure local
+  // mutation, same architecture as fregSave above - this wrap does the
+  // real POST /api/attendance/faces FIRST (one employee at a time, since
+  // faceBulkRegisterAll's own loop already awaits each call before
+  // starting the next - never a worker pool, matching the direct
+  // instruction not to overload the server/laptop), only calling the
+  // original on confirmed success.
+  //
+  // The matching photo (FBULK item's own `.photo`, built by the SAME
+  // facePhotoJpeg640 helper fregSave's wrap above uses) isn't one of this
+  // function's own arguments - looked up by matching object identity
+  // against the live `pending` object instead (FBULK is a real global,
+  // same technique wrapOdrApprove/wrapSaConfirmApply etc. already use to
+  // reach into demo-engine.js's own in-memory state for data a wrapped
+  // function's arguments don't carry). A failure here throws a real
+  // Error (via postJson's own parseJsonOrThrow) that faceBulkRegisterAll's
+  // existing try/catch already turns into that row's own CSV detail
+  // column - no change needed there.
+  function wrapFaceBulkSaveOne() {
+    if (typeof faceBulkSaveOne !== 'function') return;
+    var origFaceBulkSaveOne = faceBulkSaveOne;
+    faceBulkSaveOne = function (empId, pending) {
+      var args = arguments;
+      var it = (FBULK.items || []).filter(function (x) { return x.pending === pending; })[0];
+      var photo = it ? it.photo : null;
+      return postJson('/api/attendance/faces', { empCode: empId, descriptor: pending.d, quality: pending.q, consent: true, source: 'bulk', photoJpeg: photo || undefined })
+        .then(function (result) {
+          if (it) it.photo = null;
+          pending.sfaceOk = !!(result && result.record && result.record.sfaceOk);
+          return origFaceBulkSaveOne.apply(this, args);
+        }, function (err) {
+          if (it) it.photo = null;
+          throw err;
+        });
     };
   }
 
@@ -1101,6 +1161,7 @@
   wrapDelSite();
   wrapPinHere();
   wrapFregSave();
+  wrapFaceBulkSaveOne();
   wrapFaceDel();
   wrapSetPol();
   wrapSetHrRole();

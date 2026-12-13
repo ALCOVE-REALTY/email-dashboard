@@ -974,6 +974,78 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('Dual-template server endpoint, single + bulk (2026-12, direct instruction, mandatory before go-live) - photoJpeg sent, sfaceOk stamped, "Re-register needed" tag/filter');
+    console.log('='.repeat(70));
+    // The real POST /faces route is mocked at the network layer for these
+    // 3 checks (route.fulfill, same convention as the attendance-summary
+    // failure-card test above) - this exercises the CLIENT-side wrap logic
+    // (wrapFregSave/wrapFaceBulkSaveOne/the "Re-register needed" tag+filter)
+    // in isolation from the server's own AP_LOCAL_STORE structural-safety
+    // gate (already covered, server-side, by check-attendance-payroll-
+    // phase2.js's real registerFace()/sfaceOk assertions).
+    await checkAsync('fregSave() sends photoJpeg alongside the descriptor, and on a successful server response stamps the real sfaceOk onto the locally-saved FACES record (no page reload needed to see it)', async () => {
+      let sentBody = null;
+      await page.route('**/api/attendance/faces', async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        sentBody = route.request().postDataJSON();
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, record: { empCode: 'CW1', registeredAt: Date.now(), templateCount: 1, sfaceOk: true } }) });
+      });
+      await page.evaluate(() => { go('faces'); faceReg('CW1'); });
+      await page.waitForSelector('#frc', { timeout: 5000 });
+      await page.click('#frc');
+      await page.evaluate(() => {
+        FREG.pending = { d: new Array(128).fill(0).map((_, i) => (i % 11) / 11), thumb: 'data:image/jpeg;base64,xx', q: 0.9 };
+        FREG.photo = 'data:image/jpeg;base64,fakephoto1';
+      });
+      await page.evaluate(() => { fregSave(); });
+      await page.waitForFunction(() => Boolean(FACES['CW1']), { timeout: 5000 });
+      const result = await page.evaluate(() => ({ sfaceOk: FACES['CW1'] && FACES['CW1'].sfaceOk, photoLeaked: 'photo' in (FACES['CW1'] || {}), photoCleared: FREG.photo === null }));
+      await page.unroute('**/api/attendance/faces');
+      return sentBody && sentBody.photoJpeg === 'data:image/jpeg;base64,fakephoto1' && result.sfaceOk === true && !result.photoLeaked && result.photoCleared;
+    });
+    await checkAsync('faceBulkSaveOne (via wrapFaceBulkSaveOne) sends the matching FBULK item\'s own photo (matched by pending-object identity, not by argument) and stamps sfaceOk the same way as single registration', async () => {
+      let sentBody = null;
+      await page.route('**/api/attendance/faces', async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        sentBody = route.request().postDataJSON();
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, record: { empCode: 'CW1', registeredAt: Date.now(), templateCount: 1, sfaceOk: true } }) });
+      });
+      const outcome = await page.evaluate(async () => {
+        const pending = { d: new Array(128).fill(0).map((_, i) => (i % 13) / 13), thumb: 'data:image/jpeg;base64,bulkthumb', q: 0.8 };
+        FBULK.items = [{ file: null, name: 'CW1.jpg', empId: 'CW1', status: 'ready', thumb: pending.thumb, quality: 0.8, reason: null, pending, photo: 'data:image/jpeg;base64,fakephoto2' }];
+        const ok = await faceBulkSaveOne('CW1', pending);
+        return { ok, pendingSfaceOk: pending.sfaceOk, itemPhotoCleared: FBULK.items[0].photo === null, facesSfaceOk: FACES['CW1'] && FACES['CW1'].sfaceOk };
+      });
+      await page.unroute('**/api/attendance/faces');
+      return sentBody && sentBody.photoJpeg === 'data:image/jpeg;base64,fakephoto2' && outcome.pendingSfaceOk === true && outcome.itemPhotoCleared && outcome.facesSfaceOk === true;
+    });
+    await checkAsync('"Re-register needed" tag shows for a real (non-demo) registration with sfaceOk:false, never for the demo fixture, and disappears once sfaceOk becomes true - the "Needs re-register only" filter checkbox hides every other row', async () => {
+      const before = await page.evaluate(() => {
+        FACES['CW1'] = { d: new Array(128).fill(0.1), thumb: '', on: '2026-12-01', by: 'owner@test.local', sfaceOk: false };
+        go('faces');
+        return document.getElementById('view').innerText;
+      });
+      const demoFixtureNeverTagged = await page.evaluate(() => {
+        const demoId = Object.keys(FACES).find((id) => FACES[id] && FACES[id].demo);
+        const e = demoId && emp(demoId);
+        if (!e) return true; // no demo fixture present in this test's seeded data (or it isn't a real employee here) - vacuously fine
+        return faceRowHtml(e).st.includes('Demo sample') && !faceRowHtml(e).st.includes('Re-register needed');
+      });
+      const filterIsolatesIt = await page.evaluate(() => {
+        S.faceReregOnly = true; faceListUpdate();
+        const onlyCw1 = document.getElementById('faceEmpList').innerText.includes('CW1') && !document.getElementById('faceEmpList').innerText.includes('CW2');
+        S.faceReregOnly = false; faceListUpdate();
+        return onlyCw1;
+      });
+      const after = await page.evaluate(() => {
+        FACES['CW1'].sfaceOk = true;
+        go('faces');
+        return document.getElementById('view').innerText;
+      });
+      return /Re-register needed/.test(before) && demoFixtureNeverTagged && filterIsolatesIt && !/Re-register needed/.test(after);
+    });
+
+    console.log('='.repeat(70));
     console.log('Face + Matching settings (C14 group 4) - setPol(faceTh/faceLive/spoofMode), real server-first via POST /policy/matching');
     console.log('='.repeat(70));
     // REAL ROOT CAUSE FOUND (2026-12-11, 3rd investigation - widening the

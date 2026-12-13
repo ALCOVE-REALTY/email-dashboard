@@ -223,11 +223,31 @@ async function main() {
       const r = await apBridgeService.buildTemplatedEngineScript('E1');
       return r.odrCount === 1 && r.script.includes('Test Registry Office');
     });
-    await checkAsync('FACES carries ONLY a registration status/date, never a real template/descriptor/thumbnail', async () => {
+    await checkAsync('FACES carries ONLY a registration status/date, never a real template/descriptor/thumbnail - and sfaceOk is false when no photo was ever sent (2026-12, dual-template server endpoint work - "Re-register needed" tag source of truth)', async () => {
       const faceTemplateService = require('../src/attendancePayroll/faceTemplateService');
       await faceTemplateService.registerFace({ empCode: 'E1', descriptor: new Array(128).fill(0.1), consent: true, registeredBy: 'owner@test.local' });
       const r = await apBridgeService.buildTemplatedEngineScript('E1');
-      return r.facesCount === 1 && r.script.includes('"E1":{"demo":false') && !r.script.includes('templateEncrypted');
+      return r.facesCount === 1 && r.script.includes('"E1":{"demo":false') && r.script.includes('"sfaceOk":false') && !r.script.includes('templateEncrypted');
+    });
+    await checkAsync('FACES carries sfaceOk:true once a real SFace embedding exists for that employee (a photo was sent and produced one)', async () => {
+      const faceTemplateService = require('../src/attendancePayroll/faceTemplateService');
+      const imageDecodeService = require('../src/attendancePayroll/imageDecodeService');
+      const faceRecognitionService = require('../src/attendancePayroll/faceRecognitionService');
+      const origDecode = imageDecodeService.decodeJpeg;
+      const origDetect = faceRecognitionService.detectFaces;
+      const origEmbed = faceRecognitionService.embedFace;
+      imageDecodeService.decodeJpeg = () => ({ ok: true, data: Buffer.alloc(4), width: 1, height: 1 });
+      faceRecognitionService.detectFaces = async () => ({ canvas: {}, faces: [{}] });
+      faceRecognitionService.embedFace = async () => new Float32Array(128).fill(0.3);
+      try {
+        await faceTemplateService.registerFace({ empCode: 'E1', descriptor: new Array(128).fill(0.1), consent: true, registeredBy: 'owner@test.local', photoJpeg: 'data:image/jpeg;base64,eA==' });
+      } finally {
+        imageDecodeService.decodeJpeg = origDecode;
+        faceRecognitionService.detectFaces = origDetect;
+        faceRecognitionService.embedFace = origEmbed;
+      }
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.script.includes('"sfaceOk":true');
     });
     await checkAsync('a real approved leave for the bridged department shows up in the templated LEAVES', async () => {
       const leaveRequestService = require('../src/attendancePayroll/leaveRequestService');

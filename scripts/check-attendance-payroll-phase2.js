@@ -312,16 +312,16 @@ async function main() {
 
       try {
         await checkAsync('computeSfaceTemplateFromPhoto rejects a malformed (non-data-URL) photo string', async () => (await faceTemplateService.computeSfaceTemplateFromPhoto('not-a-data-url')).ok === false);
-        await checkAsync('registerFace with no photoJpeg at all skips SFace entirely (back-compat - every pre-existing direct caller)', async () => {
+        await checkAsync('registerFace with no photoJpeg at all skips SFace entirely (back-compat - every pre-existing direct caller) and reports sfaceOk:false on the success record', async () => {
           const r = await faceTemplateService.registerFace({ empCode: SFACE_TEST_EMP, descriptor: DESC_SFACE_TEST, consent: true, registeredBy: 'owner@test.local' });
           const meta = faceTemplateService.normalizeMeta(await faceTemplateService.getMeta(SFACE_TEST_EMP));
-          return r.ok === true && Array.isArray(meta.sfaceTemplates) && meta.sfaceTemplates.length === 0;
+          return r.ok === true && r.record.sfaceOk === false && Array.isArray(meta.sfaceTemplates) && meta.sfaceTemplates.length === 0;
         });
-        await checkAsync('registerFace with a photo containing exactly one face stores an encrypted sfaceTemplates entry', async () => {
+        await checkAsync('registerFace with a photo containing exactly one face stores an encrypted sfaceTemplates entry and reports sfaceOk:true on the success record (2026-12, single+bulk dual-template server endpoint work - lets the client show instant UI feedback with no page reload needed)', async () => {
           mockState.facesCount = 1; mockState.embedFails = false;
           const r = await faceTemplateService.registerFace({ empCode: 'E4', descriptor: DESC_A.map((n) => n - 0.2), consent: true, registeredBy: 'owner@test.local', photoJpeg: PHOTO });
           const meta = faceTemplateService.normalizeMeta(await faceTemplateService.getMeta('E4'));
-          return r.ok === true && meta.sfaceTemplates.length === 1
+          return r.ok === true && r.record.sfaceOk === true && meta.sfaceTemplates.length === 1
             && meta.sfaceTemplates[0].source === 'upload' && meta.sfaceTemplates[0].model === 'sface-v1'
             && typeof meta.sfaceTemplates[0].templateEncrypted === 'string';
         });
