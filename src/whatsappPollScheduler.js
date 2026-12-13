@@ -15,6 +15,7 @@ const automationService = require('./aiAssistant/automationService');
 const workflowService = require('./aiAssistant/workflowService');
 const aiUsageLog = require('./aiAssistant/aiUsageLog');
 const fullStoreBackupService = require('./aiAssistant/fullStoreBackupService');
+const apPilotSqlBackupService = require('./attendancePayroll/apPilotSqlBackupService');
 const settingsHealthCheck = require('./aiAssistant/settingsHealthCheck');
 const togetherWeCanService = require('./aiAssistant/togetherWeCanService');
 const systemHealthMonitor = require('./aiAssistant/systemHealthMonitor');
@@ -786,6 +787,12 @@ function start({ setTimer = setTimeout, setInterval: setIntervalFn = setInterval
     // the 60s shared default, which would falsely abandon a real,
     // legitimately-slow backup that's genuinely still working.
     runMaintenanceJobBackground(log, 'daily backup check', () => fullStoreBackupService.checkDailyBackup(), { timeoutMs: 5 * 60 * 1000 });
+    // pilot_ap_* MySQL daily backup (2026-12, pilot-blocking task 2) -
+    // same window-check mechanism as the line above; an instant no-op
+    // until AP_PILOT_MODE=1 is actually set (see
+    // apPilotSqlBackupService.checkDailyBackup's own early-return), so
+    // this is always safe to run even before pilot goes live.
+    runMaintenanceJobBackground(log, 'pilot MySQL backup check', () => apPilotSqlBackupService.checkDailyBackup(), { timeoutMs: 5 * 60 * 1000 });
     // Settings health check, once a day (PART B item 4) - the startup
     // check above covers "after deploy"; this covers a process that
     // stays up for many days without restarting. Same cheap idempotent
