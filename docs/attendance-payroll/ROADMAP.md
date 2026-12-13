@@ -635,6 +635,27 @@ Next, in this order (direct instruction, 2026-12-12):
      POST call) are dead. Not deleted yet (no live users to risk, but also no
      urgency) - a real cleanup pass (remove the dead screens, keep the login
      view) is a separate, later task, not bundled into FACE_SECURITY work.
+   - **#5 GPS accuracy minimum (basic-only) - DONE (2026-12)**: new
+     `policy.gpsMaxAccuracyM` (default 100m, a real POLICY SETTING per direct
+     instruction - not a hardcoded constant, Owner/Full-access editable via
+     `POST /api/attendance/policy`, same `MISC_POLICY_FIELDS` whitelist/audit
+     as every other policy field) - `punchService.js`'s `recordPunch` rejects
+     outright (friendly retry, never counted as a real attempt) when
+     `accuracyM` is worse than the ceiling, BEFORE any geofence check runs -
+     closes the gap where the existing `Math.min(accuracyM,50)` slack used to
+     silently accept a wildly inaccurate fix. Every attempt's `accuracyM` is
+     logged via the shared rejection-audit mechanism (pass and fail) per
+     Subhodeep's own explicit condition, so the real per-site distribution can
+     be reviewed during the pilot and the ceiling tuned from that data, not
+     guessed once and left alone. Client (`demo-engine.js` only, same scope
+     decision as #4): `getLoc()`/`fvSync()` get a pre-check that warns the
+     employee and disables auto-punch BEFORE the scan even completes (reusing
+     the same `allowed`/`tryAutoPunch` gate an outside-geofence fix already
+     uses), and `confirmPunch()` gets a `gpsInaccurate:true` branch mirroring
+     `invalidNonce`'s shape for the real server response - the server stays
+     the sole authority regardless of any client bypass or stale value. The
+     remainder of #5 (impossible-speed-jump check + IP capture/cross-check) is
+     still Pilot-er por, unchanged from FACE_SECURITY.md's own scoping.
 9. **SQL sub-agent status + merge plan**: merge the SQL sub-agent's 4
    normalized stores + KV adapter into this branch (full gate before commit,
    per the parallel

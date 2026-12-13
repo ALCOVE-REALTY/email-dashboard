@@ -69,9 +69,10 @@ function startBlankOriginServer() {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-async function newPreparedPage(browser, origin) {
+async function newPreparedPage(browser, origin, coordsOverride) {
   const page = await browser.newPage();
   await page.goto(origin);
+  const coords = coordsOverride || OFFICE_COORDS;
   // FACES is read from localStorage at demo-engine.js's own SCRIPT-LOAD time,
   // so this must run before addScriptTag below; isSecureContext/geolocation
   // are only ever consulted later, inside getLoc(), so either order is fine
@@ -96,7 +97,7 @@ async function newPreparedPage(browser, origin) {
       value: { getCurrentPosition: (success) => { setTimeout(() => success({ coords, timestamp: Date.now() }), 0); } },
       configurable: true
     });
-  }, OFFICE_COORDS);
+  }, coords);
   await page.addScriptTag({ path: ENGINE_PATH });
   await page.evaluate(() => {
     // The real getUserMedia/face-api detection loop is out of scope here
@@ -274,6 +275,74 @@ async function main() {
         const camst = await page.$eval('#camst', (el) => el.textContent);
         const tries = await page.evaluate(() => CAM.tries);
         return bodies.length === 1 && bodies[0].nonce === undefined && camst === 'Network issue — please try again.' && tries === 0;
+      });
+      await page.close();
+    }
+
+    console.log('='.repeat(70));
+    console.log('FACE_SECURITY.md #5 (GPS accuracy minimum) - a gpsInaccurate:true response shows');
+    console.log('its own distinct wording immediately and is never counted as a real try, same');
+    console.log('shape as invalidNonce above');
+    console.log('='.repeat(70));
+    {
+      const page = await newPreparedPage(browser, origin);
+      const bodies = routeOnce(page, [
+        { ok: false, gpsInaccurate: true, error: 'Location not accurate. Check your network and enable Precise Location.' }
+      ]);
+      await openFreshPunchSheet(page);
+      await setRealMatch(page);
+      await checkAsync('gpsInaccurate:true (direct instruction, 2026-12) shows its own distinct wording IMMEDIATELY - never the sticky 2-try patience window a genuine face mismatch uses, and never counted as a real try (CAM.tries stays 0, same as invalidNonce/requiresBetterLight)', async () => {
+        await page.evaluate(() => window.confirmPunch());
+        const camst = await page.$eval('#camst', (el) => el.textContent);
+        const tries = await page.evaluate(() => CAM.tries);
+        return bodies.length === 1 && camst === 'Location not accurate. Check your network and enable Precise Location.' && tries === 0;
+      });
+      await page.close();
+    }
+
+    console.log('='.repeat(70));
+    console.log('FACE_SECURITY.md #5 (GPS accuracy minimum) - CLIENT-SIDE PRE-CHECK (direct');
+    console.log('instruction, 2026-12): getLoc()/fvSync() warn before the scan even completes;');
+    console.log('the server (check-attendance-payroll-phase3.js) stays the real authority');
+    console.log('='.repeat(70));
+    {
+      // Same lat/lng as OFFICE_COORDS (genuinely inside the geofence) but an
+      // accuracy worse than the default 100m ceiling - proves the pre-check
+      // is a real independent gate, not just a re-statement of "outside
+      // office": the office's own Math.min(acc,50) slack would otherwise
+      // have accepted this fix as "inside" despite it being unreliable.
+      const page = await newPreparedPage(browser, origin, Object.assign({}, OFFICE_COORDS, { accuracy: 150 }));
+      await openFreshPunchSheet(page);
+      await checkAsync('getLoc() forces mode=null (gpsBad) for a fix worse than policy.gpsMaxAccuracyM, even at genuinely-inside-geofence coordinates - reuses the same allowed/tryAutoPunch gate as an outside-office fix', async () => {
+        const pos = await page.evaluate(() => CAM.pos);
+        return pos.gpsBad === true && pos.allowed === false && pos.mode === null;
+      });
+      await checkAsync('#ploc shows the distinct "Location not accurate enough" wording with a Retry button, never the generic "outside office" wording', async () => {
+        const html = await page.$eval('#ploc', (el) => el.innerHTML);
+        return /Location not accurate enough/.test(html) && /Retry location/.test(html) && !/Move inside the office premises/.test(html);
+      });
+      await checkAsync('tryAutoPunch() never proceeds while gpsBad is true, even once a real face match + live liveness are already present (the auto-punch path stays disabled, same as being outside every office)', async () => {
+        await page.evaluate(() => { CAM.match = { score: 91, d: 0.2, ms: 120, demo: false }; CAM.live.ok = true; });
+        const proceeded = await page.evaluate(() => window.tryAutoPunch());
+        const done = await page.evaluate(() => CAM.done);
+        return proceeded === false && done === false;
+      });
+      await checkAsync('fvSync() shows the distinct GPS wording on #fvst once a match+live liveness are present - never the generic "outside the office location" message', async () => {
+        await page.evaluate(() => window.fvSync());
+        const fvst = await page.$eval('#fvst', (el) => el.textContent);
+        return fvst === 'Location not accurate. Check your network and enable Precise Location.';
+      });
+      await page.close();
+    }
+    {
+      // Control: the SAME default ceiling, a genuinely good fix - confirms
+      // the pre-check only ever fires on a real bad accuracy, never a false
+      // positive for an ordinary punch.
+      const page = await newPreparedPage(browser, origin, Object.assign({}, OFFICE_COORDS, { accuracy: 10 }));
+      await openFreshPunchSheet(page);
+      await checkAsync('a genuinely good GPS fix (10m, well under the 100m ceiling) never sets gpsBad, allowed stays true', async () => {
+        const pos = await page.evaluate(() => CAM.pos);
+        return pos.gpsBad === false && pos.allowed === true;
       });
       await page.close();
     }

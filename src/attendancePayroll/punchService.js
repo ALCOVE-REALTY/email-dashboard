@@ -531,6 +531,22 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     }
   }
 
+  // FACE_SECURITY.md #5 (basic-only, GPS accuracy minimum, 2026-12, direct
+  // instruction) - reject outright (friendly retry, never counted as a real
+  // attempt, same shape as the frame-quality gate above) when the reported
+  // accuracyM is worse than policy.gpsMaxAccuracyM, BEFORE any geofence
+  // distance check runs - the existing Math.min(accuracyM, 50) slack in
+  // officeLocationService.nearestLocation otherwise silently papers over a
+  // wildly bad fix instead of rejecting it. Every attempt's accuracyM is
+  // logged here (pass or fail - an accepted punch already stores its own
+  // accuracyM on the record below) so the real per-site distribution can be
+  // reviewed during the pilot and the ceiling tuned from that data.
+  const accuracyMNum = Math.round(Number(accuracyM) || 0);
+  if (accuracyMNum > policy.gpsMaxAccuracyM) {
+    await logRejection(empCode, 'gps_inaccurate', { accuracyM: accuracyMNum, ceiling: policy.gpsMaxAccuracyM });
+    return { ok: false, gpsInaccurate: true, error: 'Location not accurate. Check your network and enable Precise Location.' };
+  }
+
   // resolveMode's WFH/outdoor-access lookups are for TODAY (the real
   // calendar day this punch is physically happening), independent of
   // `shiftDate` (which can be YESTERDAY for an overnight carry-forward).

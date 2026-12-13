@@ -298,6 +298,14 @@ async function main() {
       await policyService.updatePolicy({ plAnnual: 15, otMultiplier: 0, hrWhatsappNumber: '919830000001' }, 'owner@test.local'); // restore defaults for tests below
       return matches;
     });
+    await checkAsync('FACE_SECURITY.md #5 - POLICY bridges the real gpsMaxAccuracyM ceiling (client-side pre-check in getLoc()/fvSync() reads this), never the demo\'s own hardcoded 100 literal once a real value differs', async () => {
+      const policyService = require('../src/attendancePayroll/policyService');
+      await policyService.updatePolicy({ gpsMaxAccuracyM: 60 }, 'owner@test.local');
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      const matches = r.script.includes('gpsMaxAccuracyM:60');
+      await policyService.updatePolicy({ gpsMaxAccuracyM: 100 }, 'owner@test.local'); // restore default for tests below
+      return matches;
+    });
 
     console.log('='.repeat(70));
     console.log('LIVE BUG FIX - SITES/ODA (and every other real-backed global) localStorage override, widened per direct instruction ("shob variable check koro, shudhu SITES/ODA na")');

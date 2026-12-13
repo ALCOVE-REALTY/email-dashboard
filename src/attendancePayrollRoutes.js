@@ -530,7 +530,12 @@ const MISC_POLICY_FIELDS = {
   esicLimit: { real: 'esicLimit', min: 1, max: 1000000 },
   esicEE: { real: 'esicEeRate', min: 0, max: 100, scale: 0.01 },
   esicER: { real: 'esicErRate', min: 0, max: 100, scale: 0.01 },
-  otMult: { real: 'otMultiplier', min: 0, max: 10 }
+  otMult: { real: 'otMultiplier', min: 0, max: 10 },
+  // FACE_SECURITY.md #5 (basic-only, 2026-12, direct instruction) - Owner/
+  // Full-access only, same tier as every other field here. Range is a sane
+  // outer bound (10-1000m), not the recommended value - the real ceiling
+  // (default 100) is tuned from real pilot accuracyM data, not fixed here.
+  gpsMaxAccuracyM: { real: 'gpsMaxAccuracyM', min: 10, max: 1000 }
 };
 // GET is gated by the normal apPolicy view permission (whoever can see the
 // Policy page can read its current values) - only the write side (POST,
@@ -554,7 +559,8 @@ router.get('/policy', async (req, res) => {
     esicEE: unscale(policy.esicEeRate),
     esicER: unscale(policy.esicErRate),
     otMult: policy.otMultiplier,
-    hrWa: policy.hrWhatsappNumber
+    hrWa: policy.hrWhatsappNumber,
+    gpsMaxAccuracyM: policy.gpsMaxAccuracyM
   });
 });
 router.post('/policy', async (req, res) => {

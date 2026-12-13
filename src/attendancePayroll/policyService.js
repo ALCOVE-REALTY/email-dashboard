@@ -110,7 +110,18 @@ const DEFAULT_POLICY = {
   // BACKGROUND-ONLY check (never blocks a punch - see punchService.js's own
   // Face B comment) - Owner-only edit (attendancePayrollRoutes.js's
   // POST /policy/sface), audited same as every other policy write.
-  sfaceThreshold: 0.5828
+  sfaceThreshold: 0.5828,
+  // FACE_SECURITY.md item #5 (basic-only, 2026-12, direct instruction) - a GPS
+  // fix worse than this many metres is rejected outright (friendly retry, never
+  // counted as a real attempt - same shape as the existing frame-quality gate)
+  // BEFORE any geofence distance check runs, instead of the existing
+  // Math.min(accuracyM, 50) slack silently papering over a wildly bad fix.
+  // Deliberately a POLICY SETTING, not a hardcoded constant - Subhodeep wants
+  // to watch the real per-site accuracyM distribution during the pilot (every
+  // punch attempt logs its accuracyM, pass or fail) and tune this ceiling from
+  // that data, never a guessed one-time number. Owner/Full-access edit only,
+  // audited - same gate as every other MISC_POLICY_FIELDS entry.
+  gpsMaxAccuracyM: 100
 };
 
 const LEGACY_LIVENESS_MODES = { auto: 'ai', blink: 'ai', off: 'ai' };

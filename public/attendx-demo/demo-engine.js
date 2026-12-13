@@ -27,7 +27,7 @@ function dl(name,rows){const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g
 /* ================= MASTER DATA ================= */
 const REALNOW=new Date();const TODAY=(()=>{const d=new Date(REALNOW.getFullYear(),REALNOW.getMonth(),REALNOW.getDate());return d>=new Date(2026,9,25)?d:new Date(2026,11,2)})();
 const APP='ess';let ME=(()=>{try{return localStorage.getItem('attendx_me')||'ALC1042'}catch(_){return 'ALC1042'}})();const MGR='ALC1001';
-let POLICY={faceTh:0.5,faceLive:'ai',demoMode:true,debugPunch:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0};
+let POLICY={faceTh:0.5,faceLive:'ai',demoMode:true,debugPunch:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100};
 /* pay cycles 25th → 24th, generated up to the cycle that contains today (rolls over automatically on the 25th) */
 const CYCLES=(()=>{const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];const fixed={'2026-09':3,'2026-10':4,'2026-11':1,'2026-12':2};const out=[];let n=5;
  const last=TODAY>new Date(2026,10,25)?TODAY:new Date(2026,10,25);for(let c=new Date(2026,7,25);c<=last;c=new Date(c.getFullYear(),c.getMonth()+1,25)){const e=new Date(c.getFullYear(),c.getMonth()+1,24);const key=e.getFullYear()+'-'+String(e.getMonth()+1).padStart(2,'0');
@@ -227,7 +227,7 @@ function fvSync(){const lv=$('#plocv');if(lv&&!CAM.done){const p=CAM.pos,pl=$('#
  else if(CAM.blocked){cls='bad';t='Punching blocked. Please contact HR.'}
  else if(cs&&/bad/.test(cs.className)){cls='bad';t=cs.textContent}
  else if(c('fs1')==='bad'&&!CAM.match){cls='bad';t='Unauthorized face found. Please check & try again.'}
- else if(CAM.match&&CAM.live.ok){if(!CAM.pos){if(pl&&/bad|block/.test(pl.className)){cls='bad';t='Location unavailable. Turn on location and retry.'}else{spin=true;t='Checking your location…'}}else if(!CAM.pos.allowed){cls='bad';t='You are outside the office location.'}else{cls='ok';t='Verified'}}
+ else if(CAM.match&&CAM.live.ok){if(!CAM.pos){if(pl&&/bad|block/.test(pl.className)){cls='bad';t='Location unavailable. Turn on location and retry.'}else{spin=true;t='Checking your location…'}}else if(CAM.pos.gpsBad){cls='bad';t='Location not accurate. Check your network and enable Precise Location.'}else if(!CAM.pos.allowed){cls='bad';t='You are outside the office location.'}else{cls='ok';t='Verified'}}
  else if(CAM.loop){spin=true;t='Verifying…'}
  const key=cls+'|'+t;if(st.dataset.k===key)return;st.dataset.k=key;
  st.className='fvst '+cls+(t?'':' empty');st.innerHTML=t?`<span class="fvdot">${cls==='ok'?'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>':cls==='bad'?'<svg viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="3" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg>':''}</span><b>${t}</b>`:''}
@@ -294,10 +294,19 @@ function getLoc(){const el=$('#ploc');if(!el)return;el.className='locbox';el.inn
  if(!navigator.geolocation||!window.isSecureContext){el.innerHTML='⚠ Location is blocked in this viewer — attendance cannot be marked here.';el.className='locbox bad';fStep('fs3','bad');return}
  navigator.geolocation.getCurrentPosition(p=>{const el2=$('#ploc');if(!el2)return;const {latitude:lat,longitude:lng,accuracy:acc}=p.coords;const td=ymd(TODAY);
   const ns=nearestSite(lat,lng);const inOffice=ns.d<=ns.r+Math.min(acc,50);const wf=wfhOn(ME,td);const od=odaOn(ME,td);
-  const mode=inOffice?'OFFICE':wf?'WFH':od?'OUTDOOR':null;
-  CAM.pos={lat,lng,acc:Math.round(acc),dist:Math.round(ns.d),inside:inOffice,wfh:mode==='WFH',mode,allowed:!!mode,odaId:od?od.id:null,duty:od?od.duty+' – '+od.place:null,site:mode==='OFFICE'?ns.n:mode==='WFH'?'Home (WFH)':mode==='OUTDOOR'?'Outdoor duty':ns.n,gpsTs:p.timestamp};
+  /* FACE_SECURITY.md #5 (GPS accuracy minimum, direct instruction, 2026-12) - a client-side
+     PRE-CHECK only (the server's own punchService.js check is the real authority - a bypassed
+     or stale client value can never let a bad fix through server-side). A fix worse than
+     policy.gpsMaxAccuracyM forces mode=null here, the exact same way an outside-geofence fix
+     already does - so it reuses the SAME allowed/tryAutoPunch gate below (never a second gate
+     to keep in sync) and is caught even when the office's own Math.min(acc,50) slack would
+     otherwise have accepted it as "inside". */
+  const gpsBad=acc>POLICY.gpsMaxAccuracyM;
+  const mode=gpsBad?null:(inOffice?'OFFICE':wf?'WFH':od?'OUTDOOR':null);
+  CAM.pos={lat,lng,acc:Math.round(acc),dist:Math.round(ns.d),inside:inOffice,wfh:mode==='WFH',mode,allowed:!!mode,odaId:od?od.id:null,duty:od?od.duty+' – '+od.place:null,site:mode==='OFFICE'?ns.n:mode==='WFH'?'Home (WFH)':mode==='OUTDOOR'?'Outdoor duty':ns.n,gpsTs:p.timestamp,gpsBad};
   const head=`<b>📍 ${lat.toFixed(5)}, ${lng.toFixed(5)}</b> <span class="muted">±${Math.round(acc)} m</span> · <a href="https://maps.google.com/?q=${lat},${lng}" target="_blank" rel="noopener">Map ↗</a><br>`;
-  if(mode==='OFFICE')el2.innerHTML=head+`<span class="c ok">✔ Registered office location</span> ${ns.n} · ${fmtDist(ns.d)} from pin`;
+  if(gpsBad)el2.className='locbox bad',el2.innerHTML=head+`<span class="c bad">⚠ Location not accurate enough</span> Check your network and enable Precise Location.<div class="row" style="margin-top:10px"><button class="btn sm" onclick="getLoc()">↻ Retry location</button></div>`;
+  else if(mode==='OFFICE')el2.innerHTML=head+`<span class="c ok">✔ Registered office location</span> ${ns.n} · ${fmtDist(ns.d)} from pin`;
   else if(mode==='WFH')el2.innerHTML=head+`<span class="c ok">🏠 WFH approved</span> office geo-fence not applied · location recorded`;
   else if(mode==='OUTDOOR')el2.innerHTML=head+`<span class="c teal">🧭 Outdoor duty access</span> ${od.duty} · valid ${fd(od.from)} – ${fd(od.to)} (granted by HR)<div class="muted" style="font-size:11.5px">${od.place}</div>`;
   else{el2.className='locbox block';el2.innerHTML=`Move inside the office premises and tap Retry.<div class="row" style="margin-top:10px;align-items:flex-start"><button class="btn sm" onclick="getLoc()">↻ Retry location</button><div><button class="btn t" onclick="odrForm()">🧭 Outdoor Access</button><div class="muted" style="font-size:10.5px;margin-top:3px;max-width:220px;line-height:1.35">Request HR to enable outdoor-duty attendance for official work</div></div></div>`;
@@ -377,6 +386,16 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
   const ring4=$('#fring');if(ring4)ring4.className='fring warn';
   const st4=$('#camst');if(st4){st4.textContent=result.error||'Network issue — please try again.';st4.className='camst'}
+  CAM.loop=true;faceLoop();return}
+ if(result&&result.gpsInaccurate){
+  /* FACE_SECURITY.md #5 (GPS accuracy minimum, direct instruction, 2026-12) - a bad GPS fix is a
+     location-layer issue, never a face mismatch: shown immediately (same shape as invalidNonce
+     above), CAM.tries cancelled back out so it's never counted toward the face-mismatch/auto-
+     block counters (the server's own check runs before recordPunch's face logic is reached). */
+  CAM.tries=Math.max(0,(CAM.tries||1)-1);
+  CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
+  const ring5=$('#fring');if(ring5)ring5.className='fring warn';
+  const st5=$('#camst');if(st5){st5.textContent=result.error||'Location not accurate. Check your network and enable Precise Location.';st5.className='camst'}
   CAM.loop=true;faceLoop();return}
  if(!result||!result.ok){
   CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;CAM.challenge=null;CAM.frameTarget=3;

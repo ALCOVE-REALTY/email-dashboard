@@ -513,6 +513,12 @@ async function buildTemplatedEngineScript(empCode) {
   // configurable field anywhere in this codebase (flagged, not guessed;
   // the demo's own cutoff input is `disabled`, geoRadius/mpLop have no
   // setPol() UI at all) - they stay the demo's own fixture values.
+  // FACE_SECURITY.md #5 (GPS accuracy minimum, 2026-12) - gpsMaxAccuracyM IS
+  // a real field too (the client-side pre-check in getLoc()/fvSync() reads
+  // this to warn the employee before they even attempt the scan), so it's
+  // always the current real ceiling, never a stale guess - the server's own
+  // punchService.js check stays the sole AUTHORITY regardless (a bypassed/
+  // stale client value can never let a bad fix through server-side).
   const apStore = require('./apStore');
   const policyService = require('./policyService');
   // CRITICAL SECURITY FIX (2026-12 - see PROGRESS_REPORT.md "Round 12"):
@@ -537,12 +543,13 @@ async function buildTemplatedEngineScript(empCode) {
   const debugPunchAllowed = punchService.debugPunchEnabled();
   const realPolicy = await policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY);
   src = src.replace(
-    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0\};/,
+    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
       ',demoMode:' + demoModeAllowed + ',debugPunch:' + debugPunchAllowed + ',spoofMode:' + jsLiteral(realPolicy.spoofMode) + ',plAnnual:' + jsLiteral(realPolicy.plAnnual) + ',mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
       ',esicEE:' + jsLiteral(realPolicy.esicEeRate * 100) + ',esicER:' + jsLiteral(realPolicy.esicErRate * 100) +
-      ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:' + jsLiteral(realPolicy.hrWhatsappNumber) + ',otMult:' + jsLiteral(realPolicy.otMultiplier) + '};'
+      ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:' + jsLiteral(realPolicy.hrWhatsappNumber) + ',otMult:' + jsLiteral(realPolicy.otMultiplier) +
+      ',gpsMaxAccuracyM:' + jsLiteral(realPolicy.gpsMaxAccuracyM) + '};'
   );
 
   src = neutralizeLocalStorageOverrides(src);

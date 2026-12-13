@@ -905,6 +905,50 @@ async function main() {
       return res.status === 400 && res.body.ok === false;
     });
 
+    console.log('='.repeat(70));
+    console.log('FACE_SECURITY.md #5 (basic-only) - GPS accuracy minimum, policy.gpsMaxAccuracyM (default 100m)');
+    console.log('='.repeat(70));
+    await checkAsync('policyService.DEFAULT_POLICY.gpsMaxAccuracyM defaults to 100', async () => (await policyService.getPolicy()).gpsMaxAccuracyM === 100);
+    // own dedicated employee (own department, matching the E6/E7 precedent) -
+    // a fresh IN/OUT history here avoids colliding with E7's own existing
+    // nonce-test punch records via the 60s same-type spam-dedup merge (point
+    // 6) - Date.now is frozen for this whole section, so every same-type call
+    // on an employee that already HAS a record of that type would otherwise
+    // silently merge into it instead of ever reaching the new GPS check.
+    const E8_DESCRIPTOR = new Array(128).fill(0).map((_, i) => 0.3 + i * 0.001);
+    const E8_LIVE_FRAMES = [0.0001, 0.0002, 0.0003].map((d) => E8_DESCRIPTOR.map((n) => n + d));
+    await faceTemplateService.registerFace({ empCode: 'E8', descriptor: E8_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
+    async function e8Nonce() { return (await callAttendxRoute(attendxRoutes, 'get', '/punch/nonce', { empCode: 'E8' })).body.nonce; }
+    await checkAsync('recordPunch REJECTS when accuracyM is worse (higher) than the ceiling - gpsInaccurate:true, the exact wording, no punch row created', async () => {
+      const before = (await punchService.listForEmployee('E8')).length;
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E8', body: { type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 150, faceDescriptors: E8_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: await e8Nonce() } });
+      const after = (await punchService.listForEmployee('E8')).length;
+      return res.status === 400 && res.body.ok === false && res.body.gpsInaccurate === true && res.body.error === 'Location not accurate. Check your network and enable Precise Location.' && after === before;
+    });
+    await checkAsync('recordPunch ACCEPTS when accuracyM is exactly at the ceiling (100m) - only STRICTLY worse than the ceiling rejects', async () => {
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E8', body: { type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 100, faceDescriptors: E8_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: await e8Nonce() } });
+      return res.status === 200 && res.body.ok === true;
+    });
+    await checkAsync('a bad-GPS rejection is logged via the shared rejection-audit mechanism with its own real accuracyM, for pilot-tuning visibility', async () => {
+      // type OUT, never colliding with the IN record the previous test just created
+      await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E8', body: { type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 321, faceDescriptors: E8_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: await e8Nonce() } });
+      const settingsAuditLog = require('../src/aiAssistant/settingsAuditLog');
+      const entries = await settingsAuditLog.listSettingsAudit('attendance-payroll-punch-rejections', 20);
+      const mine = entries.filter((e) => e.after && e.after.empCode === 'E8' && e.after.reason === 'gps_inaccurate' && e.after.accuracyM === 321);
+      return mine.length >= 1 && mine[0].after.ceiling === 100;
+    });
+    await checkAsync('direct instruction (2026-12): a GPS-inaccurate reject NEVER moves the face-mismatch fail counter (only a genuine face mismatch counts) - 5 bad-GPS POSTs in a row leave the counter untouched', async () => {
+      const redis = require('../src/attendancePayroll/apStore').getClient();
+      await redis.del('ap-punch-face-fail:E8');
+      // every one of these 5 is rejected (never creates a record), so none of
+      // them ever collides with each other via the same-type spam-dedup merge
+      for (let i = 0; i < 5; i++) {
+        await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E8', body: { type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 500, faceDescriptors: E8_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: await e8Nonce() } });
+      }
+      const failCount = await redis.get('ap-punch-face-fail:E8');
+      return failCount == null && (await punchService.getFaceLockRemainingMs('E8')) === 0;
+    });
+
     antiSpoofService.assessLiveness = origAssessLiveness;
     antiSpoofService.assessFrameQuality = origAssessFrameQuality;
     Date.now = origDateNow;
@@ -1058,6 +1102,22 @@ async function main() {
       // restore every default this suite's other tests (and the bridge suites) rely on
       await policyService.updatePolicy({ wfhMonthlyCap: 4, plAnnual: 15, pfRate: 0.12, hrWhatsappNumber: '919830000001' }, 'owner@test.local');
       return matches;
+    });
+    await checkAsync('POST /policy - gpsMaxAccuracyM (FACE_SECURITY.md #5) saves within its 10-1000 range, same Owner/Full-access + STRICT whitelist as every other field here', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy', { email: 'full-p3@test.local', body: { gpsMaxAccuracyM: 75 } });
+      if (res.status === 403 || !res.body.ok) return false;
+      const p = await policyService.getPolicy();
+      const matches = p.gpsMaxAccuracyM === 75;
+      await policyService.updatePolicy({ gpsMaxAccuracyM: 100 }, 'owner@test.local');
+      return matches;
+    });
+    await checkAsync('POST /policy - gpsMaxAccuracyM above its max (1000) is rejected', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy', { email: 'full-p3@test.local', body: { gpsMaxAccuracyM: 5000 } });
+      return res.status === 400 && /between/.test(res.body.error);
+    });
+    await checkAsync('POST /policy - gpsMaxAccuracyM - Approvals only gets 403, never writes', async () => {
+      const res = await callAttendanceRoute(attendancePayrollRoutes, 'post', '/policy', { email: 'approvals-p3@test.local', body: { gpsMaxAccuracyM: 50 } });
+      return res.status === 403;
     });
 
     console.log('='.repeat(70));
