@@ -86,6 +86,34 @@ async function main() {
       const punches = await apBridgeService.buildPunchesFor(['E1']);
       return Array.isArray(punches) && punches.length === 0;
     });
+    // Face B (2026-12, direct instruction) - a punch record flagged
+    // sface.status='under_review' (reason/dist/etc. all present on the REAL
+    // record, same shape sfaceVerifyQueueService actually writes) must map
+    // to {status} ONLY here - never reason/dist/score/threshold, since this
+    // same templated global reaches the employee app too (HR's own Flagged
+    // Punches page, a separate owner/full-access-gated route, carries that
+    // detail instead).
+    await checkAsync('a punch with sface.status="under_review" + reason/dist on the real record maps to sface:{status:"under_review"} ONLY - no reason/dist/score/threshold leaks to the client', async () => {
+      await punchService.saveRecord({
+        id: 'bridge-sface-seed-1', empCode: 'E1', type: 'IN', serverTs: Date.now(), shiftDate: '2026-01-05',
+        lat: 22.5, lng: 88.3, accuracyM: 10, mode: 'OFFICE', officeId: null, distanceM: 5, outdoorAccessId: null, duty: null, site: 'HO',
+        face: { score: 90, dist: 0.3, live: 'passed' }, clientTimestamp: new Date().toISOString(),
+        sface: { status: 'under_review', reason: 'sface_mismatch', dist: 0.71, checkedAt: Date.now() }
+      });
+      const punches = await apBridgeService.buildPunchesFor(['E1']);
+      const p = punches.find((x) => x.id === 'bridge-sface-seed-1');
+      return Boolean(p) && p.sface && p.sface.status === 'under_review' && Object.keys(p.sface).length === 1;
+    });
+    await checkAsync('a punch with no sface field at all maps to sface:null, never undefined (a template literal would print the literal string "undefined")', async () => {
+      await punchService.saveRecord({
+        id: 'bridge-sface-seed-2', empCode: 'E1', type: 'OUT', serverTs: Date.now(), shiftDate: '2026-01-05',
+        lat: 22.5, lng: 88.3, accuracyM: 10, mode: 'OFFICE', officeId: null, distanceM: 5, outdoorAccessId: null, duty: null, site: 'HO',
+        face: { score: 90, dist: 0.3, live: 'passed' }, clientTimestamp: new Date().toISOString()
+      });
+      const punches = await apBridgeService.buildPunchesFor(['E1']);
+      const p = punches.find((x) => x.id === 'bridge-sface-seed-2');
+      return Boolean(p) && p.sface === null;
+    });
 
     console.log('='.repeat(70));
     console.log('buildTemplatedEngineScript - the real substitution, engine functions untouched');

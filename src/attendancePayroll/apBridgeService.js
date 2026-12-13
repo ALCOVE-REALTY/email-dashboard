@@ -122,7 +122,15 @@ async function buildPunchesFor(empCodes) {
         dist: r.distanceM, inside: r.mode === 'OFFICE', wfh: r.mode === 'WFH',
         mode: r.mode, odaId: r.outdoorAccessId, duty: r.duty, site: r.site,
         face: { score: r.face ? r.face.score : null, dist: r.face ? r.face.dist : null, ms: 0, live: r.face ? r.face.live : 'passed', demo: false },
-        device: 'Mobile', src: 'Face match + GPS'
+        device: 'Mobile', src: 'Face match + GPS',
+        // Face B (2026-12, direct instruction) - the async SFace background
+        // re-check's own result, read-only here (never written from the
+        // client). ONLY the status rides along to the client - never the
+        // reason code, score, distance or threshold (HR's own Flagged
+        // Punches page, a separate owner/full-access-gated route, carries
+        // that detail; this shared templated global reaches the employee
+        // app too, so it must never carry more than "Under review" needs).
+        sface: r.sface ? { status: r.sface.status } : null
       });
     }
   }
