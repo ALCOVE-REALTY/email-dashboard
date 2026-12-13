@@ -1272,11 +1272,12 @@ function faceListBody(){const rows=EMPS.filter(e=>empSearchMatch(e,S.faceQ));
  return isM()?`<div class="hodl">${rows.map(e=>{const r=faceRowHtml(e);return `<div class="hodr"><div class="row" style="flex-wrap:nowrap">${r.av}<div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:11.5px">${e.id} · ${e.dept}</div></div>${r.st}</div><div class="muted" style="font-size:11.5px">${r.meta}</div><div class="row">${r.act}</div></div>`}).join('')}</div>`
  :`<div class="tw"><table><thead><tr><th></th><th>Employee</th><th>Department</th><th>Status</th><th>Registered</th><th></th></tr></thead><tbody>${rows.map(e=>{const r=faceRowHtml(e);return `<tr><td>${r.av}</td><td><b>${e.name}</b><div class="muted" style="font-size:11px">${e.id}</div></td><td>${e.dept}</td><td>${r.st}</td><td class="muted">${r.meta}</td><td><div class="row" style="flex-wrap:nowrap">${r.act}</div></td></tr>`}).join('')}</tbody></table></div>`}
 function faceListUpdate(){const el=$('#faceEmpList');if(el)el.innerHTML=faceListBody()}
-V.faces=()=>{const n=EMPS.filter(e=>FACES[e.id]&&!FACES[e.id].demo).length,dm=EMPS.filter(e=>FACES[e.id]&&FACES[e.id].demo).length;
+V.faces=()=>{if(FBULK.open)return V.faceBulk();
+ const n=EMPS.filter(e=>FACES[e.id]&&!FACES[e.id].demo).length,dm=EMPS.filter(e=>FACES[e.id]&&FACES[e.id].demo).length;
  return `<div class="note mb">Each employee's face is registered <b>once</b> here. At punch time the app matches the live face with this registration in about a second and marks IN / OUT automatically — no photo is taken or stored daily. Only a 128-number face template and a small profile thumbnail are kept per employee. Get the employee's consent before registering (DPDP Act 2023).</div>
  <div class="grid g4 mb">${[['Registered',n+' / '+EMPS.length,'acc'],['Not registered',EMPS.length-n-dm,'red'],['Match strictness',+POLICY.faceTh<=.45?'Strict':'Standard',''],['Liveness check',POLICY.faceLive==='ai_strict'?'AI + challenge (strict)':'AI liveness','blue']].map(k=>`<div class="card kpi ${k[2]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('')}</div>
  <div class="card mb"><h3>Matching settings</h3><div class="rulel mt"><div><span>Match strictness</span><select class="inp" style="width:170px" onchange="setPol('faceTh',this.value,'number')"><option value="0.5" ${+POLICY.faceTh>.45?'selected':''}>Standard (0.50)</option><option value="0.45" ${+POLICY.faceTh<=.45?'selected':''}>Strict (0.45)</option></select></div><div><span>Liveness (anti-photo) check</span><select class="inp" style="width:320px;max-width:100%" onchange="setPol('faceLive',this.value,'text')"><option value="ai" ${POLICY.faceLive!=='ai_strict'?'selected':''}>AI liveness — no action needed (recommended)</option><option value="ai_strict" ${POLICY.faceLive==='ai_strict'?'selected':''}>AI + head-turn challenge (strict)</option></select></div><div><span>Anti-spoof enforcement</span><select class="inp" style="width:280px;max-width:100%" onchange="setPol('spoofMode',this.value,'text')"><option value="shadow" ${POLICY.spoofMode!=='enforce'?'selected':''}>Shadow — log only (recommended)</option><option value="enforce" ${POLICY.spoofMode==='enforce'?'selected':''}>Enforce — block suspected spoofs</option></select></div></div></div>
- <div class="card"><div class="hd"><div><h3>Employees</h3><div class="sub">Register from a clear front-facing photo (HR upload) · one face only · good light</div></div><a style="cursor:pointer;font-size:12.5px;font-weight:700;color:var(--navy);white-space:nowrap" onclick="go('deviceMgmt')">Manage all devices →</a></div>
+ <div class="card"><div class="hd"><div><h3>Employees</h3><div class="sub">Register from a clear front-facing photo (HR upload) · one face only · good light</div></div><div class="row" style="gap:14px;flex-wrap:nowrap"><a style="cursor:pointer;font-size:12.5px;font-weight:700;color:var(--navy);white-space:nowrap" onclick="faceBulkOpen()">Bulk register →</a><a style="cursor:pointer;font-size:12.5px;font-weight:700;color:var(--navy);white-space:nowrap" onclick="go('deviceMgmt')">Manage all devices →</a></div></div>
  <div class="row mb">${empSearchBar('faceQ',S.faceQ,'Search code or name','S.faceQ=this.value;faceListUpdate()')}</div>
  <div id="faceEmpList">${faceListBody()}</div></div>`};
 let FREG={id:null,stream:null};
@@ -1317,6 +1318,100 @@ async function fregProcess(src){const out=$('#frout');out.innerHTML='<div class=
 function fregSave(btn){if(!FREG.pending)return;if(!$('#frc').checked){toast('Tick the consent box first');return}if(btn){btn.disabled=true;btn.innerHTML='<span class="spin"></span> Saving…'}const id=FREG.id,re=!!FACES[id]&&!FACES[id].demo;
  FACES[id]={...FREG.pending,on:ymd(TODAY),by:uname()};FREG.pending=null;saveFaces();log(`Face ${re?'re-registered':'registered'} for ${emp(id).name} (${id})`);fregStop();closeM();toast('Face registered for '+emp(id).name.split(' ')[0]);render()}
 function faceDel(id){openM(`<h3 style="margin:0 0 8px;color:var(--navy)">Remove face registration?</h3><div class="muted">${emp(id).name} will not be able to punch until the face is registered again.</div><div class="row mt" style="justify-content:flex-end"><button class="btn" onclick="closeM()">Cancel</button><button class="btn no" onclick="delete FACES['${id}'];saveFaces();log('Face registration removed for ${emp(id).name} (${id})');closeM();toast('Face registration removed');render()">Remove</button></div>`)}
+/* Item A — Bulk photo registration (2026-12, AttendX build) - HR selects
+   several employees' photos at once (one photo per employee), each run
+   through the SAME on-device quality/duplicate checks the single-employee
+   flow above already uses (fDetectBest/fNearestOther reused as-is, nothing
+   re-implemented), previewed in a table with a per-row pass/fail reason, a
+   progress bar across the whole batch, then one "Register all passing"
+   action saves every passing row and produces a CSV pass/fail report.
+   faceBulkSaveOne(empId,pending) deliberately mirrors fregSave's own LOCAL
+   mutation only (FACES[id]=...;saveFaces();log(...)) as a plain top-level
+   function, exactly like persist/saveOdr/cancelReq/resubmit/fregSave
+   already are in this file - the real server write for single-employee
+   registration is wired by apConsoleBridgeWrite.js wrapping fregSave, not
+   by this file calling the server directly (demo-engine.js never knows
+   about real routes, by design - see that file's own header); the matching
+   wrap for THIS function is not yet built (see this feature's own
+   hand-off notes to the main session). faceBulkRegisterAll() already
+   awaits/catches faceBulkSaveOne per item so that once a future wrap
+   makes it genuinely async (a real POST /api/attendance/faces per
+   employee, failing some), each item's CSV row already reflects the REAL
+   outcome with no further change needed here.
+   ZIP upload is intentionally NOT included this round - it would need a
+   new client-side unzip library (none exists in this repo today, and
+   CLAUDE.md's Tech rules require an explicit license/cost confirmation
+   before adding one) - multi-FILE select (native browser support, zero
+   new dependency) covers the same "many photos at once" need. */
+let FBULK={items:[],running:false,open:false};
+function faceBulkOpen(){FBULK={items:[],running:false,open:true};render()}
+function faceBulkGuess(name){const base=String(name||'').replace(/\.[^.]+$/,'');const tok=(base.split(/[\s_\-.]+/)[0]||'').toLowerCase();if(!tok)return null;return EMPS.find(e=>String(e.id).toLowerCase()===tok)||null}
+function faceBulkChip(st){const m={queued:['grey','Queued'],checking:['info','Checking…'],ready:['ok','Ready'],failed:['bad','Failed'],unmatched:['warn','No employee matched'],registered:['ok','Registered']};const x=m[st]||['grey',st];return `<span class="c ${x[0]}">${x[1]}</span>`}
+function faceBulkRowHtml(it,i){const e2=it.empId?emp(it.empId):null;
+ return `<tr data-i="${i}"><td>${it.thumb?`<img src="${it.thumb}" class="fthumb" style="width:40px;height:40px">`:`<div class="av" style="width:40px;height:40px;font-size:13px">${ini(it.name).slice(0,2)}</div>`}</td>
+ <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${it.name.replace(/"/g,'&quot;')}">${it.name}</td>
+ <td>${e2?`<b>${e2.name}</b><div class="muted" style="font-size:11px">${e2.id}</div>`:`<select class="inp" style="width:180px" onchange="faceBulkAssign(${i},this.value)"><option value="">Choose employee…</option>${EMPS.map(e=>`<option value="${e.id}">${e.name} (${e.id})</option>`).join('')}</select>`}</td>
+ <td>${faceBulkChip(it.status)}</td>
+ <td class="muted" style="font-size:11.5px">${it.quality!=null?'Quality '+Math.round(it.quality*100)+'% · ':''}${it.reason||''}</td></tr>`}
+function faceBulkTableBody(){if(!FBULK.items.length)return '<div class="muted" style="font-size:12.5px">No photos selected yet.</div>';
+ return `<div class="tw"><table><thead><tr><th></th><th>File</th><th>Employee</th><th>Status</th><th>Detail</th></tr></thead><tbody>${FBULK.items.map((it,i)=>faceBulkRowHtml(it,i)).join('')}</tbody></table></div>`}
+function faceBulkRenderTable(){const el=$('#fbulkTbl');if(el)el.innerHTML=faceBulkTableBody()}
+function faceBulkProgress(){const n=FBULK.items.length,done=FBULK.items.filter(it=>it.status!=='queued'&&it.status!=='checking').length,pct=n?Math.round(done/n*100):0;
+ return `<div style="background:var(--line);border-radius:999px;height:8px;overflow:hidden;margin:10px 0"><div style="height:100%;width:${pct}%;background:var(--navy)"></div></div><div class="muted" style="font-size:11.5px">${done} / ${n} checked</div>`}
+function faceBulkProgressUpdate(){const el=$('#fbulkProg');if(el)el.innerHTML=faceBulkProgress()}
+async function faceBulkPick(inp){const files=Array.from((inp&&inp.files)||[]);if(!files.length)return;
+ FBULK.items=files.map(f=>({file:f,name:f.name,empId:(faceBulkGuess(f.name)||{}).id||null,status:'queued',thumb:null,quality:null,reason:null,pending:null}));
+ faceBulkRenderTable();faceBulkProgressUpdate();
+ await faceBulkCheckAll()}
+function faceBulkAssign(i,empId){const it=FBULK.items[i];if(!it)return;it.empId=empId||null;it.status='queued';it.reason=null;
+ faceBulkCheckOne(it).then(()=>{faceBulkRenderTable();faceBulkProgressUpdate()})}
+async function faceBulkCheckOne(it){
+ if(!it.empId){it.status='unmatched';it.reason='Pick the employee above — it will be checked automatically.';return}
+ it.status='checking';
+ const ok=await faceLoad();
+ if(!ok){it.status='failed';it.reason='Face engine could not load.';return}
+ let img;
+ try{img=await new Promise((res,rej)=>{const im=new Image();im.onload=()=>res(im);im.onerror=rej;im.src=URL.createObjectURL(it.file)})}
+ catch(e){it.status='failed';it.reason='Could not read this image.';return}
+ const det=await fDetectBest(img);const all=det.all,src=det.cv,W=src.width,H=src.height;
+ if(!all.length){it.status='failed';it.reason='No face found.';return}
+ if(all.length>1){it.status='failed';it.reason=all.length+' faces found — must show only this employee.';return}
+ const r=all[0],bx=r.detection.box,q=r.detection.score;
+ if(bx.width/Math.min(W,H)<.18){it.status='failed';it.reason='Face too small in photo.';return}
+ if(q<.6){it.status='failed';it.reason='Photo quality is low (blur / dark / side face).';return}
+ const dup=fNearestOther(r.descriptor,it.empId);
+ if(dup&&dup.d<.45&&FACES[dup.id]&&!FACES[dup.id].demo){it.status='failed';it.reason='Already registered for '+emp(dup.id).name+'.';return}
+ const c=document.createElement('canvas');c.width=c.height=96;const pad=bx.width*.35,sx=Math.max(0,bx.x-pad),sy=Math.max(0,bx.y-pad),sz=Math.min(bx.width+pad*2,W-sx,H-sy);c.getContext('2d').drawImage(src,sx,sy,sz,sz,0,0,96,96);
+ it.thumb=c.toDataURL('image/jpeg',.7);it.quality=q;it.pending={d:Array.from(r.descriptor).map(x=>+x.toFixed(4)),thumb:it.thumb,q};it.status='ready';it.reason=null}
+async function faceBulkCheckAll(){for(const it of FBULK.items){await faceBulkCheckOne(it);faceBulkRenderTable();faceBulkProgressUpdate()}}
+function faceBulkSaveOne(empId,pending){const re=!!FACES[empId]&&!FACES[empId].demo;FACES[empId]={...pending,on:ymd(TODAY),by:uname()};saveFaces();log(`Face ${re?'re-registered':'registered'} for ${emp(empId).name} (${empId}) · bulk upload`);return !re}
+async function faceBulkRegisterAll(){
+ if(!$('#fbulkConsent')||!$('#fbulkConsent').checked){toast('Tick the consent box first');return}
+ const ready=FBULK.items.filter(it=>it.status==='ready');
+ if(!ready.length){toast('No photos are ready to register yet');return}
+ if(FBULK.running)return;FBULK.running=true;
+ let okCount=0;
+ for(const it of ready){
+  try{await Promise.resolve(faceBulkSaveOne(it.empId,it.pending));it.status='registered';okCount++}
+  catch(e){it.status='failed';it.reason='Could not save to the server — '+((e&&e.message)||'please retry')}
+  faceBulkRenderTable();faceBulkProgressUpdate()}
+ FBULK.running=false;
+ toast(okCount+' of '+ready.length+' employee(s) registered');
+ render()}
+function faceBulkCsvRows(){return [['File','Employee Code','Employee Name','Result','Detail'],...FBULK.items.map(it=>{const e=it.empId?emp(it.empId):null;
+ const result=it.status==='registered'?'Registered':it.status==='ready'?'Ready (not yet registered)':it.status==='unmatched'?'Not matched':'Failed';
+ return [it.name,e?e.id:'',e?e.name:'',result,it.reason||'']})]}
+function faceBulkDownloadCsv(){if(!FBULK.items.length){toast('Nothing to export yet');return}dl('Face_Bulk_Registration_Report.csv',faceBulkCsvRows())}
+V.faceBulk=()=>{const n=FBULK.items.length,readyN=FBULK.items.filter(it=>it.status==='ready').length,doneN=FBULK.items.filter(it=>it.status==='registered').length,failedN=FBULK.items.filter(it=>it.status==='failed'||it.status==='unmatched').length;
+ return `<div class="note mb">Select several employees' photos at once (one clear front-facing photo per employee — a filename starting with the employee code works best, e.g. <code>${EMPS[0]?EMPS[0].id:'E1023'}.jpg</code> or <code>${EMPS[0]?EMPS[0].id:'E1023'}_Name.jpg</code>). Each photo gets the same quality/duplicate check as single registration; a photo with no automatic match can be assigned manually from its own row. Get every employee's consent before registering (DPDP Act 2023).</div>
+ <div class="card mb"><h3>1 · Choose photos</h3><label class="btn" style="display:inline-flex;cursor:pointer">Choose photos<input type="file" accept="image/*" multiple style="display:none" onchange="faceBulkPick(this)"></label>
+ <div class="muted" style="font-size:11.5px;margin-top:6px">Zip upload isn't available yet — select the individual photo files instead.</div>
+ ${n?`<div class="grid g4 mt" style="margin-top:14px">${[['Selected',n,''],['Ready',readyN,'acc'],['Registered',doneN,'acc'],['Needs attention',failedN,'red']].map(k=>`<div class="card kpi ${k[2]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('')}</div>`:''}
+ <div id="fbulkProg">${faceBulkProgress()}</div></div>
+ <div class="card mb"><h3>2 · Review</h3><div id="fbulkTbl">${faceBulkTableBody()}</div></div>
+ <div class="card"><h3>3 · Register</h3><label class="row mt" style="flex-wrap:nowrap;gap:8px;font-size:.8rem;font-weight:600;cursor:pointer"><input type="checkbox" id="fbulkConsent" style="width:16px;height:16px"> Every employee's consent for face attendance is taken</label>
+ <div class="row mt" style="justify-content:flex-end;gap:8px"><button class="btn" onclick="faceBulkDownloadCsv()">⬇ Download CSV report</button><button class="btn p" onclick="faceBulkRegisterAll()">Register all passing (${readyN})</button></div></div>
+ <div class="row mt"><button class="btn" onclick="FBULK.open=false;render()">← Back to Face Registration</button></div>`};
 /* demo: one sample registration so the flow can be tried — replace with a real photo in Face Registration */
 if(!Object.keys(FACES).length){const R=rngF(42);FACES.ALC1042={d:Array.from({length:128},()=>+(R()*.2-.1).toFixed(4)),thumb:'',on:'2026-11-20',by:'HR Admin',demo:true};saveFaces()}
 function setSite(i,k,v){SITES[i][k]=k==='n'?v:Number(v);saveSites();log(`Office location updated: ${SITES[i].n} · ${k} → ${v}`);toast('Office location saved')}
