@@ -853,3 +853,17 @@ affected by the identical bug but not yet observed flaking). Fixed 2026-12-12 by
 switching to the ephemeral-port pattern. Verified via 1 clean standalone run (15/15)
 plus a clean run of the full 81-suite parallel gate. Removed per this file's own rule
 above.)
+
+(check-whatsapp-engine.js flaked once on 2026-12-13T07:39:12.092Z - 5 unrelated checks,
+all in the same "findOwnerEmployeeRecord"/"Ayan" disambiguation block, all TIMED OUT at
+exactly their 15s cap (`TEST_TIMEOUT_MS`, this file's own direct-instruction safety-net
+constant, sized in 2026-11 with reasoning in its own comment - not touched here) under
+the full ~82-suite parallel gate's CPU load (this gate ran alongside the Attendance &
+Payroll Face B group's own 3-consecutive-clean-gate check, adding real contention from
+several headless-Chromium UI suites). Passed on its own lone solo retry that same run,
+then the full gate ran clean (no flake at all) on the very next run. None of the 5
+checks relate to this session's actual changes (Face B - async SFace verify queue,
+Flagged Punches console view, AttendX employee-app display - none of which touch
+whatsappAssistant.js/findOwnerEmployeeRecord at all). Removed per this file's own rule
+above - the SAME recurring CPU-contention pattern already documented twice earlier in
+this file for this exact test/mechanism, not a reproducible bug.)
