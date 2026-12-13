@@ -13,3 +13,19 @@ githooks/* text eol=lf
 # live (once during a merge, once from a plain Windows checkout) before
 # this was pinned here.
 public/attendx-demo/demo-engine.js text eol=lf
+
+# Bitten a THIRD time (2026-12-13, this time in a freshly rebased git
+# worktree, not the long-lived main checkout) - check-attendance-payroll-
+# demo-sync.js compares public/attendx-demo/demo.css and demo-engine.js
+# byte-for-byte against the two owner-edited source HTML files below (their
+# own <style>/<script> blocks). `git status`/`git diff` show nothing because
+# core.autocrlf normalizes the git-level comparison - but the raw on-disk
+# bytes a Node script actually reads are NOT normalized the same way across
+# different checkouts/worktrees on the same machine (the long-lived main
+# checkout happened to end up LF; a freshly created worktree got CRLF from
+# Windows' core.autocrlf=true on its own first checkout). Pinning every file
+# this byte-for-byte comparison touches, not just demo-engine.js again, to
+# close the whole class rather than whack-a-mole it file by file.
+public/attendx-demo/* text eol=lf
+docs/attendance-payroll/Alcove_AttendX_Employee_App.html text eol=lf
+docs/attendance-payroll/WI_Attendance_Payroll_Console.html text eol=lf
