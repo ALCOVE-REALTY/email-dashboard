@@ -144,6 +144,22 @@ async function main() {
     face: { score: 92, dist: 0.3, liveScore: 0.95, livenessMode: 'ai', challenge: null, spoofSuspected: false, frameConsistencyMax: 0.1 },
     clientTimestamp: new Date().toISOString()
   });
+  // Face B "N under review" badge (2026-12) - a THIRD real punch for CW1,
+  // already flagged sface.status='under_review' (same shape
+  // sfaceVerifyQueueService.flagMissingFrames/applySfaceResultToPunch
+  // actually write - a direct saveRecord here, not a side script, matches
+  // every other fixture in this file). Seeded BEFORE the one page load
+  // below so apConsoleBridgeService's own SFACE_UNDER_REVIEW_COUNT
+  // templating picks it up from the very first render, same as every
+  // other templated-global fixture (siteSeed/faceSeed/etc.).
+  const flaggedPunchSeed = await punchService.saveRecord({
+    id: 'seed-punch-flagged-1', empCode: 'CW1', type: 'OUT', serverTs: Date.now(), shiftDate: MON,
+    lat: 22.5517, lng: 88.3516, accuracyM: 12, mode: 'OFFICE', officeId: siteSeed.record.id,
+    distanceM: 5, outdoorAccessId: null, duty: null, site: siteSeed.record.name,
+    face: { score: 92, dist: 0.3, liveScore: 0.95, livenessMode: 'ai', challenge: null, spoofSuspected: false, frameConsistencyMax: 0.1 },
+    clientTimestamp: new Date().toISOString(),
+    sface: { status: 'under_review', reason: 'sface_mismatch', checkedAt: Date.now() }
+  });
   // Face + Matching settings (C14 group 4) - policyService.DEFAULT_POLICY
   // already matches demo-engine.js's own POLICY defaults byte-for-byte
   // (faceTh:0.5/faceLive:'ai'/spoofMode:'shadow'), so no extra fixture
@@ -166,6 +182,7 @@ async function main() {
   // templated page loads, same convention as siteSeed/faceSeed above.
   const sectionAccessService = require('../src/attendancePayroll/sectionAccessService');
   const deviceBindingService = require('../src/attendancePayroll/deviceBindingService');
+  const punchFlagService = require('../src/attendancePayroll/punchFlagService');
   const accessSeed = await sectionAccessService.upsertAccess({
     email: 'cw.access@test.com', name: 'CW Access Tester', permission: 'Approvals only', active: true, by: OWNER_EMAIL
   });
@@ -201,6 +218,21 @@ async function main() {
     await page.waitForTimeout(2500);
     const ready = await page.evaluate(() => typeof act === 'function' && typeof EMPS !== 'undefined');
     if (!ready) { console.log('[FAIL] page never became ready - aborting'); process.exit(1); }
+
+    console.log('='.repeat(70));
+    console.log('Face B "N under review" badge (2026-12) - SFACE_UNDER_REVIEW_COUNT is templated at page load, reflecting the real flaggedPunchSeed above from the very first render');
+    console.log('='.repeat(70));
+    await checkAsync('SFACE_UNDER_REVIEW_COUNT is templated to the real count (1) on initial load, and badgeN(\'flaggedPunches\') reads it', async () => {
+      const result = await page.evaluate(() => ({ count: SFACE_UNDER_REVIEW_COUNT, badge: badgeN('flaggedPunches') }));
+      return result.count === 1 && result.badge === 1;
+    });
+    await checkAsync('the Attendance & Payroll hub tile for Flagged Punches shows the real "1" red badge, never a demo/hardcoded value', async () => {
+      await page.evaluate(() => { go('hub'); });
+      await page.waitForSelector('text=Flagged Punches', { timeout: 5000 });
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      const badgeHtml = await page.evaluate(() => document.getElementById('view').innerHTML);
+      return /Flagged Punches/.test(viewText) && badgeHtml.includes('wf-hub-tile-badge wi-count-badge danger">1<');
+    });
 
     console.log('='.repeat(70));
     console.log('hrEmail identity bootstrap (2026-12 LIVE BUG FIX, real browser) - the real session email always overwrites localStorage.attendx_hruser on load, never just a fallback');
@@ -1289,6 +1321,52 @@ async function main() {
         return (!b1 && !b2) ? true : null;
       }, 5000, 150);
       return Boolean(bothCleared);
+    });
+
+    console.log('='.repeat(70));
+    console.log('Flagged Punches (Face B, 2026-12) - flagAction() clear/block/unblock, real GET /flagged-punches, real write routes');
+    console.log('='.repeat(70));
+    // 'block' goes through a native confirm() in apConsoleBridgeWrite.js's
+    // flagAction - auto-accept it for the rest of this suite (no other
+    // action here uses confirm(), every dmOpen* flow uses a custom HTML
+    // modal instead, so a blanket accept is safe).
+    page.on('dialog', (d) => d.accept());
+    await checkAsync('go(\'flaggedPunches\') refreshes real FLAGROWS via GET /flagged-punches - the real flaggedPunchSeed above shows up grouped under CW1, by real name, with its real reason', async () => {
+      await page.evaluate(() => { go('flaggedPunches'); });
+      await page.waitForSelector('text=Flagged Punches', { timeout: 5000 });
+      const rows = await pollUntil(() => page.evaluate(() => FLAGROWS.length ? FLAGROWS.slice() : null), 5000, 150) || [];
+      const entry = rows.find((r) => r.kind === 'sface_under_review' && r.after && r.after.empCode === 'CW1');
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      return Boolean(entry) && entry.after.reason === 'sface_mismatch' && /CW1/.test(viewText) && /SFace under review/.test(viewText) && /sface_mismatch/.test(viewText);
+    });
+    await checkAsync('flagAction(\'CW1\',\'clear\') sends a real POST to clear-punch-flag and refreshes FLAGROWS without throwing', async () => {
+      let requestSeen = false;
+      await page.route('**/employee-access/CW1/clear-punch-flag', async (route) => { requestSeen = true; await route.continue(); });
+      await page.evaluate(() => { flagAction('CW1', 'clear'); });
+      await page.waitForTimeout(400);
+      await page.unroute('**/employee-access/CW1/clear-punch-flag');
+      return requestSeen;
+    });
+    await checkAsync('flagAction(\'CW1\',\'block\') accepts the confirm() dialog and sends a real POST to block-punch - CW1 is genuinely blocked afterward', async () => {
+      await page.evaluate(() => { flagAction('CW1', 'block'); });
+      const blocked = await pollUntil(async () => {
+        const block = await punchFlagService.getBlock('CW1');
+        return block || null;
+      }, 5000, 150);
+      return Boolean(blocked);
+    });
+    await checkAsync('the refreshed Flagged Punches view now shows CW1 as "CURRENTLY BLOCKED"', async () => {
+      await pollUntil(() => page.evaluate(() => FLAGROWS.some((r) => r.kind === 'blocked' && r.after && r.after.empCode === 'CW1')), 5000, 150);
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      return /CURRENTLY BLOCKED/.test(viewText);
+    });
+    await checkAsync('flagAction(\'CW1\',\'unblock\') sends a real POST to unblock-punch - CW1 is genuinely unblocked afterward', async () => {
+      await page.evaluate(() => { flagAction('CW1', 'unblock'); });
+      const unblocked = await pollUntil(async () => {
+        const block = await punchFlagService.getBlock('CW1');
+        return block ? null : true;
+      }, 5000, 150);
+      return Boolean(unblocked);
     });
 
     console.log('='.repeat(70));

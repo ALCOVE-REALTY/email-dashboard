@@ -160,6 +160,15 @@ async function buildTemplatedConsoleScript(hrEmail) {
 
   const realPolicy = await policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY);
 
+  // Face B "N under review" badge (2026-12) - a plain live count, templated
+  // like every other real-data field here (LEAVES/ODR/etc.) rather than
+  // fetched, so the red badge is on-screen the instant the hub loads - the
+  // Flagged Punches page itself (FLAGROWS) still does its own live fetch on
+  // open, same as Device Management/Audit Trail, since it needs the full
+  // list, not just a count.
+  const punchFlagService = require('./punchFlagService');
+  const sfaceUnderReviewCount = await punchFlagService.countSfaceUnderReview().catch(() => 0);
+
   let src = fs.readFileSync(ENGINE_TEMPLATE_PATH, 'utf8');
 
   // APP/ME - this is always the console variant; ME is "whoever this HR
@@ -274,6 +283,10 @@ async function buildTemplatedConsoleScript(hrEmail) {
   src = src.replace(
     /let HRUSERS=\[[\s\S]*?\];/,
     'let HRUSERS=' + jsLiteral(hrUsers) + ';'
+  );
+  src = src.replace(
+    /let SFACE_UNDER_REVIEW_COUNT=0;/,
+    'let SFACE_UNDER_REVIEW_COUNT=' + jsLiteral(sfaceUnderReviewCount) + ';'
   );
   src = src.replace(
     // LIVE BUG, found and fixed while adding Console Phase 2's plAnnual/

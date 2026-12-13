@@ -477,6 +477,15 @@ let AUDIT=[];
 // placeholder. wrapGo() refreshes both on navigating to 'deviceMgmt'.
 let DEVROWS=[];
 let BLOCKED=[];
+// FLAGROWS (Face B, 2026-12) - same real-server-only, no-localStorage-restore
+// posture as DEVROWS/BLOCKED above (merges spoof/device/cooldown/SFace
+// under-review flags already read from GET /flagged-punches) - wrapGo()
+// refreshes it on navigating to 'flaggedPunches'. SFACE_UNDER_REVIEW_COUNT is
+// a server-TEMPLATED plain number (apConsoleBridgeService.js), not fetched -
+// it just needs to be on-screen the instant the page loads (the "N under
+// review" badge), same reasoning LEAVES/ODR are templated instead of fetched.
+let FLAGROWS=[];
+let SFACE_UNDER_REVIEW_COUNT=0;
 function uname(){return S.role==='hr'?((hrUser()||{name:'HR'}).name):emp(ME).name}
 function log(a,by){AUDIT.unshift({t:nowT(),by:by||uname(),a});persist()}
 const cyc=k=>CYCLES.find(c=>c.key===(k||S.cycle));
@@ -1611,6 +1620,35 @@ V.deviceMgmt=()=>{const F=S.dm,rows=dmFiltered(),depts=[...new Set(DEVROWS.map(r
  ${rows.length?`<div class="tw"><table><thead><tr><th><input type="checkbox" ${allSel?'checked':''} onchange="dmSelectAllVisible(this.checked)"></th><th>Emp code</th><th>Name</th><th>Department</th><th>Device</th><th>Bind time</th><th>Last login</th><th>Status</th><th></th></tr></thead><tbody>${rows.map(r=>`<tr><td><input type="checkbox" ${F.sel[r.empCode]?'checked':''} onchange="dmToggleSel('${r.empCode}')"></td><td>${r.empCode}</td><td><b>${r.name}</b></td><td>${r.department}</td><td class="muted">${r.device||'(none)'}</td><td class="muted">${r.boundAt?new Date(r.boundAt).toLocaleString():'-'}</td><td class="muted">${r.lastLoginAt?new Date(r.lastLoginAt).toLocaleString():'-'}</td><td>${dmStatusBadge(r.status)}</td><td>${r.status!=='Not bound'?`<button class="btn sm no" onclick="dmOpenReset('${r.empCode}')">Reset</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:`<div class="note" style="text-align:center;padding:20px">No devices registered yet.</div>`}`
  :`${BLOCKED.length?`<div class="tw"><table><thead><tr><th>When</th><th>Employee</th><th>Reason</th><th></th></tr></thead><tbody>${BLOCKED.map(b=>`<tr><td class="muted">${b.at?new Date(b.at).toLocaleString():''}</td><td>${b.empName?b.empName+' ('+b.empCode+')':(b.empCode||'(unknown)')}</td><td style="white-space:normal">${b.reason||b.action||''}</td><td><button class="btn sm no" onclick="dmOpenReset('${b.empCode}')">Reset</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="note" style="text-align:center;padding:20px">No blocked attempts.</div>`}`}</div>`};
 
+/* FLAGGED PUNCHES (Face B, 2026-12) - FLAGROWS is real-server-only (see its
+   own declaration above) - the actual list fetch (wrapGo) and the real
+   clear/block/unblock/clear-cooldown writes live in apConsoleBridgeWrite.js,
+   same split as Device Management/Audit Trail above. Grouped by employee
+   (same convention the pre-existing workforce.html Flagged Punches section
+   already used) so HR reviews one person at a time, not one row per
+   individual rejection/flag entry. */
+function flagKindLabel(k){return k==='sface_under_review'?'SFace under review':k==='spoof'?'spoof':k==='spoof_suspected'?'suspected (shadow mode)':k==='device'?'unrecognized device login':k}
+function flagGroupByEmp(){const byEmp={};FLAGROWS.forEach(i=>{const c=i.after&&i.after.empCode;if(!c)return;(byEmp[c]=byEmp[c]||[]).push(i)});return byEmp}
+V.flaggedPunches=()=>{const byEmp=flagGroupByEmp(),codes=Object.keys(byEmp);
+ return `<div class="card"><div class="hd"><div><h3>Flagged Punches</h3><div class="sub">Spoof suspects, unrecognized device logins & SFace under-review punches (Owner/Full access only)</div></div></div>
+ <div class="note mb">3 flagged spoof attempts in one day auto-blocks that employee's punching. A login from an unrecognized or already-claimed device is blocked outright and listed here too. A punch's own SFace background re-check failing (mismatch, anti-buddy, cross-frame inconsistency, or missing/corrupt frames) never un-accepts the punch - it only flags it "Under review" here.</div>
+ ${codes.length?codes.map(code=>{const entries=byEmp[code],latest=entries[0];
+  const hasDevice=entries.some(e=>e.kind==='device'),hasSpoof=entries.some(e=>e.kind==='spoof'),hasSuspected=entries.some(e=>e.kind==='spoof_suspected'),hasSface=entries.some(e=>e.kind==='sface_under_review'),hasBlocked=entries.some(e=>e.kind==='blocked'),cooldownEntry=entries.find(e=>e.kind==='cooldown');
+  const parts=[hasSpoof?flagKindLabel('spoof'):'',hasSuspected?flagKindLabel('spoof_suspected'):'',hasDevice?flagKindLabel('device'):'',hasSface?flagKindLabel('sface_under_review'):''].filter(Boolean).join(' + ');
+  const blockedTag=hasBlocked?'<span class="c bad">⚠ CURRENTLY BLOCKED</span> · ':(hasSuspected&&!hasSpoof?'<span class="c warn">◔ SUSPECTED</span> · ':'');
+  const cdMin=cooldownEntry?Math.max(1,Math.ceil((cooldownEntry.after.lockRemainingMs||0)/60000)):0;
+  const cdTag=cooldownEntry?`<span class="c warn">⏳ COOLDOWN (~${cdMin} min left)</span> · `:'';
+  const sfaceReasons=[...new Set(entries.filter(e=>e.kind==='sface_under_review').map(e=>e.after.reason).filter(Boolean))];
+  return `<div class="row mb" style="justify-content:space-between;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--bd);padding-bottom:8px">
+   <span>${blockedTag}${cdTag}<b>${code}</b> — ${entries.length} flagged${parts?' ('+parts+')':''}${sfaceReasons.length?' · '+sfaceReasons.join(', '):''}, latest ${new Date(latest.at).toLocaleString()}</span>
+   <span class="row" style="gap:6px">
+    ${cooldownEntry?`<button class="btn sm no" onclick="flagAction('${code}','clearcooldown')">Clear cooldown</button>`:''}
+    <button class="btn sm" onclick="flagAction('${code}','clear')">Clear</button>
+    ${hasBlocked?`<button class="btn sm no" onclick="flagAction('${code}','unblock')">Unblock</button>`:`<button class="btn sm no" onclick="flagAction('${code}','block')">Block</button>`}
+   </span>
+  </div>`}).join(''):'<div class="note" style="text-align:center;padding:20px">No flagged punches.</div>'}
+ </div>`};
+
 /* ================= SHELL ================= */
 const ALL=['emp','mgr'];
 const NAV_E=[
@@ -1635,6 +1673,7 @@ const NAV_C=[
  {id:'sites',l:'Office Locations',i:'📍',r:['hr'],sub:'Geo-fence pins & radius'},
  {id:'faces',l:'Face Registration',i:'🙂',r:['hr'],sub:'One-time face template per employee'},
  {id:'deviceMgmt',l:'Device Management',i:'📱',r:['hr'],sub:'Devices, blocked attempts & resets'},
+ {id:'flaggedPunches',l:'Flagged Punches',i:'🚩',r:['hr'],sub:'Spoof suspects, device blocks & SFace under review'},
  {id:'holidays',l:'Holidays',i:'🎉',r:['hr'],sub:'Holiday master · attendance, payroll & SUBH'},
  {id:'policy',l:'Policy Engine',i:'⚖',r:['hr'],sub:'Rules, holidays, greeting templates'},
  {g:'Payroll & Reports',id:'payroll',l:'Payroll Run',i:'⚙',r:['hr'],sub:'8-step processing from attendance'},
@@ -1718,7 +1757,7 @@ function render(){
 const BN={emp:[['dashboard','⌂','Home'],['attendance','▦','Attendance'],null,['leave','✈','Leave/WFH'],['more','☰','More']],
  mgr:[['team','☷','Approvals'],['reportees','☺','Team'],null,['reports','⎙','Reports'],['more','☰','More']],
  hr:[['hrdash','⌂','Home'],['hrleave','✈','Leave'],null,['access','🧭','Outdoor'],['more','☰','More']]};
-const badgeN=id=>id==='hrleave'?LEAVES.filter(l=>l.type!=='WFH'&&isPend(l.status)).length:id==='hrwfh'?LEAVES.filter(l=>l.type==='WFH'&&isPend(l.status)).length:id==='access'?ODR.filter(r=>r.status==='Pending').length:0;
+const badgeN=id=>id==='hrleave'?LEAVES.filter(l=>l.type!=='WFH'&&isPend(l.status)).length:id==='hrwfh'?LEAVES.filter(l=>l.type==='WFH'&&isPend(l.status)).length:id==='access'?ODR.filter(r=>r.status==='Pending').length:id==='flaggedPunches'?SFACE_UNDER_REVIEW_COUNT:0;
 const badgeFor=id=>{const n=badgeN(id);return n?`<span class="badge">${n}</span>`:''};
 function setRole(r){if(r==='mgr'&&!hasMgr(ME)){toast('Manager access is not enabled for you');return}S.role=r;S.view={emp:'dashboard',mgr:'team'}[r];closeM();render();window.scrollTo(0,0);toast('Switched to '+{emp:'Employee',mgr:'Manager'}[r]+' view')}
 $('#uav').onclick=()=>{if(isM())moreSheet();else signInSheet()};document.querySelector('.chipu').style.cursor='pointer';document.querySelector('.chipu').title='Demo: sign in as another user';$('.chipu .nm').onclick=()=>signInSheet();

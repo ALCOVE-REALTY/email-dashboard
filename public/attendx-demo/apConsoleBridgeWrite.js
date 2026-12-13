@@ -991,6 +991,34 @@
   }
   window.dmConfirmReset = dmConfirmReset;
 
+  // ---------------- FLAGGED PUNCHES (Face B, 2026-12) ----------------
+  //
+  // Same "no original demo function to wrap" shape as Device Management
+  // above - FLAGROWS is a pure READ view (no demo seed, no restore() entry,
+  // see demo-engine.js's own comment by its declaration), refreshed via
+  // wrapGo on navigating to 'flaggedPunches'. clear/block/unblock/
+  // clear-cooldown reuse the EXACT same routes the pre-existing
+  // workforce.html Flagged Punches section already calls - no new server
+  // logic, just a second real UI surfacing the same already-built actions.
+  function refreshFlaggedPunches() {
+    return fetch('/api/attendance/flagged-punches?limit=200').then(parseJsonOrThrow).then(function (data) {
+      FLAGROWS.length = 0;
+      (data.items || []).forEach(function (it) { FLAGROWS.push(it); });
+    });
+  }
+  function flagAction(empCode, action) {
+    var routeByAction = { clear: 'clear-punch-flag', block: 'block-punch', unblock: 'unblock-punch', clearcooldown: 'clear-cooldown' };
+    var route = routeByAction[action];
+    if (!route) return;
+    if (action === 'block' && !confirm('Block ' + empCode + '\'s punching until manually unblocked?')) return;
+    runButtonAction(function () {
+      return postJson('/api/attendance/employee-access/' + encodeURIComponent(empCode) + '/' + route, {});
+    }).then(function () {
+      return refreshFlaggedPunches();
+    }).then(function () { render(); }).catch(function () {});
+  }
+  window.flagAction = flagAction;
+
   // go(v) is the demo's own generic nav function (S.view=v;render()) - it
   // doesn't refetch anything for any other view either (RV/HOL/SITES/POLICY
   // are only ever refreshed via a write-hook's own afterCreate or restore(),
@@ -1007,6 +1035,7 @@
       origGo.apply(this, args);
       if (v === 'audit') refreshAudit(S.af).then(function () { render(); }).catch(function () {});
       if (v === 'deviceMgmt') refreshDeviceMgmt().then(function () { render(); }).catch(function () {});
+      if (v === 'flaggedPunches') refreshFlaggedPunches().then(function () { render(); }).catch(function () {});
     };
   }
 
