@@ -436,6 +436,64 @@ async function main() {
     "function saveOda(){try{localStorage.setItem('attendx_oda',JSON.stringify(ODA))}catch(_){}}"
   ].every((sig) => rawEngineSrc.includes(sig)));
 
+  console.log('='.repeat(70));
+  console.log('D24 (AttendX spinner task) - apBridgeWrite.js background-save failure now visible to the employee, never silent');
+  console.log('='.repeat(70));
+  // Live gap found while scoping D24: lvSubmit()/cancelReq()/resubmit()/
+  // odrSend() are all fully synchronous and end by calling render() in the
+  // SAME tick - there is no await anywhere in that path, so a visible
+  // "disable + spinner" affordance on these 4 buttons would be a pure no-op
+  // (the clicked button is destroyed by render()'s innerHTML replacement
+  // before the browser ever gets a chance to paint a busy frame, and a
+  // second click can't race a synchronous handler either). What genuinely
+  // WAS missing - the real actionable half of "disable + spinner, error-e
+  // enable + message" - is that a real background save failure (network
+  // error OR a non-2xx/{ok:false} response) was entirely silent to the
+  // employee (console.error only): the optimistic local state already
+  // looked like success, so HR could permanently never see a request that
+  // silently failed to reach the server. Fixed additively (the existing
+  // success path - instant local update + toast + render() - is completely
+  // unchanged) by surfacing a toast() on every failure path, for all 4
+  // write hooks.
+  check('defines a shared notifySyncFailed(label) helper that calls the demo\'s own toast()',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      return /function notifySyncFailed\(label\)/.test(codeOnly) && /toast\(/.test(codeOnly.slice(codeOnly.indexOf('function notifySyncFailed'), codeOnly.indexOf('function notifySyncFailed') + 400));
+    })());
+  check('wrapPersist (leave/WFH apply) treats a non-2xx HTTP response OR a {ok:false} body as a failure (not just a network throw), and calls notifySyncFailed on every failure branch',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      const persistBody = codeOnly.slice(codeOnly.indexOf('function wrapPersist'), codeOnly.indexOf('function wrapSaveOdr'));
+      return /httpOk/.test(persistBody) && (persistBody.match(/notifySyncFailed\(/g) || []).length >= 2;
+    })());
+  check('wrapSaveOdr (outdoor request) treats a non-2xx HTTP response as a failure and calls notifySyncFailed',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      const saveOdrBody = codeOnly.slice(codeOnly.indexOf('function wrapSaveOdr'), codeOnly.indexOf('function wrapCancelResubmit'));
+      return /if \(!res\.ok\) throw new Error/.test(saveOdrBody) && /notifySyncFailed\(/.test(saveOdrBody);
+    })());
+  check('cancelReq/resubmit each treat a non-2xx HTTP response as a failure and call notifySyncFailed',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      const resubmitBody = codeOnly.slice(codeOnly.indexOf('function wrapCancelResubmit'));
+      return (resubmitBody.match(/if \(!res\.ok\) throw new Error/g) || []).length === 2 &&
+        (resubmitBody.match(/notifySyncFailed\(/g) || []).length === 2;
+    })());
+  check('notifySyncFailed wraps its own toast() call in try/catch (defensive - must never throw out and break the page it\'s attached to, even if toast() is ever unavailable)',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      const helperBody = codeOnly.slice(codeOnly.indexOf('function notifySyncFailed'), codeOnly.indexOf('function notifySyncFailed') + 400);
+      return /try\s*\{[^}]*toast\(/.test(helperBody) && /catch\s*\(/.test(helperBody);
+    })());
+  await checkAsync('the whole file (with its new notifySyncFailed helper + 4 failure-branch call sites) is still syntactically valid JS and still a no-op when persist/saveOdr/cancelReq/resubmit/LEAVES/ODR/ME/toast are all undefined (defensive guards unaffected by this change)', async () => {
+    new Function(writeBridgeSrc); // throws on any syntax error
+    const vm = require('vm');
+    const sandbox = { console };
+    vm.createContext(sandbox);
+    vm.runInContext(writeBridgeSrc, sandbox); // every wrap*() guard bails before ever touching the undefined globals
+    return true;
+  });
+
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   if (failures.length) console.log('Failures:\n - ' + failures.join('\n - '));
 }
