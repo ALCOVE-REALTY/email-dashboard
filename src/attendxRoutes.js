@@ -163,10 +163,10 @@ router.get('/punch/history', employeeAuthService.requireEmployeeAuth, async (req
 // The one punch endpoint - server time, server-side face re-verify, no
 // image stored, no edit/delete endpoint exists anywhere for any role.
 router.post('/punch', employeeAuthService.requireEmployeeAuth, async (req, res) => {
-  const { type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId } = req.body || {};
+  const { type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId, sfaceFrames } = req.body || {};
   const result = await punchService.recordPunch({
     empCode: req.apEmployee.empCode, type, lat, lng, accuracyM,
-    faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId
+    faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId, sfaceFrames
   });
   if (result.requiresChallenge) return res.json(result); // not an error - client resubmits with the challenge
   if (result.requiresBetterLight) return res.json(result); // not an error - client silently recaptures and resubmits, no counter incremented

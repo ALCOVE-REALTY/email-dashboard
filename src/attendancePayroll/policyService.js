@@ -99,7 +99,18 @@ const DEFAULT_POLICY = {
   // own sbf text) and geoRadius/mpLop have no setPol() UI at all.
   plAnnual: 15,
   otMultiplier: 0,
-  hrWhatsappNumber: '919830000001'
+  hrWhatsappNumber: '919830000001',
+  // Face B - async SFace verify queue (2026-12, direct instruction). SFace
+  // embeddings are compared via faceRecognitionService.cosineDistance (same
+  // "1 - cosine similarity" metric the LFW benchmark itself was run
+  // against, see FACE_SECURITY.md item #1 and models/MODELS.md) - 0.5828 is
+  // the best-FRR-@-FAR-0.01% operating point from that benchmark, a
+  // DIFFERENT number from faceThreshold (face-api.js's own Euclidean
+  // descriptor distance) - the two are never interchangeable. This is a
+  // BACKGROUND-ONLY check (never blocks a punch - see punchService.js's own
+  // Face B comment) - Owner-only edit (attendancePayrollRoutes.js's
+  // POST /policy/sface), audited same as every other policy write.
+  sfaceThreshold: 0.5828
 };
 
 const LEGACY_LIVENESS_MODES = { auto: 'ai', blink: 'ai', off: 'ai' };

@@ -165,6 +165,10 @@ function validateDescriptor(descriptor) {
 // confirmed final), so this is the ONLY place an SFace template can ever
 // be produced today; item #12's later adaptive live-template rolling-add
 // is a separate, not-yet-built addition on top of this.
+// Exported (Face B, 2026-12) so punchService.js/sfaceVerifyQueueService.js
+// can decode the punch screen's OWN 3 live JPEG frames with the identical
+// "data:image/jpeg;base64,..." convention registration's photo upload
+// already uses - one decode helper, never a second copy.
 function dataUrlToBuffer(dataUrl) {
   const match = /^data:image\/jpeg;base64,(.+)$/.exec(String(dataUrl || '').trim());
   if (!match) return null;
@@ -235,7 +239,11 @@ async function registerFace({ empCode, descriptor, quality, consent, registeredB
   // same as before this change existed.
   let sfaceEmbedding = null;
   if (photoJpeg) {
-    const sfaceResult = await computeSfaceTemplateFromPhoto(photoJpeg);
+    // Called via module.exports (not the bare identifier) - same
+    // "exposed so it's mockable" convention this codebase already uses
+    // elsewhere (e.g. driveTemplateFieldsService.callMappingTool) - lets a
+    // test stub the real ONNX call without needing a real photo/model.
+    const sfaceResult = await module.exports.computeSfaceTemplateFromPhoto(photoJpeg);
     if (!sfaceResult.ok) return { ok: false, error: sfaceResult.error };
     sfaceEmbedding = sfaceResult.embedding;
   }
@@ -406,12 +414,107 @@ async function templateForensics(empCode) {
   };
 }
 
+// Face B - async SFace verify queue (2026-12, direct instruction). Mirrors
+// findNearestOther/verifyMatchBestOfN/assessFrameIdentityConsistency above,
+// but against the SEPARATE `sfaceTemplates` array (SFace embeddings,
+// faceRecognitionService.cosineDistance) instead of the face-api `templates`
+// array (descriptorDistance) - the two embedding spaces are never compared
+// against each other. This is a BACKGROUND-ONLY check, run by
+// sfaceVerifyQueueService AFTER a punch is already accepted on face-api's
+// own verdict - a mismatch here never un-accepts the punch, only flags it
+// "Under review" for HR (see punchService.js/punchFlagService.js). Reuses
+// the SAME faceRecognitionService require already at the top of this file.
+
+// Provisional default (2026-12) - no real SFace cross-frame pilot data
+// exists yet to calibrate this the way FRAME_IDENTITY_CONSISTENCY_THRESHOLD
+// was (benchmark-confirmed against face-api's own impostor floor). Chosen
+// with the same reasoning as that threshold (a margin ABOVE the straight
+// match threshold, since two live frames naturally vary a little more
+// against each other than one frame vs. a calm registration photo) -
+// revisit once real pilot cross-frame distances are seen. Low risk either
+// way: this only ever affects whether a punch gets flagged "Under review"
+// for HR, never whether it's accepted/rejected.
+const SFACE_FRAME_CONSISTENCY_THRESHOLD = 0.65;
+
+async function findNearestOtherSface(embedding, excludeEmpCode) {
+  const all = await listMeta();
+  let best = null;
+  for (const raw of all) {
+    const meta = normalizeMeta(raw);
+    if (!meta || meta.empCode === excludeEmpCode) continue;
+    for (const t of meta.sfaceTemplates) {
+      let otherEmbedding;
+      try { otherEmbedding = decryptDescriptor(t.templateEncrypted); } catch (err) { continue; }
+      const d = faceRecognitionService.cosineDistance(embedding, otherEmbedding);
+      if (!best || d < best.distance) best = { empCode: meta.empCode, distance: d };
+    }
+  }
+  return best;
+}
+
+// Same Best-of-N shape as verifyMatchBestOfN - ANY one of the submitted
+// SFace embeddings clearing threshold against the employee's own best
+// sfaceTemplate (and not a closer match to another employee) is enough.
+async function verifySfaceBestOfN(empCode, embeddings, threshold) {
+  if (!Array.isArray(embeddings) || !embeddings.length) {
+    return { ok: false, error: 'No usable SFace embeddings were provided.' };
+  }
+  const meta = normalizeMeta(await getMeta(empCode));
+  if (!meta || !meta.sfaceTemplates.length) return { ok: false, error: 'No SFace template registered for this employee.' };
+  const ownEmbeddings = meta.sfaceTemplates.map((t) => decryptDescriptor(t.templateEncrypted));
+  const frames = [];
+  for (const liveEmbedding of embeddings) {
+    let distance = Infinity;
+    for (const template of ownEmbeddings) {
+      const d = faceRecognitionService.cosineDistance(liveEmbedding, template);
+      if (d < distance) distance = d;
+    }
+    const nearestOther = await findNearestOtherSface(liveEmbedding, empCode);
+    const matchesOtherInstead = Boolean(nearestOther && nearestOther.distance < distance && nearestOther.distance < threshold);
+    frames.push({
+      distance,
+      nearestOtherDistance: nearestOther ? nearestOther.distance : null,
+      matched: distance < threshold && !matchesOtherInstead,
+      matchesOtherInstead
+    });
+  }
+  const matched = frames.some((f) => f.matched);
+  const bestDistance = matched
+    ? Math.min(...frames.filter((f) => f.matched).map((f) => f.distance))
+    : Math.min(...frames.map((f) => f.distance));
+  return { ok: true, matched, frames, bestDistance };
+}
+
+// Pairwise cosine distance across the submitted SFace embeddings - a batch
+// showing two different faces (not just noise on one) never happened on
+// the face-api side (assessFrameIdentityConsistency already checked that
+// BEFORE the punch was ever accepted), but SFace sees a different image
+// (full JPEG frame vs. face-api's in-browser descriptor) so it's checked
+// again independently here, same defense-in-depth reasoning.
+function assessSfaceFrameConsistency(embeddings) {
+  if (!Array.isArray(embeddings) || embeddings.length < 2) {
+    return { consistent: true, maxDistance: 0, pairs: [] };
+  }
+  const pairs = [];
+  let maxDistance = 0;
+  for (let i = 0; i < embeddings.length; i++) {
+    for (let j = i + 1; j < embeddings.length; j++) {
+      const d = faceRecognitionService.cosineDistance(embeddings[i], embeddings[j]);
+      pairs.push(Number(d.toFixed(4)));
+      if (d > maxDistance) maxDistance = d;
+    }
+  }
+  return { consistent: maxDistance <= SFACE_FRAME_CONSISTENCY_THRESHOLD, maxDistance, pairs };
+}
+
 module.exports = {
   DUPLICATE_DISTANCE_THRESHOLD, DESCRIPTOR_LENGTH, MAX_TEMPLATES_PER_EMPLOYEE,
-  FRAME_IDENTITY_CONSISTENCY_THRESHOLD,
+  FRAME_IDENTITY_CONSISTENCY_THRESHOLD, SFACE_FRAME_CONSISTENCY_THRESHOLD,
   descriptorDistance, validateDescriptor, normalizeMeta,
   listMeta, getMeta, registerFace, removeFace, findNearestOther, verifyMatch, verifyMatchBestOfN,
   assessFrameIdentityConsistency,
   templateForensics,
-  computeSfaceTemplateFromPhoto, decryptDescriptor
+  computeSfaceTemplateFromPhoto, decryptDescriptor,
+  findNearestOtherSface, verifySfaceBestOfN, assessSfaceFrameConsistency,
+  dataUrlToBuffer
 };

@@ -484,6 +484,29 @@ router.post('/policy/matching', async (req, res) => {
   res.json({ ok: true, faceThreshold: result.policy.faceThreshold, livenessMode: result.policy.livenessMode, spoofMode: result.policy.spoofMode });
 });
 
+// ---------------- Face B - SFace threshold (2026-12, direct instruction,
+// "Owner-only edit, audit"). Stricter than /policy/matching above (which
+// any apFaces-write-gated HR user can touch) - this governs the
+// BACKGROUND-ONLY SFace re-check (never the client-facing accept/reject
+// decision), but is still a real security-tuning knob, so it gets the
+// Owner/Full-access gate every other policy-changing route in this file
+// (the one just below) already uses. ------------------------------------
+router.get('/policy/sface', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const policy = await policyService.getPolicy();
+  res.json({ ok: true, sfaceThreshold: policy.sfaceThreshold });
+});
+router.post('/policy/sface', async (req, res) => {
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  const th = Number((req.body || {}).sfaceThreshold);
+  if (!Number.isFinite(th) || th < 0.3 || th > 1) return res.status(400).json({ ok: false, error: 'sfaceThreshold must be a number between 0.30 and 1.00.' });
+  const result = await policyService.updatePolicy({ sfaceThreshold: th }, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json({ ok: true, sfaceThreshold: result.policy.sfaceThreshold });
+});
+
 // ---------------- Misc policy (demo's own V.policy page, every other
 // setPol() key) - Console Phase 2 write-hooks (2026-12, direct
 // instruction). Owner/Full access only (stricter than apFaces' normal

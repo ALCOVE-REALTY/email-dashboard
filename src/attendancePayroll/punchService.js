@@ -19,6 +19,7 @@ const leaveRequestService = require('./leaveRequestService');
 const outdoorAccessService = require('./outdoorAccessService');
 const payCycleService = require('./payCycleService');
 const punchFlagService = require('./punchFlagService');
+const sfaceVerifyQueueService = require('./sfaceVerifyQueueService');
 
 const PREFIX = 'ap-punch:';
 const IDS_KEY = 'ap-punch-ids';
@@ -34,6 +35,26 @@ const REJECTION_AUDIT_GROUP = 'attendance-payroll-punch-rejections';
 // registered, no GPS, outside location, the 10-fail lockout, an expired
 // 'ai_strict' challenge token) keep their own specific message, unchanged.
 const UNAUTHORIZED_FACE_MESSAGE = 'Unauthorized face found. Please check & try again.';
+
+// Face B - async SFace verify queue (2026-12, direct instruction). The
+// client sends 3 full JPEG frames from the SAME capture moment as the
+// face-api descriptors above (640px long side, q0.8) - purely in-memory on
+// the server, never stored - used ONLY for the background SFace re-check.
+// This NEVER affects the accept/reject decision above (already made on
+// face-api's own verdict) - a missing/malformed sfaceFrames array (an
+// older, not-yet-updated client) just silently skips Face B entirely, zero
+// change in behavior.
+const SFACE_FRAME_COUNT = 3;
+const SFACE_ADAPTIVE_WAIT_MS = 3000;
+function decodeSfaceFrames(sfaceFrames) {
+  if (!Array.isArray(sfaceFrames) || sfaceFrames.length !== SFACE_FRAME_COUNT) return null;
+  const buffers = sfaceFrames.map((f) => faceTemplateService.dataUrlToBuffer(f));
+  if (buffers.some((b) => !b)) return null;
+  return buffers;
+}
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 // MULTIPLE PUNCH rule (2026-12, direct instruction - ported from the
 // demo's own sessionsFrom()/fiLo(), see Alcove_AttendX_Employee_App.html
@@ -360,7 +381,7 @@ async function resolveMode(empCode, lat, lng, accuracyM, todayYmd) {
 // decision instead. A too-dark/blurry frame (either mode) instead returns
 // `requiresBetterLight: true`, and the client silently (no counter, no
 // user-facing reject) recaptures and resubmits.
-async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId }) {
+async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId, sfaceFrames }) {
   if (type !== 'IN' && type !== 'OUT') return { ok: false, error: 'Invalid punch type.' };
   if (lat == null || lng == null) { await logRejection(empCode, 'no_gps'); return { ok: false, error: 'Location is required to punch.' }; }
 
@@ -541,6 +562,35 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   };
   await saveRecord(record);
   await clearFaceMismatches(empCode);
+
+  // Face B - async SFace verify queue (2026-12). Runs strictly AFTER the
+  // punch is already saved/accepted - a Face B failure/slowness/crash can
+  // never affect whether the punch itself was recorded. Adaptive wait: if
+  // the background SFace check finishes within SFACE_ADAPTIVE_WAIT_MS, the
+  // SAME response already carries the final verdict (feels instant for the
+  // common case); otherwise the response goes out immediately as "pending"
+  // and the already-started verify keeps running in the background,
+  // updating the punch record itself once it resolves - see
+  // sfaceVerifyQueueService.js for the durable-queue/crash-recovery side.
+  const sfaceFrameBuffers = decodeSfaceFrames(sfaceFrames);
+  if (sfaceFrameBuffers) {
+    const job = await sfaceVerifyQueueService.enqueue({ punchId: record.id, empCode, frameBuffers: sfaceFrameBuffers });
+    if (job) {
+      const verifyPromise = sfaceVerifyQueueService.processJobNow(job);
+      verifyPromise.catch(() => {}); // keeps running regardless of which side of the race below wins
+      const raced = await Promise.race([
+        verifyPromise.then((result) => ({ done: true, result })),
+        delay(SFACE_ADAPTIVE_WAIT_MS).then(() => ({ done: false }))
+      ]);
+      if (raced.done) {
+        record.sface = raced.result;
+      } else {
+        record.sface = { status: 'pending' };
+        await saveRecord(Object.assign({}, record)); // persist the pending marker immediately - a reader (console/employee app) must never see no sface field at all while the background verify is still running
+      }
+    }
+  }
+
   return { ok: true, record, debug: buildDebugPayload({ faceResult, liveness }) };
 }
 

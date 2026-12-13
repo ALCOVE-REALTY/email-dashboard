@@ -176,6 +176,37 @@ async function listSuspectedFromPunchRecords(lim) {
   }));
 }
 
+// Face B - async SFace verify queue (2026-12, direct instruction). Reads
+// punchService's own already-existing listRecords() the exact same way
+// listSuspectedFromPunchRecords (shadow-mode) already does - never a
+// second, parallel log of its own. "Under review" here NEVER means the
+// punch was rejected/voided - only that the background SFace re-check
+// disagreed with the original face-api accept, surfaced for HR to look at
+// (the existing Owner-only voidPunch action stays the only way a punch
+// itself is ever marked invalid).
+async function listSfaceUnderReviewFromPunchRecords(lim) {
+  const punchService = require('./punchService');
+  const all = await punchService.listRecords();
+  const underReview = all.filter((r) => r && r.sface && r.sface.status === 'under_review');
+  return underReview.slice(0, lim).map((r) => ({
+    kind: 'sface_under_review',
+    status: 'under_review',
+    at: new Date(r.serverTs).toISOString(),
+    after: { empCode: r.empCode, reason: r.sface.reason || null, punchId: r.id, type: r.type, dist: r.sface.dist != null ? r.sface.dist : null }
+  }));
+}
+
+// Console "N under review" red badge (direct instruction) - a plain live
+// count, same scope as listSfaceUnderReviewFromPunchRecords above (no
+// separate "cleared" state exists for an SFace flag any more than for the
+// pre-existing spoof-suspected/device-blocked flags below - HR reviews via
+// the Flagged Punches list itself, same as those).
+async function countSfaceUnderReview() {
+  const punchService = require('./punchService');
+  const all = await punchService.listRecords();
+  return all.filter((r) => r && r.sface && r.sface.status === 'under_review').length;
+}
+
 // HR-facing "Flagged" list - merges independently-sourced feeds into one
 // view HR reviews in one place: (1) a READ of the SAME rejection audit
 // trail punchService.js's own logRejection() already writes every HARD
@@ -183,11 +214,12 @@ async function listSuspectedFromPunchRecords(lim) {
 // rejection never creates a punch record at all, so the audit trail is the
 // only place it can ever be read from), (2) shadow-mode SUSPECTED punches,
 // read directly off the real punch records themselves (see
-// listSuspectedFromPunchRecords above - never the audit trail), and (3)
+// listSuspectedFromPunchRecords above - never the audit trail), (3)
 // deviceBindingService's own blocked-login-attempt log (FINAL DEVICE RULE,
-// 2026-12 - a login from an unrecognized/already-claimed device). No
-// source here is a second, parallel log of its own - this function only
-// reads and merges what each already writes/stores.
+// 2026-12 - a login from an unrecognized/already-claimed device), and (4)
+// Face B's own SFace "under review" punches (listSfaceUnderReviewFromPunchRecords
+// above). No source here is a second, parallel log of its own - this
+// function only reads and merges what each already writes/stores.
 async function listFlaggedPunches(limit) {
   const lim = limit || 200;
   // Lazy require (not a top-level one) - punchService.js already requires
@@ -195,16 +227,17 @@ async function listFlaggedPunches(limit) {
   // circular; by the time this function actually RUNS both modules are
   // already fully loaded, so this is always safe.
   const punchService = require('./punchService');
-  const [rejectionEntries, suspected, deviceEntries, blockedRecords, lockedRecords] = await Promise.all([
+  const [rejectionEntries, suspected, sfaceUnderReview, deviceEntries, blockedRecords, lockedRecords] = await Promise.all([
     settingsAuditLog.listSettingsAudit(REJECTION_AUDIT_GROUP, lim),
     listSuspectedFromPunchRecords(lim),
+    listSfaceUnderReviewFromPunchRecords(lim),
     deviceBindingService.listBlockedLoginAttempts(lim),
     listCurrentlyBlocked(),
     punchService.listCurrentlyLocked()
   ]);
   const spoof = rejectionEntries.filter((e) => e && e.after && isSpoofReason(e.after.reason)).map((e) => Object.assign({ kind: 'spoof' }, e));
   const device = deviceEntries.map((e) => Object.assign({ kind: 'device' }, e));
-  const historical = spoof.concat(suspected).concat(device).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, lim);
+  const historical = spoof.concat(suspected).concat(sfaceUnderReview).concat(device).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, lim);
   // Every currently-blocked/currently-cooldown-locked employee is ALWAYS
   // included, never subject to the historical-log cap above - a block or
   // an active cooldown is a durable/live state, not a log entry that
@@ -258,5 +291,5 @@ async function voidPunch(punchId, reason, by) {
 module.exports = {
   isBlocked, getBlock, blockEmployee, unblockEmployee, recordSpoofRejection,
   listFlaggedPunches, listCurrentlyBlocked, clearFlag, isSpoofReason, isSuspectedSpoofReason, spoofBlockThreshold,
-  voidPunch
+  voidPunch, countSfaceUnderReview
 };
