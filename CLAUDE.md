@@ -287,6 +287,19 @@ tag + parallel work" section for the rollback point and the full task split.
 6. Merge: main session only - merge an agent's branch in → full gate → commit
    on a clean pass, revert the merge on failure. Neither agent ever merges into
    `feature/attendance-payroll` itself.
+   **Agent-commit handoff (2026-12-13, direct instruction)** - an agent's own
+   permission-mode classifier may repeatedly deny its `git commit`, even for its
+   own finished, staged work in its own worktree. When that happens the agent
+   must NOT keep retrying or escalate its own permissions - it leaves the work
+   staged (never uncommitted-and-unstaged, never abandoned) and reports the
+   blocker. The main session then reviews that staged diff itself (security/
+   data-flow rules the feature touches, e.g. photo-never-stored, dual-template
+   convention, the agent's own quality gate having actually passed) and, if it
+   checks out, commits it IN THE AGENT'S OWN WORKTREE on the agent's behalf -
+   this is reviewed-and-approved work being committed, never a rubber stamp or
+   permission laundering. Any real problem found in review is reported to
+   Subhodeep, not silently fixed by the main session. The merge-in/full-gate/
+   commit sequence above still applies unchanged after that.
 7. Push / merge to main / deploy: Subhodeep's explicit OK only, same as always -
    this applies to both agents, with zero exception.
 8. Each agent reports a short status twice a day (what's done, what's left, any
