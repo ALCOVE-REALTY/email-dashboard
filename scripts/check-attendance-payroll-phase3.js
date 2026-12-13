@@ -40,6 +40,7 @@ function fakeRes() {
     send(body) { this._sent = body; return this; },
     sendFile(filePath) { this._sentFile = filePath; return this; },
     redirect(url) { this._redirectedTo = url; return this; },
+    end() { return this; },
     _headers: headers
   };
 }
@@ -915,15 +916,15 @@ async function main() {
     console.log('='.repeat(70));
     console.log('FACE_SECURITY.md #3 (2026-12-13, direct instruction) - server-side desktop User-Agent enforcement on POST /punch (the client\'s own isMobileUA() check is UX only, a modified client could lie)');
     console.log('='.repeat(70));
-    await checkAsync('GET /api/attendx/debug-flags reports debugPunch:false by default (AP_LOCAL_STORE force-cleared for every test suite, same as a real production process would see)', async () => {
+    await checkAsync('GET /api/attendx/debug-flags is a plain 404 with NO body at all by default (AP_LOCAL_STORE force-cleared for every test suite, same as a real production process would see) - not even a debugPunch:false is exposed, so a production client/attacker learns nothing about this mechanism existing', async () => {
       const res = await callAttendxRoute(attendxRoutes, 'get', '/debug-flags', {});
-      return res.body.debugPunch === false;
+      return res.status === 404 && res.body === null && res.sent === null;
     });
-    await checkAsync('GET /api/attendx/debug-flags reports debugPunch:true once AP_LOCAL_STORE=1 is set (non-production) - the SAME real flag the server-side punch gate below reads', async () => {
+    await checkAsync('GET /api/attendx/debug-flags reports ONLY {debugPunch:true} once AP_LOCAL_STORE=1 is set (non-production) - the SAME real flag the server-side punch gate below reads, no other field in the body', async () => {
       process.env.AP_LOCAL_STORE = '1';
       try {
         const res = await callAttendxRoute(attendxRoutes, 'get', '/debug-flags', {});
-        return res.body.debugPunch === true;
+        return res.status === 200 && res.body.debugPunch === true && Object.keys(res.body).length === 1;
       } finally {
         delete process.env.AP_LOCAL_STORE;
       }

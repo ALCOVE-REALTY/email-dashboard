@@ -78,7 +78,16 @@ router.get('/demo.css', (req, res) => {
 // of truth (punchService.debugPunchEnabled() - AP_LOCAL_STORE=1 AND
 // non-production), never a client-side hostname guess. No auth needed (same
 // posture as /demo.css above) - reveals nothing about any employee or data.
+// Production (AP_LOCAL_STORE unset) gets a plain 404 - not even the shape of
+// this route (let alone a real boolean value) is exposed there, so a
+// production client/attacker learns nothing about a debug-mode mechanism
+// existing at all (direct instruction, 2026-12). attendx.js's own
+// debugPunchAllowed() already fails closed (false) on ANY fetch/parse error,
+// so a 404-with-no-body degrades to the exact same safe default it already
+// handles - no client-side change needed. Local (AP_LOCAL_STORE=1) returns
+// ONLY the one boolean field below, nothing else.
 router.get('/debug-flags', (req, res) => {
+  if (!apStore.isLocalStoreEnabled()) { res.status(404).end(); return; }
   res.json({ debugPunch: punchService.debugPunchEnabled() });
 });
 router.get('/bridge-write.js', employeeAuthService.requireEmployeeAuth, (req, res) => {
