@@ -783,3 +783,87 @@ Either option needs its own impact check before being built (it touches
 `PUNCHES` - `getDaysRaw`'s own `const real=PUNCHES.some(...)` check in particular
 needs to keep working correctly for a date outside the bridged window). Tracked
 here so it isn't rediscovered cold during a real go-live load test.
+
+## FULL GO-LIVE LIST (2026-12-13, direct instruction - supersedes the 2026-12-11
+"Pending work list" above as the live tracker; that list is kept as history, not
+deleted)
+
+Status snapshot at time of writing (confirmed via `git log` + source checks, not
+just this doc's own prose, since several sections above had gone stale):
+**already DONE and merged into `feature/attendance-payroll`** - C14 groups 1-6
+(Shift Rules/Holidays/Office Locations/Face+Matching/Access/Policy write-hooks),
+C15 (real-data-only + Audit Trail), C16 (Device Management), D23/D23b, D24
+(AttendX spinners/background-sync surface), Item A (bulk photo registration),
+Face B (async SFace verify queue, full client+server+Flagged-punches+"Under
+review"), FACE_SECURITY #3/#4/#5(basic)/#9, the production `debug-flags` 404
+hardening, dual-template SFace single+bulk registration, the 4 SQL normalized
+stores + generic KV adapter + pilot SQL KV-adapter setup (merged, `AP_KV_SQL_ENABLED`
+flag default OFF), Bulk Assign items 1-5, Attendance Report, Leave-overlay fix,
+Outdoor Access collapse-bug fix. **`FACE_SECURITY.md`'s own Summary table (#1,
+#4) is STALE** - says #1 "SFace PLANNED" and #4 "MISSING", both actually DONE -
+needs a quick table refresh (15 min, docs-only, bundle with the next FACE_SECURITY
+touch).
+
+### A. Pilot-blocking (must finish before the 5-7 person pilot starts)
+
+| # | Item | Status | Owner | ETA |
+|---|---|---|---|---|
+| A1 | Worktree rebase (Agent 2/UI onto current `feature/attendance-payroll`) | IN PROGRESS (this session) | Main | <1 hr |
+| A2 | SQL real connectivity test - IT's actual MySQL, from the real office network (not just remote/test creds) | NOT STARTED - external dependency, needs IT to give network access/confirm reachability | Main (+ IT) | 2-4 hrs once IT gives access - **timing depends on IT, not on us** |
+| A3 | Pilot deploy - set the 6 `AP_*`/`pilot_ap_` env vars in the Alcove Deploy dashboard (names only, never a secret value from this session), confirm container boots against `pilot_ap_*` tables | NOT STARTED (depends on A2) | Subhodeep (env vars) + Main (verify) | 2-3 hrs after A2 |
+| A4 | Pilot data backup - `pilot_ap_*` lives in MySQL now, NOT covered by the existing Redis/subh-store daily backup (checked - that backup only sweeps the KV/Upstash store). Needs at minimum a scheduled `mysqldump`/CSV export of `pilot_ap_*` before 5-7 real people's data exists there | NOT STARTED - genuine gap found this round | Main | 0.5 day |
+| A5 | SUBH/WI regression check (per the Go-live checklist item 7: SUBH WhatsApp reply+ID flow manual retest; WI's other sections click-tested; `git diff main...feature/attendance-payroll --stat` outside the AP path shown to Subhodeep) | NOT YET RE-RUN this round (branch has moved a lot since it was last done) | Main | 0.5 day |
+| A6 | Setup status card (office location count, face-registered %, shift-assign coverage) - recommended before trusting 5-7 real people's setup, not a hard blocker | NOT STARTED | Main | 0.5 day |
+
+**Pilot-ready ETA**: the Claude-side work above (A1, A4, A5, optionally A6) is
+~1.5-2 days of engineering, but **A2 (IT/office-network SQL access) is the real
+pacing item** - its timing is not in our control. If IT can confirm access in the
+next 1-2 days, **pilot-ready by ~2026-12-16/17**. Every day A2 slips, pilot start
+slips by the same amount.
+
+### B. Not pilot-blocking, but needed before FULL go-live
+
+| # | Item | Status | Owner | ETA |
+|---|---|---|---|---|
+| B1 | C19 (style-parity gap list + fix, per-view, no sign-off needed) → C20 (screenshot acceptance, exact-match bar) → C21 (WI menu mount, diff shown to Subhodeep before applying) | B1a: worktree just rebased, Agent 2 resuming full audit now; B1b/c not started | Agent 2 (UI) for C19 fixes; Main for C20 screenshot pass + C21 mount (shown for approval) | 2-3 days |
+| B2 | FACE_SECURITY #2a - step-up challenge wired into default mode, borderline band only | NOT STARTED - **starting now in Main session, parallel to Agent 2's C19** | Main | 2-4 hrs |
+| B3 | FACE_SECURITY #10 - Mask/sunglasses detection | MISSING | Main | 4-5 hrs |
+| B4 | FACE_SECURITY #12 - Registration quality gate, 3-angle flow | PARTIAL | Main (or Agent 2 if C19 finishes first) | ~1 day |
+| B5 | FACE_SECURITY #16 - Attack regression suite, index + finalize | PARTIAL (ongoing) | Main | 2-3 hrs |
+| B6 | FACE_SECURITY #17 - Weekly metrics (minimal go-live version; real alerting is post-pilot) | MISSING | Main | 3 hrs |
+| B7 | FACE_SECURITY.md Summary table refresh (#1, #4 stale rows) | Quick docs fix | Main | 15 min |
+| B8 | SQL full production switch - migrate pilot's real employees into real `ap_*` tables (separate explicit-OK step + backup), drop `pilot_ap_*` (`000_drop_pilot_ap_tables.sql`), wire the 18 `ap_*Service.js` modules' `require()`-swap to the SQL-backed versions, flip `AP_KV_SQL_ENABLED=1` for production | Adapter built+merged; NOT wired/switched; migration not run | Main (+ Agent 1/SQL if still active, else absorbed into Main) | 0.5-1 day + explicit OK |
+| B9 | Leave opening balance Excel import (new upload endpoint: emp code/PL/SL/CL columns, Payroll/Owner-only, `settingsAuditLog` audit) - needs a license/cost check on an xlsx-parsing library first (Tech rules) | NOT STARTED | Main | 0.5-1 day |
+| B10 | `ap-reset-transactional.js` (local dev store reset, backup-first, dry-run default) + Setup status card (if not already done at A6) | NOT STARTED | Main | 0.5-1 day |
+| B11 | Deploy + rollback plan (how AP code reaches the Alcove Deploy container; rollback = revert commit / flip `AP_KV_SQL_ENABLED` off; confirm no port-3000/prod-store risk) | NOT WRITTEN | Main | 0.5 day |
+| B12 | Xeon benchmark script for IT (CPU/RAM profile of the real punch pipeline - SFace+liveness - under simulated load, for container sizing) - scope to be confirmed with Subhodeep before building | NOT STARTED | Main | 0.5 day |
+| B13 | Parent `.env`/`.env.local`/`.env.example` cleanup check (stale/unused keys before go-live) | NOT STARTED | Main | 1-2 hrs |
+| B14 | Final 3x consecutive clean full gate, right before merging `feature/attendance-payroll` → `main` (standing cadence rule, not new work - just the final checkpoint) | Standing rule, runs on go-live day | Main | ~20 min (3 gate runs) |
+| B15 | FACE_SECURITY #2b (spoofMode → enforce), #5 remainder (speed-jump + geo-IP), #11 (appearance drift), #14 (twin near-match) | Explicitly deferred - "Pilot-er por", data-gated by the pilot's own shadow-mode results (A8) | Main | ~1 day, AFTER 1-2 weeks of pilot data |
+
+**Full go-live ETA**: B1-B14 is ~5-6 days of engineering (B1 and B2-B7 run in
+parallel, Agent 2 + Main), but go-live must still wait out the **1-2 week pilot
+observation window** (A8's own requirement - real shadow-mode data needed before
+flipping `spoofMode` to enforce and finalizing face thresholds for the full
+population) and whatever time B8's SQL production migration + B2's step-up pass
+need signed off. Engineering work can mostly finish DURING the pilot window, not
+after it - so the pilot's own calendar length is the real pacing constraint, not
+engineering throughput.
+
+**Day-wise estimate (from today, 2026-12-13, assuming A2/IT access lands within
+1-2 days):**
+- **Pilot-ready: ~2026-12-16/17** (3-4 calendar days out) - gated on IT's SQL/
+  office-network access (A2); everything else in bucket A is in our control and
+  faster.
+- **Pilot runs: ~2026-12-17 through ~2026-12-31** (1-2 weeks, per A8's own data-
+  gating requirement) - B1-B14 engineering work happens DURING this window, in
+  parallel with the pilot itself.
+- **Full go-live: ~2027-01-02 to 2027-01-07**, assuming the pilot's own data
+  looks clean and no new blocker surfaces. The two biggest sources of slip: (1)
+  IT's SQL/office-network timing (A2) pushing the whole chain right, (2) C19/C20's
+  screenshot-acceptance pass (B1) historically being the least predictable single
+  piece of this project (explicit "exact match, no close-enough" bar, re-fix-and-
+  re-screenshot on any miss).
+
+This section itself to be kept updated (not re-written from scratch) as each
+item above closes out, same convention as the rest of this file.
