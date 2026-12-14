@@ -1571,3 +1571,57 @@ chhilo) + visual screenshot. `scripts/check-attendance-payroll-demo-sync.js` —
 (`demo.css`/`demo-engine.js` kono byte touch hoyni). `scripts/check-attendance-payroll-
 console-bridge.js` — PASS (`/console-preview` route still real file sendFile kore, filename
 change hoyni).
+
+### Payroll Run Phase 2 guard (demo-local fake-save risk)
+`apConsoleBridgeService.js`'s nijer header comment + `check-attendance-payroll-console-
+write-bridge.js`'s real seeded write-hook test confirm kore: Leave/WFH/Comp-off/Outdoor/
+Office-locations/Faces/Section-access-er real write-bridge ache ei console-e (Round 27+),
+kintu **Payroll Run (`V.payroll`, 8-step wizard)-er kono real write-bridge nei** — Save/Run
+click korle `S.payDone`/`S.locked` flip hoy, `toast()` fire hoy, CSV export hoy (shob client-
+side demo-state), kintu kichu-i persist hoy na — silent-data-loss-er moto risk, jemon
+Subhodeep flag korechilen.
+
+**Salary Master — EXIST KORE NA ei console-e** (important correction): `grep -in "salary"
+demo-engine.js` — shob hit CSV column label (`V.payroll`'s export function) othoba policy
+descriptive text ("Salary structure: Basic 50% + Flexi 50%", `V.policy`), kono distinct
+nav entry/view na (NAV_C-er 19-ta entry-r modhye "salary" bole kichu nei). "Salary Master"
+ache, kintu shudhu **OLD hand-built console-e** (`public/js/attendance-payroll.js`'s `apSalary`
+view, Round 25 table onujayi already write-hooked) — shei ekta alada, out-of-scope surface.
+
+**Guard mechanism** (hide entirely from nav, placeholder na — simpler, lower-risk):
+`public/attendx-demo/console-phase2-guard.js` (notun file, `<script>` tag diye
+`console-engine.js`'r `onload`-er por load, `console-bridge-write.js`-r AGE, same ordering
+convention) —
+1. `canSee` override (`var orig=canSee;canSee=function(id){if(id==='payroll')return false;
+   return orig(id)}`) — `canSee` ekta top-level `function` declaration (na `const`/`let`),
+   tai `window.canSee` hishebe reachable/reassignable, confirmed via
+   `check-attendance-payroll-console-write-bridge.js`'s nijer scoping-rule comment
+   ("`act` IS a window property... EMPS/LEAVES ... are NOT").
+2. **Side-effect fix** (na korle regression hoto): `NAV_C`-er `payroll` entry-i shudhu
+   `g:'Payroll & Reports'` group-label carry kore, `reports`/`org`/`audit` oi label
+   inherit kore shudhu `payroll`-r POR ashe bole — `payroll` hide korle label-i shei 3-ta
+   view theke silently chole jeto. Fix: `g` field `payroll` theke `reports`-e move kora
+   (NAV_C array mutate, `const` hoileo mutable).
+3. `render()` abar call kora (guard-er por) — `demo-engine.js`'r nijer script-er SHESH line
+   `render();` already ekbar call kore (script load-er shomoy, synchronous) — guard script
+   TOR POR e load hoy (`onload` chain-e), tai first paint-e Payroll Run tile ekbar
+   (sub-millisecond) dekha jete pare, guard-er nijer `render()` call-i সেটা thik kore.
+4. `canSee`-r safety-net (`renderWI()`'r nijer line: `if(ok&&S.view!=='hub'&&!(NAV_C.some(
+   ...)&&canSee(S.view)))S.view='hub'`) automatic `V.payroll()` call hote dey na — tai
+   alada placeholder view likhte হয়নি, "hide entirely" option-i সহজ।
+
+**Verification (screenshot):** Hub view-e "PAYROLL & REPORTS" group-er nicher 3-ta
+(Reports/Organisation/Audit Trail) ache, **Payroll Run tile nei** — group label thik
+thakche. `window.go('payroll')` call করলে o hub-ei fall back kore (wizard kokhono render hoy
+na).
+
+**Side-effect (noted, accepted — guessed wrong earlier, verified now):** "Payroll only"
+permission role-er `PERM_VIEWS`-e `['hrdash','payroll','reports','org']` — `payroll` hide
+hole-o oi user `hrdash`/`reports`/`org` 3-ta view-i dekhte pabe (na je "kichu-i dekhte pabe
+na" — eta আগে ekta na-verify-kora guess chhilo, ekhon সরাসরি code check kore confirm
+kora holo: graceful degradation, broken na).
+
+### Commit (C20 items 1+2)
+Files: `public/attendx-demo/console-wi-theme.css` (notun), `public/attendx-demo/console-
+phase2-guard.js` (notun), `src/views/attendance-payroll-console.html` (2-ta additive
+`<link>`/`<script>` tag), ei PROGRESS_REPORT entry.

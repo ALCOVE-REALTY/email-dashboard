@@ -65,9 +65,23 @@
       s.src = '/api/attendance/console-engine.js';
       s.onerror = function () { document.body.innerHTML = '<div style="padding:24px;font-family:sans-serif">Could not load the Attendance & Payroll console - check your WI login/section access.</div>'; };
       s.onload = function () {
-        var w = document.createElement('script');
-        w.src = '/api/attendance/console-bridge-write.js';
-        document.body.appendChild(w);
+        // Phase 2 guard (hides Payroll Run - no write-bridge for it yet,
+        // see console-phase2-guard.js's own header) must run before the
+        // write bridge wires up save hooks for the OTHER groups, so any
+        // first paint of the hub is already corrected. Loading this is
+        // additive/non-critical - if it 404s for any reason, the write
+        // bridge (the critical path) must still load, so onerror continues
+        // the SAME chain onload would have, instead of leaving it stuck.
+        var w = function () {
+          var wr = document.createElement('script');
+          wr.src = '/api/attendance/console-bridge-write.js';
+          document.body.appendChild(wr);
+        };
+        var g = document.createElement('script');
+        g.src = '/attendx-demo/console-phase2-guard.js?v=1';
+        g.onload = w;
+        g.onerror = w;
+        document.body.appendChild(g);
       };
       document.body.appendChild(s);
     })();
