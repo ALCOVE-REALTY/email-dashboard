@@ -339,4 +339,30 @@ async function smembers(key) {
   return rows.map((r) => r.member);
 }
 
-module.exports = { get, set, del, mget, incr, sadd, srem, smembers };
+const rawExports = { get, set, del, mget, incr, sadd, srem, smembers };
+
+// AP_SQL_LOG_LATENCY=1 (2026-12, real-SQL pilot-readiness test round) -
+// opt-in, per-call timing for every method above, printed to stdout as
+// it happens (never buffered/aggregated here - a driver script watching
+// the output decides what to do with it). Zero effect, zero overhead
+// shape-wise when unset (the exact same functions are exported
+// unwrapped) - this never changes behavior or return values, only adds
+// a console.log beside each real call.
+function withLatencyLogging(fns) {
+  if (process.env.AP_SQL_LOG_LATENCY !== '1') return fns;
+  const wrapped = {};
+  Object.keys(fns).forEach((name) => {
+    wrapped[name] = async function (...args) {
+      const startedAt = process.hrtime.bigint();
+      try {
+        return await fns[name](...args);
+      } finally {
+        const ms = Number(process.hrtime.bigint() - startedAt) / 1e6;
+        console.log('[ap-sql-latency] ' + name + '(' + (args[0] != null ? JSON.stringify(String(args[0])) : '') + ') ' + ms.toFixed(1) + 'ms');
+      }
+    };
+  });
+  return wrapped;
+}
+
+module.exports = withLatencyLogging(rawExports);
