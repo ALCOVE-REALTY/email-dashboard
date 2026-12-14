@@ -484,6 +484,21 @@ wfDrawer.addEventListener('click', (e) => {
   if (window.__hrAssistantPanelIsOpen && window.__hrAssistantPanelIsOpen() && window.__hrAssistantClosePanel) {
     window.__hrAssistantClosePanel();
   }
+  // Attendance & Payroll (2026-12, pilot minimal fix - C21 minimal
+  // version) - opens the real demo-copy console directly instead of the
+  // old hand-built #attendancePayrollView section. That section's own
+  // markup is left untouched in workforce.html (not deleted) but is no
+  // longer reachable from the drawer - nothing else here calls
+  // setView('attendancePayroll', ...) anymore. The console route itself
+  // (attendancePayrollRoutes.js's own gateView + sectionAccessService
+  // check) already 403s anyone without an active grant; the drawer item
+  // itself also stays `hidden` unless __apInitDrawerAccess found one, so
+  // this is gated twice over, unchanged from before.
+  if (btn.dataset.view === 'attendancePayroll') {
+    closeDrawer();
+    window.location.href = '/api/attendance/console-preview';
+    return;
+  }
   // A drawer pick is always a fresh top-level entry point - its own back
   // button should go straight to the Dashboard, not resume some unrelated
   // drill-down chain left over from before the drawer was opened.

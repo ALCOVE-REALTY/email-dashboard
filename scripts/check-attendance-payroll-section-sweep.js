@@ -98,13 +98,31 @@ async function main() {
   await page.goto(base + '/workforce.html', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(500);
 
-  // 1. Confirm the real navigation chain (menu -> drawer item -> hub) works at all.
+  // 1. Confirm the drawer item now opens the real demo-copy console
+  // directly (C21 minimal fix, 2026-12 - public/workforce.js's drawer
+  // click handler) instead of revealing the old hand-built hub - that
+  // hub's own markup stays in workforce.html (not deleted) but is no
+  // longer reachable from the drawer, by design.
+  await page.route('**/api/attendance/console-preview', (route) => {
+    route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>console-preview stub</h1>' });
+  });
   await page.click('#menuBtn');
   await page.waitForTimeout(100);
   await page.click('#apDrawerItem');
   await page.waitForTimeout(300);
+  const drawerNavigatesToConsole = page.url().includes('/api/attendance/console-preview');
+  console.log('Drawer item navigates straight to /api/attendance/console-preview:', drawerNavigatesToConsole);
+
+  // Back to a fresh workforce.html load - the REST of this sweep exercises
+  // the hand-built console's own internal tile navigation directly via
+  // window.setView(), independent of the drawer (still present, still
+  // worth keeping non-broken even though it's no longer the live path).
+  await page.goto(base + '/workforce.html', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => window.setView && window.setView('attendancePayroll', { resetHistory: true }));
+  await page.waitForTimeout(300);
   const hubVisible = await page.$eval('#attendancePayrollView', (el) => !el.hidden).catch(() => false);
-  console.log('Hub view reachable via menu -> drawer item:', hubVisible);
+  console.log('Hub view still reachable via direct window.setView (unchanged mechanism):', hubVisible);
 
   // 2. Confirm every hub tile is clickable and actually switches the view
   //    (this is the exact mechanism the original dead-tile bug would break).
@@ -221,9 +239,9 @@ async function main() {
   await browser.close();
   server.close();
 
-  const failed = errorCausingClicks.length > 0 || brokenTiles.length > 0 || !hubVisible || offScreenSheets.length > 0;
+  const failed = errorCausingClicks.length > 0 || brokenTiles.length > 0 || !hubVisible || offScreenSheets.length > 0 || !drawerNavigatesToConsole;
   if (failed) {
-    console.log('FAIL: sweep found a JS error, a broken tile, an unreachable hub, or an off-screen sheet.');
+    console.log('FAIL: sweep found a JS error, a broken tile, an unreachable hub, an off-screen sheet, or the drawer not navigating to the real console.');
     process.exitCode = 1;
   } else {
     console.log('PASS: no click in any Attendance & Payroll view threw a JS error, every tile opened its view.');
