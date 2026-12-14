@@ -40,6 +40,10 @@ async function main() {
 
   const salaryService = require('../src/attendancePayroll/salaryService');
   salaryService.grossInForce = async () => 42000;
+  // N+1 FIX (2026-12) - buildConsoleEmps now calls grossInForceBatch()
+  // (one batched mget call) instead of grossInForce() per employee -
+  // mock the batch entry point too, same fixed 42000 for every employee.
+  salaryService.grossInForceBatch = async (empCodes) => new Map((empCodes || []).map((c) => [c, 42000]));
 
   const departmentService = require('../src/attendancePayroll/departmentService');
   const origManagerAccess = departmentService.managerAccessDepartmentsFor;

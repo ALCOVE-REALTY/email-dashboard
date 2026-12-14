@@ -82,9 +82,20 @@ async function buildConsoleEmps(list, includeSalary) {
   const todayYmd = payCycleService.ymd(new Date());
   const cycleStart = payCycleService.ymd(payCycleService.cycleStartForDate(new Date()));
   const nameToId = new Map(list.map((e) => [String(e.name || '').trim().toLowerCase(), e.employeeId]));
+  // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round):
+  // - salary: ONE batched mget (grossInForceBatch) instead of one
+  //   grossInForce() call PER employee.
+  // - policy: ONE listVersions() fetch, threaded into every policyOf()
+  //   call below (its own cachedVersions param, same pattern as
+  //   reportsService's evalRange fix) instead of each employee's
+  //   policyOf() independently re-fetching the same, date-scoped-only,
+  //   request-wide-constant version list.
+  const empCodes = list.map((e) => e.employeeId);
+  const grossByEmp = includeSalary ? await salaryService.grossInForceBatch(empCodes, cycleStart).catch(() => new Map()) : new Map();
+  const allRuleVersions = await ruleVersionEngine.listVersions().catch(() => []);
   return Promise.all(list.map(async (e) => {
-    const gross = includeSalary ? await salaryService.grossInForce(e.employeeId, cycleStart).catch(() => null) : null;
-    const policy = await ruleVersionEngine.policyOf(e.employeeId, todayYmd).catch(() => null);
+    const gross = includeSalary ? (grossByEmp.has(e.employeeId) ? grossByEmp.get(e.employeeId) : null) : null;
+    const policy = await ruleVersionEngine.policyOf(e.employeeId, todayYmd, allRuleVersions).catch(() => null);
     const mgrId = (e.reportingDoer && nameToId.get(String(e.reportingDoer).trim().toLowerCase())) || e.employeeId;
     return {
       id: e.employeeId, name: e.name || e.employeeId, desig: e.designation || '', dept: e.department || '',
@@ -147,8 +158,14 @@ async function buildTemplatedConsoleScript(hrEmail) {
   const hrUsers = await buildHrUsers(employees).catch(() => []);
 
   const leaveRequestService = require('./leaveRequestService');
-  const leaveRows = await Promise.all(empCodes.map((c) => leaveRequestService.listForEmployee(c).catch(() => [])));
-  const leaves = leaveRows.flat().map((l) => ({
+  // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round): ONE
+  // listRecords() fetch (the full leave-requests table) instead of one
+  // listForEmployee() call PER employee, each independently re-fetching
+  // and re-scanning the exact same full table. Filtered in JS instead.
+  const wantLeaveCodes = new Set(empCodes);
+  const allLeaveRows = await leaveRequestService.listRecords().catch(() => []);
+  const leaveRows = allLeaveRows.filter((l) => wantLeaveCodes.has(l.empCode));
+  const leaves = leaveRows.map((l) => ({
     id: l.id, emp: l.empCode, type: l.type, ses: l.session, from: l.from, to: l.to, days: l.days,
     reason: l.reason, plan: l.workPlan, status: l.status, applied: payCycleService.ymd(new Date(l.appliedAt)),
     trail: (l.trail || []).map((t) => ({ s: t.s, by: t.by, at: new Date(t.at).toLocaleString('en-IN') }))

@@ -119,6 +119,28 @@ async function getMeta(empCode) {
     return typeof raw === 'string' ? JSON.parse(raw) : raw;
   } catch (err) { return null; }
 }
+
+// N+1 FIX (2026-12, pilot-blocking - real-SQL latency round) - batched
+// equivalent of getMeta() for many employees in ONE store round-trip
+// (mget already supports many keys in a single call) instead of one
+// getMeta() -> .get() per employee. Returns a Map empCode -> meta (or
+// null, same as getMeta for an employee with no template) - every
+// existing single-employee getMeta() caller is completely unchanged.
+async function getMetaBatch(empCodes) {
+  const out = new Map();
+  if (!empCodes || !empCodes.length) return out;
+  const redis = getClient();
+  if (!redis) { empCodes.forEach((c) => out.set(c, null)); return out; }
+  let raws;
+  try { raws = await redis.mget(...empCodes.map((c) => PREFIX + c)); }
+  catch (err) { empCodes.forEach((c) => out.set(c, null)); return out; }
+  empCodes.forEach((empCode, i) => {
+    let meta = null;
+    try { const raw = raws[i]; meta = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null; } catch (err) { meta = null; }
+    out.set(empCode, meta);
+  });
+  return out;
+}
 async function listMeta() {
   const redis = getClient();
   if (!redis) return [];
@@ -138,8 +160,16 @@ async function listMeta() {
 // time) - multi-template (up to MAX_TEMPLATES_PER_EMPLOYEE) never loosens
 // this: the BEST (closest) match across every other employee's every
 // template still wins.
-async function findNearestOther(descriptor, excludeEmpCode) {
-  const all = await listMeta();
+// N+1 FIX (2026-12, pilot-blocking - real-SQL latency round) - optional
+// `cachedAllMeta` (the exact shape listMeta() returns), used instead of
+// a fresh listMeta() call (a full company-wide template scan) when
+// supplied. verifyMatchBestOfN calls this once per captured live frame
+// (3+ times per punch) - fetching listMeta() ONCE before that loop and
+// threading it through here turns 3 full-table scans into 1. Every
+// other existing caller (unchanged - omits it) gets the exact same live
+// listMeta() fetch as before, byte-identical behavior.
+async function findNearestOther(descriptor, excludeEmpCode, cachedAllMeta) {
+  const all = cachedAllMeta || await listMeta();
   let best = null;
   for (const raw of all) {
     const meta = normalizeMeta(raw);
@@ -367,6 +397,9 @@ async function verifyMatchBestOfN(empCode, liveDescriptors, threshold) {
   const meta = normalizeMeta(await getMeta(empCode));
   if (!meta || !meta.templates.length) return { ok: false, error: 'Face not registered.' };
   const ownTemplates = meta.templates.map((t) => decryptDescriptor(t.templateEncrypted));
+  // N+1 FIX (2026-12, pilot-blocking) - fetch ONCE before the frame loop
+  // below (was: findNearestOther's own fresh listMeta() call per frame).
+  const allMetaForBatch = await listMeta();
   const frames = [];
   for (const liveDescriptor of liveDescriptors) {
     let distance = Infinity;
@@ -374,7 +407,7 @@ async function verifyMatchBestOfN(empCode, liveDescriptors, threshold) {
       const d = descriptorDistance(liveDescriptor, template);
       if (d < distance) distance = d;
     }
-    const nearestOther = await findNearestOther(liveDescriptor, empCode);
+    const nearestOther = await findNearestOther(liveDescriptor, empCode, allMetaForBatch);
     const matchesOtherInstead = Boolean(nearestOther && nearestOther.distance < distance && nearestOther.distance < threshold);
     frames.push({
       distance,
@@ -441,8 +474,10 @@ async function templateForensics(empCode) {
 // for HR, never whether it's accepted/rejected.
 const SFACE_FRAME_CONSISTENCY_THRESHOLD = 0.65;
 
-async function findNearestOtherSface(embedding, excludeEmpCode) {
-  const all = await listMeta();
+// N+1 FIX (2026-12, pilot-blocking) - same optional cachedAllMeta
+// pattern as findNearestOther above.
+async function findNearestOtherSface(embedding, excludeEmpCode, cachedAllMeta) {
+  const all = cachedAllMeta || await listMeta();
   let best = null;
   for (const raw of all) {
     const meta = normalizeMeta(raw);
@@ -467,6 +502,9 @@ async function verifySfaceBestOfN(empCode, embeddings, threshold) {
   const meta = normalizeMeta(await getMeta(empCode));
   if (!meta || !meta.sfaceTemplates.length) return { ok: false, error: 'No SFace template registered for this employee.' };
   const ownEmbeddings = meta.sfaceTemplates.map((t) => decryptDescriptor(t.templateEncrypted));
+  // N+1 FIX (2026-12, pilot-blocking) - fetch ONCE before the frame loop
+  // below, same fix as verifyMatchBestOfN above.
+  const allMetaForSfaceBatch = await listMeta();
   const frames = [];
   for (const liveEmbedding of embeddings) {
     let distance = Infinity;
@@ -474,7 +512,7 @@ async function verifySfaceBestOfN(empCode, embeddings, threshold) {
       const d = faceRecognitionService.cosineDistance(liveEmbedding, template);
       if (d < distance) distance = d;
     }
-    const nearestOther = await findNearestOtherSface(liveEmbedding, empCode);
+    const nearestOther = await findNearestOtherSface(liveEmbedding, empCode, allMetaForSfaceBatch);
     const matchesOtherInstead = Boolean(nearestOther && nearestOther.distance < distance && nearestOther.distance < threshold);
     frames.push({
       distance,
@@ -516,7 +554,7 @@ module.exports = {
   DUPLICATE_DISTANCE_THRESHOLD, DESCRIPTOR_LENGTH, MAX_TEMPLATES_PER_EMPLOYEE,
   FRAME_IDENTITY_CONSISTENCY_THRESHOLD, SFACE_FRAME_CONSISTENCY_THRESHOLD,
   descriptorDistance, validateDescriptor, normalizeMeta,
-  listMeta, getMeta, registerFace, removeFace, findNearestOther, verifyMatch, verifyMatchBestOfN,
+  listMeta, getMeta, getMetaBatch, registerFace, removeFace, findNearestOther, verifyMatch, verifyMatchBestOfN,
   assessFrameIdentityConsistency,
   templateForensics,
   computeSfaceTemplateFromPhoto, decryptDescriptor,

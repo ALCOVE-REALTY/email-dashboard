@@ -39,8 +39,17 @@ function minutesFromMidnight(shiftDate, serverTs) {
 // no more per-IN/OUT pairing and no cap on how many punches a day can
 // have; extra INs in between are irrelevant to the calculation (only the
 // very first one matters), same as every extra OUT except the last.
-async function getSessionsForDate(empCode, shiftDate) {
-  const rows = (await punchService.listForEmployee(empCode)).filter((r) => r.shiftDate === shiftDate).sort((a, b) => a.serverTs - b.serverTs);
+// N+1 FIX (2026-12, pilot-blocking - real-SQL latency round) - optional
+// `cachedPunches` (the exact shape punchService.listRecords() returns,
+// i.e. every employee's punches company-wide), used instead of a fresh
+// punchService.listForEmployee() call (its own full table scan) when
+// supplied - evalRange/evalDay thread this through from a caller that
+// already fetched it once for the whole request (reportsService). Every
+// other existing caller (unchanged - omits it) gets the exact same live
+// listForEmployee() fetch as before, byte-identical behavior.
+async function getSessionsForDate(empCode, shiftDate, cachedPunches) {
+  const all = cachedPunches ? cachedPunches.filter((r) => r.empCode === empCode) : await punchService.listForEmployee(empCode);
+  const rows = all.filter((r) => r.shiftDate === shiftDate).sort((a, b) => a.serverTs - b.serverTs);
   const firstInRow = rows.find((r) => r.type === 'IN');
   if (!firstInRow) return [];
   const lastOutRow = [...rows].reverse().find((r) => r.type === 'OUT' && r.serverTs > firstInRow.serverTs) || null;
@@ -64,8 +73,8 @@ function fiLo(sessions) {
 // "Attendance engine: holiday = off day... work earns Comp-off as per
 // the group rule"), independent of whatever shift the roster would
 // otherwise assign that day.
-async function resolveShiftForEngine(empCode, ds) {
-  const shift = await ruleVersionEngine.shiftOf(empCode, ds);
+async function resolveShiftForEngine(empCode, ds, cachedVersions) {
+  const shift = await ruleVersionEngine.shiftOf(empCode, ds, cachedVersions);
   if (!shift) return null;
   if (await apHolidaysService.isHoliday(ds)) {
     return Object.assign({}, shift, { off: true, holiday: true });
@@ -84,8 +93,8 @@ async function resolveShiftForEngine(empCode, ds) {
 //    -> HD (0.5 paid + 0.5 LOP), P-punch unaffected (just noted).
 // B. Holiday/weekly-off: approved WFH = auto Comp-off (full=1/half=0.5),
 //    o.co = max(WFH credit, worked-hours credit) - no double credit.
-async function applyWfhOverlay(empCode, ds, day, shift) {
-  const wf = await leaveRequestService.wfhApprovedRecordFor(empCode, ds);
+async function applyWfhOverlay(empCode, ds, day, shift, cachedLeave) {
+  const wf = await leaveRequestService.wfhApprovedRecordFor(empCode, ds, cachedLeave);
   if (!wf) return day;
   const d = day;
   const isFull = wf.session === 'full';
@@ -109,7 +118,7 @@ async function applyWfhOverlay(empCode, ds, day, shift) {
     return d;
   }
 
-  const halfLeave = await leaveRequestService.approvedHalfLeaveFor(empCode, ds);
+  const halfLeave = await leaveRequestService.approvedHalfLeaveFor(empCode, ds, cachedLeave);
   if (halfLeave) {
     d.status = 'WFH';
     d.split = { WFH: 0.5, L: 0.5 };
@@ -148,9 +157,9 @@ async function applyWfhOverlay(empCode, ds, day, shift) {
 // this function only ever handles the half-day blend, called from each of
 // evalDay's non-off-day return paths via applyOverlays below, same
 // calling convention as applyWfhOverlay.
-async function applyLeaveOverlay(empCode, ds, day, shift) {
+async function applyLeaveOverlay(empCode, ds, day, shift, cachedLeave) {
   if (shift.off) return day;
-  const halfLeave = await leaveRequestService.approvedHalfLeaveFor(empCode, ds);
+  const halfLeave = await leaveRequestService.approvedHalfLeaveFor(empCode, ds, cachedLeave);
   if (!halfLeave) return day;
   const d = day;
   d.lt = halfLeave.type;
@@ -174,9 +183,9 @@ async function applyLeaveOverlay(empCode, ds, day, shift) {
 // applyWfhOverlay's own half-WFH+half-leave branch (above) always
 // OVERWRITES whatever status applyLeaveOverlay already set when both an
 // approved half-WFH and an approved half-leave exist the same day.
-async function applyOverlays(empCode, ds, day, shift) {
-  await applyLeaveOverlay(empCode, ds, day, shift);
-  return await applyWfhOverlay(empCode, ds, day, shift);
+async function applyOverlays(empCode, ds, day, shift, cachedLeave) {
+  await applyLeaveOverlay(empCode, ds, day, shift, cachedLeave);
+  return await applyWfhOverlay(empCode, ds, day, shift, cachedLeave);
 }
 
 // Ported from the demo's own evalDay (see this file's header). `ctx`
@@ -186,10 +195,26 @@ async function applyOverlays(empCode, ds, day, shift) {
 // only (the §6a calculation table drives evalDay directly against known
 // {i,o} session fixtures, never real punches/assignments) - every real
 // call site omits it and gets the real getSessionsForDate(empCode, ds).
-async function evalDay(empCode, ds, ctx, sessionsOverride) {
+//
+// `prefetch` (2026-12, N+1 FIX, pilot-blocking - real-SQL latency round)
+// - optional {punches, leaveRequests, ruleVersions}, each the exact
+// shape its own listRecords()/listVersions() returns. When supplied,
+// every store lookup below reads from these in-memory arrays (filtered
+// in JS) instead of re-fetching from the store - a caller evaluating
+// many employees/dates in one request (reportsService.attendanceReportData's
+// evalRange loop) fetches each list ONCE for the whole request and
+// threads it through here, instead of every single evalDay call
+// re-scanning the whole punches/leave-requests/rule-version tables.
+// Omitted (every other existing caller, e.g. live punch evaluation,
+// overviewService's "Today" tile, payrollService) - byte-identical
+// behavior to before, each lookup does its own live fetch as always.
+async function evalDay(empCode, ds, ctx, sessionsOverride, prefetch) {
   ctx = ctx || { graceUsed: 0, graceAttempts: 0 };
-  const shift = await resolveShiftForEngine(empCode, ds);
-  const policy = await ruleVersionEngine.policyOf(empCode, ds);
+  const cachedVersions = prefetch && prefetch.ruleVersions;
+  const cachedLeave = prefetch && prefetch.leaveRequests;
+  const cachedPunches = prefetch && prefetch.punches;
+  const shift = await resolveShiftForEngine(empCode, ds, cachedVersions);
+  const policy = await ruleVersionEngine.policyOf(empCode, ds, cachedVersions);
   const r = { date: ds, status: 'NA', work: 0, late: false, lateMin: 0, grace: false, lateMark: false, ot: 0, co: 0, coWhy: '', reqOut: null, why: [] };
   if (!shift || !policy) { r.why.push('No shift/policy assigned for this date.'); return r; }
 
@@ -199,7 +224,7 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
   // Off-days are untouched by Leave (same as the half-day blend below) -
   // the day is already off regardless of any leave approved on it.
   if (!shift.off) {
-    const fullLeave = await leaveRequestService.approvedFullLeaveFor(empCode, ds);
+    const fullLeave = await leaveRequestService.approvedFullLeaveFor(empCode, ds, cachedLeave);
     if (fullLeave) {
       r.status = 'L';
       r.lt = fullLeave.type;
@@ -209,7 +234,7 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
     }
   }
 
-  const ses = fiLo(sessionsOverride || await getSessionsForDate(empCode, ds));
+  const ses = fiLo(sessionsOverride || await getSessionsForDate(empCode, ds, cachedPunches));
   const done = ses.filter((x) => x.o != null && x.o > x.i);
   const open = ses.filter((x) => x.o == null);
 
@@ -249,7 +274,7 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
     } else if (open.length) {
       r.why.push('Single punch on an off day - no hours, no Comp-off');
     }
-    return await applyOverlays(empCode, ds, r, shift);
+    return await applyOverlays(empCode, ds, r, shift, cachedLeave);
   }
 
   const sMin = t2m(shift.s);
@@ -260,12 +285,12 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
   // as shiftCode/inM/outM above. Nothing existing reads this.
   r.shiftEndMin = eMin;
 
-  if (!ses.length) { r.status = 'A'; r.why.push('No punch and no approved leave -> Absent'); return await applyOverlays(empCode, ds, r, shift); }
+  if (!ses.length) { r.status = 'A'; r.why.push('No punch and no approved leave -> Absent'); return await applyOverlays(empCode, ds, r, shift, cachedLeave); }
   const firstIn = ses[0].i;
   if (!done.length) {
     r.status = 'MP';
     r.why.push('Only IN punch - OUT missing -> counted as ' + ((policy.pxLop == null ? 1 : policy.pxLop) === 0.5 ? 'Half Day (0.5 LOP)' : 'Absent (1 LOP)') + ' as per policy (no regularization)');
-    return await applyOverlays(empCode, ds, r, shift);
+    return await applyOverlays(empCode, ds, r, shift, cachedLeave);
   }
   r.work = done.reduce((a, x) => a + Math.max(0, x.o - Math.max(x.i, sMin)), 0) / 60;
   r.reqOut = Math.max(firstIn, sMin) + shift.req * 60;
@@ -345,7 +370,7 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
       r.why.push('OT after required completion: ' + r.ot.toFixed(1) + 'h (report only, no Comp-off for this policy)');
     }
   }
-  return await applyOverlays(empCode, ds, r, shift);
+  return await applyOverlays(empCode, ds, r, shift, cachedLeave);
 }
 
 // Every calendar date in [fromYmd, toYmd] inclusive, ascending.
@@ -359,12 +384,15 @@ function dateRange(fromYmd, toYmd) {
 
 // evalDay for every date in a range, threading ONE grace-occasion
 // counter across the whole range (a cycle, normally) - handover §6c's
-// own "graceDays per cycle" semantics.
-async function evalRange(empCode, fromYmd, toYmd) {
+// own "graceDays per cycle" semantics. `prefetch` (N+1 FIX, 2026-12,
+// pilot-blocking - see evalDay's own comment) passes straight through to
+// every evalDay call in the loop - omitted, every date re-fetches live
+// as before (byte-identical to pre-fix behavior).
+async function evalRange(empCode, fromYmd, toYmd, prefetch) {
   const ctx = { graceUsed: 0, graceAttempts: 0 };
   const dates = dateRange(fromYmd, toYmd);
   const out = [];
-  for (const ds of dates) out.push(await evalDay(empCode, ds, ctx));
+  for (const ds of dates) out.push(await evalDay(empCode, ds, ctx, undefined, prefetch));
   return out;
 }
 

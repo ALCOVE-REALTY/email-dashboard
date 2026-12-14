@@ -50,6 +50,37 @@ async function grossEncryptedInForce(empCode, cycleStartYmd) {
   for (const r of revisions) { if (r.effectiveFrom <= cycleStartYmd) picked = r; }
   return picked;
 }
+
+// N+1 FIX (2026-12, pilot-blocking - real-SQL latency round) - batched
+// equivalent of grossInForce() for many employees in ONE store round-trip
+// (apStore's own mget already supports many keys in a single call) instead
+// of one grossInForce() -> listRevisionsRaw() -> .get() per employee.
+// Returns a Map empCode -> decrypted gross (or null, same as grossInForce
+// for an employee with no revision/decryption failure) - every existing
+// single-employee grossInForce()/grossEncryptedInForce() caller is
+// completely unchanged.
+async function grossInForceBatch(empCodes, cycleStartYmd) {
+  const out = new Map();
+  if (!empCodes || !empCodes.length) return out;
+  const redis = getClient();
+  if (!redis) { empCodes.forEach((c) => out.set(c, null)); return out; }
+  let raws;
+  try { raws = await redis.mget(...empCodes.map((c) => PREFIX + c)); }
+  catch (err) { empCodes.forEach((c) => out.set(c, null)); return out; }
+  empCodes.forEach((empCode, i) => {
+    let gross = null;
+    try {
+      const raw = raws[i];
+      const list = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : [];
+      const sorted = list.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+      let picked = null;
+      for (const r of sorted) { if (r.effectiveFrom <= cycleStartYmd) picked = r; }
+      if (picked) gross = cryptoUtil.decryptJson(KEY_ENV, picked.grossEncrypted);
+    } catch (err) { gross = null; }
+    out.set(empCode, gross);
+  });
+  return out;
+}
 async function grossInForce(empCode, cycleStartYmd) {
   const rev = await grossEncryptedInForce(empCode, cycleStartYmd);
   if (!rev) return null;
@@ -178,6 +209,6 @@ async function importBatch(validatedRows, by, importFileName) {
 
 module.exports = {
   listRevisionsRaw, listRevisionsDecrypted, listAllEmpCodes,
-  grossInForce, grossEncryptedInForce,
+  grossInForce, grossEncryptedInForce, grossInForceBatch,
   validateRow, validateBatch, addRevision, importBatch
 };

@@ -72,9 +72,16 @@ async function buildEmpsAndMgrMap(empCode) {
   const cycleStart = payCycleService.ymd(payCycleService.cycleStartForDate(new Date()));
   const ruleVersionEngine = require('./ruleVersionEngine');
 
+  // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round) - same
+  // batched-mget (salary) + fetch-once-and-thread (policy/ruleVersions)
+  // pattern as apConsoleBridgeService.buildConsoleEmps's own identical fix.
+  const colleagueCodes = colleagues.map((e) => e.employeeId);
+  const grossByEmp = await salaryService.grossInForceBatch(colleagueCodes, cycleStart).catch(() => new Map());
+  const allRuleVersions = await ruleVersionEngine.listVersions().catch(() => []);
+
   const emps = await Promise.all(colleagues.map(async (e) => {
-    const gross = await salaryService.grossInForce(e.employeeId, cycleStart).catch(() => null);
-    const policy = await ruleVersionEngine.policyOf(e.employeeId, todayYmd).catch(() => null);
+    const gross = grossByEmp.has(e.employeeId) ? grossByEmp.get(e.employeeId) : null;
+    const policy = await ruleVersionEngine.policyOf(e.employeeId, todayYmd, allRuleVersions).catch(() => null);
     return {
       id: e.employeeId,
       name: e.name || e.employeeId,
@@ -111,8 +118,16 @@ async function buildEmpsAndMgrMap(empCode) {
 
 async function buildPunchesFor(empCodes) {
   const all = [];
+  // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round): ONE
+  // listRecords() fetch (the full punches table, already sorted desc by
+  // serverTs) instead of one listForEmployee() call PER employee (each
+  // of which was independently re-fetching and re-sorting the exact
+  // same full table). Per-employee .slice(0,500) below replicates
+  // listForEmployee's own `{limit:500}` cap exactly - same data, same
+  // cap, same order, one store round-trip instead of N.
+  const everyRecord = await punchService.listRecords().catch(() => []);
   for (const empCode of empCodes) {
-    const rows = await punchService.listForEmployee(empCode, { limit: 500 }).catch(() => []);
+    const rows = everyRecord.filter((r) => r.empCode === empCode).slice(0, 500);
     for (const r of rows) {
       all.push({
         id: r.id, emp: r.empCode, type: r.type,
@@ -287,8 +302,15 @@ function buildPrior(empCodes) {
 // something the employee app itself ever calls.
 async function buildLadj(empCodes) {
   const leaveService = require('./leaveService');
-  const rows = await Promise.all(empCodes.map((c) => leaveService.listLedger({ empCode: c }).catch(() => [])));
-  return rows.flat().map((r) => ({
+  // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round): ONE
+  // listLedger({}) call (no empCode -> the full ledger table, same
+  // function, same sort order) instead of one call PER employee, each
+  // independently re-fetching the exact same full table and filtering
+  // server-side for just one empCode. Filtered in JS here instead.
+  const want = new Set(empCodes);
+  const allRows = await leaveService.listLedger({}).catch(() => []);
+  const rows = allRows.filter((r) => want.has(r.empCode));
+  return rows.map((r) => ({
     id: r.id, emp: r.empCode, type: r.type, days: r.days, remark: r.remark,
     by: r.by, on: payCycleService.ymd(new Date(r.at))
   }));
@@ -297,8 +319,12 @@ async function buildLadj(empCodes) {
 async function buildFaces(empCodes) {
   const faceTemplateService = require('./faceTemplateService');
   const faces = {};
+  // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round): ONE
+  // batched mget (getMetaBatch) instead of one getMeta() call PER
+  // employee.
+  const metaByEmp = await faceTemplateService.getMetaBatch(empCodes).catch(() => new Map());
   for (const empCode of empCodes) {
-    const meta = await faceTemplateService.getMeta(empCode).catch(() => null);
+    const meta = metaByEmp.get(empCode) || null;
     if (meta) {
       // by/q feed demo-engine.js's V.faces row() meta text ("<by> ·
       // <date> · quality <q>%") - before this, neither was ever set here,
@@ -395,8 +421,14 @@ async function buildTemplatedEngineScript(empCode) {
   const { emps, me, myHod, myReports } = await buildEmpsAndMgrMap(empCode);
   const empCodes = emps.map((e) => e.id);
   const punches = await buildPunchesFor(empCodes);
-  const leaveRows = await Promise.all(empCodes.map((c) => leaveRequestService.listForEmployee(c).catch(() => [])));
-  const leaves = leaveRows.flat().map((l) => ({
+  // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round): ONE
+  // listRecords() fetch instead of one listForEmployee() call PER
+  // employee - see buildPunchesFor's own comment above for the same
+  // pattern applied to punches.
+  const wantLeaveCodesAx = new Set(empCodes);
+  const allLeaveRowsAx = await leaveRequestService.listRecords().catch(() => []);
+  const leaveRows = allLeaveRowsAx.filter((l) => wantLeaveCodesAx.has(l.empCode));
+  const leaves = leaveRows.map((l) => ({
     id: l.id, emp: l.empCode, type: l.type, ses: l.session, from: l.from, to: l.to, days: l.days,
     reason: l.reason, plan: l.workPlan,
     status: l.status, applied: payCycleService.ymd(new Date(l.appliedAt)),

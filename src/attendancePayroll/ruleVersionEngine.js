@@ -112,8 +112,18 @@ function pickVersionInForce(versions, dateStr) {
   return versions[0];
 }
 
-async function versionInForce(dateStr) {
-  const versions = await listVersions();
+// N+1 FIX (2026-12, pilot-blocking - real-SQL latency round) - optional
+// `cachedVersions` (the exact shape listVersions() returns), used instead
+// of a fresh listVersions() call (smembers+mget of the whole rule-version
+// table) when supplied. A caller evaluating many employees/dates in one
+// request (reportsService.attendanceReportData's evalRange loop) fetches
+// listVersions() ONCE and threads it through every shiftOf/policyOf call,
+// instead of each one re-fetching the same (date-independent, request-
+// wide-constant) version list. Every other existing caller (unchanged -
+// omits cachedVersions) gets the exact same live listVersions() fetch as
+// before, byte-identical behavior.
+async function versionInForce(dateStr, cachedVersions) {
+  const versions = cachedVersions || await listVersions();
   return pickVersionInForce(versions, dateStr);
 }
 
@@ -306,8 +316,8 @@ async function bulkAssign({ effectiveFrom, empCodes, policyCode, shiftOverride, 
 // date, independent of any per-day shift override - Phase 3's punch flow
 // needs this on its own (e.g. the policy's own `multi` flag), separate
 // from shiftOf's resolved shift-for-the-day.
-async function policyOf(empCode, dateStr) {
-  const version = await versionInForce(dateStr);
+async function policyOf(empCode, dateStr, cachedVersions) {
+  const version = await versionInForce(dateStr, cachedVersions);
   const asg = version.assignments[empCode];
   if (!asg || !asg.policyCode || !version.policies[asg.policyCode]) return null;
   return Object.assign({ code: asg.policyCode }, version.policies[asg.policyCode]);
@@ -315,8 +325,8 @@ async function policyOf(empCode, dateStr) {
 
 // Resolves which shift (code + full definition) applies to an employee
 // on a given date - null if unassigned (see the no-default note above).
-async function shiftOf(empCode, dateStr) {
-  const version = await versionInForce(dateStr);
+async function shiftOf(empCode, dateStr, cachedVersions) {
+  const version = await versionInForce(dateStr, cachedVersions);
   const asg = version.assignments[empCode];
   if (!asg) return null;
   if (asg.shiftOverride && version.shifts[asg.shiftOverride]) {

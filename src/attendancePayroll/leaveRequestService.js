@@ -60,12 +60,23 @@ async function isWfhApprovedToday(empCode, dateStr) {
   return all.some((r) => r.empCode === empCode && r.type === 'WFH' && r.status === 'Approved' && r.from <= dateStr && dateStr <= r.to);
 }
 
+// N+1 FIX (2026-12, pilot-blocking - real-SQL latency round) - every
+// lookup below now accepts an OPTIONAL `cachedAll` (the exact shape
+// listRecords() returns), used instead of a fresh listRecords() call
+// when supplied. A caller evaluating many employees/dates in one
+// request (reportsService.attendanceReportData's evalRange loop) fetches
+// listRecords() ONCE and threads it through, instead of each of these
+// 1000s of calls re-scanning the whole leave-requests table itself.
+// Every OTHER existing caller (unchanged - omits cachedAll) gets the
+// exact same live listRecords() fetch as before, byte-identical
+// behavior - this is purely an optional fast path, never a required one.
+
 // The FULL Approved WFH record covering dateStr (or null) - WFH rule FINAL
 // (direct instruction, 2026-12): attendanceEngine's own WFH overlay needs
 // the record itself (its session, id, approval trail), not just the
 // boolean isWfhApprovedToday already gives punchService for the punch flow.
-async function wfhApprovedRecordFor(empCode, dateStr) {
-  const all = await listRecords();
+async function wfhApprovedRecordFor(empCode, dateStr, cachedAll) {
+  const all = cachedAll || await listRecords();
   return all.find((r) => r.empCode === empCode && r.type === 'WFH' && r.status === 'Approved' && r.from <= dateStr && dateStr <= r.to) || null;
 }
 
@@ -74,8 +85,8 @@ async function wfhApprovedRecordFor(empCode, dateStr) {
 // the SAME date" split case (WFH rule FINAL, part A) - a half-day request
 // is always for a single date (from === to, enforced at createRequest),
 // so an exact-date match is correct and sufficient.
-async function approvedHalfLeaveFor(empCode, dateStr) {
-  const all = await listRecords();
+async function approvedHalfLeaveFor(empCode, dateStr, cachedAll) {
+  const all = cachedAll || await listRecords();
   return all.find((r) => r.empCode === empCode && r.type !== 'WFH' && r.status === 'Approved' && r.session !== 'full' && r.from === dateStr && r.to === dateStr) || null;
 }
 
@@ -86,8 +97,8 @@ async function approvedHalfLeaveFor(empCode, dateStr) {
 // CAN span several dates (unlike the half-day, single-date-only shape
 // above), so this is a range match like wfhApprovedRecordFor, not an
 // exact-date one.
-async function approvedFullLeaveFor(empCode, dateStr) {
-  const all = await listRecords();
+async function approvedFullLeaveFor(empCode, dateStr, cachedAll) {
+  const all = cachedAll || await listRecords();
   return all.find((r) => r.empCode === empCode && r.type !== 'WFH' && r.status === 'Approved' && r.session === 'full' && r.from <= dateStr && dateStr <= r.to) || null;
 }
 
