@@ -180,7 +180,12 @@ async function attendanceReportData(filters, scope) {
       d.faceFlag = punch ? (punch.face && punch.face.spoofSuspected ? 'under review' : 'ok') : null;
       d.isOutdoor = d.status === 'P' && d.punchMode === 'OUTDOOR';
       if (d.isOutdoor) odCount++;
-      d.earlyMin = (d.outM != null && d.shiftEndMin != null && d.outM < d.shiftEndMin) ? Math.round(d.shiftEndMin - d.outM) : 0;
+      // Early-out anchor (2026-12, docs/attendance-payroll/PLAN_late_grace_ot.md) -
+      // a FLEXI shift's early-out should be measured against the required
+      // completion time (reqOut), not the fixed shift end; FIXED shifts are
+      // unchanged (shiftEndMin).
+      const earlyAnchor = d.shiftType === 'FLEXI' && d.reqOut != null ? d.reqOut : d.shiftEndMin;
+      d.earlyMin = (d.outM != null && earlyAnchor != null && d.outM < earlyAnchor) ? Math.round(earlyAnchor - d.outM) : 0;
       d.statusLabel = statusLabelFor(d.status, d.lt, ltName);
       d.musterCode = musterCode(d.status, d.lt, d.isOutdoor);
     });

@@ -385,8 +385,8 @@ router.get('/shift-rules/versions', async (req, res) => {
 router.post('/shift-rules/shifts', async (req, res) => {
   const access = await gateView(req, res, 'apShifts', { write: true });
   if (!access) return;
-  const { effectiveFrom, isNew, code, name, off, s, e, req: reqHrs, half, maxIn, graceMin, graceDays, lateAct } = req.body || {};
-  const result = await ruleVersionEngine.saveShift({ effectiveFrom, isNew, code, name, off, s, e, req: reqHrs, half, maxIn, graceMin, graceDays, lateAct, by: req.hrUser.email });
+  const { effectiveFrom, isNew, code, name, off, s, e, req: reqHrs, half, maxIn, graceMin, graceDays, lateAct, type, veryLateCutoff } = req.body || {};
+  const result = await ruleVersionEngine.saveShift({ effectiveFrom, isNew, code, name, off, s, e, req: reqHrs, half, maxIn, graceMin, graceDays, lateAct, type, veryLateCutoff, by: req.hrUser.email });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });
@@ -401,8 +401,8 @@ router.delete('/shift-rules/shifts/:code', async (req, res) => {
 router.post('/shift-rules/policies', async (req, res) => {
   const access = await gateView(req, res, 'apShifts', { write: true });
   if (!access) return;
-  const { effectiveFrom, isNew, code, name, days, pxLop, latePer, multi, otCO, otHalf, otFull, offHalf, offFull, coValid, coAutoAdj } = req.body || {};
-  const result = await ruleVersionEngine.savePolicy({ effectiveFrom, isNew, code, name, days, pxLop, latePer, multi, otCO, otHalf, otFull, offHalf, offFull, coValid, coAutoAdj, by: req.hrUser.email });
+  const { effectiveFrom, isNew, code, name, days, pxLop, latePer, multi, otCO, otHalf, otFull, offHalf, offFull, coValid, coAutoAdj, otThresholdMin, otRoundingMin } = req.body || {};
+  const result = await ruleVersionEngine.savePolicy({ effectiveFrom, isNew, code, name, days, pxLop, latePer, multi, otCO, otHalf, otFull, offHalf, offFull, coValid, coAutoAdj, otThresholdMin, otRoundingMin, by: req.hrUser.email });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
 });

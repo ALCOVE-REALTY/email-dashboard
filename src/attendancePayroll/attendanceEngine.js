@@ -187,7 +187,7 @@ async function applyOverlays(empCode, ds, day, shift) {
 // {i,o} session fixtures, never real punches/assignments) - every real
 // call site omits it and gets the real getSessionsForDate(empCode, ds).
 async function evalDay(empCode, ds, ctx, sessionsOverride) {
-  ctx = ctx || { graceUsed: 0 };
+  ctx = ctx || { graceUsed: 0, graceAttempts: 0 };
   const shift = await resolveShiftForEngine(empCode, ds);
   const policy = await ruleVersionEngine.policyOf(empCode, ds);
   const r = { date: ds, status: 'NA', work: 0, late: false, lateMin: 0, grace: false, lateMark: false, ot: 0, co: 0, coWhy: '', reqOut: null, why: [] };
@@ -221,6 +221,11 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
   // (off-day/Absent/MP/a normal day) uniformly, since it runs before any
   // of them.
   r.shiftCode = shift.code || null;
+  // Late/Grace/OT feature (2026-12, docs/attendance-payroll/PLAN_late_grace_ot.md) -
+  // FLEXI (HO/Sales) vs FIXED (Site) drives the OT boundary below. A shift
+  // saved before this field existed has no `type` at all - defaulted to
+  // 'FIXED' here, the behavior-preserving choice (OT boundary unchanged).
+  r.shiftType = shift.type === 'FLEXI' ? 'FLEXI' : 'FIXED';
   if (ses.length) r.inM = ses[0].i;
   if (done.length) r.outM = done[done.length - 1].o;
 
@@ -231,6 +236,13 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
     if (w > 0) {
       r.co = w >= policy.offFull ? 1 : w >= policy.offHalf ? 0.5 : 0;
       r.coWhy = 'Worked ' + w.toFixed(1) + 'h on ' + (shift.holiday ? 'a holiday' : 'the weekly off');
+      if (r.co > 0) {
+        // Comp-off approval workflow (2026-12, same feature) - a worked-hours
+        // credit is never auto-credited; it starts Pending and only becomes
+        // Approved through an explicit HOD/HR decision (coLedgerService.js).
+        // This note is the employee-facing counterpart of that state.
+        r.coBadgeNote = 'Comp-off earned: ' + (r.co === 1 ? '1 day' : '½ day') + ' (pending approval)';
+      }
       r.why.push((shift.holiday ? 'Holiday' : 'Weekly off') + ' - no present marking. Worked ' + w.toFixed(1) + 'h -> ' +
         (r.co ? r.co + ' Comp-off earned' : 'below ' + policy.offHalf + 'h, no Comp-off') +
         ' (rule: >=' + policy.offHalf + 'h = 0.5, >=' + policy.offFull + 'h = 1)');
@@ -269,6 +281,11 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
   } else {
     let excused = false;
     if (shift.graceMin && firstIn <= gEnd) {
+      // graceAttempts (2026-12, same feature) - every grace-window IN counts
+      // here, excused or not, so live messaging can say "this is your Nth
+      // late arrival this cycle" even on the occasion that finally gets
+      // rejected (graceUsed itself only ever counts EXCUSED occasions).
+      ctx.graceAttempts = (ctx.graceAttempts || 0) + 1;
       if (!shift.graceDays) { excused = true; r.why.push('Within the ' + shift.graceMin + '-min grace window'); }
       else if (ctx.graceUsed < shift.graceDays) {
         ctx.graceUsed++; r.grace = true; excused = true;
@@ -284,19 +301,48 @@ async function evalDay(empCode, ds, ctx, sessionsOverride) {
       else { lateHD = true; r.why.push('Late by ' + r.lateMin + ' min -> Half Day'); }
     }
   }
+  r.graceAttempts = ctx.graceAttempts || 0;
+
+  // Very-late cutoff (2026-12, same feature) - optional, per-shift, unset by
+  // default (zero behavior change). When set and exceeded, it forces Half
+  // Day regardless of the grace/lateAct outcome above - a deliberately
+  // separate, stricter tier HR can opt into per shift.
+  r.veryLate = false;
+  if (shift.veryLateCutoff && firstIn > t2m(shift.veryLateCutoff)) {
+    r.veryLate = true;
+    lateHD = true;
+    r.why.push('Past the very-late cutoff (' + shift.veryLateCutoff + ') -> Half Day');
+  }
 
   if (r.work < shift.half) { r.status = 'A'; r.why.push('Worked ' + r.work.toFixed(1) + 'h < ' + shift.half + 'h -> Absent'); }
   else if (lateHD) { r.status = 'HD'; }
   else if (r.work < shift.req) { r.status = 'HD'; r.why.push('Worked ' + r.work.toFixed(1) + 'h (>= ' + shift.half + 'h, < ' + shift.req + 'h) -> Half Day'); }
   else { r.status = 'P'; r.why.push('Worked ' + r.work.toFixed(1) + 'h >= ' + shift.req + 'h -> Full Day'); }
 
-  if (policy.otCO) {
-    r.ot = done.reduce((a, x) => a + Math.max(0, x.o - Math.max(x.i, eMin)), 0) / 60;
-    if (r.ot > 0) {
+  // OT (2026-12, same feature) - computation is now ALWAYS run (every shift
+  // type/policy), decoupled from policy.otCO: otCO only gates whether OT
+  // converts to Comp-off credit, matching "OT just shown/reported" for
+  // policies with otCO off (was previously 0/invisible there entirely).
+  // FLEXI shifts (HO/Sales) start OT only once the required-completion time
+  // is also reached (max(shift end, reqOut)); FIXED (Site) keeps the
+  // original, unchanged boundary (shift end).
+  const otBoundary = r.shiftType === 'FLEXI' ? Math.max(eMin, r.reqOut) : eMin;
+  let otRawMin = done.reduce((a, x) => a + Math.max(0, x.o - Math.max(x.i, otBoundary)), 0);
+  const otThresholdMin = policy.otThresholdMin != null ? policy.otThresholdMin : 30;
+  const otRoundingMin = policy.otRoundingMin > 0 ? policy.otRoundingMin : 15;
+  if (otRawMin > 0) {
+    otRawMin = otRawMin < otThresholdMin ? 0 : Math.floor(otRawMin / otRoundingMin) * otRoundingMin;
+  }
+  r.ot = otRawMin / 60;
+  if (r.ot > 0) {
+    if (policy.otCO) {
       r.co = r.ot >= policy.otFull ? 1 : r.ot >= policy.otHalf ? 0.5 : 0;
-      r.coWhy = 'OT ' + r.ot.toFixed(1) + 'h after shift end';
-      r.why.push('OT after shift end: ' + r.ot.toFixed(1) + 'h -> ' + (r.co ? r.co + ' Comp-off' : 'below ' + policy.otHalf + 'h, no Comp-off') +
+      r.coWhy = 'OT ' + r.ot.toFixed(1) + 'h after required completion';
+      if (r.co > 0) r.coBadgeNote = 'Comp-off earned: ' + (r.co === 1 ? '1 day' : '½ day') + ' (pending approval)';
+      r.why.push('OT after required completion: ' + r.ot.toFixed(1) + 'h -> ' + (r.co ? r.co + ' Comp-off' : 'below ' + policy.otHalf + 'h, no Comp-off') +
         ' (rule: >=' + policy.otHalf + 'h = 0.5, >=' + policy.otFull + 'h = 1)');
+    } else {
+      r.why.push('OT after required completion: ' + r.ot.toFixed(1) + 'h (report only, no Comp-off for this policy)');
     }
   }
   return await applyOverlays(empCode, ds, r, shift);
@@ -315,7 +361,7 @@ function dateRange(fromYmd, toYmd) {
 // counter across the whole range (a cycle, normally) - handover §6c's
 // own "graceDays per cycle" semantics.
 async function evalRange(empCode, fromYmd, toYmd) {
-  const ctx = { graceUsed: 0 };
+  const ctx = { graceUsed: 0, graceAttempts: 0 };
   const dates = dateRange(fromYmd, toYmd);
   const out = [];
   for (const ds of dates) out.push(await evalDay(empCode, ds, ctx));

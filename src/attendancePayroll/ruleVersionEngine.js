@@ -22,20 +22,33 @@ const IDS_KEY = 'ap-rule-version-ids';
 const AUDIT_GROUP = 'attendance-payroll-shift-rules';
 const SEED_FROM = '2000-01-01'; // always in force until HR's first real edit creates a later version
 
+// `type` ('FLEXI'|'FIXED', 2026-12 Late/Grace/OT feature, docs/attendance-payroll/
+// PLAN_late_grace_ot.md) - FLEXI shifts (HO/Sales) compute OT from
+// max(shift end, required-completion time); FIXED shifts (Site) compute OT
+// from the fixed shift end, unchanged. A shift missing `type` (pre-existing
+// custom shifts saved before this field existed) is treated as 'FIXED' at
+// read time by the engine - the safe, behavior-preserving default.
+// `veryLateCutoff` (optional time-of-day, same feature) - unset/empty by
+// default, zero behavior change until HR sets one per shift.
 const SEED_SHIFTS = {
-  HO1: { name: 'General Shift', s: '09:00', e: '18:30', req: 8.5, half: 4.5, maxIn: '10:00', graceMin: 10, graceDays: 5, lateAct: 'HD' },
-  HO2: { name: 'Saturday Shift', s: '09:00', e: '16:30', req: 6.5, half: 3.5, maxIn: '10:00', graceMin: 10, graceDays: 5, lateAct: 'HD' },
+  HO1: { name: 'General Shift', s: '09:00', e: '18:30', req: 8.5, half: 4.5, maxIn: '10:00', graceMin: 10, graceDays: 5, lateAct: 'HD', type: 'FLEXI', veryLateCutoff: '' },
+  HO2: { name: 'Saturday Shift', s: '09:00', e: '16:30', req: 6.5, half: 3.5, maxIn: '10:00', graceMin: 10, graceDays: 5, lateAct: 'HD', type: 'FLEXI', veryLateCutoff: '' },
   HO3: { name: 'Weekly Off / Comp Off Shift', off: true },
-  SALES1: { name: 'General Shift', s: '09:30', e: '19:00', req: 8.5, half: 4.5, maxIn: '10:30', graceMin: 0, graceDays: 0, lateAct: 'HD' },
+  SALES1: { name: 'General Shift', s: '09:30', e: '19:00', req: 8.5, half: 4.5, maxIn: '10:30', graceMin: 0, graceDays: 0, lateAct: 'HD', type: 'FLEXI', veryLateCutoff: '' },
   SALES2: { name: 'Weekly Off / Comp Off Shift', off: true },
-  S1: { name: 'General Day Shift', s: '08:00', e: '18:00', req: 10, half: 5, maxIn: '', graceMin: 10, graceDays: 0, lateAct: 'MARK' },
-  S2: { name: 'Night Shift', s: '20:00', e: '06:00', req: 10, half: 5, maxIn: '', graceMin: 0, graceDays: 0, lateAct: 'NONE' },
+  S1: { name: 'General Day Shift', s: '08:00', e: '18:00', req: 10, half: 5, maxIn: '', graceMin: 10, graceDays: 0, lateAct: 'MARK', type: 'FIXED', veryLateCutoff: '' },
+  S2: { name: 'Night Shift', s: '20:00', e: '06:00', req: 10, half: 5, maxIn: '', graceMin: 0, graceDays: 0, lateAct: 'NONE', type: 'FIXED', veryLateCutoff: '' },
   WO: { name: 'Weekly Off', off: true }
 };
+// `otThresholdMin`/`otRoundingMin` (same feature) - OT below the threshold
+// doesn't count at all; OT at/above it rounds down to the nearest
+// `otRoundingMin`. Applies uniformly to every shift type. A policy missing
+// these (pre-existing custom policies) is defaulted at read time by the
+// engine to 30/15 - the documented spec defaults.
 const SEED_POLICIES = {
-  HO: { name: 'Head Office', days: ['HO3', 'HO1', 'HO1', 'HO1', 'HO1', 'HO1', 'HO2'], pxLop: 1, latePer: 0, multi: false, otCO: false, otHalf: 5, otFull: 10, offHalf: 4.5, offFull: 8.5, coValid: 'month', coAutoAdj: false },
-  SALES: { name: 'Site - Sales & Marketing', days: ['SALES2', 'SALES1', 'SALES1', 'SALES1', 'SALES1', 'SALES1', 'SALES1'], pxLop: 1, latePer: 0, multi: false, otCO: false, otHalf: 5, otFull: 10, offHalf: 4.5, offFull: 8.5, coValid: 'month', coAutoAdj: false },
-  SITE: { name: 'Site', days: ['WO', 'S1', 'S1', 'S1', 'S1', 'S1', 'S1'], pxLop: 1, latePer: 3, multi: true, otCO: true, otHalf: 5, otFull: 10, offHalf: 5, offFull: 10, coValid: 30, coAutoAdj: true }
+  HO: { name: 'Head Office', days: ['HO3', 'HO1', 'HO1', 'HO1', 'HO1', 'HO1', 'HO2'], pxLop: 1, latePer: 0, multi: false, otCO: false, otHalf: 5, otFull: 10, offHalf: 4.5, offFull: 8.5, coValid: 'month', coAutoAdj: false, otThresholdMin: 30, otRoundingMin: 15 },
+  SALES: { name: 'Site - Sales & Marketing', days: ['SALES2', 'SALES1', 'SALES1', 'SALES1', 'SALES1', 'SALES1', 'SALES1'], pxLop: 1, latePer: 0, multi: false, otCO: false, otHalf: 5, otFull: 10, offHalf: 4.5, offFull: 8.5, coValid: 'month', coAutoAdj: false, otThresholdMin: 30, otRoundingMin: 15 },
+  SITE: { name: 'Site', days: ['WO', 'S1', 'S1', 'S1', 'S1', 'S1', 'S1'], pxLop: 1, latePer: 3, multi: true, otCO: true, otHalf: 5, otFull: 10, offHalf: 5, offFull: 10, coValid: 30, coAutoAdj: true, otThresholdMin: 30, otRoundingMin: 15 }
 };
 
 function getClient() {
@@ -159,7 +172,7 @@ async function deleteFromVersion(from, coll, code, by) {
 
 // ---------------- Shift CRUD (handover §6c shiftForm/saveShift) ----------------
 
-function validateShift({ code, name, off, s, e, req, half, maxIn, graceMin, graceDays }) {
+function validateShift({ code, name, off, s, e, req, half, maxIn, graceMin, graceDays, type, veryLateCutoff }) {
   if (!/^[A-Z0-9_-]{1,10}$/.test(code || '')) return 'Shift code: 1-10 letters/numbers.';
   if (!String(name || '').trim()) return 'Shift name is required.';
   if (off) return null;
@@ -170,12 +183,14 @@ function validateShift({ code, name, off, s, e, req, half, maxIn, graceMin, grac
   if (maxIn && t2m(maxIn) < t2m(s)) return 'Last on-time IN cannot be before the start time.';
   const graceMinNum = Number(graceMin) || 0, graceDaysNum = Math.round(Number(graceDays) || 0);
   if (graceMinNum < 0 || graceMinNum > 120 || graceDaysNum < 0) return 'Grace must be 0-120 minutes, grace occasions must be 0 or more.';
+  if (type && type !== 'FLEXI' && type !== 'FIXED') return 'Shift type must be FLEXI or FIXED.';
+  if (veryLateCutoff && t2m(veryLateCutoff) < t2m(s)) return 'Very-late cutoff cannot be before the start time.';
   return null;
 }
 
-async function saveShift({ effectiveFrom, isNew, code, name, off, s, e, req, half, maxIn, graceMin, graceDays, lateAct, by }) {
+async function saveShift({ effectiveFrom, isNew, code, name, off, s, e, req, half, maxIn, graceMin, graceDays, lateAct, type, veryLateCutoff, by }) {
   const upperCode = String(code || '').trim().toUpperCase();
-  const error = validateShift({ code: upperCode, name, off, s, e, req, half, maxIn, graceMin, graceDays });
+  const error = validateShift({ code: upperCode, name, off, s, e, req, half, maxIn, graceMin, graceDays, type, veryLateCutoff });
   if (error) return { ok: false, error };
   const version = await versionInForce(effectiveFrom);
   if (isNew && version.shifts[upperCode]) return { ok: false, error: 'Shift code ' + upperCode + ' already exists.' };
@@ -186,7 +201,8 @@ async function saveShift({ effectiveFrom, isNew, code, name, off, s, e, req, hal
   }
   const value = off ? { name: String(name).trim(), off: true } : {
     name: String(name).trim(), s, e, req: Number(req), half: Number(half),
-    maxIn: maxIn || '', graceMin: Number(graceMin) || 0, graceDays: Math.round(Number(graceDays) || 0), lateAct: lateAct || 'HD'
+    maxIn: maxIn || '', graceMin: Number(graceMin) || 0, graceDays: Math.round(Number(graceDays) || 0), lateAct: lateAct || 'HD',
+    type: (type === 'FLEXI' || type === 'FIXED') ? type : 'FIXED', veryLateCutoff: veryLateCutoff || ''
   };
   await applyObj(effectiveFrom, 'shifts', upperCode, value, by);
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'shift-saved', before: version.shifts[upperCode] || null, after: value, source: by || null });
@@ -207,7 +223,7 @@ async function deleteShift(effectiveFrom, code, by) {
 
 // ---------------- Policy (shift group) CRUD (handover §6c grpForm/saveGrp) ----------------
 
-function validatePolicy({ code, name, days, otHalf, otFull, offHalf, offFull, coValid }, shiftsInVersion) {
+function validatePolicy({ code, name, days, otHalf, otFull, offHalf, offFull, coValid, otThresholdMin, otRoundingMin }, shiftsInVersion) {
   if (!/^[A-Z0-9_-]{1,12}$/.test(code || '')) return 'Policy code: 1-12 letters/numbers.';
   if (!String(name || '').trim()) return 'Policy name is required.';
   if (!Array.isArray(days) || days.length !== 7) return 'A full 7-day roster is required.';
@@ -219,13 +235,15 @@ function validatePolicy({ code, name, days, otHalf, otFull, offHalf, offFull, co
   if (coValid !== 'month' && coValid !== 'cycle' && !(Number.isFinite(Number(coValid)) && Number(coValid) >= 1)) {
     return 'Comp-off validity must be "month", "cycle", or a number of days.';
   }
+  if (otThresholdMin != null && !(Number(otThresholdMin) >= 0)) return 'OT threshold must be 0 or more minutes.';
+  if (otRoundingMin != null && !(Number(otRoundingMin) >= 1)) return 'OT rounding must be at least 1 minute.';
   return null;
 }
 
-async function savePolicy({ effectiveFrom, isNew, code, name, days, pxLop, latePer, multi, otCO, otHalf, otFull, offHalf, offFull, coValid, coAutoAdj, by }) {
+async function savePolicy({ effectiveFrom, isNew, code, name, days, pxLop, latePer, multi, otCO, otHalf, otFull, offHalf, offFull, coValid, coAutoAdj, otThresholdMin, otRoundingMin, by }) {
   const upperCode = String(code || '').trim().toUpperCase();
   const version = await versionInForce(effectiveFrom);
-  const error = validatePolicy({ code: upperCode, name, days, otHalf, otFull, offHalf, offFull, coValid }, version.shifts);
+  const error = validatePolicy({ code: upperCode, name, days, otHalf, otFull, offHalf, offFull, coValid, otThresholdMin, otRoundingMin }, version.shifts);
   if (error) return { ok: false, error };
   if (isNew && version.policies[upperCode]) return { ok: false, error: 'Policy ' + upperCode + ' already exists.' };
   const value = {
@@ -236,7 +254,9 @@ async function savePolicy({ effectiveFrom, isNew, code, name, days, pxLop, lateP
     otHalf: Number(otHalf), otFull: Number(otFull),
     offHalf: Number(offHalf), offFull: Number(offFull),
     coValid: (coValid === 'month' || coValid === 'cycle') ? coValid : Math.max(1, Math.round(Number(coValid))),
-    coAutoAdj: Boolean(coAutoAdj)
+    coAutoAdj: Boolean(coAutoAdj),
+    otThresholdMin: otThresholdMin != null ? Math.round(Number(otThresholdMin)) : 30,
+    otRoundingMin: otRoundingMin != null ? Math.round(Number(otRoundingMin)) : 15
   };
   await applyObj(effectiveFrom, 'policies', upperCode, value, by);
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'policy-saved', before: version.policies[upperCode] || null, after: value, source: by || null });
