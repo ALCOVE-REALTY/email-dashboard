@@ -378,7 +378,7 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   catch(e){calResult={ok:false,error:'Could not reach the server — check connection and retry.'}}
   debugServerNote(calResult);
   toast(calResult.ok?`Calibration saved · match ${calResult.row.faceMatched} · live ${calResult.row.livenessAvgScore}`:(calResult.error||'Calibration failed'));
-  CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
+  CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;CAM.loop=false;fvSync();
   return}
  /* FACE_SECURITY.md #4 (request replay/tampering, 2026-12) - a fresh, single-use nonce is
     fetched right before THIS specific real submission (not once per punchSheet() window) -

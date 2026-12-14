@@ -175,29 +175,35 @@ async function main() {
         return r.demoModeAllowed === false && r.script.includes('demoMode:false');
       } finally { apStore.isLocalStoreEnabled = origLocalStore; process.env.NODE_ENV = origNodeEnv; }
     });
-    await checkAsync('POLICY.debugPunch (FACE PUNCH BUG FIX, 2026-12 - gates the client debug panel) is false outside AP_LOCAL_STORE, same gate as demoMode - this suite\'s own testBootstrap already forces AP_LOCAL_STORE off', async () => {
-      const r = await apBridgeService.buildTemplatedEngineScript('E1');
-      return r.script.includes('debugPunch:false');
-    });
-    await checkAsync('POLICY.debugPunch is true when AP_LOCAL_STORE=1 is genuinely set (mirrors demoMode\'s own test seam)', async () => {
+    await checkAsync('POLICY.debugPunch is false by default (AP_DEBUG_PUNCH unset) - LIVE BUG FIX, 2026-12: this used to auto-enable on AP_LOCAL_STORE=1 alone (same gate as demoMode), found live to surface the calibration dropdown + debug panel on an ordinary local dev run with no intention of calibrating anything. AP_LOCAL_STORE is no longer part of this gate at all - confirmed by ALSO forcing isLocalStoreEnabled=true here and still expecting debugPunch:false', async () => {
       const apStore = require('../src/attendancePayroll/apStore');
       const orig = apStore.isLocalStoreEnabled;
       apStore.isLocalStoreEnabled = () => true;
       try {
         const r = await apBridgeService.buildTemplatedEngineScript('E1');
-        return r.script.includes('debugPunch:true');
+        return r.script.includes('debugPunch:false');
       } finally { apStore.isLocalStoreEnabled = orig; }
     });
-    await checkAsync('POLICY.debugPunch is ALWAYS false in production, even with AP_LOCAL_STORE=1 genuinely set - same security gate as demoMode (punchService.debugPunchEnabled() itself already requires NODE_ENV!==\'production\', confirmed here at the bridge too)', async () => {
-      const apStore = require('../src/attendancePayroll/apStore');
-      const origLocalStore = apStore.isLocalStoreEnabled;
+    await checkAsync('POLICY.debugPunch is true when AP_DEBUG_PUNCH=1 is genuinely set - independent of AP_LOCAL_STORE (left unset/false here on purpose, to prove it no longer matters)', async () => {
+      const orig = process.env.AP_DEBUG_PUNCH;
+      process.env.AP_DEBUG_PUNCH = '1';
+      try {
+        const r = await apBridgeService.buildTemplatedEngineScript('E1');
+        return r.script.includes('debugPunch:true');
+      } finally { if (orig === undefined) delete process.env.AP_DEBUG_PUNCH; else process.env.AP_DEBUG_PUNCH = orig; }
+    });
+    await checkAsync('POLICY.debugPunch is ALWAYS false in production, even with AP_DEBUG_PUNCH=1 genuinely set (punchService.debugPunchEnabled() itself already requires NODE_ENV!==\'production\', confirmed here at the bridge too)', async () => {
+      const origDebugPunch = process.env.AP_DEBUG_PUNCH;
       const origNodeEnv = process.env.NODE_ENV;
-      apStore.isLocalStoreEnabled = () => true;
+      process.env.AP_DEBUG_PUNCH = '1';
       process.env.NODE_ENV = 'production';
       try {
         const r = await apBridgeService.buildTemplatedEngineScript('E1');
         return r.script.includes('debugPunch:false');
-      } finally { apStore.isLocalStoreEnabled = origLocalStore; process.env.NODE_ENV = origNodeEnv; }
+      } finally {
+        if (origDebugPunch === undefined) delete process.env.AP_DEBUG_PUNCH; else process.env.AP_DEBUG_PUNCH = origDebugPunch;
+        process.env.NODE_ENV = origNodeEnv;
+      }
     });
     await checkAsync('RV (shift rules) is always real - ruleVersionEngine.listVersions() self-seeds, so it is never empty - the real HO/SALES/SITE seed values show up (byte-identical to the demo\'s own SH0/GRP0, confirmed by ruleVersionEngine.js\'s own header)', async () => {
       const r = await apBridgeService.buildTemplatedEngineScript('E1');

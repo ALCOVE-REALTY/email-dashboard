@@ -914,19 +914,66 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('LIVE BUG FIX (2026-12) - debugPunchEnabled() unit matrix: AP_DEBUG_PUNCH is the one required flag, AP_LOCAL_STORE is irrelevant, NODE_ENV=production always wins');
+    console.log('='.repeat(70));
+    await checkAsync('AP_LOCAL_STORE=1 + AP_DEBUG_PUNCH unset -> debugPunchEnabled() is false', () => {
+      const apStore = require('../src/attendancePayroll/apStore');
+      const orig = apStore.isLocalStoreEnabled;
+      apStore.isLocalStoreEnabled = () => true;
+      try {
+        delete process.env.AP_DEBUG_PUNCH;
+        return punchService.debugPunchEnabled() === false;
+      } finally { apStore.isLocalStoreEnabled = orig; }
+    });
+    check('AP_DEBUG_PUNCH=1 (AP_LOCAL_STORE unset) -> debugPunchEnabled() is true', (() => {
+      process.env.AP_DEBUG_PUNCH = '1';
+      try { return punchService.debugPunchEnabled() === true; }
+      finally { delete process.env.AP_DEBUG_PUNCH; }
+    })());
+    check('AP_DEBUG_PUNCH=1 + NODE_ENV=production -> debugPunchEnabled() is still false (production always wins)', (() => {
+      const origNodeEnv = process.env.NODE_ENV;
+      process.env.AP_DEBUG_PUNCH = '1';
+      process.env.NODE_ENV = 'production';
+      try { return punchService.debugPunchEnabled() === false; }
+      finally { delete process.env.AP_DEBUG_PUNCH; process.env.NODE_ENV = origNodeEnv; }
+    })());
+
+    console.log('='.repeat(70));
     console.log('FACE_SECURITY.md #3 (2026-12-13, direct instruction) - server-side desktop User-Agent enforcement on POST /punch (the client\'s own isMobileUA() check is UX only, a modified client could lie)');
     console.log('='.repeat(70));
-    await checkAsync('GET /api/attendx/debug-flags is a plain 404 with NO body at all by default (AP_LOCAL_STORE force-cleared for every test suite, same as a real production process would see) - not even a debugPunch:false is exposed, so a production client/attacker learns nothing about this mechanism existing', async () => {
+    await checkAsync('GET /api/attendx/debug-flags reports {debugPunch:false} by default outside production (AP_DEBUG_PUNCH unset) - this value is safe to reveal outside production (see the dedicated 404-in-production test below for the actual secret: the route itself must not exist there)', async () => {
       const res = await callAttendxRoute(attendxRoutes, 'get', '/debug-flags', {});
-      return res.status === 404 && res.body === null && res.sent === null;
+      return res.status === 200 && res.body.debugPunch === false && Object.keys(res.body).length === 1;
     });
-    await checkAsync('GET /api/attendx/debug-flags reports ONLY {debugPunch:true} once AP_LOCAL_STORE=1 is set (non-production) - the SAME real flag the server-side punch gate below reads, no other field in the body', async () => {
-      process.env.AP_LOCAL_STORE = '1';
+    await checkAsync('GET /api/attendx/debug-flags reports ONLY {debugPunch:true} once AP_DEBUG_PUNCH=1 is set (non-production) - LIVE BUG FIX, 2026-12: this used to key off AP_LOCAL_STORE=1 alone, found live to surface the debug panel on an ordinary local dev run with no intention of debugging anything - the SAME real flag the server-side punch gate below reads, no other field in the body', async () => {
+      process.env.AP_DEBUG_PUNCH = '1';
       try {
         const res = await callAttendxRoute(attendxRoutes, 'get', '/debug-flags', {});
         return res.status === 200 && res.body.debugPunch === true && Object.keys(res.body).length === 1;
       } finally {
-        delete process.env.AP_LOCAL_STORE;
+        delete process.env.AP_DEBUG_PUNCH;
+      }
+    });
+    await checkAsync('GET /api/attendx/debug-flags reports {debugPunch:false} (NOT a 404) with AP_LOCAL_STORE=1 genuinely set but AP_DEBUG_PUNCH NOT set - proves AP_LOCAL_STORE alone can no longer enable debugPunch, and the route itself is reachable outside production regardless (only the VALUE depends on AP_DEBUG_PUNCH, only production hides the route entirely)', async () => {
+      const apStore = require('../src/attendancePayroll/apStore');
+      const orig = apStore.isLocalStoreEnabled;
+      apStore.isLocalStoreEnabled = () => true;
+      try {
+        const res = await callAttendxRoute(attendxRoutes, 'get', '/debug-flags', {});
+        return res.status === 200 && res.body.debugPunch === false;
+      } finally { apStore.isLocalStoreEnabled = orig; }
+    });
+    await checkAsync('GET /api/attendx/debug-flags is a plain 404 in production, even with AP_DEBUG_PUNCH=1 genuinely set - the route itself is invisible there, not just the value', async () => {
+      const origDebugPunch = process.env.AP_DEBUG_PUNCH;
+      const origNodeEnv = process.env.NODE_ENV;
+      process.env.AP_DEBUG_PUNCH = '1';
+      process.env.NODE_ENV = 'production';
+      try {
+        const res = await callAttendxRoute(attendxRoutes, 'get', '/debug-flags', {});
+        return res.status === 404 && res.body === null;
+      } finally {
+        if (origDebugPunch === undefined) delete process.env.AP_DEBUG_PUNCH; else process.env.AP_DEBUG_PUNCH = origDebugPunch;
+        process.env.NODE_ENV = origNodeEnv;
       }
     });
     await checkAsync('POST /punch from a desktop User-Agent is rejected (400) with desktopBlocked:true + "Please punch from your mobile phone.", never reaches recordPunch (no punch row created)', async () => {
@@ -942,8 +989,8 @@ async function main() {
       const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', userAgent: '', body: { type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES } });
       return res.status === 400 && res.body.ok === false && res.body.desktopBlocked === true;
     });
-    await checkAsync('the SAME desktop User-Agent is exempt once AP_LOCAL_STORE=1 (local test store, non-production) - the request proceeds past this gate (to the nonce check, which still correctly rejects the made-up nonce - proves this gate itself let it through rather than the whole route being a no-op)', async () => {
-      process.env.AP_LOCAL_STORE = '1';
+    await checkAsync('the SAME desktop User-Agent is exempt once AP_DEBUG_PUNCH=1 (non-production) - LIVE BUG FIX, 2026-12: this used to key off AP_LOCAL_STORE=1 alone - the request proceeds past this gate (to the nonce check, which still correctly rejects the made-up nonce - proves this gate itself let it through rather than the whole route being a no-op)', async () => {
+      process.env.AP_DEBUG_PUNCH = '1';
       try {
         const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', {
           empCode: 'E7', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
@@ -951,8 +998,20 @@ async function main() {
         });
         return res.status === 400 && res.body.desktopBlocked !== true && res.body.invalidNonce === true;
       } finally {
-        delete process.env.AP_LOCAL_STORE;
+        delete process.env.AP_DEBUG_PUNCH;
       }
+    });
+    await checkAsync('the SAME desktop User-Agent is still BLOCKED with AP_LOCAL_STORE=1 genuinely set but AP_DEBUG_PUNCH NOT set - proves AP_LOCAL_STORE alone can no longer exempt it', async () => {
+      const apStore = require('../src/attendancePayroll/apStore');
+      const orig = apStore.isLocalStoreEnabled;
+      apStore.isLocalStoreEnabled = () => true;
+      try {
+        const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', {
+          empCode: 'E7', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+          body: { type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: 'irrelevant-never-even-checked' }
+        });
+        return res.status === 400 && res.body.desktopBlocked === true;
+      } finally { apStore.isLocalStoreEnabled = orig; }
     });
     await checkAsync('a real mobile User-Agent is never blocked by this gate (the normal, everyday case) - proceeds past it to the nonce check', async () => {
       const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', body: { type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: 'still-garbage-but-past-the-desktop-gate' } });

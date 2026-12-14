@@ -229,12 +229,23 @@ async function clearFaceMismatches(empCode) {
 // employee distance, anti-spoof scores, which check actually rejected)
 // so a real failing attempt can be diagnosed from real webcam data,
 // instead of guessing - but NEVER in production, and NEVER unless this
-// machine is genuinely a local/dev store (same gate devLogin.js/
-// apHolidaysService's migration/apBridgeService's demoMode already use -
-// AP_LOCAL_STORE=1 AND not NODE_ENV==='production'). A production punch
-// response never carries this field at all, not even an empty one.
+// is explicitly opted into.
+//
+// AP_DEBUG_PUNCH (2026-12, direct instruction after a live incident -
+// this used to auto-enable on AP_LOCAL_STORE=1 alone, same gate as
+// devLogin.js/apHolidaysService's migration/apBridgeService's demoMode -
+// found live to surface the calibration dropdown + debug panel on an
+// ordinary local dev run that had AP_LOCAL_STORE=1 set for completely
+// unrelated reasons, with no intention of calibrating anything).
+// AP_LOCAL_STORE is no longer part of this gate at all - a developer
+// must now explicitly set AP_DEBUG_PUNCH=1 to see this UI locally, and
+// NODE_ENV!=='production' stays as an independent, override-proof
+// second guard (same belt-and-braces convention used elsewhere) so this
+// can never show in production even if AP_DEBUG_PUNCH were mistakenly
+// set there. A production punch response never carries this field at
+// all, not even an empty one.
 function debugPunchEnabled() {
-  return apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
+  return process.env.AP_DEBUG_PUNCH === '1' && process.env.NODE_ENV !== 'production';
 }
 function buildDebugPayload({ faceResult, liveness, consistency } = {}) {
   if (!debugPunchEnabled()) return undefined;
