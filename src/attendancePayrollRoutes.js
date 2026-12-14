@@ -22,6 +22,7 @@ const departmentService = require('./attendancePayroll/departmentService');
 const officeLocationService = require('./attendancePayroll/officeLocationService');
 const apHolidaysService = require('./attendancePayroll/apHolidaysService');
 const leaveService = require('./attendancePayroll/leaveService');
+const leaveOpeningBalanceFileService = require('./attendancePayroll/leaveOpeningBalanceFileService');
 const faceTemplateService = require('./attendancePayroll/faceTemplateService');
 const policyService = require('./attendancePayroll/policyService');
 const apStore = require('./attendancePayroll/apStore');
@@ -309,6 +310,49 @@ router.delete('/leave-ledger/:id', async (req, res) => {
   const result = await leaveService.deleteLedgerEntry(req.params.id, req.hrUser.email);
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
+});
+
+// Leave opening balance Excel import (ROADMAP.md B9, go-live checklist
+// item 5) - bulk version of the "Set opening balance" action above, same
+// Owner/Full access/Payroll only restriction (identical check, copied
+// verbatim from the mode==='set' branch above for consistency - not a new
+// permission rule).
+function canSetOpeningBalance(access) {
+  return access.isOwner || access.permission === 'Full access' || access.permission === 'Payroll only';
+}
+router.get('/leave-opening-balance/template', async (req, res) => {
+  const access = await gateView(req, res, 'apLeaveAssign');
+  if (!access) return;
+  if (!canSetOpeningBalance(access)) return res.status(403).json({ ok: false, error: 'Only the Owner, Full access, or Payroll can import opening balances.' });
+  try {
+    const buffer = await leaveOpeningBalanceFileService.buildTemplateWorkbookBuffer();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="leave-opening-balance-template.xlsx"');
+    res.send(buffer);
+  } catch (err) { res.status(500).json({ ok: false, error: 'Could not build the template.' }); }
+});
+router.post('/leave-opening-balance/import/preview', (req, res) => {
+  salaryUpload.single('file')(req, res, async (err) => {
+    if (err) return res.status(400).json({ ok: false, error: err.message });
+    const access = await gateView(req, res, 'apLeaveAssign', { write: true });
+    if (!access) return;
+    if (!canSetOpeningBalance(access)) return res.status(403).json({ ok: false, error: 'Only the Owner, Full access, or Payroll can import opening balances.' });
+    if (!req.file) return res.status(400).json({ ok: false, error: 'No file uploaded.' });
+    try {
+      const rows = await leaveOpeningBalanceFileService.parseUploadedFile(req.file.buffer, req.file.originalname);
+      const result = await leaveService.validateOpeningBalanceBatch(rows);
+      res.json({ ok: true, fileName: req.file.originalname, summary: result.summary, rows: result.rows });
+    } catch (err2) { res.status(400).json({ ok: false, error: 'Could not read that file.' }); }
+  });
+});
+router.post('/leave-opening-balance/import/confirm', async (req, res) => {
+  const access = await gateView(req, res, 'apLeaveAssign', { write: true });
+  if (!access) return;
+  if (!canSetOpeningBalance(access)) return res.status(403).json({ ok: false, error: 'Only the Owner, Full access, or Payroll can import opening balances.' });
+  const { rows, fileName } = req.body || {};
+  if (!Array.isArray(rows)) return res.status(400).json({ ok: false, error: 'No rows to import.' });
+  const result = await leaveService.importOpeningBalanceBatch(rows, req.hrUser.email, fileName || 'upload');
+  res.json({ ok: true, summary: result.summary, rows: result.rows });
 });
 
 // ---------------- Shift Rules (apShifts) ----------------

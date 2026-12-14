@@ -58,6 +58,7 @@ async function main() {
   const ruleVersionEngine = require('../src/attendancePayroll/ruleVersionEngine');
   const officeLocationService = require('../src/attendancePayroll/officeLocationService');
   const faceTemplateService = require('../src/attendancePayroll/faceTemplateService');
+  const leaveService = require('../src/attendancePayroll/leaveService');
   const setupStatusService = require('../src/attendancePayroll/setupStatusService');
   const sectionAccessService = require('../src/attendancePayroll/sectionAccessService');
   const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');
@@ -68,12 +69,12 @@ async function main() {
     console.log('='.repeat(70));
     console.log('setupStatusService.todayStatus - starts at zero, never fabricates leave-opening-balance');
     console.log('='.repeat(70));
-    await checkAsync('with nothing set up yet: 0 locations (not ok), 0/2 faces, 0/2 assignments, leaveOpeningBalance untracked', async () => {
+    await checkAsync('with nothing set up yet: 0 locations (not ok), 0/2 faces, 0/2 assignments, 0/2 leave opening balance', async () => {
       const s = await setupStatusService.todayStatus();
       return s.officeLocations.count === 0 && s.officeLocations.ok === false &&
         s.faces.registered === 0 && s.faces.totalActive === 2 &&
         s.shiftAssignments.assigned === 0 && s.shiftAssignments.totalActive === 2 &&
-        s.leaveOpeningBalance.tracked === false && typeof s.leaveOpeningBalance.note === 'string';
+        s.leaveOpeningBalance.tracked === true && s.leaveOpeningBalance.set === 0 && s.leaveOpeningBalance.totalActive === 2;
     });
 
     await officeLocationService.upsertLocation({ name: 'HO', lat: 22.5, lng: 88.3, radiusM: 100, by: 'owner@test.local' });
@@ -102,6 +103,13 @@ async function main() {
     await checkAsync('both active employees assigned -> assigned=2 of totalActive=2', async () => {
       const s = await setupStatusService.todayStatus();
       return s.shiftAssignments.assigned === 2 && s.shiftAssignments.totalActive === 2;
+    });
+
+    await leaveService.creditLedger({ empCode: 'SS1', type: 'PL', days: 15, remark: 'test', by: 'owner@test.local' });
+    await leaveService.creditLedger({ empCode: 'SSINACTIVE', type: 'PL', days: 15, remark: 'test', by: 'owner@test.local' });
+    await checkAsync('leaveOpeningBalance: SS1 (active) ledger entry counts; SSINACTIVE\'s own entry never inflates the active count', async () => {
+      const s = await setupStatusService.todayStatus();
+      return s.leaveOpeningBalance.tracked === true && s.leaveOpeningBalance.set === 1 && s.leaveOpeningBalance.totalActive === 2;
     });
 
     console.log('='.repeat(70));

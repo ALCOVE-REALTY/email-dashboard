@@ -138,6 +138,7 @@ const DETERMINISTIC_SUITES = [
   'check-attendance-payroll-console-bridge.js',
   'check-attendance-payroll-demo-sync.js',
   'check-attendance-payroll-hods.js',
+  'check-attendance-payroll-leave-opening-balance.js',
   'check-attendance-payroll-sql-client.js',
   'check-attendance-payroll-sface-verify.js'
 ];
