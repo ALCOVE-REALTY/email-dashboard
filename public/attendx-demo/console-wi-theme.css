@@ -1,0 +1,38 @@
+/* Console WI look-parity overrides (2026-12-14, Agent 2/UI worktree).
+   Loaded ONLY by src/views/attendance-payroll-console.html, after
+   demo.css's own body.wi design-system block (lines 182-414 of that
+   file) - reuses that block's own --wi-* custom properties, never
+   invents new colors/sizes. demo.css itself is never edited here (byte-
+   matched by scripts/check-attendance-payroll-demo-sync.js).
+   See docs/attendance-payroll/PROGRESS_REPORT.md's "C20" section for the
+   full gap list these rules close.
+
+   Gap found (fresh audit against this console's own real rendered
+   markup, not the old hand-built console's .ap-* classes - those don't
+   exist here at all): demo.css's own body.wi block already re-styles
+   .card/.btn/.inp/.kpi/.wf-hub-tile etc. with real --wi-* tokens (it's a
+   faithful, verbatim copy of wi-theme.css's own .wf-hub-tile rules,
+   confirmed byte-diffed), but it never touches the semantic status-color
+   custom properties every one of those components is built on top of
+   (--ok/--bad/--warn/--info/--pur/--grey/--cy + their light "l" bg
+   variants, plus --gold). Those still resolve to demo.css's OWN :root
+   values (line 1-6 of that file) - confirmed visually: the Overview
+   KPIs ("Late today", "Leave pending", "WFH pending"), every status chip
+   (.c.ok/.c.warn/.c.bad - "Approved"/"Pending"/"Not registered"/"Late
+   mark"/"Grace") and the Organisation view's HOD highlight box
+   (.oc.self's gold border) all render in the demo's own muted/brick
+   palette instead of WI's real indigo/red/yellow/purple tokens. Since
+   every one of those rules reads its color through var(--ok) etc. - never
+   a literal hex - overriding the custom properties once here, at the
+   same body.wi scope demo.css itself uses, cascades the fix to every
+   consumer in one patch, with no risk to layout/spacing. */
+body.wi{
+  --ok:var(--wi-green);--okl:var(--wi-green-50);
+  --bad:var(--wi-red-700);--badl:var(--wi-red-50);
+  --warn:var(--wi-yellow-700);--warnl:var(--wi-yellow-50);
+  --info:var(--wi-primary-700);--infol:var(--wi-primary-50);
+  --pur:var(--wi-purple);--purl:var(--wi-purple-50);
+  --cy:var(--wi-cyan-700);--cyl:var(--wi-cyan-50);
+  --grey:var(--wi-faint);--greyl:var(--wi-border);
+  --gold:var(--wi-primary);
+}

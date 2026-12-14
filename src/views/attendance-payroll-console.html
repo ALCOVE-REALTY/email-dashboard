@@ -13,6 +13,11 @@
        changed. Served from the SAME public URL the employee app already
        uses - it is static, unauthenticated, non-sensitive CSS. -->
   <link rel="stylesheet" href="/api/attendx/demo.css?v=1" />
+  <!-- Scoped WI look-parity overrides for THIS console page only (never
+       loaded by attendx-demo.html's own employee app) - additive on top of
+       demo.css's own body.wi design-system block, never edits demo.css
+       itself (byte-matched by check-attendance-payroll-demo-sync.js). -->
+  <link rel="stylesheet" href="/attendx-demo/console-wi-theme.css?v=1" />
 </head>
 <body>
   <!-- Demo's own body shell, copied byte-for-byte (public/attendx-demo/demo-body.html

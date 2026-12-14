@@ -1328,3 +1328,246 @@ dev store only, backup-first, dry-run default) + console-e notun "Setup status" 
 Porer: **C15 REAL DATA ONLY audit** (user-er own scheduling decision — group 4 shesh
 hoyeche, ei audit-ta EKHON shuru kora hobe, C14 group 5 shuru korar AGE, jate demo-seed
 leakage ekbar-i catch kora jay baki shob group-er age baar baar recheck na kore).
+
+## C19 — Full style-parity audit (gap list + first 3 fixes), 2026-12-13 (Agent 2/UI worktree)
+
+Age-r round-e (`eab32e8`, prev commit `588b4e5`) shudhu 3-ta hardcoded/undefined-fallback
+hex color fix kora hoyechilo (Flagged Punches tags + WFH cap note) — tumi explicitly bolecho
+eta C19-r REAL scope na, "shudhu color na, font/button/input/card/spacing/desktop-width
+shob-i WI-r baki section-er EXACT match hote hobe" (ROADMAP-er nijer PAKKA NIYOM). Tai ei
+round-e shob 17-ta HUB_TILES section code-e porjonto porhe + real headless-Playwright
+screenshot/computed-style diye Employee Data (`directoryView`)-ke reference dhore, ekta
+PURO gap list baniye tারপর fix kora shuru holo.
+
+### Gap list (Employee Data-r real `.wf-emp-list li`/`.kpi-card` (workforce.js's `kpiCard()`)
+onujayi, computed-style diye verify kora — eyeball na)
+
+| # | Finding | Konta affected | Severity |
+|---|---|---|---|
+| 1 | `button.plain`/`a.plain` (Edit/Approve/Reject/Notify/Revoke/Run/Refresh now) — `.plain`-er kono base CSS rule-i WI panel theke reachable chhilo na (shudhu `.wf-auto-actions button.plain`-er ekta narrow scoped override, ar attendx.css-er `.plain` — oigulo onno page, workforce.html load-i kore na). Real browser-e render hochhilo **raw native OS button** (grey, 2px outset bevel, system/serif font, `appearance:auto`) — WI-r nijer styled chip/button system-er pashe hঠাৎ bemanan. | apHods ("Refresh now"), apLocations ("Edit"/Map link), apLeaveAssign (comp-off Approve/Reject), apShifts (Edit shift/Edit policy), apLeave/apWfh (Approve/Reject), apOutdoor (Approve/Reject/Notify/Revoke), apPayroll (approve tier/Run step) — **7 section** | 🔴 Highest — most visible, most sections |
+| 2 | `.ap-row` (list row container) — flat/flush list, shudhu ekta bottom-border separator, kono background/radius/shadow/spacing nei. Real WI-r prottek list row (`.wf-emp-list li`, Employee Data) nijer-i ekta floating rounded card — white surface, 1px border, `border-radius:20px` (`--wi-r-card`), soft shadow (`--wi-sh-card`), proti row-er majhe 9px gap. | apHods, apOverview, apLeave/apWfh, apOutdoor, apReports (day rows), apAudit, apSalary, apPayroll — **9 section** (`.ap-row` ekই class, ekbar fix-e shob jaygay fix) | 🔴 Highest — most visible, most sections |
+| 3 | apOverview-er KPI tile (`kpiTileHtml()`) — bare `<div class="kpi-card">`, kono `.kpi-icon` nei. Real WI-r prottek kpi-card (Dashboard, Movement, Health Insurance — `workforce.js`-er `kpiCard()`) ekta `<button class="kpi-card tone-*">` jar nijer ekta round icon-circle (`.kpi-icon`, 34px) + body thake. Icon chhara card-ta onno rokom, ekta dhokano component-er moto lagche. | apOverview (7 status tile: Present/Half Day/Absent/Single punch/Weekly off/Holiday/Unassigned) | 🟠 Medium — 1 section, kintu khub visible (page-er top-e) |
+| 4 | apReports-er `.ap-emp-chip-more`/`.ap-emp-chip-clear` (`<a>` tag) — `text-decoration`/`font-family` set kora chhilo na, default anchor underline thakar kotha. | apReports | 🟡 Low — micro, kintu easy fix |
+| 5 | `.ap-section-title` (bare text sub-heading, e.g. "Data issues (Employee Data)") — WI-r real sub-section pattern (`.wf-field-section h4` — color:accent, weight 700, nijer-i ekta shadowed card-e thake) theke color (plain text vs accent) ar weight (800 vs 700) alada, ar `.ap-section-title` kono card-e wrap kora na (floating bare text). | apHods, apShifts, apOutdoor | 🟡 Low — open, NOT fixed ei round-e (card-wrap kora mane onek jaygay markup restructure, design call lagbe — eta flag kore rakha holo) |
+| 6 | `.ap-req-table` (apReports-er request table) — pure note, GAP na: WI-r baki kono section-e EKTA REAL `<table>` component-i nei (grep kore confirm kora holo) — tai "parity"-r kono reference-i nei. Nijer font-size/color shob real `--wi-*` token diye already consistent. | apReports | ⚪ Not a gap — reference-i nei |
+| — | Desktop centered max-width (`.wf-shell{max-width:1120px;margin:0 auto}`) ar font-family (`.wf-shell, .wf-shell *{font-family:var(--wi-font)}`) — DUTO-i already global, shob 17-ta AP view `.wf-shell`-er bhitore-i render hoy (notun kono ALADA container/max-width/font-family set kore na), tai eita AGE THEKEI match kora — sanity-check kora holo, kono fix lagbe na. | sob section | ⚪ Not a gap |
+| — | Hub (`attendancePayrollView`) — nijer `wf-hub-tile`/`wf-dash-section-label`/`wf-page-head` shob real shared WI class, hub screenshot-e dekha gelo already WI-r baki hub-style-r shathe identical. Input/select (`wf-rem-field`), chip (`wf-site-alias-chip`) — shob jaygay already reused, nijer kono custom style invent kora hoyni. | sob section | ⚪ Not a gap |
+
+### Fix 1 — `.ap-row` real card look (`public/css/attendance-payroll.css`)
+Background/border/`border-radius:var(--wi-r-card,20px)`/`box-shadow:var(--wi-sh-card,...)`/
+`margin-bottom:9px` add kora holo, bottom-border separator sorano holo — exact shei token-i
+je `.wf-emp-list li` use kore. Ekta CSS rule change-e 9-ta section-er ap-row-i fix hoye
+gelo. Before/after computed-style diye verify: `padding/borderRadius/boxShadow/marginBottom`
+ekhon `#employeeList li`-r shathe byte-for-byte identical.
+
+### Fix 2 — `.plain` button real style (`public/css/attendance-payroll.css`)
+`background:none;border:none;font:inherit;color:var(--wi-primary)` (real WI-r established
+"bare text action" convention, e.g. `.wf-action-needed-openchat`) — scoped
+`section[id^="ap"] .plain` diye (handover rule 4 onujayi, kono global `.plain` na, attendx.css/
+mail-er nijer `.plain`-ke na chhuye). Reject/danger action-ta (`data-ap-decision="Rejected"`,
+already-existing markup attribute, notun kichu add kora hoyni) `--wi-red-700` diye color kora
+holo, Flagged Punches-er nijer danger-tag convention-i reuse kore. Before: computed style-e
+`border:"2px outset rgb(0,0,0)"`, `appearance:"auto"`, system font. After: `border:"0px
+none"`, `color:"rgb(76,85,232)"` (=`#4C55E8`=`--wi-primary`), `font-weight:"700"`.
+
+### Fix 3 — apOverview KPI tile icon (`public/js/attendance-payroll.js`'s `kpiTileHtml()`)
+Bare `<div>` theke `<button disabled class="kpi-card tone-*">` — real `kpiCard()`-er shape
+(icon + body, `clickable:false`-er shomoy jemon `disabled` pay, same convention — eita Avg.
+Per Month-er moto onno real-value-wala-kintu-non-clickable tile-er shathe same treatment,
+notun kono interaction add kora hoyni). Protita status-er nijer `tone-*` (active/notice/
+inactive/probation/accent — shob GLOBAL, already-defined WI token, notun kono color invent
+kora hoyni) ar ekta simple feather-style SVG icon (checkmark/clock/x/minus/calendar/star/
+question-mark). Before: `.kpi-icon` DOM-e nei-i. After: real `.kpi-icon` (34px circle,
+`border-radius:50%`) ekhon ache, Health Insurance-er nijer `.kpi-icon`-er shathe shape
+identical.
+
+### Fix 4 (micro) — apReports chip-link decoration (`public/css/attendance-payroll.css`)
+`.ap-emp-chip-more`/`.ap-emp-chip-clear`-e `text-decoration:none;font-family:inherit;` add.
+
+### Test
+`scripts/check-attendance-payroll-section-sweep.js` (sob 17 view-e click kore, notun kono
+JS error/off-screen-sheet/broken-tile check kore) — PASS, kono notun error na, dead-button
+candidate-gulo (apHolidays "+ Add", apFaces 3-ta device button, apPayroll 3-ta export link)
+sob PRE-EXISTING (behavior gap, style na, ei round-e touch kora hoyni). Full gate
+(`node scripts/run-pre-push-checks.js`): **84 of 85 suite OK** — shudhu
+`check-subh-panel-ui.js` fail (pdf.js canvas-render timeout, confirmed worktree-environment-
+specific — main checkout-e identical code clean pass kore, flagged back to main session,
+`scripts/flaky-tests.md`-e logged, eita C19/A&P-er sathe kono shomporko nei). Shob
+attendance-payroll-* suite (phase1-6, bridge, console-bridge, demo-sync, hods, sql-client,
+sface-verify, section-sweep, home-ui, reports-ui, comp-off-ui, odr-notify-ui, console-write-
+bridge, salary-preview-ui, bulk-face-ui, registration-multi-face-ui, camera-security-ui) OK.
+
+### Commit 1
+`8dccec7` — `public/css/attendance-payroll.css`, `public/js/attendance-payroll.js`,
+`docs/attendance-payroll/PROGRESS_REPORT.md`, `scripts/flaky-tests.md`. Local commit,
+push/deploy na.
+
+### Follow-up sweep — ar 4-ta section real screenshot diye verify (apLocations, apLeave,
+apSalary, apPayroll)
+
+Fix 1/2 commit korar por, ar ektu thoroughly check kora holo — ekta extended Playwright
+mock diye 4-ta আরো section-er real screenshot (apLocations, apLeave, apSalary, apPayroll)
+nilam, Fix 1/2 shotti-i kaj korche ki na sob jaygay chokhe dekhe confirm korar jonno:
+- apLocations — "Map"/"Edit"/"+ Add" shob ekhon clean blue text-link, chip row-gulo proper
+  floating card.
+- apLeave — "Approve" blue, "Reject" red, row floating card — exact predicted fix.
+- apSalary — form fields (Select/Gross salary/Effective from/Reason)/Save button already
+  fine (wf-rem-field/real pill button reuse), kono notun gap nei.
+
+**Fix 5 (notun, ei sweep-e dhora porlo) — Payroll Run-er 4-ta export link
+(`public/css/attendance-payroll.css`)**: `#apPayrollView`-er "Bank Advice"/"Salary
+Register"/"PF ECR"/"ESIC" (`workforce.html`) shob `<a class="wf-ai-action-btn outline">`
+— eita WHOLE APP-e EKMATRO jaygay jekhane `.wf-ai-action-btn` ekta `<a>`-te boshano (baki
+shob jaygay `<button>`), tai shared `.wf-ai-action-btn` (workforce.css)-er kono
+`text-decoration:none` set kora chhilo na — eijonno ei 4-ta pill button-er niche ekta stray
+underline dekha jachhilo. `#apPayrollView a.wf-ai-action-btn { text-decoration:none }` add
+kora holo, shared global `.wf-ai-action-btn` selector-ke na chhuye (eijaygar-i scoped fix).
+Before/after screenshot-e confirm: underline gone.
+
+Gap #5-er original item (`.ap-section-title` card-wrap, apPayroll-er "Steps"/"Employee
+payroll"/"Exceptions"/"Variance vs previous cycle" shei bare heading-i — eita screenshot-e
+abar confirm holo) — EKHONO deliberately open, design decision lagbe (bare text
+sub-heading-ke ekta real `.wf-field-section`-style card-e wrap kora kina), porer round-e.
+
+### Test (follow-up)
+`scripts/check-attendance-payroll-section-sweep.js` — PASS abar, dead-button list IDENTICAL
+pre-existing (notun kichu add hoyni). Full gate: **84 of 85 OK abar** (shudhu
+`check-subh-panel-ui.js`, same known worktree-environment exclusion, baar baar identical
+failure — real regression na).
+
+### Commit 2
+`e5d69e6` — `public/css/attendance-payroll.css` (ekta notun scoped rule) +
+`docs/attendance-payroll/PROGRESS_REPORT.md` (ei entry). Local commit, push/deploy na.
+
+### Gap #5 fix — `.ap-section-title` card-wrap, EXACT match (not left cosmetic)
+
+Age-r round-e Gap #5-ke "open, design decision lagbe" rekhe deya hoyechilo. Decision
+elo: **EXACT-match bar-e jete hobe**, "cosmetic gap rekhe dawa" option explicitly
+reject kora holo. Tai `.ap-section-title`-ke WI-r real `.wf-field-section h4`
+pattern-er shathe 1:1 match kora holo:
+
+- `public/css/attendance-payroll.css`: `.ap-section-title`-er font-size `0.8rem→0.82rem`,
+  font-weight `800→700`, color `var(--wi-text)→var(--wi-primary-700,#3138B8)`, margin
+  `18px 4px 6px→0 0 6px` (`.wf-field-section h4`-r computed style-er shathe byte-for-byte
+  match). Notun `.ap-field-section{margin:0}` + `.ap-field-section + .ap-field-section
+  {margin-top:14px}` helper add kora holo — consecutive wrapped card-gulor majhe consistent
+  gap rakhar jonno (AP-r container-gulo `.wf-view-flow`-er gap-system use kore na, tai eita
+  lagbe).
+- `public/js/attendance-payroll.js`: 3-ta JS-generated call-site (apHods "Data issues
+  (Employee Data)"/"Legacy manual overlay data", apReports-er `apReqRepGroupsHtml()` per-
+  type group heading) — heading + nijer content ekshathe `<div class="wf-field-section
+  ap-field-section"><h4 class="ap-section-title">...</h4>...</div>`-e wrap kora holo.
+- `src/views/workforce.html`: baki **28-ta static** `.ap-section-title` usage (prothome
+  mone hoyechilo 3-tai shob, kintu `workforce.html`-o grep kore dekha gelo onek beshi —
+  original gap-list-e eita miss hoyechilo, ei round-e thik kora holo) — shob same pattern-e
+  wrap: apOverview (1 — "Today, by employee"), apOutdoor (3), apShifts (4, nested "Roster
+  (Sun → Sat)" heading-shoho policy-sheet-er bhitore), apFaces (5), apLeaveAssign (4),
+  apSalary (3), apPayroll (5 — "Exports" card-e tar 4-ta `<a class="wf-ai-action-btn
+  outline">` export link-shoho), apReports (3 — "Request Report"-er card sudhu heading +
+  filter-grid + emp-chips + count/export-row porjonto wrap kora hoyeche, `#apReqRepGroups`
+  deliberately bAIRE rakha hoyeche, karon tar bhitorer protita group already nijer alada
+  `.wf-field-section` card — double-nested-card look এড়ানোর jonno).
+
+Before: bare floating text, kono card nei, color plain text (`--wi-text`), weight 800.
+After: real shadowed card (`border-radius:20px`, `box-shadow`, white surface) — heading
+`<h4>` accent-color (`--wi-primary-700`), weight 700 — computed-style dump diye verify:
+`fontSize:"13.12px"` (=0.82rem), `fontWeight:"700"`, `color:"rgb(49, 56, 184)"` (=`#3138B8`)
+— `.wf-field-section h4`-r shathe exact match.
+
+### 11-section real screenshot sweep (baki chhilo, ei round-e complete)
+
+Age-r round-e 11-ta section (apWfh, apOutdoor, apShifts, apLeaveAssign, apHolidays,
+apFaces, apPolicy, apReports, apOrg, apAudit, apSectionAccess) shudhu code-read diye
+confirm kora hoyechilo, real screenshot baki chhilo — ei round-e shob-koটার real
+Playwright screenshot nেoya holo (extended mock routes diye — shift-rules/leave-ledger/
+leave-balances/comp-off/faces/flagged-punches/holidays/audit-groups/audit/section-access).
+Result: **kono notun gap paoya jayni**. apPolicy ar apOrg ekhono "page being built in a
+later phase" placeholder (genuinely kichu style korar nei). Baki shob section-i expected
+card/row/chip/button pattern-e render korche, console-e kono notun JS error nei (pageerror/
+console.error capture add kora hoyechilo script-e — ekta unrelated 404 resource chhara r
+kichu dhora porini).
+
+### Test (Gap #5 + 11-section sweep)
+`scripts/check-attendance-payroll-section-sweep.js` — PASS, dead-button candidate list
+IDENTICAL pre-existing (apHolidays "+ Add", apFaces 3 device button, apPayroll 3 export
+link) — notun kono regression na. Full gate (`node scripts/run-pre-push-checks.js`):
+**84 of 85 OK** — shudhu `check-subh-panel-ui.js` (identical worktree-environment pdf.js
+timeout signature, `scripts/check-subh-panel-ui.js:481`, agei `scripts/flaky-tests.md`-e
+logged, main checkout-e clean pass kore — real regression na).
+
+### Commit 3
+`368c54b` — `.ap-section-title` card-wrap (CSS + JS + workforce.html) + ei PROGRESS_REPORT
+entry. Local commit, push/deploy na.
+
+### Baki ja ache
+C19 full style-parity audit-er shob identified gap ekhon fix kora hoyeche ebong shob
+17-ta HUB_TILES view real screenshot diye verify kora hoyeche. Group-end requirement
+(full gate 3 consecutive clean run) চলছে — final comprehensive report porer e পাঠানো
+hobe.
+
+## C20 — demo-copy console WI style-parity + Payroll Run Phase-2 guard, 2026-12-14 (Agent 2/UI worktree)
+
+**Pivot (Subhodeep's ruling, verbatim-equivalent, relayed 2026-12-14):** C19-r shob 4-ta
+commit (`8dccec7`, `e5d69e6`, `368c54b`, `b286416`) **OLD hand-built console**-e
+(`src/views/workforce.html`'s `#attendancePayrollView` + `public/js/attendance-payroll.js`
++ `public/css/attendance-payroll.css`) chhilo — eta REAL target na, tai oigulo **merge
+hobe na**, branch/worktree as-is thakbe, kono aro kaj hobe na oigulor upor (ghotona-kromee
+bhenge na gele). Real production target holo onno, age-theke-thaka ekta "demo-copy" console
+(`src/views/attendance-payroll-console.html`, route `/api/attendance/console-preview`) —
+eta literally shei EI employee-facing AttendX demo (`public/attendx-demo/demo-engine.js`)
+server-side templated (`src/attendancePayroll/apConsoleBridgeService.js`, `APP='console'`
+flip + real/permission-scoped data), `public/attendx-demo/demo.css` + real HR write-hooks
+(`console-bridge-write.js`) shoho. Ei round-e **shei console-e notun kore gap-audit + fix**.
+
+### Architecture (demo-copy vs hand-built — keno fresh audit lagbe)
+`demo.css`-r nijer `body.wi{...}` block (line 182-414) **already** ekta boro "WORKFORCE
+INTELLIGENCE design system" copy kore enegeche (verbatim, byte-diffed against
+`public/css/wi-theme.css`'r nijer `.wf-hub-tile` rule-shoho) — `.card`/`.btn`/`.inp`/`.kpi`/
+`.wf-hub-tile`/`.wf-panel`/`.toast`/`.seg` shob already real `--wi-*` token diye re-styled.
+Mane C19-r gap-list-er class name (`.plain`, `.ap-row`, `.ap-section-title`) **ei console-e
+EXIST-i kore na** — shei naam-gula hand-built console-er nijer invented class, demo-engine.js
+kokhono use kore na. Tai C19-r gap-list 1:1 "port" kora jayeni — **fresh audit lagse real
+rendered markup/class dhore**, jemon directive-e bola hoyechilo.
+
+### Audit method
+Throwaway Playwright harness (scratchpad, kono tracked file na) — static server real
+`src/views/attendance-payroll-console.html` (unmodified) + real `demo-engine.js`
+(`APP='ess'` → `'console'` templated in-memory, shei EKTA line, server-side `apBridgeService`-
+er nijer convention mirror kore) + real `demo.css` serve kore, `window.go(viewId)` diye
+hub + 15 NAV_C sub-view (hods/shifts/payroll/reports/hrdash/org/holidays/flaggedPunches/
+sectionaccess/blueprint/faces/policy/access/deviceMgmt/leaveassign) full-page screenshot.
+Shathe ekta `compare.html` (2 `<iframe>` side-by-side: left = real `public/workforce.html`
+(mocked `/api/**`), right = console) — ekই screenshot-e real WI shell pashে rakha holo,
+narration na.
+
+### Gap list (real, screenshot + CSS-source cross-check diye confirm kora — guess na)
+
+| # | Finding | Root cause | Severity |
+|---|---|---|---|
+| 1 | Semantic status-color tokens (`--ok`/`--okl`/`--bad`/`--badl`/`--warn`/`--warnl`/`--info`/`--infol`/`--pur`/`--purl`/`--grey`/`--greyl`/`--cy`/`--cyl`) — `demo.css`'r `body.wi` block `--ink`/`--line`/`--muted`/`--accent`/`--shadow` ইত্যাদি redefine kore, kintu ei semantic tokens **kokhono** `--wi-*`-e remap hoy na. `.c.ok`/`.c.warn`/`.c.bad` (status chip — "Approved"/"Pending"/"Not registered"/"Late mark"/"Grace") shob জায়গায় demo-র nijer muted/brick palette-e render hochhilo, WI-r real vivid indigo/red/yellow/purple palette na. 19-ta NAV_C view-er majhe প্রায় প্রতিটায় কোনো না কোনো chip ache, tai systemic. | `public/attendx-demo/demo.css` line 1-6 (`:root`) | 🔴 Highest — systemic, shob section-e |
+| 2 | `.oc.self{border:2px solid var(--gold)}` (Organisation view-er HOD highlight box) — `--gold:#c9a227` (brownish amber) kono WI token-e map hoy na, screenshot-e clearly gold border, WI-r real indigo `--wi-primary` na. | `public/attendx-demo/demo.css` `.oc.self` rule | 🟠 Medium — 1 view (Organisation), kintu khub visible |
+| — | Desktop centered max-width (`.main`/`.wf-shell` 1120px) — ALREADY match kore (`.main` computed width 1120px @ 1600px viewport, real `.wf-shell`-o 1120px — direct measure kore confirm) — C19-er "desktop width" finding ei console-e apply kore na. | — | ⚪ Not a gap here |
+| — | `.btn`/`.inp`/`.card`/`.kpi .v` tone text/`.toast`/`.seg` — shob already real `--wi-*` token direct reference kore (`var(--wi-red-700)` ityadi, `--bad`/`--warn` indirection *bypass* kore) — KPI number text (jemon "Late today") already shothik, amar prothom chokh-e mone hoyechilo gap kintu CSS source check-e confirm holo already-correct. | — | ⚪ False alarm, ruled out by source check |
+
+### Fix — `public/attendx-demo/console-wi-theme.css` (notun file)
+`demo.css` **kokhono edit kora hoyni** (byte-matched, `check-attendance-payroll-demo-sync.js`
+protect kore) — instead notun scoped override file, `attendance-payroll-console.html`-e
+`demo.css`-r thik pore ekta notun `<link>` (`/attendx-demo/console-wi-theme.css?v=1`, plain
+static serve — `server.js`'s generic `express.static(public/)` mount, kono notun route lagini).
+Fix: `body.wi{--ok:var(--wi-green);--okl:var(--wi-green-50);--bad:var(--wi-red-700);
+--badl:var(--wi-red-50);--warn:var(--wi-yellow-700);--warnl:var(--wi-yellow-50);
+--info:var(--wi-primary-700);--infol:var(--wi-primary-50);--pur:var(--wi-purple);
+--purl:var(--wi-purple-50);--cy:var(--wi-cyan-700);--cyl:var(--wi-cyan-50);
+--grey:var(--wi-faint);--greyl:var(--wi-border);--gold:var(--wi-primary)}` — ekbar-e
+custom-property source override, shob consumer (`.c.*`, `.oc.self`, jekono onno jaygay
+`var(--bad)` etc use kore) ekই patch-e cascade hoy, kono selector-by-selector hunt lagini,
+layout/spacing kichu change hoyni (pure color swap). Before/after screenshot: Organisation
+view-er HOD box border gold → real indigo (`#4C55E8`) — dramatically visible, confirmed.
+
+### Test (gap fixes)
+Playwright harness diye before/after dual-run — `--ok`/`--gold` computed value check
+(`getComputedStyle(document.body).getPropertyValue('--gold')` → `#4C55E8`, age `#c9a227`
+chhilo) + visual screenshot. `scripts/check-attendance-payroll-demo-sync.js` — PASS
+(`demo.css`/`demo-engine.js` kono byte touch hoyni). `scripts/check-attendance-payroll-
+console-bridge.js` — PASS (`/console-preview` route still real file sendFile kore, filename
+change hoyni).
