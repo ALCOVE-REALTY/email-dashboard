@@ -37,6 +37,22 @@ function isPilotModeEnabled() {
   return process.env.AP_PILOT_MODE === '1';
 }
 
+// AP_SQL_TEST_MODE (2026-12, real-SQL pilot-readiness suite run) - a
+// narrow, test-harness-only escape hatch. Many existing check-*.js
+// suites legitimately flip AP_LOCAL_STORE true/false mid-run to test
+// THEIR OWN local-vs-production behavior (e.g. "refuses outside
+// AP_LOCAL_STORE") - forcing AP_LOCAL_STORE on for an entire suite run
+// (an earlier approach, found live to break exactly those tests) is
+// incompatible with that. This flag instead lets the test_ap_ prefix
+// validate independent of AP_LOCAL_STORE's ambient value, ONLY when the
+// configured prefix is exactly "test_ap_" (see resolveTablePrefix below)
+// - every existing suite's own AP_LOCAL_STORE-flipping test keeps
+// working exactly as before, and this can never widen what pilot_ap_/
+// ap_ (production) will accept.
+function isSqlTestModeEnabled() {
+  return process.env.AP_SQL_TEST_MODE === '1';
+}
+
 // Pure, synchronous, no network/DB access - safe to call from a
 // deterministic test with zero real connection ever made.
 function resolveTablePrefix() {
@@ -47,7 +63,7 @@ function resolveTablePrefix() {
   if (configured !== PRODUCTION_PREFIX && configured !== TEST_PREFIX && configured !== PILOT_PREFIX) {
     throw new Error('AP_DB_TABLE_PREFIX must be exactly "' + PRODUCTION_PREFIX + '", "' + TEST_PREFIX + '", or "' + PILOT_PREFIX + '" - got: ' + configured);
   }
-  const localOrTest = isLocalOrTestContext();
+  const localOrTest = isLocalOrTestContext() || (isSqlTestModeEnabled() && configured === TEST_PREFIX);
   const pilot = isPilotModeEnabled();
   if (localOrTest && pilot) {
     throw new Error('AP_LOCAL_STORE=1 (local/test) and AP_PILOT_MODE=1 (pilot) cannot both be set - pilot is real usage that must survive a restart, never a disposable test run.');
@@ -127,6 +143,6 @@ function resetForTests() {
 }
 
 module.exports = {
-  resolveTablePrefix, tableName, getPool, resetForTests, isPilotModeEnabled,
+  resolveTablePrefix, tableName, getPool, resetForTests, isPilotModeEnabled, isSqlTestModeEnabled,
   PRODUCTION_PREFIX, TEST_PREFIX, PILOT_PREFIX
 };

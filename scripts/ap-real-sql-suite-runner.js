@@ -1,18 +1,33 @@
 // Attendance & Payroll - real-SQL pilot-readiness suite runner (2026-12).
 // Runs a named list of existing, normally-fake-Upstash check-*.js suites
 // against REAL MySQL test_ap_* tables instead, one at a time (each as
-// its own child process, via ap-real-sql-suite-wrapper.js), reporting
-// pass/fail + wall-clock duration + per-query latency (min/avg/max) for
-// each. Read-only in intent (the suites themselves write/delete their
-// own fixtures as part of their normal assertions) - see
-// ap-cleanup-test-sql.js for the separate, explicit end-of-run cleanup
-// step this does NOT run automatically.
+// its own child process - no wrapper needed), reporting pass/fail +
+// wall-clock duration + per-query latency (min/avg/max) for each.
+// test_ap_kv/test_ap_sets are DELETE-cleaned (never DROP/TRUNCATE)
+// before AND after every single suite, so leftover rows from an earlier
+// suite (or an earlier run of the same suite) can never leak into the
+// next one's assertions - real MySQL persists across process runs,
+// unlike the fake in-memory Upstash store every suite normally gets a
+// fresh copy of per process.
+//
+// LIVE FINDING (2026-12, first real run): an earlier version of this
+// harness force-kept AP_LOCAL_STORE=1 for the whole run (via a wrapper
+// script) so apSqlClient.js's own resolveTablePrefix() guard would
+// accept "test_ap_". This broke every existing suite's own test that
+// flips AP_LOCAL_STORE true/false to verify ITS OWN local-vs-production
+// behavior (e.g. "refuses outside AP_LOCAL_STORE") - some of those tests
+// expect AP_LOCAL_STORE to START false/unset, matching production.
+// Fixed at the root: apSqlClient.js now has a dedicated, narrow
+// AP_SQL_TEST_MODE flag that lets "test_ap_" resolve independent of
+// AP_LOCAL_STORE entirely - AP_LOCAL_STORE is never touched here at all
+// anymore, so every suite's own ambient-env-dependent test behaves
+// exactly as it does in a normal (fake-store) run.
 //
 // Refuses outright unless AP_DB_TABLE_PREFIX=test_ap_, AP_KV_SQL_ENABLED=1,
 // and the 5 real AP_SQL_* credentials are present - same structural
 // guard every other real-SQL script in this app uses. Never touches
-// pilot_ap_* or ap_* (production) - the wrapper's own guard enforces
-// this independently per child process too.
+// pilot_ap_* or ap_* (production) - apSqlClient.js's own guard enforces
+// this independently of this runner too.
 //
 // Run from the real office network:
 //   $env:AP_KV_SQL_ENABLED='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'
@@ -41,6 +56,21 @@ function fail(msg) {
   process.exit(1);
 }
 
+function runCleanup(childEnv) {
+  const res = spawnSync(
+    process.execPath,
+    [path.join(__dirname, 'ap-cleanup-test-sql.js')],
+    { cwd: path.join(__dirname, '..'), env: childEnv, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 }
+  );
+  const ok = res.status === 0;
+  if (!ok) {
+    console.error('[FAIL] test_ap_* cleanup failed - see output below. Stopping (a failed cleanup must not silently continue).');
+    console.error((res.stdout || '') + (res.stderr || ''));
+    process.exit(1);
+  }
+  return ok;
+}
+
 function main() {
   const prefix = String(process.env.AP_DB_TABLE_PREFIX || '').trim();
   const kvSqlOn = process.env.AP_KV_SQL_ENABLED === '1';
@@ -54,22 +84,36 @@ function main() {
   console.log('AP real-SQL suite run - test_ap_* only - ' + SUITES.length + ' suite(s)');
   console.log('='.repeat(70));
 
-  const childEnv = Object.assign({}, process.env, { AP_SQL_LOG_LATENCY: '1' });
+  // AP_LOCAL_STORE deliberately NEVER set here (see header comment above) -
+  // only these 3 vars route apStore.getClient() to real SQL and let
+  // test_ap_ validate, with zero effect on any suite's own ambient
+  // AP_LOCAL_STORE-dependent tests.
+  const childEnv = Object.assign({}, process.env, {
+    AP_SQL_LOG_LATENCY: '1',
+    AP_SQL_TEST_MODE: '1'
+  });
+  delete childEnv.AP_LOCAL_STORE;
+
   const results = [];
 
   for (const suite of SUITES) {
+    console.log('--- cleaning test_ap_* before ' + suite + ' ---');
+    runCleanup(childEnv);
+
     const startedAt = Date.now();
     const res = spawnSync(
       process.execPath,
-      [path.join(__dirname, 'ap-real-sql-suite-wrapper.js'), suite],
-      { cwd: path.join(__dirname, '..'), env: childEnv, encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 }
+      [path.join(__dirname, suite)],
+      { cwd: path.join(__dirname, '..'), env: childEnv, encoding: 'utf8', maxBuffer: 50 * 1024 * 1024, timeout: 5 * 60 * 1000 }
     );
     const durationMs = Date.now() - startedAt;
     const out = (res.stdout || '') + (res.stderr || '');
     const latencies = [...out.matchAll(/\[ap-sql-latency\][^\n]*?(\d+(?:\.\d+)?)ms/g)].map((m) => Number(m[1]));
-    const passMatch = out.match(/(\d+)\/(\d+) passed/) || out.match(/ALL (\d+) .* passed/);
     const summaryLine = out.split('\n').reverse().find((l) => /passed|FAILED|CRASHED/i.test(l)) || '(no summary line found)';
-    const ok = res.status === 0;
+    // spawnSync sets res.error (e.g. ETIMEDOUT) and res.status=null on a
+    // real timeout/signal kill, instead of a normal exit code - treated
+    // as a hard failure, never silently skipped.
+    const ok = res.status === 0 && !res.error;
 
     results.push({
       suite, ok, durationMs, queryCount: latencies.length,
@@ -79,16 +123,19 @@ function main() {
       summaryLine: summaryLine.trim()
     });
 
-    console.log((ok ? '[ok]  ' : '[FAIL]') + ' ' + suite + ' - ' + durationMs + 'ms wall, ' + latencies.length + ' SQL calls - ' + summaryLine.trim());
+    console.log((ok ? '[ok]  ' : '[FAIL]') + ' ' + suite + ' - ' + durationMs + 'ms wall, ' + latencies.length + ' SQL calls' + (res.error ? ' - PROCESS ERROR: ' + res.error.message : '') + ' - ' + summaryLine.trim());
     if (!ok) {
       console.log('  --- tail of output ---');
-      console.log(out.split('\n').slice(-25).join('\n'));
+      console.log(out.split('\n').slice(-40).join('\n'));
       console.log('  --- end tail ---');
     }
+
+    console.log('--- cleaning test_ap_* after ' + suite + ' ---');
+    runCleanup(childEnv);
   }
 
   console.log('='.repeat(70));
-  console.log('SUMMARY');
+  console.log('SUMMARY - ' + results.length + ' of ' + SUITES.length + ' suite(s) ran');
   console.log('='.repeat(70));
   console.table(results.map((r) => ({
     suite: r.suite, ok: r.ok, wallMs: r.durationMs, sqlCalls: r.queryCount,
@@ -98,8 +145,8 @@ function main() {
   })));
 
   const anyFail = results.some((r) => !r.ok);
-  console.log(anyFail ? 'RESULT: one or more suites FAILED against real SQL - see tails above.' : 'RESULT: all suites passed against real SQL.');
-  console.log('Remember: run scripts/ap-cleanup-test-sql.js afterward to clear test_ap_* data.');
+  console.log(anyFail ? 'RESULT: one or more suites FAILED against real SQL - see tails above.' : 'RESULT: all ' + results.length + ' suites passed against real SQL.');
+  console.log('test_ap_* has already been cleaned after the last suite above - no separate cleanup step needed.');
   process.exit(anyFail ? 1 : 0);
 }
 
