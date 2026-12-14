@@ -5,10 +5,11 @@
 //      safe to re-run; never drops/truncates anything; matches
 //      docs/attendance-payroll/sql/003_kv_schema_pilot.sql exactly).
 //   2. A real round-trip write/read/delete against pilot_ap_kv, tagged
-//      check_source='pilot-sql-setup-script' and cleaned up at the end -
-//      proves the pilot's own prefix is genuinely reachable and writable
-//      from wherever this script is actually run, not just that the
-//      schema file "looks right".
+//      check_source='pilot-sql-setup' (<=20 chars - matches check_source's
+//      own VARCHAR(20) column) and cleaned up at the end - proves the
+//      pilot's own prefix is genuinely reachable and writable from
+//      wherever this script is actually run, not just that the schema
+//      file "looks right".
 //
 // Refuses outright (same structural-safety convention as every other SQL
 // script in this app, apSqlClient.js's own resolveTablePrefix() included)
@@ -105,7 +106,7 @@ async function main() {
   try {
     await pool.query(
       'INSERT INTO pilot_ap_kv (`key`, `value`, `version`, `updated_at`, check_source) VALUES (?, ?, 1, NOW(3), ?) ON DUPLICATE KEY UPDATE `value`=VALUES(`value`), `updated_at`=NOW(3)',
-      [testKey, JSON.stringify({ ok: true, at: new Date().toISOString() }), 'pilot-sql-setup-script']
+      [testKey, JSON.stringify({ ok: true, at: new Date().toISOString() }), 'pilot-sql-setup']
     );
     const [rows] = await pool.query('SELECT `value` FROM pilot_ap_kv WHERE `key` = ?', [testKey]);
     const roundTripOk = Array.isArray(rows) && rows.length === 1 && JSON.parse(rows[0].value).ok === true;
