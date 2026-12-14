@@ -39,16 +39,32 @@ New, added for this feature:
 - `AP_SALARY_ENCRYPTION_KEY` — encrypts Salary Master revision history at rest (AES-256-GCM), independent of the face key.
 - `AP_OTP_SMS_ENABLED` — optional, defaults off. Only set to `1` once a real SMS provider is actually wired in; WhatsApp OTP is the active channel today.
 
+**Pilot only (5-7 employee real pilot, SQL-backed — see "Database / migration" below):**
+- `AP_KV_SQL_ENABLED` — set to `1` to route Attendance & Payroll's KV reads/writes through MySQL instead of Upstash, for the pilot.
+- `AP_PILOT_MODE` — set to `1` during the pilot. Structurally refuses to resolve any table prefix other than `pilot_ap_` while this is set (`src/attendancePayroll/sql/apSqlClient.js`) — cannot accidentally touch production (`ap_*`) or test (`test_ap_*`) tables.
+- `AP_DB_TABLE_PREFIX` — set to `pilot_ap_` during the pilot (`ap_` is production, `test_ap_` is local/test only — never set either of those here).
+- `AP_SQL_HOST`, `AP_SQL_PORT`, `AP_SQL_USER`, `AP_SQL_PASSWORD`, `AP_SQL_DATABASE` — the real MySQL connection (same `alcove_attendance` database as production will eventually use, IT confirmed no separate database is provisioned — the `pilot_ap_` prefix is what keeps pilot data isolated, not a separate database).
+
 **Must NEVER be set in production — local developer testing only:**
 - `AP_LOCAL_STORE` — when set to `1`, Attendance & Payroll's own data (shift rules, punches, leave, salary, etc.) is read/written to a local JSON file on disk instead of the real KV store, and a dev-only `/dev-login` bypass becomes reachable from localhost. This must be absent (or any value other than `1`) in every real deployment. The code double-checks this at request time as well, but it should never be relied on — simply never set this variable outside a developer's own machine.
 - Confirm `NODE_ENV=production` is set in the real deployment. This is a second, independent guard on the same dev-only login shortcut above (it only activates when `AP_LOCAL_STORE=1` **and** `NODE_ENV` is not `production`) — belt-and-braces, not a substitute for leaving `AP_LOCAL_STORE` unset.
 
 ## Database / migration
 
-No SQL/Mongo migration — this app is entirely Upstash-Redis-backed (the
-same `KV_REST_API_URL`/`KV_REST_API_TOKEN` above). This feature's own
-data lives under new `ap-*`-prefixed keys and needs no schema setup —
-the first request that needs a given store creates it.
+Normal production use is entirely Upstash-Redis-backed (the same
+`KV_REST_API_URL`/`KV_REST_API_TOKEN` above) — this feature's own data
+lives under new `ap-*`-prefixed keys and needs no schema setup, the
+first request that needs a given store creates it.
+
+**Pilot only:** the 5-7 person real pilot runs on MySQL instead (see the
+pilot env vars above), same `alcove_attendance` database IT provisioned,
+isolated by the `pilot_ap_*` table prefix (never `ap_*`/`test_ap_*`).
+Schema: `docs/attendance-payroll/sql/003_kv_schema_pilot.sql`
+(`pilot_ap_kv`/`pilot_ap_sets`, created automatically by
+`scripts/ap-pilot-sql-setup.js` the first time it's run from the office
+network). Teardown once the pilot is migrated into real production:
+`docs/attendance-payroll/sql/000_drop_pilot_ap_tables.sql` (separate,
+explicit, never run automatically).
 
 One migration step is still pending and gated on the owner's explicit
 "ok" before it runs against real data: copying SUBH's existing holiday

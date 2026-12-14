@@ -926,3 +926,37 @@ coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own N
 Failures:
  - clicking Approve shows a spinner on the button while the real server call is in flight, then the row shows Approved - with the real server record actually updated
 ```
+
+## check-mail-compose-ui.js
+Flaked on 2026-12-14T09:37:50.401Z - failed once, passed on a lone solo retry.
+```
+[ok] Health Insurance view opens
+[ok] Pending Exits page opens (Send Mail button present)
+[ok] Popup becomes visible right away (its own code opens it BEFORE awaiting the network call)
+[ok] ...and does so WITHOUT waiting for the (400ms-delayed) network response - recipients are not there yet
+[ok] To/Cc boxes are usable immediately, before the network response has even landed
+[ok] Once the (slow) fetch resolves, the real default recipients populate the To field
+[ok] Reopening shows the CACHED recipients instantly (long before the background refresh's 5s mocked delay could resolve)
+[ok] New Addition Requests page opens (Send Mail button present)
+[ok] Popup is open and usable immediately even while both attempts are about to fail
+[FAIL] Exactly 2 attempts were made (one fetch + exactly one retry, never more) -- got 1
+[FAIL] A clear error is shown naming the failure
+[FAIL] The error banner has a visible Retry button
+[ok] To/Cc boxes stay fully usable after a total failure - can still type and send manually
+[ok] A manually-typed recipient is accepted as a real chip even with no defaults loaded
+[ok] Retry succeeds, clears the error banner
+[ok] Retry populates the real default recipients
+[ok] Popup opens instantly even though the request is about to hang
+[ok] A hung first attempt times out at 8s and the one retry succeeds - never stuck forever
+[ok] Exits popup shows its own recipient on this fresh (post-reload) open
+[ok] Additions popup shows its OWN recipient on first open, never Exits' cached one
+[ok] Reopening Exits right after Additions was opened shows ONLY Exits' own cached recipient, never Additions'
+[ok] Reopening Additions right after Exits was reopened shows ONLY Additions' own cached recipient, never Exits'
+[ok] No JS error was thrown through any mail-compose scenario
+20/23 passed, 3 FAILED
+Failed checks:
+ - Exactly 2 attempts were made (one fetch + exactly one retry, never more) -- got 1
+ - A clear error is shown naming the failure
+ - The error banner has a visible Retry button
+Real API calls: 0 · cost $0.0000
+```
