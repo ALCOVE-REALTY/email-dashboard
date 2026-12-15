@@ -522,6 +522,39 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('BORDERLINE FACE-API MATCH (2026-12, false-reject hardening): own distance just under threshold is accepted, never rejected, but flagged for HR review');
+    console.log('='.repeat(70));
+    // Dedicated employee (E9) - NEVER E1 - so this accepted IN punch cannot
+    // leave behind any state (an open IN today) that the shared E1 fixture's
+    // many later tests in this file implicitly assume is still clean. A large
+    // constant offset keeps this descriptor far (~56 Euclidean distance) from
+    // E1_DESCRIPTOR/OTHER_DESCRIPTOR above - reusing their own "i * 0.001"
+    // shape here without an offset would register as a DUPLICATE of E1's
+    // already-registered face (registerFace's own anti-buddy check correctly
+    // refuses that), silently leaving E9 with no template at all.
+    const E9_DESCRIPTOR = new Array(128).fill(0).map((_, i) => i * 0.001 + 5);
+    // 128-dim uniform per-element offset -> Euclidean distance = offset * sqrt(128).
+    // 0.0415 * sqrt(128) ~= 0.4696, inside [threshold(0.5) - BORDERLINE_MATCH_MARGIN(0.05), threshold).
+    const BORDERLINE_OFFSET = 0.0415;
+    const BORDERLINE_FRAMES = [0, 0.00005, 0.0001].map((jitter) => E9_DESCRIPTOR.map((n) => n + BORDERLINE_OFFSET + jitter));
+    await faceTemplateService.registerFace({ empCode: 'E9', descriptor: E9_DESCRIPTOR, consent: true, registeredBy: 'owner@test.local' });
+    await ruleVersionEngine.setAssignment({ effectiveFrom: '2026-01-01', empCode: 'E9', policyCode: 'HO', by: 'owner@test.local' });
+    await checkAsync('recordPunch accepts a borderline-distance genuine match (own distance within BORDERLINE_MATCH_MARGIN of threshold) - never "Unauthorized", record.face.borderline is true', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E9', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: BORDERLINE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === true && r.record.face.borderline === true && r.record.face.dist >= 0.45 && r.record.face.dist < 0.5;
+    });
+    await checkAsync('the borderline punch above is surfaced via punchFlagService.listFlaggedPunches() for HR as a "faceapi_borderline" entry, status "under_review" (never rejected)', async () => {
+      const items = await punchFlagService.listFlaggedPunches();
+      const mine = items.find((x) => x.kind === 'faceapi_borderline' && x.after && x.after.empCode === 'E9');
+      return Boolean(mine) && mine.status === 'under_review';
+    });
+    await checkAsync('the borderline punch above wrote a faceRejectAuditService record with outcome "under_review", reasonCode "faceapi_borderline"', async () => {
+      const faceRejectAuditService = require('../src/attendancePayroll/faceRejectAuditService');
+      const list = await faceRejectAuditService.listForEmployee('E9', 50);
+      return list.some((x) => x.outcome === 'under_review' && x.reasonCode === 'faceapi_borderline');
+    });
+
+    console.log('='.repeat(70));
     console.log('FACE SWAP MID-CAPTURE FIX (2026-12, direct instruction, confirmed live incident - the 18:04 AR000356 "other person" test): cross-frame identity consistency, checked BEFORE Best-of-N, never via recordPunch for the pure-function checks below (no punch record left behind)');
     console.log('='.repeat(70));
     await checkAsync('assessFrameIdentityConsistency: 3 genuinely-same-person, slightly-noisy frames stay consistent (no false-reject risk for the Dec-2026 AR000356 best-of-N fix - a real same-person batch must keep passing)', () => {
