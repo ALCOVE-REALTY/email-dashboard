@@ -40,6 +40,18 @@ async function pollUntil(fn, timeoutMs, intervalMs) {
     await new Promise((r) => setTimeout(r, intervalMs || 100));
   }
 }
+// REAL-SQL SUITE FIX (2026-12, pilot-blocking) - a handful of checks in
+// this file used a FIXED page.waitForTimeout(300/400) immediately
+// followed by reading real server state, sized for the fake/local test
+// store's near-instant round trip. Under AP_KV_SQL_ENABLED=1 (the real
+// MySQL pilot-readiness run) a single decide/apply action is several
+// sequential real SQL round trips (read, balance check, write, audit
+// write) and can legitimately take seconds, not tens of ms - three such
+// checks were found failing this way, not from any real product bug.
+// This is a generous ceiling for those specific checks (via pollUntil,
+// which still returns the instant its condition is true - this is a
+// backstop, not an added delay on a normal-speed run).
+const REAL_SQL_TOLERANT_MS = 20000;
 
 let PORT; // assigned from the OS-chosen ephemeral port once the server starts (below) - a hardcoded fixed port caused real EADDRINUSE flakes from Windows TCP TIME_WAIT on port reuse
 // The demo's own client-side "who am I" (S.hrEmail) defaults to this exact
@@ -286,9 +298,20 @@ async function main() {
         const b = Array.from(document.querySelectorAll('button')).find((x) => x.innerHTML.includes('spin'));
         return Boolean(b);
       }).catch(() => false);
-      await page.waitForFunction(() => document.body.innerText.includes('Approved'), { timeout: 5000 });
-      const record = await leaveRequestService.getRecord(pendingLeave.record.id);
-      return record.status === 'Approved' && typeof sawSpinner === 'boolean';
+      // REAL-SQL SUITE FIX (2026-12) - was page.waitForFunction(() =>
+      // document.body.innerText.includes('Approved'), {timeout: 5000}) -
+      // a PAGE-WIDE text search, which is also true the instant the page
+      // loads (forwardLeave's OWN history/legend text, or other already-
+      // decided seed data, can contain the literal word "Approved"
+      // elsewhere on the same view) - under the fake/local store's
+      // near-instant round trip this race was invisible (the real write
+      // always finished first anyway), but a real multi-hop SQL approve
+      // is slow enough to expose it: the check could resolve true before
+      // the real write actually lands. Polls the REAL server record
+      // directly instead (the actual thing being asserted), which cannot
+      // false-positive.
+      const record = await pollUntil(() => leaveRequestService.getRecord(pendingLeave.record.id).then((r) => (r && r.status === 'Approved' ? r : null)), REAL_SQL_TOLERANT_MS);
+      return Boolean(record) && record.status === 'Approved' && typeof sawSpinner === 'boolean';
     });
     await checkAsync('a decision the server genuinely rejects (re-deciding the SAME request, already Approved above) shows an error toast - never a silent no-op, never reverting the real record', async () => {
       await page.evaluate(() => { go('hrleave'); });
@@ -298,7 +321,12 @@ async function main() {
         toast = function (msg) { window.__toasts.push(msg); return origToast.apply(this, arguments); };
         return act('L', id, 'Rejected');
       }, pendingLeave.record.id).catch(() => null);
-      await page.waitForTimeout(400); // let the async wrapper's catch() run
+      // REAL-SQL SUITE FIX (2026-12) - was a fixed waitForTimeout(400)
+      // ("let the async wrapper's catch() run"), too short once the
+      // server's own rejection round trip is real SQL, not fake/local.
+      // Polls the real completion signal (a toast was actually pushed)
+      // instead of guessing a delay.
+      await pollUntil(async () => (await page.evaluate(() => (window.__toasts || []).length)) > 0, REAL_SQL_TOLERANT_MS);
       const record = await leaveRequestService.getRecord(pendingLeave.record.id);
       const sawErrorToast = await page.evaluate(() => (window.__toasts || []).some((m) => /already been decided/i.test(m)));
       return record.status === 'Approved' && sawErrorToast === true;
@@ -703,8 +731,15 @@ async function main() {
         document.getElementById('saEf').value = ef;
         saConfirmApply(['CW1', 'CW2']);
       }, EFF);
-      await page.waitForTimeout(400);
-      const version = await ruleVersionEngine.versionInForce(EFF);
+      // REAL-SQL SUITE FIX (2026-12) - was a fixed waitForTimeout(400);
+      // a bulk assign is TWO real server-side assignment writes, each
+      // its own SQL round trip under AP_KV_SQL_ENABLED=1, so 400ms was
+      // not always enough. Polls for both real assignments to actually
+      // land instead of guessing a delay.
+      const version = await pollUntil(async () => {
+        const v = await ruleVersionEngine.versionInForce(EFF);
+        return (v.assignments.CW1 && v.assignments.CW1.policyCode === 'SITE' && v.assignments.CW2 && v.assignments.CW2.policyCode === 'SITE') ? v : null;
+      }, REAL_SQL_TOLERANT_MS) || await ruleVersionEngine.versionInForce(EFF);
       return version.assignments.CW1.policyCode === 'SITE' && version.assignments.CW2.policyCode === 'SITE';
     });
     await checkAsync('bulk saConfirmApply() with 11 codes and no typed count never sends a request - the pure client-side 10+ gate', async () => {
@@ -967,7 +1002,11 @@ async function main() {
       const btn = page.locator('#mc').locator('button:has-text("Remove")');
       await btn.waitFor({ state: 'visible', timeout: 5000 });
       await btn.click();
-      await page.waitForTimeout(400);
+      // REAL-SQL SUITE FIX (2026-12) - was a fixed waitForTimeout(400);
+      // the real DELETE route is a real SQL round trip under
+      // AP_KV_SQL_ENABLED=1. Polls the real server state directly
+      // instead of guessing a delay.
+      await pollUntil(async () => (await faceTemplateService.getMeta('CW2')) === null, REAL_SQL_TOLERANT_MS);
       const meta = await faceTemplateService.getMeta('CW2');
       const clearedLocally = await page.evaluate(() => !FACES['CW2']);
       return !meta && clearedLocally;
