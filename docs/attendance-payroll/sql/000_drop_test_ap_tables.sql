@@ -7,7 +7,16 @@
 -- after.
 SET FOREIGN_KEY_CHECKS = 0;
 
+-- Reporting views (A7 item 5) - dropped first, same order as
+-- 000_drop_ap_tables.sql.
+DROP VIEW IF EXISTS test_v_audit_readable;
+DROP VIEW IF EXISTS test_v_leave_summary;
+DROP VIEW IF EXISTS test_v_monthly_muster;
+DROP VIEW IF EXISTS test_v_daily_attendance;
+
 DROP TABLE IF EXISTS test_ap_audit;
+DROP TABLE IF EXISTS test_ap_face_registrations;
+DROP TABLE IF EXISTS test_ap_comp_off;
 DROP TABLE IF EXISTS test_ap_section_access;
 DROP TABLE IF EXISTS test_ap_salary_revisions;
 DROP TABLE IF EXISTS test_ap_punch_face_locks;

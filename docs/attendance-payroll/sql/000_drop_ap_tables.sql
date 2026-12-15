@@ -5,7 +5,19 @@
 -- restored immediately after.
 SET FOREIGN_KEY_CHECKS = 0;
 
+-- Reporting views (A7 item 5) - dropped first, before any table they
+-- reference (MySQL doesn't enforce a view-table dependency at DROP TABLE
+-- time, but dropping the view first keeps this script's own order
+-- cleanly "views, then tables", same as how 001_schema.sql creates
+-- tables before views).
+DROP VIEW IF EXISTS v_audit_readable;
+DROP VIEW IF EXISTS v_leave_summary;
+DROP VIEW IF EXISTS v_monthly_muster;
+DROP VIEW IF EXISTS v_daily_attendance;
+
 DROP TABLE IF EXISTS ap_audit;
+DROP TABLE IF EXISTS ap_face_registrations;
+DROP TABLE IF EXISTS ap_comp_off;
 DROP TABLE IF EXISTS ap_section_access;
 DROP TABLE IF EXISTS ap_salary_revisions;
 DROP TABLE IF EXISTS ap_punch_face_locks;

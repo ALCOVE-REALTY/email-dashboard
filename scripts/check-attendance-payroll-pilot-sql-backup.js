@@ -78,12 +78,28 @@ async function main() {
   const FAKE_KV_ROWS = [{ key: 'ap:k1', value: '"v1"', version: 1, expires_at: null, updated_at: new Date(), check_source: null }];
   const FAKE_SET_ROWS = [{ set_key: 'ap:s1', member: 'm1', added_at: new Date(), check_source: null }];
   const queriesSeen = [];
+  // A7 item 6 (2026-12, MySQL source-of-truth round) - exportPilotTables()
+  // now also queries every normalized table (pilot_ap_punches,
+  // pilot_ap_comp_off, etc. - see that function's own comment). None of
+  // these actually exist under the pilot_ap_ prefix today (only
+  // pilot_ap_kv/pilot_ap_sets do) - the fake pool below reproduces that
+  // REAL situation by throwing the exact error shape a real mysql2 pool
+  // throws for a genuinely missing table (errno 1146/code
+  // ER_NO_SUCH_TABLE), so exportPilotTables()'s own per-table
+  // selectAllOrMissing try/catch is exercised for real, never bypassed.
+  function fakeNoSuchTableError(sql) {
+    const err = new Error("Table '" + sql + "' doesn't exist (fake pool)");
+    err.code = 'ER_NO_SUCH_TABLE';
+    err.errno = 1146;
+    return err;
+  }
   function installFakePool() {
     apSqlClient.getPool = () => ({
       query: async (sql) => {
         queriesSeen.push(sql);
         if (sql.includes('pilot_ap_kv')) return [FAKE_KV_ROWS];
         if (sql.includes('pilot_ap_sets')) return [FAKE_SET_ROWS];
+        if (/^SELECT \* FROM pilot_ap_/.test(sql)) throw fakeNoSuchTableError(sql);
         throw new Error('fake pool: unexpected query ' + sql);
       }
     });
@@ -99,6 +115,14 @@ async function main() {
           backup.sets.length === 1 && backup.sets[0].set_key === 'ap:s1' &&
           backup.summary.kvCount === 1 && backup.summary.setsCount === 1 &&
           queriesSeen.some((q) => q.includes('pilot_ap_kv')) && queriesSeen.some((q) => q.includes('pilot_ap_sets'));
+      });
+      await checkAsync('A7 item 6 - every normalized table is attempted and reported, a genuinely missing pilot_ap_ table never crashes the backup', async () => {
+        const backup = await svc.exportPilotTables();
+        const NORMALIZED = ['punches', 'leave_requests', 'leave_request_trail', 'outdoor_requests', 'holidays', 'audit', 'daily_attendance', 'comp_off', 'device_bindings', 'device_owners', 'face_registrations'];
+        return NORMALIZED.every((name) =>
+          Array.isArray(backup.normalized[name]) && backup.normalized[name].length === 0 &&
+          backup.summary[name] && backup.summary[name].tableMissing === true && backup.summary[name].count === 0
+        );
       });
     } finally { restoreRealPool(); }
   }));
