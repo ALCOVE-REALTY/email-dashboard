@@ -142,6 +142,12 @@ const DETERMINISTIC_SUITES = [
   'check-attendance-payroll-reset-transactional.js',
   'check-attendance-payroll-late-grace-ot.js',
   'check-attendance-payroll-sql-client.js',
+  'check-attendance-payroll-sql-test-mode-gating.js',
+  'check-attendance-payroll-sql-comp-off.js',
+  'check-attendance-payroll-sql-daily-attendance-recompute.js',
+  'check-attendance-payroll-sql-device-bindings.js',
+  'check-attendance-payroll-sql-face-registrations.js',
+  'check-attendance-payroll-sql-views.js',
   'check-attendance-payroll-sface-verify.js'
 ];
 // Headless Playwright UI checks (also deterministic/mocked - no real
@@ -189,6 +195,14 @@ function runOne(scriptName) {
     // gate can never spend real money no matter what's configured.
     const env = Object.assign({}, process.env);
     delete env.RUN_REAL_MODEL;
+    // 2026-12-15, direct instruction, after a real incident: a suite's own
+    // gating bug once let AP_LOCAL_STORE's ambient (persisted-in-.env.local)
+    // truthiness stand in for a deliberate real-SQL opt-in. Defense in depth
+    // on top of the per-suite fix (check-attendance-payroll-sql-test-mode-
+    // gating.js) - no ordinary gate run can ever touch real MySQL, no matter
+    // what .env/.env.local/the invoking shell happen to have set.
+    delete env.AP_SQL_TEST_MODE;
+    delete env.AP_KV_SQL_ENABLED;
     const child = spawn(process.execPath, [scriptPath], { env });
     let output = '';
     child.stdout.on('data', (d) => { output += d; });

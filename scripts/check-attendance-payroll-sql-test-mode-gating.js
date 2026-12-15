@@ -1,0 +1,75 @@
+// Attendance & Payroll - static regression guard (2026-12-15, direct
+// instruction, after a real incident): every script in scripts/ that can
+// open a real MySQL connection via apSqlClient must gate that connection
+// on apSqlClient.isSqlTestModeEnabled() (AP_SQL_TEST_MODE=1), NEVER on
+// AP_LOCAL_STORE==='1' alone - AP_LOCAL_STORE is ambiently true in normal
+// local dev (persisted in .env.local for everyday work), so using it as a
+// real-SQL opt-in means an ordinary local gate run can silently connect to
+// the real shared MySQL server. This is exactly what happened: 5 new SQL
+// suites (comp-off/daily-attendance-recompute/device-bindings/face-
+// registrations/views) plus 8 pre-existing ones used the stale pattern;
+// fixed in the same round this guard was added, so this suite should stay
+// green from here on - if it ever goes red, a new/edited script
+// reintroduced the stale pattern and must be fixed the same way (move the
+// apSqlClient require up, gate on isSqlTestModeEnabled() instead).
+//
+// Deliberately a pure text/AST-free static scan (no real connection, no
+// credentials needed, instant) - this is a lint-shaped guard, not an
+// integration test.
+const fs = require('fs');
+const path = require('path');
+
+const SCRIPTS_DIR = path.join(__dirname);
+const SELF = path.basename(__filename);
+
+// Files that legitimately reference both AP_LOCAL_STORE and AP_SQL_HOST
+// without the anti-pattern - each with its own one-line reason, so a
+// reviewer can see why it's exempt rather than just trusting a bare list.
+const KNOWN_SAFE = {
+  'ap-pilot-sql-setup.js': 'requires AP_LOCAL_STORE to be OFF (refuses if it is "1") - the opposite of using it as an opt-in; pilot is a third, distinct context from local/test, per apSqlClient.js\'s own comments.',
+  'ap-real-sql-suite-runner.js': 'orchestrator - sets AP_SQL_TEST_MODE for its spawned children and gates its OWN run on AP_KV_SQL_ENABLED, never consumes AP_LOCAL_STORE as an opt-in itself.',
+  'ap-cleanup-test-sql.js': 'same orchestrator shape as ap-real-sql-suite-runner.js - gates on AP_KV_SQL_ENABLED, never AP_LOCAL_STORE.',
+  'ap-migrate-holidays-to-sql.js': 'SUPERSEDED/not on the real migration path (own header notice) - one-time reference script with its own AP_MIGRATE_PRODUCTION_CONFIRM safety convention, not the test-mode-gating convention this guard checks.'
+};
+
+let fail = 0;
+const failures = [];
+
+function scan() {
+  const files = fs.readdirSync(SCRIPTS_DIR).filter((f) => f.endsWith('.js') && f !== SELF);
+  for (const file of files) {
+    if (KNOWN_SAFE[file]) continue;
+    const full = path.join(SCRIPTS_DIR, file);
+    const src = fs.readFileSync(full, 'utf8');
+
+    const usesApSqlClient = /attendancePayroll\/sql\/apSqlClient/.test(src);
+    if (!usesApSqlClient) continue; // doesn't touch real SQL at all - out of scope
+
+    const usesStaleGate = /AP_LOCAL_STORE\s*===\s*['"]1['"]/.test(src);
+    const touchesRealHost = /AP_SQL_HOST/.test(src);
+    const callsIsSqlTestModeEnabled = /isSqlTestModeEnabled\s*\(/.test(src);
+
+    if (usesStaleGate && touchesRealHost) {
+      fail++;
+      failures.push(file + ' - uses "AP_LOCAL_STORE === \'1\'" alongside AP_SQL_HOST (looks like a real-SQL opt-in gate). AP_LOCAL_STORE is ambiently true in normal local dev - use apSqlClient.isSqlTestModeEnabled() (AP_SQL_TEST_MODE=1) instead.');
+      continue;
+    }
+    if (touchesRealHost && !callsIsSqlTestModeEnabled) {
+      fail++;
+      failures.push(file + ' - references AP_SQL_HOST (looks like it conditionally attempts a real connection) but never calls apSqlClient.isSqlTestModeEnabled() anywhere - add that check before attempting a real connection, or add this file to KNOWN_SAFE in this guard with a one-line reason if it is genuinely exempt.');
+    }
+  }
+}
+
+scan();
+
+console.log('='.repeat(70));
+console.log('AP SQL test-mode gating guard - scripts/ scan');
+console.log('='.repeat(70));
+if (fail === 0) {
+  console.log('[ok] every scripts/*.js file that touches apSqlClient gates its real connection on isSqlTestModeEnabled(), never on AP_LOCAL_STORE alone');
+} else {
+  for (const f of failures) console.log('[FAIL]', f);
+}
+console.log((fail === 0 ? 1 : 0) + '/1 passed, 0 skipped');
+process.exitCode = fail === 0 ? 0 : 1;

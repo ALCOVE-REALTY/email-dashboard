@@ -3,7 +3,7 @@
 //
 // HARD RULE, enforced structurally below: only ever runs against
 // test_ap_punches - refuses outright (exit 1) unless
-// AP_DB_TABLE_PREFIX=test_ap_ AND AP_LOCAL_STORE=1; SKIPS cleanly
+// AP_DB_TABLE_PREFIX=test_ap_ AND AP_SQL_TEST_MODE=1; SKIPS cleanly
 // (exit 0) with no real AP_SQL_* credentials configured. Same convention
 // as check-attendance-payroll-sql-holidays.js.
 //
@@ -60,21 +60,21 @@ async function main() {
   console.log('='.repeat(70));
 
   const configuredPrefix = String(process.env.AP_DB_TABLE_PREFIX || '').trim();
-  const localStoreOn = process.env.AP_LOCAL_STORE === '1';
+  const apSqlClient = require('../src/attendancePayroll/sql/apSqlClient');
+  const sqlTestModeOn = apSqlClient.isSqlTestModeEnabled();
   if (configuredPrefix && configuredPrefix !== 'test_ap_') {
     console.error('REFUSING: AP_DB_TABLE_PREFIX="' + configuredPrefix + '" - this suite only ever runs against "test_ap_".');
     process.exitCode = 1;
     return;
   }
   const haveCreds = Boolean(process.env.AP_SQL_HOST && process.env.AP_SQL_USER && process.env.AP_SQL_PASSWORD && process.env.AP_SQL_DATABASE);
-  if (!configuredPrefix || !localStoreOn || !haveCreds) {
+  if (!configuredPrefix || !sqlTestModeOn || !haveCreds) {
     console.log('[skip] No real test_ap_punches connection configured - skipped, not failed.');
     skip('real test_ap_punches integration checks (no credentials configured)');
     console.log(pass + '/' + (pass + fail) + ' passed, ' + skipped + ' skipped');
     return;
   }
 
-  const apSqlClient = require('../src/attendancePayroll/sql/apSqlClient');
   const apPunchesSqlService = require('../src/attendancePayroll/sql/apPunchesSqlService');
 
   let resolvedPrefix;

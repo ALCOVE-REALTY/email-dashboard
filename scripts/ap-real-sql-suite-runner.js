@@ -48,7 +48,12 @@ const SUITES = [
   'check-attendance-payroll-console-bridge.js',
   'check-attendance-payroll-console-write-bridge.js',
   'check-attendance-payroll-hods.js',
-  'check-attendance-payroll-sface-verify.js'
+  'check-attendance-payroll-sface-verify.js',
+  'check-attendance-payroll-sql-comp-off.js',
+  'check-attendance-payroll-sql-daily-attendance-recompute.js',
+  'check-attendance-payroll-sql-device-bindings.js',
+  'check-attendance-payroll-sql-face-registrations.js',
+  'check-attendance-payroll-sql-views.js'
 ];
 
 function fail(msg) {

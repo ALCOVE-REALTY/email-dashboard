@@ -59,7 +59,8 @@ async function main() {
   console.log('='.repeat(70));
 
   const configuredPrefix = String(process.env.AP_DB_TABLE_PREFIX || '').trim();
-  const localStoreOn = process.env.AP_LOCAL_STORE === '1';
+  const apSqlClient = require('../src/attendancePayroll/sql/apSqlClient');
+  const sqlTestModeOn = apSqlClient.isSqlTestModeEnabled();
   if (configuredPrefix && configuredPrefix !== 'test_ap_') {
     console.error('REFUSING: AP_DB_TABLE_PREFIX="' + configuredPrefix + '" - this suite only ever runs against "test_ap_". Unset it or set it to "test_ap_" before running this file.');
     process.exitCode = 1;
@@ -67,8 +68,8 @@ async function main() {
   }
 
   const haveCreds = Boolean(process.env.AP_SQL_HOST && process.env.AP_SQL_USER && process.env.AP_SQL_PASSWORD && process.env.AP_SQL_DATABASE);
-  if (!configuredPrefix || !localStoreOn || !haveCreds) {
-    console.log('[skip] No real test_ap_kv/test_ap_sets connection configured in this environment (needs AP_DB_TABLE_PREFIX=test_ap_, AP_LOCAL_STORE=1, and AP_SQL_HOST/PORT/USER/PASSWORD/DATABASE) - this suite needs a genuine MySQL connection and refuses to fabricate a result, so it is skipped, not failed.');
+  if (!configuredPrefix || !sqlTestModeOn || !haveCreds) {
+    console.log('[skip] No real test_ap_kv/test_ap_sets connection configured in this environment (needs AP_DB_TABLE_PREFIX=test_ap_, AP_SQL_TEST_MODE=1, and AP_SQL_HOST/PORT/USER/PASSWORD/DATABASE) - this suite needs a genuine MySQL connection and refuses to fabricate a result, so it is skipped, not failed.');
     skip('real test_ap_kv/test_ap_sets integration checks (no credentials configured)');
     console.log('='.repeat(70));
     console.log(pass + '/' + (pass + fail) + ' passed, ' + skipped + ' skipped');
@@ -76,7 +77,6 @@ async function main() {
     return;
   }
 
-  const apSqlClient = require('../src/attendancePayroll/sql/apSqlClient');
   const kv = require('../src/attendancePayroll/sql/apKvSqlClient');
 
   let resolvedPrefix;

@@ -12,7 +12,7 @@
 // HARD RULE, enforced structurally below, not just by convention: this
 // suite may ONLY ever run against the `test_ap_holidays` table. It
 // refuses outright (exit 1, before opening any connection) unless
-// AP_DB_TABLE_PREFIX is exactly 'test_ap_' AND AP_LOCAL_STORE=1 - the
+// AP_DB_TABLE_PREFIX is exactly 'test_ap_' AND AP_SQL_TEST_MODE=1 - the
 // same pairing apSqlClient.js's own resolveTablePrefix() guard already
 // requires, re-checked here independently so this file can never
 // accidentally touch `ap_holidays` even if that shared guard were ever
@@ -91,7 +91,8 @@ async function main() {
   // Checked BEFORE requiring apSqlClient's own getPool() path at all, so a
   // misconfigured environment can never even attempt a connection here.
   const configuredPrefix = String(process.env.AP_DB_TABLE_PREFIX || '').trim();
-  const localStoreOn = process.env.AP_LOCAL_STORE === '1';
+  const apSqlClient = require('../src/attendancePayroll/sql/apSqlClient');
+  const sqlTestModeOn = apSqlClient.isSqlTestModeEnabled();
   if (configuredPrefix && configuredPrefix !== 'test_ap_') {
     console.error('REFUSING: AP_DB_TABLE_PREFIX="' + configuredPrefix + '" - this suite only ever runs against "test_ap_". Unset it or set it to "test_ap_" before running this file.');
     process.exitCode = 1;
@@ -99,8 +100,8 @@ async function main() {
   }
 
   const haveCreds = Boolean(process.env.AP_SQL_HOST && process.env.AP_SQL_USER && process.env.AP_SQL_PASSWORD && process.env.AP_SQL_DATABASE);
-  if (!configuredPrefix || !localStoreOn || !haveCreds) {
-    console.log('[skip] No real test_ap_holidays connection configured in this environment (needs AP_DB_TABLE_PREFIX=test_ap_, AP_LOCAL_STORE=1, and AP_SQL_HOST/PORT/USER/PASSWORD/DATABASE) - this suite needs a genuine MySQL connection and refuses to fabricate a result, so it is skipped, not failed.');
+  if (!configuredPrefix || !sqlTestModeOn || !haveCreds) {
+    console.log('[skip] No real test_ap_holidays connection configured in this environment (needs AP_DB_TABLE_PREFIX=test_ap_, AP_SQL_TEST_MODE=1, and AP_SQL_HOST/PORT/USER/PASSWORD/DATABASE) - this suite needs a genuine MySQL connection and refuses to fabricate a result, so it is skipped, not failed.');
     skip('real test_ap_holidays integration checks (no credentials configured)');
     console.log('='.repeat(70));
     console.log(pass + '/' + (pass + fail) + ' passed, ' + skipped + ' skipped');
@@ -108,7 +109,6 @@ async function main() {
     return;
   }
 
-  const apSqlClient = require('../src/attendancePayroll/sql/apSqlClient');
   const apHolidaysSqlService = require('../src/attendancePayroll/sql/apHolidaysSqlService');
 
   let resolvedPrefix;

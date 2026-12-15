@@ -134,15 +134,16 @@ async function main() {
   // same credential-gated skip-cleanly convention as every other SQL
   // check in this round. ----
   const configuredPrefix = String(process.env.AP_DB_TABLE_PREFIX || '').trim();
-  const localStoreOnForSql = process.env.AP_LOCAL_STORE === '1';
+  const apSqlClient = require('../src/attendancePayroll/sql/apSqlClient');
+  const sqlTestModeOnForSql = apSqlClient.isSqlTestModeEnabled();
   const haveCreds = Boolean(process.env.AP_SQL_HOST && process.env.AP_SQL_USER && process.env.AP_SQL_PASSWORD && process.env.AP_SQL_DATABASE);
   if (configuredPrefix && configuredPrefix !== 'test_ap_') {
     console.error('REFUSING the SQL half: AP_DB_TABLE_PREFIX="' + configuredPrefix + '" - this suite only ever runs its SQL half against "test_ap_".');
     process.exitCode = 1;
     return;
   }
-  if (!configuredPrefix || !localStoreOnForSql || !haveCreds) {
-    console.log('[skip] No real test_ap_kv/test_ap_sets connection configured (needs AP_DB_TABLE_PREFIX=test_ap_, AP_LOCAL_STORE=1, AP_SQL_HOST/PORT/USER/PASSWORD/DATABASE) - the KV-SQL-vs-local-file PARITY assertions need a genuine MySQL connection and are skipped, not failed. The local-file half above still ran and is a real result on its own.');
+  if (!configuredPrefix || !sqlTestModeOnForSql || !haveCreds) {
+    console.log('[skip] No real test_ap_kv/test_ap_sets connection configured (needs AP_DB_TABLE_PREFIX=test_ap_, AP_SQL_TEST_MODE=1, AP_SQL_HOST/PORT/USER/PASSWORD/DATABASE) - the KV-SQL-vs-local-file PARITY assertions need a genuine MySQL connection and are skipped, not failed. The local-file half above still ran and is a real result on its own.');
     skip('apKvSqlClient-vs-local-file parity assertions (no credentials configured)');
   } else {
     const apSqlClient = require('../src/attendancePayroll/sql/apSqlClient');

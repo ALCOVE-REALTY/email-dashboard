@@ -13,18 +13,22 @@
 //      own VARCHAR(20) column, same as every other ap_*/pilot_ap_*/
 //      test_ap_* table) and cleaned up at the end.
 //
-// Refuses outright unless AP_LOCAL_STORE=1, AP_DB_TABLE_PREFIX=test_ap_,
+// Refuses outright unless AP_SQL_TEST_MODE=1, AP_DB_TABLE_PREFIX=test_ap_,
 // and real AP_SQL_HOST/PORT/USER/PASSWORD/DATABASE are present (same
-// apSqlClient.js resolveTablePrefix() guard every other SQL script in
-// this app goes through) - never guesses, never runs against pilot_ap_*
-// or ap_* by accident. No destructive operation (no DROP/TRUNCATE/
-// DELETE-without-a-WHERE). Never prints any credential VALUE - only
-// host/port/database (non-secret) and pass/fail.
+// apSqlClient.js resolveTablePrefix()/isSqlTestModeEnabled() guard every
+// other SQL script in this app goes through) - never guesses, never runs
+// against pilot_ap_* or ap_* by accident. Deliberately NOT gated on
+// AP_LOCAL_STORE - that flag is ambiently true in normal local dev
+// (persisted in .env.local for everyday work) and must never by itself
+// unlock a real SQL connection; AP_SQL_TEST_MODE is never set by
+// default, so it stays a genuine, deliberate opt-in. No destructive
+// operation (no DROP/TRUNCATE/DELETE-without-a-WHERE). Never prints any
+// credential VALUE - only host/port/database (non-secret) and pass/fail.
 //
 // Run from the real office network, once IT confirms MySQL is reachable
 // (fill in the 5 AP_SQL_* values first, in .env.local, never on the
 // command line / shell history):
-//   node scripts/ap-test-sql-connectivity.js
+//   $env:AP_SQL_TEST_MODE='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'; node scripts/ap-test-sql-connectivity.js
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
 
@@ -38,17 +42,17 @@ async function main() {
   console.log('AP real SQL connectivity test - test_ap_kv / test_ap_sets ONLY');
   console.log('='.repeat(70));
 
+  const apSqlClient = require('../src/attendancePayroll/sql/apSqlClient');
   const prefix = String(process.env.AP_DB_TABLE_PREFIX || '').trim();
-  const localStoreOn = process.env.AP_LOCAL_STORE === '1';
+  const sqlTestModeOn = apSqlClient.isSqlTestModeEnabled();
   const pilotModeOn = process.env.AP_PILOT_MODE === '1';
   const haveCreds = Boolean(process.env.AP_SQL_HOST && process.env.AP_SQL_USER && process.env.AP_SQL_PASSWORD && process.env.AP_SQL_DATABASE);
 
   if (pilotModeOn) return fail('AP_PILOT_MODE=1 is set - this script is for the disposable test_ap_ prefix only, never the real pilot. Unset AP_PILOT_MODE.');
-  if (!localStoreOn) return fail('AP_LOCAL_STORE is not "1" - set AP_LOCAL_STORE=1 before running this (this script refuses to guess).');
+  if (!sqlTestModeOn) return fail('AP_SQL_TEST_MODE is not "1" - set AP_SQL_TEST_MODE=1 before running this (this script refuses to guess; AP_LOCAL_STORE is not accepted here since it is ambiently on in normal local dev).');
   if (prefix !== 'test_ap_') return fail('AP_DB_TABLE_PREFIX="' + prefix + '" - this script only ever runs against "test_ap_". Set AP_DB_TABLE_PREFIX=test_ap_.');
   if (!haveCreds) return fail('AP_SQL_HOST/AP_SQL_PORT/AP_SQL_USER/AP_SQL_PASSWORD/AP_SQL_DATABASE are not all set - fill these in .env.local (never on the command line) before running this from the office network.');
 
-  const apSqlClient = require('../src/attendancePayroll/sql/apSqlClient');
   let pool;
   try {
     pool = apSqlClient.getPool();
