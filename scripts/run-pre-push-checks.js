@@ -143,6 +143,7 @@ const DETERMINISTIC_SUITES = [
   'check-attendance-payroll-late-grace-ot.js',
   'check-attendance-payroll-sql-client.js',
   'check-attendance-payroll-sql-test-mode-gating.js',
+  'check-attendance-payroll-sql-cleanup-safety.js',
   'check-attendance-payroll-sql-comp-off.js',
   'check-attendance-payroll-sql-daily-attendance-recompute.js',
   'check-attendance-payroll-sql-device-bindings.js',
