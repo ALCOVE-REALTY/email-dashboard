@@ -107,6 +107,50 @@ node scripts/ap-cleanup-test-sql.js
 Remove-Item Env:\AP_KV_SQL_ENABLED,Env:\AP_DB_TABLE_PREFIX -ErrorAction SilentlyContinue
 ```
 
+## Pilot go-live checklist (consolidated, 2026-12-15)
+
+**`pilot-candidate-1` retag condition (2026-12-15, direct instruction — supersedes any
+earlier condition that included Late/Grace/OT Phase 4-5):** retag only after ALL of —
+punch-speed fix (item 1), the Under-review/face-score/queue-retry/Check-in-Check-out
+bug-fix, the full real ESS Manager-mode approval wiring (effective-approver service +
+routes + Reporting Head Override console screen), and SQL A7 (MySQL source-of-truth) —
+are committed on `feature/attendance-payroll`, each with its own clean full gate, THEN
+3 consecutive clean full gates in a row, THEN move the tag (local only, never pushed
+without explicit instruction). Late/Grace/OT Phase 4 (comp-off approval workflow) and
+Phase 5 (new report tabs/routes) are explicitly AFTER pilot, before the 5 Jan parallel
+run — they do NOT gate this retag.
+
+1. **`pilot_ap_` tables**: run `node scripts/ap-pilot-sql-setup.js` once, from
+   the actual production server (not a laptop — see the credential-safety
+   note under "Required environment variables" above), with the pilot env
+   vars below already set. Creates `pilot_ap_kv`/`pilot_ap_sets`
+   automatically (schema: `docs/attendance-payroll/sql/003_kv_schema_pilot.sql`).
+2. **Env vars** (server only, never in chat/email/commit): `AP_KV_SQL_ENABLED=1`,
+   `AP_PILOT_MODE=1`, `AP_DB_TABLE_PREFIX=pilot_ap_`, `AP_PILOT_EMPLOYEES`
+   (comma-separated real employee codes — **required**, no soft default),
+   `AP_TEST_WHATSAPP_ALLOWLIST` (recommended defense-in-depth), the 5
+   `AP_SQL_*` connection vars. Full description of each above under
+   "Required environment variables".
+3. **Merge + deploy**: merge the approved branch/tag into `main`
+   (`git merge --ff-only <tag>` when the tag is a direct `main` ancestor —
+   confirm with `git merge-base main <tag>` first), then Subhodeep runs
+   `git push origin main` and clicks **"Deploy now"** in the Alcove Deploy
+   dashboard (see `CLAUDE.md`'s "Deployment" section) — both are explicit,
+   manual, user-only actions, never automated.
+4. **Post-deploy checks**: confirm `NODE_ENV=production`; confirm
+   `AP_LOCAL_STORE` and `AP_DEBUG_PUNCH` are **not** set anywhere in
+   production (both must stay off structurally, per `FACE_SECURITY.md`/
+   `punchService.debugPunchEnabled()`); confirm the deployed commit hash
+   matches what was intended (`HEAD is now at <hash>` in the deploy log);
+   run the real-SQL verification commands above once against `pilot_ap_*`
+   (swap `test_ap_` for `pilot_ap_` and drop `AP_PILOT_MODE=$null`) to
+   confirm connectivity before the pilot group's first real punch.
+5. **Bulk face registration**: in the console, Faces section → bulk
+   upload screen — register all pilot employees' photos (this also
+   populates each employee's SFace template, since the real registration
+   path always sends a photo — see `FACE_SECURITY.md`/`faceTemplateService.
+   registerFace`'s own comment on `photoJpeg`).
+
 ## Rollback
 
 Since this feature is fully additive (new routes, new views, new Redis

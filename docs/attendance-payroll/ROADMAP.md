@@ -823,12 +823,21 @@ done.
 | A4 | Pilot data backup - `pilot_ap_*` lives in MySQL now, NOT covered by the existing Redis/subh-store daily backup (checked - that backup only sweeps the KV/Upstash store). Needs at minimum a scheduled `mysqldump`/CSV export of `pilot_ap_*` before 5-7 real people's data exists there | NOT STARTED - genuine gap found this round | Main | 0.5 day |
 | A5 | SUBH/WI regression check (per the Go-live checklist item 7: SUBH WhatsApp reply+ID flow manual retest; WI's other sections click-tested; `git diff main...feature/attendance-payroll --stat` outside the AP path shown to Subhodeep) | RE-RUN 2026-12-14 - see item 7(a)/(b)/(c) status notes above. (a) ID-flow already automated (`check-whatsapp-own-id-live.js`), full reply-flow still manual-only; (b) new automated smoke suite `check-wi-regression-smoke-ui.js` added for Dashboard/Employee Data/Interview Panel (mediclaim + others still manual); (c) 34-file diff-stat reviewed, listed above - must be re-shown fresh right before actual merge | Main | 0.5 day |
 | A6 | Setup status card (office location count, face-registered %, shift-assign coverage) - recommended before trusting 5-7 real people's setup, not a hard blocker | NOT STARTED | Main | 0.5 day |
+| A11 | Punch speed fix - measure-first via `performance.mark`, parallel getUserMedia/GPS/nonce instead of sequential, model preload already existed pre-session; regression-guard UI test added (`check-attendance-payroll-punch-perf-ui.js`, 10/10) | NEARLY DONE - not yet gated/committed | Main | <1 hr |
+| A12 | Bug-fix (2026-12-15, direct instruction, pilot-blocking): SFace verify queue retry redesign (10-min-pending -> 1 retry -> "Verification timed out", `SWEEP_TIMEOUT_MS` currently 2 min with immediate finalize and an unused `attempts` field); employee never sees verify status/face score in ESS (HR Flagged Punches only); HR-reject -> ESS "Punch not accepted" + recompute; ESS-wide "Punch In/Out" -> "Check-in/Check-out" display-only label rename | NOT STARTED (investigation done - see 2026-12-15 AR000356 incident notes; restart-resume already implemented+tested, `check-attendance-payroll-sface-verify.js:322`, 28/28 passing) | Main | 2.5-3 hrs |
+| A13 | Full real ESS Manager-mode approval wiring (2026-12-15, direct instruction, now pilot-blocking - HODs approve from phone, not console): `effectiveApproverService.js` (override-aware, self-HOD-safe), 4 new authenticated ESS routes (team-requests + 3 decide routes), server-side self-approval block (403) + effective-approver enforcement (403), inactive-approver->HR-queue fallback, HR console "Reporting Head Override" screen, `demo-engine.js` Manager-mode rewired to call real routes | NOT STARTED | Main | 3-4 hrs |
 
-**Pilot-ready ETA**: the Claude-side work above (A1, A4, A5, optionally A6) is
-~1.5-2 days of engineering, but **A2 (IT/office-network SQL access) is the real
-pacing item** - its timing is not in our control. If IT can confirm access in the
-next 1-2 days, **pilot-ready by ~2026-12-16/17**. Every day A2 slips, pilot start
-slips by the same amount.
+**`pilot-candidate-1` retag condition (2026-12-15, direct instruction - supersedes any
+earlier condition that included Phase 4-5 below)**: A11 + A12 + A13 + A7 all committed,
+each with its own clean full gate, THEN 3 consecutive clean full gates, THEN move the
+tag (local only). Late/Grace/OT Phase 4-5 (section C below) are explicitly AFTER pilot,
+before the 5 Jan parallel run - they do NOT gate this retag.
+
+**Pilot-ready ETA**: the Claude-side work above (A1, A4, A5, A11, A12, A13, optionally A6)
+is now ~1-1.5 days of engineering (A11/A12/A13 added 2026-12-15), but **A2 (IT/office-
+network SQL access) is already DONE** and **A7 (SQL agent)** is the current pacing item
+for the SQL side, running in parallel in its own worktree. If A7 and A11-A13 land within
+the next day, **pilot-ready by ~2026-12-16/17**, unchanged from the original estimate.
 
 ### B. Not pilot-blocking, but needed before FULL go-live
 
@@ -850,6 +859,16 @@ slips by the same amount.
 | B14 | Final 3x consecutive clean full gate, right before merging `feature/attendance-payroll` → `main` (standing cadence rule, not new work - just the final checkpoint) | Standing rule, runs on go-live day | Main | ~20 min (3 gate runs) |
 | B15 | FACE_SECURITY #2b (spoofMode → enforce), #5 remainder (speed-jump + geo-IP), #11 (appearance drift), #14 (twin near-match) | Explicitly deferred - "Pilot-er por", data-gated by the pilot's own shadow-mode results (A8) | Main | ~1 day, AFTER 1-2 weeks of pilot data |
 | B16 | Adaptive template auto-add from a high-confidence verified punch (max 3 templates, conservative stricter-than-normal-match threshold) - not a pre-existing FACE_SECURITY item, a new idea raised 2026-12-15 during the AR000356 false-reject hardening round | HOLD, after pilot (2026-12-15 decision) - real production match-score data from the pilot is needed to set a conservative auto-add threshold safely, same data-gating logic as B15's drift/twin items | Main | ~1 day, AFTER pilot data exists |
+
+### C. After pilot, before the 5 Jan parallel run (2026-12-15, direct instruction)
+
+| # | Item | Status | Owner | ETA |
+|---|---|---|---|---|
+| C22 | Late/Grace/OT Phase 4 - comp-off pending->HOD/HR approval workflow (nightly generation, 30-day validity from generation date, remove the 4-day auto-approve fallback) | Phase 1-2 done (`763beb0`, `53755ba`); Phase 4 not started | Main | ~1.5 hrs |
+| C23 | Late/Grace/OT Phase 5 - new report tabs (Late & Grace / Overtime / Working hours), server-route-backed like the existing Attendance Report | Not started | Main | ~2 hrs |
+
+Explicitly does NOT gate the `pilot-candidate-1` retag (see A-section note above) - these
+land after the pilot starts, before the 5 Jan parallel run.
 
 **Full go-live ETA**: B1-B14 is ~5-6 days of engineering (B1 and B2-B7 run in
 parallel, Agent 2 + Main), but go-live must still wait out the **1-2 week pilot

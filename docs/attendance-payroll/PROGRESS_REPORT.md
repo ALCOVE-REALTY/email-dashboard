@@ -1625,3 +1625,37 @@ kora holo: graceful degradation, broken na).
 Files: `public/attendx-demo/console-wi-theme.css` (notun), `public/attendx-demo/console-
 phase2-guard.js` (notun), `src/views/attendance-payroll-console.html` (2-ta additive
 `<link>`/`<script>` tag), ei PROGRESS_REPORT entry.
+
+## 3 ESS fixes, 2026-12-15 (direct instruction, item 1-2 standing UI permission)
+
+| Function | Change | Keno |
+|---|---|---|
+| `V.org()` (employee's own "Organisation" screen) | Renamed "Reporting line", subtitle "Your leave, WFH & attendance requests go to your HOD". Hardcoded "HR Team" card removed entirely. Now shows the real chain from WI Active employee data (`DEPTS[].hod`, never hardcoded): HOD-of-HOD (`l1Of(up.id)`, only if the data has one) → HOD (Approver badge) → Self. No HOD set → plain "Reporting manager not set — contact HR" text instead of a fake HR-as-approver card. | Pure UI/text/flow fix — explicit standing permission given for this round's items 1-2 despite the file's own "minimum change only" default rule. Data-driven, not a new hardcode: `l1Of`/`DEPTS` were already the real source for the HOD shown lower in the old card, this only extends the same real lookup one level up and removes the one remaining hardcoded card. |
+
+(Item 1, "Demo sign-in" button hidden outside demo mode — audited, already correct: `essProfileAuthBtn()`'s `POLICY.demoMode` check is already server-side templated in `apBridgeService.js` with the `NODE_ENV!=='production'` belt-and-braces guard added during the earlier "CRITICAL SECURITY FIX - Round 12" - no demo-engine.js change needed, confirmed by reading the one real serving route, `attendxRoutes.js`'s `GET /`, not guessed.)
+
+Test: `scripts/check-attendance-payroll-demo-sync.js` gains 1 new patch entry for `V.org()`. `check-attendance-payroll-demo-sync.js` whitelist updated accordingly.
+
+## Item 2 — Punch speed fix + regression guard, 2026-12-15 (direct instruction, explicit OK for the punch flow, standing rule: no security check weakened/removed)
+
+11 new `demo-engine.js` patch entries (whitelist indices #114-#124), all inside the real tap-to-verified punch path (`punchSheet`/`startCam`/`faceLoop`/`getLoc`/`confirmPunch`/the idle-preload block). Every change is a **when/how it's fetched or scheduled** change, never a **what's checked** change — cross-frame consistency, the one-time nonce, multi-face reject, GPS accuracy/geofence, desktop block, and the server-side async SFace queue are byte-identical in substance to before.
+
+| Function | Change | Keno |
+|---|---|---|
+| `CAM`/new `PPERF`/`pMark`/`pReport`/`pNext`/`startGpsWatch` state block | New `performance.mark`-based timing (`PPERF.m`: sheetOpen, gumResolve, modelReady, firstFrame, gpsReady, nonceReady, detectDone, serverResponse), console-reported only when `POLICY.debugPunch` (same gate as existing `debugNote`/`debugServerNote`, never production). New `pNext(fn,ms)` — a `requestAnimationFrame`-throttled drop-in for `setTimeout(fn,ms)`, same minimum-gap semantics. New `LAST_GPS`/`startGpsWatch()` — a continuously-updated background GPS watch. | Direct instruction: measure the real tap-to-verified path first, and schedule the per-frame retry loop off the paint clock instead of a timer, without changing any minimum delay. |
+| `punchSheet(type)` | Now starts `PPERF={t0:performance.now(),m:{}}` on tap. Immediately (before building the modal DOM, before `getLoc()`) kicks off `CAM.gumPromise` (camera) and `CAM.noncePromise` (one-time nonce fetch) in parallel — neither awaited here. `if(!reg)` bail now calls new `stopGum()` first so an already-started camera isn't left open. | Direct instruction (3b): start the camera on the same user gesture as the tap, in parallel with GPS/nonce/model, not after the modal/location code has already run. |
+| `startCam()` | Consumes `CAM.gumPromise` instead of starting a fresh `getUserMedia()` call (re-throws its stored error value into the same existing catch block — identical user-facing `NotAllowedError` etc. messages). Adds `pMark('gumResolve')`/`pMark('modelReady')`. | Same instruction — the prefetched stream from `punchSheet` is what actually saves the round-trip; this is just where it's picked up. |
+| `faceLoop()` | Adds `pMark('firstFrame')` on the first real frame. Replaces its 5 `setTimeout(faceLoop,N)` retry calls with `pNext(faceLoop,N)` (same N each). Adds `pMark('detectDone')` where the 3-frame capture completes (`CAM.match` set). | Direct instruction (3d) — paint-aligned scheduling, not a timer; frame count / detection thresholds unchanged. |
+| New `getLoc()`/`applyGpsFix(lat,lng,acc,gpsTs)` | `applyGpsFix` is the old `getCurrentPosition` success-callback body, extracted byte-identical (nearestSite/gpsBad/mode resolution, all UI). `getLoc()` now reuses `LAST_GPS` only if it's ≤8s old AND already passes `POLICY.gpsMaxAccuracyM` — calling `applyGpsFix` with it; otherwise unchanged, falls through to a real `getCurrentPosition()` call. | Direct instruction (3c) — a reused fix goes through the exact same accuracy/geofence check a fresh one would; this only skips the GPS hardware round-trip when a recent, already-good-enough fix is in hand, never the check itself. |
+| `confirmPunch()` | Consumes `CAM.noncePromise` (set to `undefined` after use) on the first submission instead of a fresh sequential fetch; any later resubmission in the same window (challenge/requiresBetterLight/invalidNonce retry) still does a brand-new fetch, unchanged. Adds `pMark('serverResponse');pReport();` after the server responds. | Direct instruction (3c) — nonce prefetch runs parallel with camera/GPS; single-use/non-replayable property preserved (no retry path reuses a consumed nonce). |
+| Idle-preload block (`if(APP==='ess')setTimeout(...)`) | Replaces the one-shot `getCurrentPosition` GPS preload with `startGpsWatch()` (same "only if permission already granted" guard — never prompts early). Adds a guarded `navigator.serviceWorker.register('/px-sw.js')` call. | Direct instruction (3a/3c) — warms a continuous GPS fix instead of one throwaway fix; registers the new cache-first service worker for face-api model/script fetches. |
+
+New file: `public/px-sw.js` — a minimal service worker, cache-first-then-network-fill, narrowly scoped to the exact pinned face-api CDN URL prefix only (`https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15`); every other request (same-origin API calls, any other host) passes through untouched.
+
+Server-side: `punchService.js` gains a non-production-gated timing log on `recordPunch`'s real path (tap-to-server-done breakdown), and an audit of the synchronous path confirmed SFace stays in its existing async queue — no heavy work added to the sync path.
+
+New regression guard: `scripts/check-attendance-payroll-punch-perf-ui.js`, registered in `run-pre-push-checks.js`, asserting face models preload at app-load (not tap), `getUserMedia` is the first call in the tap handler, and GPS/nonce/model all start in parallel (never a further sequential await) — a new security/UX step added later that breaks this parallel shape fails this test loudly instead of silently regressing punch latency.
+
+New `docs/attendance-payroll/FACE_SECURITY.md` section: "Punch performance budget" (tap→camera <0.7s, tap→verified <2s), written as a rule that any new check must join the parallel path, never a further sequential await.
+
+Real-phone before/after timing: not measured by this agent (requires a physical Android device) — the user will run a timing check and report numbers back.

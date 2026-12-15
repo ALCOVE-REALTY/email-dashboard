@@ -173,7 +173,36 @@ function renderDebugPanel(){if(!POLICY.debugPunch)return;const el=$('#pdbg');if(
 function debugServerNote(result){if(!POLICY.debugPunch||!result||!result.debug)return;const d=result.debug;const parts=[];if(Array.isArray(d.faceFrames))d.faceFrames.forEach((f,i)=>parts.push('frame'+(i+1)+' dist='+f.distance+(f.nearestOtherDistance!=null?' nearestOther='+f.nearestOtherDistance:'')+' matched='+f.matched));if(d.faceBestDistance!=null)parts.push('best='+d.faceBestDistance);if(d.faceError)parts.push('face error: '+d.faceError);if(d.antiSpoofAvgScore!=null)parts.push('antiSpoof avg='+d.antiSpoofAvgScore+(d.antiSpoofMinScore!=null?' min='+d.antiSpoofMinScore:''));if(result.error)parts.push('server said: '+result.error);debugNote('server reply — '+(parts.join(' · ')||'(no detail)'))}
 
 /* ---- punch flow ---- */
-let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,best:null,szi:0,done:false,frames:[],sfaceFrames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:null,dbg:[]};
+let CAM={stream:null,pos:null,clock:null,type:null,loop:false,t0:0,live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},match:null,tries:0,best:null,szi:0,done:false,frames:[],sfaceFrames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:null,dbg:[],gumPromise:null,noncePromise:null};
+/* PUNCH PERFORMANCE (2026-12, direct instruction) - performance.mark based
+   timing for the real tap-to-verified path; console output is gated on
+   POLICY.debugPunch only (same gate as debugNote/debugServerNote above -
+   never production). See docs/attendance-payroll/FACE_SECURITY.md's own
+   "Punch performance budget" section for the target numbers these marks
+   are measured against - a new check added to this flow must stay inside
+   the parallel start pMark('sheetOpen') sits after, never a further
+   sequential await (regression-guarded, see
+   check-attendance-payroll-punch-perf-ui.js). */
+let PPERF={t0:0,m:{}};
+function pMark(k){if(!PPERF.t0)return;try{performance.mark('px_'+k)}catch(_){}PPERF.m[k]=performance.now()-PPERF.t0}
+function pReport(){if(!POLICY.debugPunch||!PPERF.t0)return;try{const m=PPERF.m,r=k=>m[k]!=null?Math.round(m[k])+'ms':'-';
+ console.log('[punch-timing] sheetOpen='+r('sheetOpen')+' camPreview='+r('gumResolve')+' modelReady='+r('modelReady')+' gpsReady='+r('gpsReady')+' nonceReady='+r('nonceReady')+' verified='+r('detectDone')+' serverDone='+r('serverResponse'))}catch(_){}}
+/* requestAnimationFrame-throttled scheduling for faceLoop's own per-frame
+   retry delays (2026-12, direct instruction) - same minimum-gap semantics
+   as the setTimeout calls it replaces (never a shorter gap, never skips a
+   multi-face/cross-frame check's own re-evaluation on the next tick),
+   just paint-aligned instead of timer-aligned. */
+function pNext(fn,ms){const t0=performance.now();const step=(now)=>{if(now-t0>=ms)fn();else requestAnimationFrame(step)};requestAnimationFrame(step)}
+/* PUNCH SPEED - GPS (2026-12, direct instruction): a continuously-updated
+   background fix, started once (idle, app load) and kept warm for as long
+   as the page is open - NEVER used to skip the real accuracy/geofence
+   checks below, only to skip the GPS HARDWARE round-trip at punch time
+   when a recent-enough, already-accurate-enough fix is already in hand
+   (see getLoc()'s own reuse check, which re-validates the exact same
+   gpsMaxAccuracyM threshold a fresh fix would need to pass). */
+let LAST_GPS=null,GPS_WATCH_ID=null;
+function startGpsWatch(){if(GPS_WATCH_ID!=null||!navigator.geolocation||!window.isSecureContext)return;
+ try{GPS_WATCH_ID=navigator.geolocation.watchPosition(p=>{LAST_GPS={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,ts:p.timestamp,capturedAt:Date.now()}},()=>{},{enableHighAccuracy:true,maximumAge:30000,timeout:20000})}catch(_){}}
 /* CALIBRATION DROPDOWN PERSISTENCE (2026-12, direct instruction, live
    incident - AR000356 got auto-blocked again because every calibration
    test actually went to the real /punch endpoint: punchSheet() rebuilds
@@ -219,10 +248,25 @@ const VCAM_SIGNATURES=/obs|manycam|virtual|droidcam|snap camera|iriun|epoccam|ca
 async function isVirtualCam(stream){try{const vt=stream.getVideoTracks()[0];let label=vt&&vt.label||'';
  try{const id=vt&&vt.getSettings&&vt.getSettings().deviceId;if(id){const devs=await navigator.mediaDevices.enumerateDevices();const d=devs.find(x=>x.kind==='videoinput'&&x.deviceId===id);if(d&&d.label)label=d.label}}catch(_){}
  return VCAM_SIGNATURES.test(label)}catch(_){return false}}
-function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's IN and OUT are already marked");return}if(type==='OUT'&&!todayState().i){toast('Punch IN first');return}
+function punchSheet(type){PPERF={t0:performance.now(),m:{}};
+ type=type||todayState().next;if(!type){toast("Today's IN and OUT are already marked");return}if(type==='OUT'&&!todayState().i){toast('Punch IN first');return}
  if(!POLICY.localTest&&!isMobileUA()){toast('Please punch from your mobile phone.');return}
- stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,best:null,frames:[],sfaceFrames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:Date.now().toString(36)+Math.random().toString(36).slice(2,8),dbg:[],live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
+ stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,best:null,frames:[],sfaceFrames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:Date.now().toString(36)+Math.random().toString(36).slice(2,8),dbg:[],live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},gumPromise:null,noncePromise:null});
  const reg=FACES[ME];
+ /* PUNCH SPEED (2026-12, direct instruction) - camera init and the first
+    (single-use) nonce fetch both start HERE, in the same tap handler,
+    immediately - before the modal markup is even built, before GPS,
+    before the face-api model resolves. Neither is awaited here; startCam()
+    below picks up CAM.gumPromise instead of starting a fresh
+    getUserMedia() call, and confirmPunch() consumes CAM.noncePromise
+    exactly once (falling back to a fresh fetch for any later
+    challenge/retry resubmission - a single-use nonce is never reused,
+    unchanged from before this round). If face isn't registered at all
+    (the if(!reg) bail below), any camera stream already started here is
+    stopped immediately (stopGum()) rather than left open. */
+ if(window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){
+  CAM.gumPromise=navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480},height:{ideal:480}},audio:false}).catch(e=>e)}
+ CAM.noncePromise=fetch('/api/attendx/punch/nonce').then(r=>r.json()).then(j=>j&&j.ok?j.nonce:undefined).catch(()=>undefined);
  openM(`<div class="fv"><div class="fvh"><button class="fvb" onclick="closeM()" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><div class="fvt"><b>Face Verification</b><span>Punch ${type}</span></div><button class="fvb" onclick="closeM();go('attendance')" aria-label="Attendance history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg></button></div>
  <div class="fvbody"><div class="camwrap" id="camwrap"><video id="pvid" autoplay playsinline muted></video><div class="fring" id="fring"><i></i><i></i><i></i><i></i></div><div class="fvok" id="fvok"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><div class="camst" id="camst">${reg?'Starting camera…':''}</div></div>
  ${POLICY.debugPunch?`<div style="margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><select id="calLabel" class="inp" style="width:auto;font-size:12px"><option value="" selected>Normal punch</option><option value="own_face">Calibrate: own face</option><option value="own_photo">Calibrate: own photo</option><option value="other_photo">Calibrate: other\'s photo</option></select><input id="calCond" class="inp" style="width:auto;font-size:12px" placeholder="condition e.g. low-light" value=""><button id="calSubmitBtn" class="btn sm" style="display:none" onclick="submitCalibrationSample()">📸 Submit calibration sample</button></div>`:''}
@@ -234,11 +278,12 @@ function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's 
  <div class="fvr"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5a7 7 0 0 0-7 7c0 5.2 7 12 7 12s7-6.8 7-12a7 7 0 0 0-7-7Zm0 9.6a2.6 2.6 0 1 1 0-5.2 2.6 2.6 0 0 1 0 5.2Z"/></svg><div><span>Location</span><b id="plocv">Getting your location…</b></div></div></div>
  <div id="ploc" class="locbox">📍 Getting your current location…</div>
  <div id="fvdone"></div>
- <div class="row" style="justify-content:center;margin-top:12px" id="pbtns"><button class="btn" onclick="closeM()">Cancel</button></div></div></div>`);$('#mc').classList.add('mfv');
+ <div class="row" style="justify-content:center;margin-top:12px" id="pbtns"><button class="btn" onclick="closeM()">Cancel</button></div></div></div>`);$('#mc').classList.add('mfv');pMark('sheetOpen');
  const tick=()=>{const a=$('#pclock');if(!a)return stopCam();const n=new Date();a.textContent=n.toLocaleTimeString('en-IN',{hour12:true}).toUpperCase();$('#pdate').textContent=DOWF[n.getDay()].slice(0,3)+', '+fdy(n);fvSync()};tick();CAM.clock=setInterval(tick,1000);
  getLoc();
- if(!reg){camFail('Your face is not registered yet. Ask HR to register it in Workforce Intelligence → Attendance & Payroll → Face Registration.');fStep('fs1','bad');return}
+ if(!reg){stopGum();camFail('Your face is not registered yet. Ask HR to register it in Workforce Intelligence → Attendance & Payroll → Face Registration.');fStep('fs1','bad');return}
  startCam()}
+function stopGum(){if(CAM.gumPromise){CAM.gumPromise.then(sm=>{if(sm&&sm.getTracks)sm.getTracks().forEach(t=>t.stop())}).catch(()=>{});CAM.gumPromise=null}}
 function fStep(id,st){const e=$('#'+id);if(e)e.className=st||'';if(typeof fvSync==='function')fvSync()}
 function fvSync(){const lv=$('#plocv');if(lv&&!CAM.done){const p=CAM.pos,pl=$('#ploc'),bad=pl&&/bad|block/.test(pl.className);lv.textContent=p?(p.allowed?(p.mode==='OUTDOOR'?'Outdoor duty · '+(p.duty||''):p.site):'Outside registered location'):bad?'Location unavailable':'Getting your location…';lv.className=p&&!p.allowed||bad?'bad':''}
  /* ONE status line below the camera — the single source of truth for the result. The overlay on the camera only gives
@@ -255,11 +300,20 @@ function fvSync(){const lv=$('#plocv');if(lv&&!CAM.done){const p=CAM.pos,pl=$('#
 async function startCam(){const st=$('#camst');
  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){camFail('Camera is blocked in this viewer. Open the app in Chrome / Safari over HTTPS.');$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
  const eng=faceLoad();
- try{const sm=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480},height:{ideal:480}},audio:false});
+ /* PUNCH SPEED (2026-12, direct instruction) - use the getUserMedia call
+    punchSheet() already started on the tap itself (CAM.gumPromise) instead
+    of starting a fresh one here; .catch(e=>e) there resolves the error
+    value rather than rejecting, so it's re-thrown here into the exact
+    same catch block below that already handles NotAllowedError etc -
+    identical user-facing errors, just no longer waiting on DOM/GPS first. */
+ try{const sm=await (CAM.gumPromise||navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480},height:{ideal:480}},audio:false}));
+  CAM.gumPromise=null;
+  if(!sm||sm instanceof Error)throw (sm instanceof Error?sm:new Error('no camera stream'));
+  pMark('gumResolve');
   if(!POLICY.localTest&&await isVirtualCam(sm)){sm.getTracks().forEach(t=>t.stop());camFail("Virtual camera detected. Please use your phone's own camera to punch.");$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
   const v=$('#pvid');if(!v){sm.getTracks().forEach(t=>t.stop());return}CAM.stream=sm;v.srcObject=sm;try{await v.play()}catch(_){}
   if(FACE.st!=='ready'){st.textContent='Loading face engine…';st.className='camst'}
-  const ok=await eng;if(!$('#pvid'))return;
+  const ok=await eng;pMark('modelReady');if(!$('#pvid'))return;
   if(!ok){camFail('Face engine could not load ('+FACE.err+'). Check internet and retry.');$('#pbtns').innerHTML=`<button class="btn p" onclick="punchSheet('${CAM.type}')">↻ Retry</button><button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
   st.textContent='Look straight at the camera';st.className='camst ok';CAM.t0=performance.now();CAM.loop=true;fvSync();faceLoop()}
  catch(e){camFail(e&&e.name==='NotAllowedError'?'Camera permission denied. Allow camera to mark attendance.':'Camera not available ('+(e&&e.name||'error')+').');$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn()}}
@@ -277,7 +331,8 @@ function essLogout(){fetch('/api/attendx/auth/logout',{method:'POST'}).catch(()=
 function demoFace(){if(!CAM.pos){const s0=SITES[0];CAM.pos={lat:s0.lat,lng:s0.lng,acc:10,dist:0,inside:true,wfh:false,mode:'OFFICE',allowed:true,odaId:null,duty:null,site:s0.n+' (demo location)'};fStep('fs3','ok')}CAM.match={d:.32,score:fScore(.32),ms:640,demo:true};CAM.live.ok=true;fStep('fs1','ok');fStep('fs2','ok');tryAutoPunch()}
 function camFail(m){const st=$('#camst');if(st){st.textContent=m;st.className='camst bad'}}
 async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst');if(!CAM.loop||!v){return}
- if(!v.videoWidth){setTimeout(faceLoop,80);return}
+ if(!v.videoWidth){pNext(faceLoop,80);return}
+ if(PPERF.m.firstFrame==null)pMark('firstFrame');
  let rs=[];try{rs=await faceapi.detectAllFaces(v,fOpts(224,.35)).withFaceLandmarks(true).withFaceDescriptors()}catch(e){}
  if(!rs.length){try{rs=await faceapi.detectAllFaces(v,fOpts(320,.35)).withFaceLandmarks(true).withFaceDescriptors()}catch(e){}}
  if(!CAM.loop||!$('#pvid'))return;
@@ -301,11 +356,11 @@ async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst
     server-side facesDetected re-check (closing the "client lied" gap) is
     listed in FACE_SECURITY.md as a follow-up touching punchService.js - a
     shared file outside this worktree's scope, left for the main session. */
- if(rs.length>1){if(CAM.frames.length&&!CAM.match){CAM.frames=[];CAM.sfaceFrames=[];CAM.lastCapture=0}if(!CAM.match){st.textContent='Only one face should be visible.';ring.className='fring warn';st.className='camst'}setTimeout(faceLoop,60);return}
+ if(rs.length>1){if(CAM.frames.length&&!CAM.match){CAM.frames=[];CAM.sfaceFrames=[];CAM.lastCapture=0}if(!CAM.match){st.textContent='Only one face should be visible.';ring.className='fring warn';st.className='camst'}pNext(faceLoop,60);return}
  const r=rs[0];
- if(!r){if(CAM.frames.length&&!CAM.match){CAM.frames=[];CAM.sfaceFrames=[];CAM.lastCapture=0}if(!CAM.match){st.textContent='Position your face inside the frame';ring.className='fring';st.className='camst'}setTimeout(faceLoop,60);return}
+ if(!r){if(CAM.frames.length&&!CAM.match){CAM.frames=[];CAM.sfaceFrames=[];CAM.lastCapture=0}if(!CAM.match){st.textContent='Position your face inside the frame';ring.className='fring';st.className='camst'}pNext(faceLoop,60);return}
  const bw=r.detection.box.width/v.videoWidth;
- if(bw<.22){if(!CAM.match){st.textContent='Move a little closer';ring.className='fring warn';st.className='camst'}setTimeout(faceLoop,60);return}
+ if(bw<.22){if(!CAM.match){st.textContent='Move a little closer';ring.className='fring warn';st.className='camst'}pNext(faceLoop,60);return}
  if(!CAM.match&&r.detection.score<.6){st.textContent='Face not clear — move to better light';ring.className='fring warn';st.className='camst'}
  if(!CAM.match)debugNote('detect size='+bw.toFixed(3)+' score='+r.detection.score.toFixed(3));
  /* SECURITY-FIRST (direct instruction): identity + anti-spoof are verified server-side only, in
@@ -322,11 +377,11 @@ async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst
   CAM.frames.push({descriptor:Array.from(r.descriptor),scale2p7Pixels:Array.from(faceAntiSpoofCrop(v,r.detection.box,2.7,80)),scale4p0Pixels:Array.from(faceAntiSpoofCrop(v,r.detection.box,4.0,80)),yaw:L.yaw});
   if(CAM.sfaceFrames.length<3){try{CAM.sfaceFrames.push(fullFrameJpeg640(v))}catch(_){}}
   CAM.lastCapture=now2;
-  if(CAM.frames.length>=CAM.frameTarget){CAM.match={ms:Math.round(performance.now()-CAM.t0)};fStep('fs1','ok')}}
+  if(CAM.frames.length>=CAM.frameTarget){CAM.match={ms:Math.round(performance.now()-CAM.t0)};pMark('detectDone');fStep('fs1','ok')}}
  if(CAM.match){ring.className='fring ok';st.className='camst';if(lv.ok){fStep('fs2','ok')}else{st.textContent=CAM.challenge?'Turn your head '+CAM.challenge.direction+'…':'✓ '+emp(ME).name.split(' ')[0]+' · hold still';fStep('fs2','wait')}}
  else if(CAM.challenge){st.textContent='Turn your head '+CAM.challenge.direction+'…';ring.className='fring warn'}
  if(tryAutoPunch())return;
- setTimeout(faceLoop,40)}
+ pNext(faceLoop,40)}
 function tryAutoPunch(){if(CAM.done||!CAM.match)return false;const st=$('#camst');
  if(st)st.textContent='';fvSync();if(!CAM.pos||!CAM.pos.allowed)return false;
  /* FUTURE-PROOF FIX (2026-12, direct instruction) - calibration is now a
@@ -339,28 +394,44 @@ function tryAutoPunch(){if(CAM.done||!CAM.match)return false;const st=$('#camst'
     always does a real punch. */
  if(POLICY.debugPunch&&$('#calLabel')&&$('#calLabel').value){const b=$('#calSubmitBtn');if(b)b.style.display='';return false}
  CAM.done=true;confirmPunch();return true}
+/* Extracted, byte-identical to the old getCurrentPosition success
+   callback body (2026-12, direct instruction, punch speed 3c) - called
+   either with a reused LAST_GPS fix or a brand-new getCurrentPosition
+   result, so a reused fix goes through the EXACT SAME gpsBad/nearestSite/
+   mode resolution a fresh fix would - no security check is skipped,
+   only the GPS hardware round-trip itself may be. */
+function applyGpsFix(lat,lng,acc,gpsTs){const el2=$('#ploc');if(!el2)return;const td=ymd(TODAY);
+ const ns=nearestSite(lat,lng);const inOffice=ns.d<=ns.r+Math.min(acc,50);const wf=wfhOn(ME,td);const od=odaOn(ME,td);
+ /* FACE_SECURITY.md #5 (GPS accuracy minimum, direct instruction, 2026-12) - a client-side
+    PRE-CHECK only (the server's own punchService.js check is the real authority - a bypassed
+    or stale client value can never let a bad fix through server-side). A fix worse than
+    policy.gpsMaxAccuracyM forces mode=null here, the exact same way an outside-geofence fix
+    already does - so it reuses the SAME allowed/tryAutoPunch gate below (never a second gate
+    to keep in sync) and is caught even when the office's own Math.min(acc,50) slack would
+    otherwise have accepted it as "inside". */
+ const gpsBad=acc>POLICY.gpsMaxAccuracyM;
+ const mode=gpsBad?null:(inOffice?'OFFICE':wf?'WFH':od?'OUTDOOR':null);
+ CAM.pos={lat,lng,acc:Math.round(acc),dist:Math.round(ns.d),inside:inOffice,wfh:mode==='WFH',mode,allowed:!!mode,odaId:od?od.id:null,duty:od?od.duty+' – '+od.place:null,site:mode==='OFFICE'?ns.n:mode==='WFH'?'Home (WFH)':mode==='OUTDOOR'?'Outdoor duty':ns.n,gpsTs,gpsBad};
+ const head=`<b>📍 ${lat.toFixed(5)}, ${lng.toFixed(5)}</b> <span class="muted">±${Math.round(acc)} m</span> · <a href="https://maps.google.com/?q=${lat},${lng}" target="_blank" rel="noopener">Map ↗</a><br>`;
+ if(gpsBad)el2.className='locbox bad',el2.innerHTML=head+`<span class="c bad">⚠ Location not accurate enough</span> Check your network and enable Precise Location.<div class="row" style="margin-top:10px"><button class="btn sm" onclick="getLoc()">↻ Retry location</button></div>`;
+ else if(mode==='OFFICE')el2.innerHTML=head+`<span class="c ok">✔ Registered office location</span> ${ns.n} · ${fmtDist(ns.d)} from pin`;
+ else if(mode==='WFH')el2.innerHTML=head+`<span class="c ok">🏠 WFH approved</span> office geo-fence not applied · location recorded`;
+ else if(mode==='OUTDOOR')el2.innerHTML=head+`<span class="c teal">🧭 Outdoor duty access</span> ${od.duty} · valid ${fd(od.from)} – ${fd(od.to)} (granted by HR)<div class="muted" style="font-size:11.5px">${od.place}</div>`;
+ else{el2.className='locbox block';el2.innerHTML=`Move inside the office premises and tap Retry.<div class="row" style="margin-top:10px;align-items:flex-start"><button class="btn sm" onclick="getLoc()">↻ Retry location</button><div><button class="btn t" onclick="odrForm()">🧭 Outdoor Access</button><div class="muted" style="font-size:10.5px;margin-top:3px;max-width:220px;line-height:1.35">Request HR to enable outdoor-duty attendance for official work</div></div></div>`;
+  log(`Punch ${CAM.type} blocked for ${ME} · outside registered location (${fmtDist(ns.d)} from ${ns.n})`,'System')}
+ fStep('fs3',mode?'ok':'bad');pMark('gpsReady');tryAutoPunch()}
 function getLoc(){const el=$('#ploc');if(!el)return;el.className='locbox';el.innerHTML='📍 Getting your current location…';CAM.pos=null;fStep('fs3','wait');
  if(!navigator.geolocation||!window.isSecureContext){el.innerHTML='⚠ Location is blocked in this viewer — attendance cannot be marked here.';el.className='locbox bad';fStep('fs3','bad');return}
- navigator.geolocation.getCurrentPosition(p=>{const el2=$('#ploc');if(!el2)return;const {latitude:lat,longitude:lng,accuracy:acc}=p.coords;const td=ymd(TODAY);
-  const ns=nearestSite(lat,lng);const inOffice=ns.d<=ns.r+Math.min(acc,50);const wf=wfhOn(ME,td);const od=odaOn(ME,td);
-  /* FACE_SECURITY.md #5 (GPS accuracy minimum, direct instruction, 2026-12) - a client-side
-     PRE-CHECK only (the server's own punchService.js check is the real authority - a bypassed
-     or stale client value can never let a bad fix through server-side). A fix worse than
-     policy.gpsMaxAccuracyM forces mode=null here, the exact same way an outside-geofence fix
-     already does - so it reuses the SAME allowed/tryAutoPunch gate below (never a second gate
-     to keep in sync) and is caught even when the office's own Math.min(acc,50) slack would
-     otherwise have accepted it as "inside". */
-  const gpsBad=acc>POLICY.gpsMaxAccuracyM;
-  const mode=gpsBad?null:(inOffice?'OFFICE':wf?'WFH':od?'OUTDOOR':null);
-  CAM.pos={lat,lng,acc:Math.round(acc),dist:Math.round(ns.d),inside:inOffice,wfh:mode==='WFH',mode,allowed:!!mode,odaId:od?od.id:null,duty:od?od.duty+' – '+od.place:null,site:mode==='OFFICE'?ns.n:mode==='WFH'?'Home (WFH)':mode==='OUTDOOR'?'Outdoor duty':ns.n,gpsTs:p.timestamp,gpsBad};
-  const head=`<b>📍 ${lat.toFixed(5)}, ${lng.toFixed(5)}</b> <span class="muted">±${Math.round(acc)} m</span> · <a href="https://maps.google.com/?q=${lat},${lng}" target="_blank" rel="noopener">Map ↗</a><br>`;
-  if(gpsBad)el2.className='locbox bad',el2.innerHTML=head+`<span class="c bad">⚠ Location not accurate enough</span> Check your network and enable Precise Location.<div class="row" style="margin-top:10px"><button class="btn sm" onclick="getLoc()">↻ Retry location</button></div>`;
-  else if(mode==='OFFICE')el2.innerHTML=head+`<span class="c ok">✔ Registered office location</span> ${ns.n} · ${fmtDist(ns.d)} from pin`;
-  else if(mode==='WFH')el2.innerHTML=head+`<span class="c ok">🏠 WFH approved</span> office geo-fence not applied · location recorded`;
-  else if(mode==='OUTDOOR')el2.innerHTML=head+`<span class="c teal">🧭 Outdoor duty access</span> ${od.duty} · valid ${fd(od.from)} – ${fd(od.to)} (granted by HR)<div class="muted" style="font-size:11.5px">${od.place}</div>`;
-  else{el2.className='locbox block';el2.innerHTML=`Move inside the office premises and tap Retry.<div class="row" style="margin-top:10px;align-items:flex-start"><button class="btn sm" onclick="getLoc()">↻ Retry location</button><div><button class="btn t" onclick="odrForm()">🧭 Outdoor Access</button><div class="muted" style="font-size:10.5px;margin-top:3px;max-width:220px;line-height:1.35">Request HR to enable outdoor-duty attendance for official work</div></div></div>`;
-   log(`Punch ${CAM.type} blocked for ${ME} · outside registered location (${fmtDist(ns.d)} from ${ns.n})`,'System')}
-  fStep('fs3',mode?'ok':'bad');tryAutoPunch()},
+ /* PUNCH SPEED (2026-12, direct instruction) - reuse the continuously
+    warmed LAST_GPS fix (startGpsWatch) instead of a fresh GPS hardware
+    round-trip, but ONLY if it is fresh (<=8s old) AND already passes the
+    same gpsMaxAccuracyM threshold a fresh fix would need to pass -
+    applyGpsFix() re-validates it identically either way, so this is a
+    latency shortcut only, never a relaxed check. Anything else (stale,
+    inaccurate, or no background fix yet) falls through to the real
+    getCurrentPosition() call below, unchanged from before this round. */
+ if(LAST_GPS&&(Date.now()-LAST_GPS.capturedAt)<=8000&&LAST_GPS.acc<=POLICY.gpsMaxAccuracyM){applyGpsFix(LAST_GPS.lat,LAST_GPS.lng,LAST_GPS.acc,LAST_GPS.ts);return}
+ navigator.geolocation.getCurrentPosition(p=>{LAST_GPS={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,ts:p.timestamp,capturedAt:Date.now()};applyGpsFix(p.coords.latitude,p.coords.longitude,p.coords.accuracy,p.timestamp)},
  e=>{const el2=$('#ploc');if(!el2)return;el2.innerHTML='⚠ '+(e.code===1?'Location permission denied. Turn on location to mark attendance.':'Could not get location ('+e.message+'). Move to open sky and retry.')+' <button class="btn sm" onclick="getLoc()">Retry</button>';el2.className='locbox bad';fStep('fs3','bad')},{enableHighAccuracy:true,timeout:12000,maximumAge:30000})}
 function punchLog(){const t=todayState();openM(`<h3 style="margin:0 0 4px;color:var(--navy)">Today's punches</h3><div class="note mb">Attendance uses the <b>first IN</b> and the <b>last OUT</b>. An extra OUT just updates your OUT time.</div>${t.ps.map(p=>`<div class="lrow" onclick="photoM('${p.id}')" style="cursor:pointer"><div class="l"><b>${p.type}</b> · ${tStr(p.ts)}<div class="s">${p.mode==='OUTDOOR'?'Outdoor duty':p.wfh?'WFH':p.site||''}${p.face?' · face '+p.face.score+'%':''}</div></div><span class="c ${p===t.i||p===t.o?'tl':''}">${p===t.i?'First IN':p===t.o?'Last OUT':'—'}</span>${p.sface&&p.sface.status==='under_review'?`<span style="margin-left:4px">${sfaceChip(p)}</span>`:''}</div>`).join('')}<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" onclick="closeM()">Close</button></div>`)}
 async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
@@ -391,7 +462,16 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
     must never itself be replayable either. A fetch failure here just sends nonce:undefined,
     which the server correctly rejects as an expired/invalid request - never a silent skip. */
  let nonce;
- try{const nres=await fetch('/api/attendx/punch/nonce');const njson=await nres.json();nonce=njson&&njson.ok?njson.nonce:undefined}catch(e){nonce=undefined}
+ /* PUNCH SPEED (2026-12, direct instruction) - the FIRST submission in a
+    window consumes the nonce punchSheet() already started fetching in
+    parallel with camera/GPS/model (CAM.noncePromise), never a fresh
+    sequential fetch; any later resubmission in this same window
+    (challenge/requiresBetterLight/invalidNonce retry, all of which null
+    out CAM.match/reset state but never repopulate CAM.noncePromise) falls
+    through to a brand-new fetch here, exactly as before this round - a
+    single-use nonce is never reused across submissions. */
+ if(CAM.noncePromise){nonce=await CAM.noncePromise;CAM.noncePromise=null;pMark('nonceReady')}
+ else{try{const nres=await fetch('/api/attendx/punch/nonce');const njson=await nres.json();nonce=njson&&njson.ok?njson.nonce:undefined}catch(e){nonce=undefined}}
  const body={type:CAM.type,lat:CAM.pos.lat,lng:CAM.pos.lng,accuracyM:CAM.pos.acc,
   faceDescriptors:CAM.frames.map(f=>f.descriptor),
   antiSpoofFrames:CAM.frames.map(f=>({scale2p7Pixels:f.scale2p7Pixels,scale4p0Pixels:f.scale4p0Pixels})),
@@ -405,6 +485,7 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
  let result;
  try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(res.status===401){location.href='/attendx?reason=device-reset';return}result=await res.json()}
  catch(e){result={ok:false,error:'Could not reach the server — check connection and retry.'}}
+ pMark('serverResponse');pReport();
  debugServerNote(result);
  if(result&&result.requiresChallenge){
   CAM.challenge={token:result.challenge.token,direction:result.challenge.direction};
@@ -1166,10 +1247,10 @@ V.reportees=()=>{const team=S.role==='hr'?EMPS:myTeam();
 
 V.org=()=>{const oc=(e,cls,tag)=>`<div class="oc ${cls||''}"><div class="av">${ini(e.name)}</div><div><b>${e.name}</b><div class="muted" style="font-size:11.5px">${e.desig}</div><div class="muted" style="font-size:11px">${e.dept}</div>${tag?`<span class="c teal" style="margin-top:3px">${tag}</span>`:''}</div></div>`;
  if(S.role==='hr')return `<div class="card"><h3>Organisation · department heads</h3><div class="sub">HODs with manager access approve their department's leave, WFH and Comp-off credits — final approval</div><div class="grid g3 mt">${DEPTS.map(d=>{const h=d.hod&&emp(d.hod);const mem=EMPS.filter(e=>e.dept===d.name&&e.id!==d.hod);return `<div class="rqc" style="margin:0"><div class="row" style="justify-content:space-between"><b>${d.name}</b>${d.mgr&&h?'<span class="c ok">Manager access</span>':'<span class="c grey">No manager access</span>'}</div><div style="margin:8px 0">${h?oc(h,'self','HOD'):'<span class="muted">HOD not set — requests go to HR</span>'}</div><div class="muted" style="font-size:12px">${mem.length} member(s): ${mem.map(e=>e.name.split(' ')[0]).join(', ')||'—'}</div></div>`}).join('')}</div></div>`;
- const self=emp(ME),up=l1Of(ME),down=S.role==='mgr'?myTeam():[];
- return `<div class="card"><h3>Organisation</h3><div class="sub">Reporting hierarchy drives every approval route</div><div class="org">
- <div class="lvt">HR</div><div class="lvl"><div class="oc"><div class="av">HR</div><div><b>HR Team</b><div class="muted" style="font-size:11.5px">Credits ML / BL · runs payroll</div><span class="c teal" style="margin-top:3px">${up?'Policy & payroll':'Approver (no HOD)'}</span></div></div></div><div class="vline"></div>
- ${up?`<div class="lvt">HOD</div><div class="lvl">${oc(up,'','Approver')}</div><div class="vline"></div>`:''}
+ const self=emp(ME),up=l1Of(ME),up2=up?l1Of(up.id):null,down=S.role==='mgr'?myTeam():[];
+ return `<div class="card"><h3>Reporting line</h3><div class="sub">Your leave, WFH & attendance requests go to your HOD</div><div class="org">
+ ${up2?`<div class="lvt">HOD</div><div class="lvl">${oc(up2,'','Approver')}</div><div class="vline"></div>`:''}
+ ${up?`<div class="lvt">HOD</div><div class="lvl">${oc(up,'','Approver')}</div><div class="vline"></div>`:'<div class="muted mb">Reporting manager not set — contact HR</div>'}
  <div class="lvt">Self</div><div class="lvl">${oc(self,'self',hasMgr(ME)?'HOD · '+myDepts().join(', '):'')}</div>
  ${down.length?`<div class="vline"></div><div class="lvt">Level −1 · ${down.length} team member(s)</div><div class="lvl">${down.map(e=>oc(e)).join('')}</div>`:''}</div></div>`};
 
@@ -1989,7 +2070,16 @@ restore();if(!emp(ME))ME='ALC1042';
 if(APP==='console'){document.title='Workforce Intelligence · Attendance & Payroll';document.querySelector('.brand').innerHTML='<b>Workforce <span>Intelligence</span></b><small>Attendance & Payroll · HR control</small>';S.view='hub';S.role='hr'}
 else{document.title='AttendX · Alcove Employee App'}
 if(APP==='ess')setTimeout(()=>{if(FACES[ME]&&!FACES[ME].demo&&window.isSecureContext)faceLoad();
- try{navigator.permissions&&navigator.permissions.query({name:'geolocation'}).then(q=>{if(q.state==='granted')navigator.geolocation.getCurrentPosition(()=>{},()=>{},{enableHighAccuracy:true,maximumAge:30000,timeout:12000})}).catch(()=>{})}catch(_){}},1500);
+ /* PUNCH SPEED (2026-12, direct instruction) - continuous GPS watch (3c)
+    instead of a one-shot idle fix, so getLoc() has a recent fix already
+    in hand at punch time; same "only if permission already granted"
+    guard as before (never prompts early). Cache-first SW for the
+    face-api model/script CDN fetches (3a) - scoped to that one origin
+    only, see public/px-sw.js's own header; registration failure (older
+    browser, no HTTPS in some embedded viewer) is silently ignored, the
+    app works identically either way, just without the warm cache. */
+ try{navigator.permissions&&navigator.permissions.query({name:'geolocation'}).then(q=>{if(q.state==='granted')startGpsWatch()}).catch(()=>{})}catch(_){}
+ try{if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('/px-sw.js').catch(()=>{})}catch(_){}},1500);
 window.addEventListener('storage',e=>{if(e.key&&e.key.startsWith('attendx_')&&e.key!=='attendx_me'&&e.key!=='attendx_hruser'){if(e.key==='attendx_faces'){try{FACES=JSON.parse(e.newValue||'{}')}catch(_){}}restore();render()}});
 if(MQ.addEventListener)MQ.addEventListener('change',()=>{closeM();render()});else if(MQ.addListener)MQ.addListener(()=>{closeM();render()});
 render();

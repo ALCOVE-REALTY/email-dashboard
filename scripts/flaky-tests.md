@@ -1012,3 +1012,77 @@ SUITE CRASHED page.waitForFunction: Timeout 15000ms exceeded.
   name: 'TimeoutError'
 }
 ```
+
+## check-attendance-payroll-dev-otp.js
+Flaked on 2026-12-15T08:56:38.764Z - failed once, passed on a lone solo retry.
+```
+Attendance & Payroll: LOCAL TEST STORE in use
+Using a local in-memory fake Upstash store (http://127.0.0.1:58313) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+[ok] AP_LOCAL_STORE unset -> no "DEV OTP for" line printed on a successful send
+[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> requestOtp STILL reports ok:true (send is backgrounded, never blocks this response)
+[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> no devCode field present outside dev mode
+[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> no "DEV OTP for" line printed
+[ok] AP_LOCAL_STORE unset -> the real gateway error is logged server-side (for diagnosis) without ever logging the OTP code itself
+[ok] AP_LOCAL_STORE unset + WhatsApp send fails -> getOtpSendStatus reports "failed" once the background send has settled
+[ok] AP_LOCAL_STORE unset + WhatsApp send succeeds -> getOtpSendStatus reports "sent" once the background send has settled
+[ok] AP_LOCAL_STORE unset -> unknown number gets the GENERIC message (never reveals a match/no-match)
+[ok] NODE_ENV=production + AP_LOCAL_STORE=1 -> dev mode still OFF, no "DEV OTP for" line (defense in depth)
+[ok] NODE_ENV=production + AP_LOCAL_STORE=1 -> no devCode field present either (defense in depth matches the console-log guard)
+[ok] NODE_ENV=production -> unknown number still gets the generic message, even with AP_LOCAL_STORE=1
+[ok] dev mode + WhatsApp send succeeds -> "DEV OTP for 919830000099: <6 digits>" is printed
+[ok] dev mode + WhatsApp send succeeds -> requestOtp still reports ok:true
+[ok] dev mode -> response carries a devCode (so the OTP screen can show it in a dev-only box) matching the printed console line
+[ok] dev mode + WhatsApp send FAILS -> "DEV OTP for ..." is still printed (your own instruction: regardless of WhatsApp outcome)
+[ok] dev mode + WhatsApp send FAILS -> requestOtp still reports ok:true (console OTP is the fallback)
+[ok] dev mode + WhatsApp send FAILS -> devCode is still present (the dev box must show it regardless of delivery outcome)
+[ok] dev mode + WhatsApp send FAILS -> the real gateway error is still logged for diagnosis
+[ok] dev mode + WhatsApp send FAILS -> getOtpSendStatus reports "failed" here too (the dev console fallback never hides a real delivery failure from otp-send-status)
+Suite crashed: Error: requestOtp did not resolve within 200ms - it is still blocking on the WhatsApp send
+    at Timeout._onTimeout (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-attendance-payroll-dev-otp.js:188:60)
+    at listOnTimeout (node:internal/timers:635:17)
+    at process.processTimers (node:internal/timers:571:7)
+```
+
+## check-subh-panel-ui.js
+Flaked on 2026-12-15T08:58:20.729Z - failed once, passed on a lone solo retry.
+```
+[ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
+[ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
+[ok] Settings history: its own top-level view (#settingsHistoryView) is visible
+[ok] Settings history: its own page-head title reads "Settings history"
+[ok] Settings history: its back button is fixed to SUBH Settings, not the generic [data-back]
+[ok] Settings history: no icon bubble between the back button and the heading
+[ok] ISSUE 3(b): the filter chips are GONE from this page
+[ok] Settings history: ALL 3 fake history entries render as ONE single list (no filtering)
+[ok] ISSUE 3(b): the list starts a little below the page heading, not touching it (same spacing as other settings pages)
+[ok] Settings history: a restorable entry (company details) shows a Restore button; a non-restorable one (letter logo - image bytes never kept in history) does not
+[ok] ISSUE 3(a): the system-correction entry is clearly labelled as such, with its plain-language reason shown
+[ok] ISSUE 3(a): the system-correction entry never offers a Restore button
+[ok] Settings history: tapping Restore opens the preview sheet showing the change
+[ok] Settings history: the preview sheet names the group and the before/after change
+[ok] Settings history: "Confirm restore" posts the EXACT history entry (group + before/after), not a re-derived guess
+[ok] Settings history: shows the real restored confirmation once done
+[ok] Settings history: no JS error was thrown through opening, filtering, previewing or confirming a restore
+[ok] ISSUE 4: AI usage renders instantly from the hub-level prefetch - no skeleton ever shown, not even a flash
+[ok] ISSUE 4: Data & backups renders instantly from the hub-level prefetch - no skeleton ever shown
+[ok] ISSUE 4: Settings history renders instantly from the hub-level prefetch - no skeleton ever shown
+[ok] ISSUE 4: no JS error was thrown prefetching or opening any of the 3 previously-cold pages
+======================================================================
+item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. an ordinary panel page, which must be completely unaffected)
+======================================================================
+[ok] Letter settings: <body> is NOT position:fixed while this page is open (the real document can grow/scroll)
+[ok] Letter settings: #hrAssistantPanel is genuinely CLOSED (hidden), not just "joined normal document flow"
+[ok] Letter settings: the custom pull-to-refresh indicator was never attached to this page
+[ok] Letter settings: the real document is now actually taller than the viewport (something real to scroll)
+[ok] Letter settings: a normal scroll in the middle of the page actually moves the real document (nothing is blocking it)
+[ok] Fresh panel open (Home): <body> is position:fixed again - the pre-existing overlay/keyboard-nudge protection is restored, never left permanently unlocked
+[ok] Fresh panel open (Home): #hrAssistantPanel is position:fixed again too
+[ok] Reminders (an ordinary page): <body> is STILL position:fixed - this fix never touches any page outside the 7 settings sub-pages
+[ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
+[ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
+[info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
+318/320 passed, 2 FAILED
+Failed checks:
+ - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
+ - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(34, 181, 115)"}
+```

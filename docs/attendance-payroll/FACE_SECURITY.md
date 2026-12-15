@@ -377,6 +377,49 @@ its own tests + 1 clean gate), not calendar time waiting on anything else.
 
 ---
 
+## Punch performance budget (2026-12-15, direct instruction)
+
+The punch flow has a real, enforced latency budget, verified by
+`scripts/check-attendance-payroll-punch-perf-ui.js` (registered in the gate's
+`UI_CHECKS`):
+
+- **Tap → camera preview**: under 0.7s.
+- **Tap → verified result**: under 2s.
+
+These targets are met by keeping every slow step OFF the tap's own critical
+path, never by weakening any check above:
+
+- Face-api models (items 9-12's own detection/landmark/recognition models)
+  preload and warm up during the app's idle app-load window, never at tap -
+  `faceLoad()` is memoized, so a tap only ever awaits an already-resolved
+  promise.
+- `getUserMedia()` and the one-time punch nonce fetch (item 4's own
+  anti-replay token) both start in the SAME tap handler, in parallel with
+  each other and with GPS - never one gating the other.
+- GPS (item 5's own accuracy/geofence check) is served from a continuously-
+  updated background watch when a fix is both fresh (≤8s old) and already
+  accurate enough per `policy.gpsMaxAccuracyM` - the exact same accuracy/
+  geofence check a brand-new fix would have to pass runs either way; this
+  only skips the GPS hardware round-trip itself, never the check.
+
+**Rule for every future addition to this flow**: a new security/UX step
+(another frame check, a second challenge, a new consent gate, etc.) MUST
+join this same parallel-start shape - kicked off alongside camera/GPS/nonce,
+never inserted as a further sequential `await` in the tap handler or in
+`startCam()`'s existing await chain. `check-attendance-payroll-punch-perf-ui.js`
+enforces this structurally: it asserts the models are warm before any tap,
+that `getUserMedia()` is literally the first call a tap makes, and that
+camera + nonce genuinely overlap in wall-clock time (not just call order) -
+a sequential regression anywhere in this path fails that suite loudly,
+before it ever reaches a real phone.
+
+Post-pilot (not required before go-live): log real punch timing server-side
+in a daily summary (building on `punchService.js`'s existing non-production
+`[punch-timing]` per-attempt console breakdown) so a slow stage can be
+caught in aggregate, not just spotted ad hoc.
+
+---
+
 ## Confirmed priority + order (2026-12-10, direct instruction)
 
 **GO-LIVE-ER AGE, in this exact order — one item at a time, each with its own

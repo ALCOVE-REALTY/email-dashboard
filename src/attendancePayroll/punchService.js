@@ -309,6 +309,21 @@ function logFaceMatchLocal(empCode, faceResult, threshold) {
   console.log(`[face-match] ${empCode}: threshold=${threshold} bestDistance=${faceResult.bestDistance.toFixed(4)} matched=${faceResult.matched} - ${frameLines}`);
 }
 
+// PUNCH SPEED, server side (2026-12, direct instruction, item 2e) - a plain
+// server console breakdown of where recordPunch's own time goes on a
+// successful punch, so a slow stage (face match, liveness, the SFace
+// adaptive-wait race, etc.) can be spotted without guessing. Same
+// non-production-only gate as logFaceMatchLocal above - never on, and
+// never printed, in production. Intentionally only covers the success
+// path (the one the client's own tap->verified budget is measured
+// against) - a reject's timing isn't budget-relevant the same way.
+function logPunchTimingLocal(empCode, t) {
+  if (process.env.NODE_ENV === 'production') return;
+  if (!t || !t.t0) return;
+  const d = (a, b) => (t[a] != null && t[b] != null ? (t[b] - t[a]) + 'ms' : '-');
+  console.log(`[punch-timing] ${empCode}: total=${d('t0', 'tDone')} preFace=${d('t0', 'tFaceStart')} faceMatch=${d('tFaceStart', 'tFaceDone')} liveness=${d('tFaceDone', 'tLivenessDone')} save=${d('tLivenessDone', 'tSaveDone')} sfaceWait=${d('tSaveDone', 'tSfaceDone')} evalToday=${d('tSfaceDone', 'tDone')}`);
+}
+
 function getClient() {
   return apStore.getClient();
 }
@@ -475,6 +490,7 @@ async function resolveMode(empCode, lat, lng, accuracyM, todayYmd) {
 // `requiresBetterLight: true`, and the client silently (no counter, no
 // user-facing reject) recaptures and resubmits.
 async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId, sfaceFrames }) {
+  const timing = { t0: Date.now() };
   if (type !== 'IN' && type !== 'OUT') return { ok: false, error: 'Invalid punch type.' };
   if (lat == null || lng == null) { await logRejection(empCode, 'no_gps'); return { ok: false, error: 'Location is required to punch.' }; }
 
@@ -547,7 +563,9 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   // the employee's own best-matching stored template, and isn't a closer
   // match to another employee on that same frame. Replaces the earlier
   // "every frame must independently match" rule.
+  timing.tFaceStart = Date.now();
   const faceResult = await faceTemplateService.verifyMatchBestOfN(empCode, faceDescriptors, policy.faceThreshold);
+  timing.tFaceDone = Date.now();
   logFaceMatchLocal(empCode, faceResult, policy.faceThreshold);
   if (!faceResult.ok) {
     await logRejection(empCode, 'face_error', { error: faceResult.error });
@@ -642,6 +660,7 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     }
   }
 
+  timing.tLivenessDone = Date.now();
   // FACE_SECURITY.md #5 (basic-only, GPS accuracy minimum, 2026-12, direct
   // instruction) - reject outright (friendly retry, never counted as a real
   // attempt, same shape as the frame-quality gate above) when the reported
@@ -703,6 +722,7 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   }
   await saveRecord(record);
   await clearFaceMismatches(empCode);
+  timing.tSaveDone = Date.now();
 
   // Face B - async SFace verify queue (2026-12). Runs strictly AFTER the
   // punch is already saved/accepted - a Face B failure/slowness/crash can
@@ -745,10 +765,14 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     await saveRecord(Object.assign({}, record));
   }
 
+  timing.tSfaceDone = Date.now();
+
   // Late/Grace/OT plan, Phase 2 - lazy require, see todayState's own
   // comment on why (circular with attendanceEngine.js at the top level).
   const attendanceEngine = require('./attendanceEngine');
   const evalToday = await attendanceEngine.evalToday(empCode, shiftDate).catch(() => null);
+  timing.tDone = Date.now();
+  logPunchTimingLocal(empCode, timing);
   return { ok: true, record, evalToday, debug: buildDebugPayload({ faceResult, liveness }) };
 }
 
