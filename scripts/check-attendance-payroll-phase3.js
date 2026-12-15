@@ -817,8 +817,22 @@ async function main() {
     console.log('='.repeat(70));
     console.log('Punch flow - WFH and Outdoor modes resolve correctly outside every office fence');
     console.log('='.repeat(70));
-    const { Redis } = require('@upstash/redis');
-    const redis = new Redis({ url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN });
+    // REAL-SQL SUITE FIX (2026-12, pilot-blocking) - this fixture used to
+    // talk to a hardcoded raw @upstash/redis client, bypassing
+    // apStore.getClient() entirely. Under ordinary test runs that's
+    // harmless (AP_LOCAL_STORE is force-cleared for this whole "Punch
+    // flow" block - see the comment near the top of this file - so
+    // apStore.getClient() ALSO resolves to the same real production
+    // Redis), but under AP_KV_SQL_ENABLED=1 (the real-SQL pilot-readiness
+    // run) apStore.getClient() switches to the MySQL-backed client first
+    // (apStore.js's own getClient() checks isKvSqlEnabled() before
+    // isLocalStoreEnabled()) while this fixture kept writing straight to
+    // Redis - punchService's own reads (via leaveRequestService/
+    // outdoorAccessService, both apStore.getClient()-based) then found
+    // nothing in MySQL and WFH/OUTDOOR mode never resolved. Routing this
+    // fixture through the SAME apStore.getClient() punchService itself
+    // uses fixes it for every backend uniformly, not just SQL mode.
+    const redis = require('../src/attendancePayroll/apStore').getClient();
     const todayYmd = require('../src/attendancePayroll/payCycleService').ymd(new Date());
     await redis.set(leaveRequestService.PREFIX + 'wfh1', JSON.stringify({ id: 'wfh1', empCode: 'E2', type: 'WFH', status: 'Approved', from: todayYmd, to: todayYmd }));
     await redis.sadd(leaveRequestService.IDS_KEY, 'wfh1');
