@@ -127,6 +127,18 @@ async function versionInForce(dateStr, cachedVersions) {
   return pickVersionInForce(versions, dateStr);
 }
 
+// MySQL source-of-truth feature (2026-12) - ap_daily_attendance wants the
+// rule version id that produced a given day's result, for traceability
+// (Workbench-readable: "this row was computed under rule version X").
+// A thin wrapper rather than changing policyOf/shiftOf's own return shape
+// (both deliberately return only the resolved policy/shift sub-object
+// today - widening that would be a breaking change for every existing
+// caller).
+async function versionIdInForce(dateStr, cachedVersions) {
+  const version = await versionInForce(dateStr, cachedVersions);
+  return version ? version.id : null;
+}
+
 // Ensures a version starting exactly at `from` exists (cloning the
 // nearest earlier version if not), per handover §6c "This pay cycle /
 // Next pay cycle" effective-from mechanic.
@@ -342,7 +354,7 @@ async function shiftOf(empCode, dateStr, cachedVersions) {
 
 module.exports = {
   SEED_SHIFTS, SEED_POLICIES,
-  listVersions, versionInForce, rvAt, applyRV, applyObj,
+  listVersions, versionInForce, versionIdInForce, rvAt, applyRV, applyObj,
   saveShift, deleteShift, savePolicy, deletePolicy,
   setAssignment, bulkAssign, shiftOf, policyOf
 };

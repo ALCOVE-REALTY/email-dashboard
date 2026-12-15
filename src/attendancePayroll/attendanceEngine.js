@@ -53,7 +53,10 @@ async function getSessionsForDate(empCode, shiftDate, cachedPunches) {
   const firstInRow = rows.find((r) => r.type === 'IN');
   if (!firstInRow) return [];
   const lastOutRow = [...rows].reverse().find((r) => r.type === 'OUT' && r.serverTs > firstInRow.serverTs) || null;
-  return [{ i: minutesFromMidnight(shiftDate, firstInRow.serverTs), o: lastOutRow ? minutesFromMidnight(shiftDate, lastOutRow.serverTs) : null }];
+  // MySQL source-of-truth feature (2026-12) - site threaded through purely
+  // additively (the IN punch's own site, matching ap_daily_attendance's
+  // single `site` column); every existing consumer of {i,o} is unaffected.
+  return [{ i: minutesFromMidnight(shiftDate, firstInRow.serverTs), o: lastOutRow ? minutesFromMidnight(shiftDate, lastOutRow.serverTs) : null, site: firstInRow.site || null }];
 }
 
 // Ported from the demo's own fiLo() - a defensive collapse applied at the
@@ -65,7 +68,7 @@ async function getSessionsForDate(empCode, shiftDate, cachedPunches) {
 function fiLo(sessions) {
   if (!sessions || sessions.length < 2) return sessions;
   const lastWithOut = [...sessions].reverse().find((x) => x.o != null);
-  return [{ i: sessions[0].i, o: lastWithOut ? lastWithOut.o : null }];
+  return [{ i: sessions[0].i, o: lastWithOut ? lastWithOut.o : null, site: sessions[0].site || null }];
 }
 
 // The shift effective for evalDay's own purposes, with the holiday
@@ -246,6 +249,13 @@ async function evalDay(empCode, ds, ctx, sessionsOverride, prefetch) {
   // (off-day/Absent/MP/a normal day) uniformly, since it runs before any
   // of them.
   r.shiftCode = shift.code || null;
+  // MySQL source-of-truth feature (2026-12) - additive, same "expose what
+  // evalDay already resolves internally" pattern as shiftCode/inM/outM:
+  // the IN punch's site (first session's, if any) and the rule version id
+  // that produced this result, both purely for ap_daily_attendance's own
+  // Workbench-readable columns. Nothing existing reads either field.
+  r.site = ses[0] ? (ses[0].site || null) : null;
+  r.ruleVersionId = await ruleVersionEngine.versionIdInForce(ds, cachedVersions);
   // Late/Grace/OT feature (2026-12, docs/attendance-payroll/PLAN_late_grace_ot.md) -
   // FLEXI (HO/Sales) vs FIXED (Site) drives the OT boundary below. A shift
   // saved before this field existed has no `type` at all - defaulted to

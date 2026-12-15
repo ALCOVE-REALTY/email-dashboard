@@ -594,3 +594,42 @@ CREATE TABLE test_ap_audit (
   KEY idx_audit_emp_code (emp_code),
   KEY idx_audit_action (action)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- =====================================================================
+-- 20. attendanceEngine.js's own evalDay() output (2026-12, direct
+--     instruction) - a DERIVED CACHE, never a second source of truth:
+--     the engine stays the ONLY place attendance status/late/grace/OT
+--     logic ever lives. This table stores exactly what evalDay() already
+--     computes, so the data is genuinely human-readable in MySQL
+--     Workbench/phpMyAdmin without re-implementing any business rule in
+--     SQL (no attendance rule is ever written twice). One row per
+--     (emp_code, date), recomputed and overwritten (UPSERT) on every
+--     punch/approval/rule-version change affecting that day, plus a
+--     nightly full recompute as a catch-all - unlike test_ap_punches/
+--     test_ap_audit, this table is deliberately NOT insert-only.
+-- =====================================================================
+CREATE TABLE test_ap_daily_attendance (
+  emp_code        VARCHAR(20)  NOT NULL,
+  `date`          DATE         NOT NULL,
+  shift_code      VARCHAR(20)  NULL,
+  first_in        TIME         NULL,
+  last_out        TIME         NULL,
+  required_out    TIME         NULL,
+  worked_hours    DECIMAL(5,2) NULL,
+  status          VARCHAR(5)   NOT NULL,
+  late            TINYINT(1)   NOT NULL DEFAULT 0,
+  grace           TINYINT(1)   NOT NULL DEFAULT 0,
+  half_day        TINYINT(1)   NOT NULL DEFAULT 0,
+  late_min        SMALLINT     NULL,
+  ot_hours        DECIMAL(5,2) NULL,
+  comp_off_days   DECIMAL(3,1) NULL,
+  comp_off_why    VARCHAR(200) NULL,
+  leave_type      VARCHAR(10)  NULL,
+  site            VARCHAR(150) NULL,
+  rule_version_id VARCHAR(20)  NULL,
+  computed_at     DATETIME(3)  NOT NULL,
+  check_source    VARCHAR(20)  NULL,
+  PRIMARY KEY (emp_code, `date`),
+  KEY idx_daily_attendance_date (`date`),
+  KEY idx_daily_attendance_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

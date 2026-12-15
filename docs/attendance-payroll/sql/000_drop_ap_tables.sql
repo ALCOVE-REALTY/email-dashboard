@@ -39,6 +39,7 @@ DROP TABLE IF EXISTS ap_shift_assignments;
 DROP TABLE IF EXISTS ap_shift_policies;
 DROP TABLE IF EXISTS ap_shifts;
 DROP TABLE IF EXISTS ap_rule_versions;
+DROP TABLE IF EXISTS ap_daily_attendance;
 
 -- 003_kv_schema.sql - generic KV adapter (2026-12 strategy pivot)
 DROP TABLE IF EXISTS ap_sets;
