@@ -1002,14 +1002,22 @@ async function main() {
       const btn = page.locator('#mc').locator('button:has-text("Remove")');
       await btn.waitFor({ state: 'visible', timeout: 5000 });
       await btn.click();
-      // REAL-SQL SUITE FIX (2026-12) - was a fixed waitForTimeout(400);
-      // the real DELETE route is a real SQL round trip under
-      // AP_KV_SQL_ENABLED=1. Polls the real server state directly
-      // instead of guessing a delay.
-      await pollUntil(async () => (await faceTemplateService.getMeta('CW2')) === null, REAL_SQL_TOLERANT_MS);
-      const meta = await faceTemplateService.getMeta('CW2');
-      const clearedLocally = await page.evaluate(() => !FACES['CW2']);
-      return !meta && clearedLocally;
+      // REAL-SQL SUITE FIX (2026-12) - was a fixed waitForTimeout(400),
+      // then a pollUntil on server state alone followed by a SEPARATE
+      // one-shot check of the client's local FACES state - that still
+      // flaked under real SQL latency: the server-side delete can land
+      // (meta === null) slightly before the browser's own DELETE
+      // request/response cycle finishes and clears FACES['CW2'], so a
+      // single immediate check of clearedLocally right after the server
+      // poll resolved could still catch it false. Now polls BOTH
+      // conditions together in the same loop, so it waits for whichever
+      // one is actually slower.
+      const result = await pollUntil(async () => {
+        const meta = await faceTemplateService.getMeta('CW2');
+        const clearedLocally = await page.evaluate(() => !FACES['CW2']);
+        return (!meta && clearedLocally) ? true : null;
+      }, REAL_SQL_TOLERANT_MS);
+      return Boolean(result);
     });
 
     console.log('='.repeat(70));
