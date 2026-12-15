@@ -284,12 +284,16 @@ async function main() {
         // getUserMedia/virtual-camera gate already covered by
         // check-attendance-payroll-camera-security-ui.js) - punchSheet() still
         // builds the real modal (#pvid/#fring/#camst) that faceLoop() reads.
-        // POLICY.debugPunch=true exempts this suite's own desktop headless
+        // POLICY.localTest=true exempts this suite's own desktop headless
         // Chromium from the item #3 desktop-punch block (a SEPARATE check,
         // already covered end to end by check-attendance-payroll-camera-
         // security-ui.js) - without it punchSheet() returns before ever
         // building the modal, and this suite isn't testing that gate.
-        await page.evaluate(() => { window.startCam = async () => {}; POLICY.debugPunch = true; });
+        // REGRESSION FIX (2026-12) - this exemption used to key off
+        // POLICY.debugPunch; it's now POLICY.localTest, independent of the
+        // debug/calibration-panel flag (see attendxRoutes.js's own
+        // localTestExempt / apBridgeService.js's localTestAllowed).
+        await page.evaluate(() => { window.startCam = async () => {}; POLICY.localTest = true; });
         await page.evaluate(() => { window.punchSheet('IN'); });
         await page.waitForFunction(() => CAM && CAM.pos != null, { timeout: 5000 });
 

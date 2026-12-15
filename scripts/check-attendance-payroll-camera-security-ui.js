@@ -5,17 +5,18 @@
 // startCam(), not a re-implementation) in a real headless browser:
 //   - desktop-punch block: AttendX is meant mobile-only in production - a
 //     non-mobile User-Agent is rejected with a friendly message BEFORE the
-//     camera is even requested, UNLESS POLICY.debugPunch is set (the exact
-//     flag apBridgeService.js already bridges from
-//     apStore.isLocalStoreEnabled() && non-production - the same local-dev
-//     exemption convention this file's own DEBUG PANEL / calibration
-//     dropdown already use, confirmed by reading punchService.
-//     debugPunchEnabled() directly - no new server code needed here).
+//     camera is even requested, UNLESS POLICY.localTest is set (REGRESSION
+//     FIX, 2026-12: this used to key off POLICY.debugPunch, which wrongly
+//     tied the desktop-test exemption to the debug/calibration-panel flag -
+//     the exact bridged flag apBridgeService.js now sends is localTestAllowed,
+//     from apStore.isLocalStoreEnabled() && non-production, INDEPENDENT of
+//     debugPunch - confirmed by reading attendxRoutes.js's own
+//     localTestExempt directly - no new server code needed here).
 //   - virtual-camera label block: once a camera stream is granted, its
 //     real device label (read via navigator.mediaDevices.enumerateDevices(),
 //     with the stream's own track label kept as a same-device fallback) is
 //     checked against a known virtual-camera-signature blocklist (OBS,
-//     ManyCam, Virtual, DroidCam, Snap Camera, ...) - same POLICY.debugPunch
+//     ManyCam, Virtual, DroidCam, Snap Camera, ...) - same POLICY.localTest
 //     exemption.
 // A real (synthetic, test-only) MediaStream is used throughout (`new
 // MediaStream()` with its own getVideoTracks/getTracks monkey-patched to a
@@ -123,8 +124,8 @@ async function mockCamera(page, label) {
   }, label);
 }
 
-async function readCamStatusAfterPunch(page, debugPunch) {
-  await page.evaluate((debugPunch) => { POLICY.debugPunch = debugPunch; }, debugPunch);
+async function readCamStatusAfterPunch(page, localTest) {
+  await page.evaluate((localTest) => { POLICY.localTest = localTest; }, localTest);
   await page.evaluate(() => { window.punchSheet('IN'); });
   // Either path (blocked before camera, or past it) settles the camera
   // status text / toast within a tick or two - poll briefly rather than a
@@ -153,18 +154,18 @@ async function main() {
       const page = await newPreparedPage(browser, origin, DESKTOP_UA, false);
       await mockCamera(page, 'Normal Webcam');
       const blocked = await readCamStatusAfterPunch(page, false);
-      check('a desktop User-Agent with POLICY.debugPunch off never opens the punch modal', blocked.modalHidden);
+      check('a desktop User-Agent with POLICY.localTest off never opens the punch modal', blocked.modalHidden);
       check('...and shows a friendly "please punch from your mobile phone" toast instead', /Please punch from your mobile phone/.test(blocked.toast));
 
-      const exemptByDebug = await readCamStatusAfterPunch(page, true);
-      check('the SAME desktop User-Agent with POLICY.debugPunch ON (local test store) is exempt - the modal opens normally', !exemptByDebug.modalHidden);
+      const exemptByLocalTest = await readCamStatusAfterPunch(page, true);
+      check('the SAME desktop User-Agent with POLICY.localTest ON (local test store, independent of debugPunch) is exempt - the modal opens normally', !exemptByLocalTest.modalHidden);
       await page.close();
     }
     {
       const page = await newPreparedPage(browser, origin, MOBILE_UA, true);
       await mockCamera(page, 'Normal Webcam');
       const onMobile = await readCamStatusAfterPunch(page, false);
-      check('a real mobile User-Agent is never blocked, even with POLICY.debugPunch off (the normal, everyday case)', !onMobile.modalHidden);
+      check('a real mobile User-Agent is never blocked, even with POLICY.localTest off (the normal, everyday case)', !onMobile.modalHidden);
       await page.close();
     }
 
@@ -195,8 +196,8 @@ async function main() {
     {
       const page = await newPreparedPage(browser, origin, MOBILE_UA, true);
       await mockCamera(page, 'OBS Virtual Camera');
-      const exemptByDebug = await readCamStatusAfterPunch(page, true);
-      check('the SAME virtual-camera label with POLICY.debugPunch ON (local test store) is exempt - never rejected', !(exemptByDebug.camst && /Virtual camera detected/.test(exemptByDebug.camst)));
+      const exemptByLocalTest = await readCamStatusAfterPunch(page, true);
+      check('the SAME virtual-camera label with POLICY.localTest ON (local test store, independent of debugPunch) is exempt - never rejected', !(exemptByLocalTest.camst && /Virtual camera detected/.test(exemptByLocalTest.camst)));
       await page.close();
     }
 

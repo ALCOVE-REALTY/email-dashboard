@@ -213,11 +213,18 @@ router.get('/punch/nonce', employeeAuthService.requireEmployeeAuth, async (req, 
 const MOBILE_UA_RE = /Android|iPhone|iPad|iPod|Mobile|BlackBerry|IEMobile|Opera Mini/i;
 router.post('/punch', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   const { type, lat, lng, accuracyM, faceDescriptors, antiSpoofFrames, challengeToken, challengeYaws, clientTimestamp, attemptId, sfaceFrames, nonce } = req.body || {};
-  // Exempt only on a genuine local test store (punchService.debugPunchEnabled()
-  // - AP_LOCAL_STORE=1 AND non-production), same gate the client reads via
-  // GET /debug-flags above to decide whether to even show its own UX check.
-  // Runs BEFORE the nonce check - cheapest gate first, same reasoning.
-  if (!punchService.debugPunchEnabled() && !MOBILE_UA_RE.test(req.headers['user-agent'] || '')) {
+  // Exempt only on a genuine local test store (apStore.isLocalStoreEnabled()
+  // AND non-production - same belt-and-braces pair every other local-dev-
+  // only gate in this feature uses, AP_LOCAL_STORE alone is never trusted
+  // on its own), deliberately INDEPENDENT of the debug/calibration panel
+  // flag (AP_DEBUG_PUNCH) - a desktop developer doing ordinary local
+  // testing (AP_LOCAL_STORE=1, AP_DEBUG_PUNCH unset) must still be exempt
+  // from this check, same as before the calibration-panel fix (LIVE BUG
+  // FIX regression, 2026-12 - these two were briefly, incorrectly
+  // conflated onto the same flag). Runs BEFORE the nonce check - cheapest
+  // gate first, same reasoning.
+  const localTestExempt = apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
+  if (!localTestExempt && !MOBILE_UA_RE.test(req.headers['user-agent'] || '')) {
     await punchService.logRejection(req.apEmployee.empCode, 'desktop_user_agent');
     return res.status(400).json({ ok: false, desktopBlocked: true, error: 'Please punch from your mobile phone.' });
   }
@@ -252,7 +259,19 @@ router.post('/punch', employeeAuthService.requireEmployeeAuth, async (req, res) 
 // production call never even reaches the service function. Never a real
 // punch, never touches block/flag/cooldown counters.
 router.post('/punch/calibrate', employeeAuthService.requireEmployeeAuth, async (req, res) => {
-  if (!apStore.isLocalStoreEnabled()) return res.status(400).json({ ok: false, error: 'Calibration mode is only available on a local test store (AP_LOCAL_STORE=1).' });
+  // FUTURE-PROOF FIX (2026-12, direct instruction) - 404s outright (the
+  // route does not appear to exist at all, same "reveal nothing" posture
+  // as GET /debug-flags above) whenever debug mode is off (AP_DEBUG_PUNCH
+  // unset, or production - punchService.debugPunchEnabled() already
+  // covers both) OR AP_PILOT_MODE=1 - the real pilot's real employee data
+  // must never be reachable here even if AP_DEBUG_PUNCH were ever
+  // mistakenly set in that environment. AP_LOCAL_STORE=1 is SEPARATELY,
+  // independently still required too (calibration data must never be
+  // written to the real production/pilot store) - same 404 either way, no
+  // distinction revealed between "debug mode off" and "no local store".
+  if (!punchService.debugPunchEnabled() || process.env.AP_PILOT_MODE === '1' || !apStore.isLocalStoreEnabled()) {
+    return res.status(404).end();
+  }
   const { faceDescriptors, antiSpoofFrames, label, condition } = req.body || {};
   const result = await punchService.recordCalibrationAttempt({ empCode: req.apEmployee.empCode, faceDescriptors, antiSpoofFrames, label, condition });
   if (!result.ok) return res.status(400).json(result);

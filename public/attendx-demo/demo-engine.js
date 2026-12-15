@@ -27,7 +27,7 @@ function dl(name,rows){const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g
 /* ================= MASTER DATA ================= */
 const REALNOW=new Date();const TODAY=(()=>{const d=new Date(REALNOW.getFullYear(),REALNOW.getMonth(),REALNOW.getDate());return d>=new Date(2026,9,25)?d:new Date(2026,11,2)})();
 const APP='ess';let ME=(()=>{try{return localStorage.getItem('attendx_me')||'ALC1042'}catch(_){return 'ALC1042'}})();const MGR='ALC1001';
-let POLICY={faceTh:0.5,faceLive:'ai',demoMode:true,debugPunch:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100};
+let POLICY={faceTh:0.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100};
 /* pay cycles 25th → 24th, generated up to the cycle that contains today (rolls over automatically on the 25th) */
 const CYCLES=(()=>{const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];const fixed={'2026-09':3,'2026-10':4,'2026-11':1,'2026-12':2};const out=[];let n=5;
  const last=TODAY>new Date(2026,10,25)?TODAY:new Date(2026,10,25);for(let c=new Date(2026,7,25);c<=last;c=new Date(c.getFullYear(),c.getMonth()+1,25)){const e=new Date(c.getFullYear(),c.getMonth()+1,24);const key=e.getFullYear()+'-'+String(e.getMonth()+1).padStart(2,'0');
@@ -220,12 +220,12 @@ async function isVirtualCam(stream){try{const vt=stream.getVideoTracks()[0];let 
  try{const id=vt&&vt.getSettings&&vt.getSettings().deviceId;if(id){const devs=await navigator.mediaDevices.enumerateDevices();const d=devs.find(x=>x.kind==='videoinput'&&x.deviceId===id);if(d&&d.label)label=d.label}}catch(_){}
  return VCAM_SIGNATURES.test(label)}catch(_){return false}}
 function punchSheet(type){type=type||todayState().next;if(!type){toast("Today's IN and OUT are already marked");return}if(type==='OUT'&&!todayState().i){toast('Punch IN first');return}
- if(!POLICY.debugPunch&&!isMobileUA()){toast('Please punch from your mobile phone.');return}
+ if(!POLICY.localTest&&!isMobileUA()){toast('Please punch from your mobile phone.');return}
  stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,best:null,frames:[],sfaceFrames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:Date.now().toString(36)+Math.random().toString(36).slice(2,8),dbg:[],live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false}});
  const reg=FACES[ME];
  openM(`<div class="fv"><div class="fvh"><button class="fvb" onclick="closeM()" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><div class="fvt"><b>Face Verification</b><span>Punch ${type}</span></div><button class="fvb" onclick="closeM();go('attendance')" aria-label="Attendance history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg></button></div>
  <div class="fvbody"><div class="camwrap" id="camwrap"><video id="pvid" autoplay playsinline muted></video><div class="fring" id="fring"><i></i><i></i><i></i><i></i></div><div class="fvok" id="fvok"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><div class="camst" id="camst">${reg?'Starting camera…':''}</div></div>
- ${POLICY.debugPunch?`<div style="margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><select id="calLabel" class="inp" style="width:auto;font-size:12px" onchange="LAST_CAL_LABEL=this.value"><option value="own_face"${LAST_CAL_LABEL==='own_face'?' selected':''}>Calibrate: own face</option><option value=""${LAST_CAL_LABEL===''?' selected':''}>Normal punch</option><option value="own_photo"${LAST_CAL_LABEL==='own_photo'?' selected':''}>Calibrate: own photo</option><option value="other_photo"${LAST_CAL_LABEL==='other_photo'?' selected':''}>Calibrate: other\'s photo</option></select><input id="calCond" class="inp" style="width:auto;font-size:12px" placeholder="condition e.g. low-light" value="${LAST_CAL_COND}" oninput="LAST_CAL_COND=this.value"></div>`:''}
+ ${POLICY.debugPunch?`<div style="margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><select id="calLabel" class="inp" style="width:auto;font-size:12px"><option value="" selected>Normal punch</option><option value="own_face">Calibrate: own face</option><option value="own_photo">Calibrate: own photo</option><option value="other_photo">Calibrate: other\'s photo</option></select><input id="calCond" class="inp" style="width:auto;font-size:12px" placeholder="condition e.g. low-light" value=""><button id="calSubmitBtn" class="btn sm" style="display:none" onclick="submitCalibrationSample()">📸 Submit calibration sample</button></div>`:''}
  ${POLICY.debugPunch?'<div id="pdbg" style="margin-top:10px;padding:8px 10px;background:#0b1220;color:#8fd3ff;border-radius:8px;font:11px/1.5 ui-monospace,monospace;max-height:160px;overflow:auto"></div>':''}
  <div class="fvst empty" id="fvst"></div>
  <div class="fsteps" id="fsteps"><span id="fs1">● Face</span><span id="fs2">● Live</span><span id="fs3">● Location</span></div>
@@ -256,7 +256,7 @@ async function startCam(){const st=$('#camst');
  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){camFail('Camera is blocked in this viewer. Open the app in Chrome / Safari over HTTPS.');$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
  const eng=faceLoad();
  try{const sm=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480},height:{ideal:480}},audio:false});
-  if(!POLICY.debugPunch&&await isVirtualCam(sm)){sm.getTracks().forEach(t=>t.stop());camFail("Virtual camera detected. Please use your phone's own camera to punch.");$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
+  if(!POLICY.localTest&&await isVirtualCam(sm)){sm.getTracks().forEach(t=>t.stop());camFail("Virtual camera detected. Please use your phone's own camera to punch.");$('#pbtns').innerHTML=`<button class="btn" onclick="closeM()">Cancel</button>`+demoBtn();return}
   const v=$('#pvid');if(!v){sm.getTracks().forEach(t=>t.stop());return}CAM.stream=sm;v.srcObject=sm;try{await v.play()}catch(_){}
   if(FACE.st!=='ready'){st.textContent='Loading face engine…';st.className='camst'}
   const ok=await eng;if(!$('#pvid'))return;
@@ -329,6 +329,15 @@ async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst
  setTimeout(faceLoop,40)}
 function tryAutoPunch(){if(CAM.done||!CAM.match)return false;const st=$('#camst');
  if(st)st.textContent='';fvSync();if(!CAM.pos||!CAM.pos.allowed)return false;
+ /* FUTURE-PROOF FIX (2026-12, direct instruction) - calibration is now a
+    SEPARATE, explicit action, never silently decided by a dropdown's
+    leftover state on the SAME automatic match-detected flow a real
+    employee punch also goes through. When a calibration label is chosen
+    (debug mode only), the automatic flow stops HERE and reveals the
+    debug-only "Submit calibration sample" button instead of auto-
+    submitting anything - confirmPunch() below is now unconditional and
+    always does a real punch. */
+ if(POLICY.debugPunch&&$('#calLabel')&&$('#calLabel').value){const b=$('#calSubmitBtn');if(b)b.style.display='';return false}
  CAM.done=true;confirmPunch();return true}
 function getLoc(){const el=$('#ploc');if(!el)return;el.className='locbox';el.innerHTML='📍 Getting your current location…';CAM.pos=null;fStep('fs3','wait');
  if(!navigator.geolocation||!window.isSecureContext){el.innerHTML='⚠ Location is blocked in this viewer — attendance cannot be marked here.';el.className='locbox bad';fStep('fs3','bad');return}
@@ -370,16 +379,12 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
     resubmits fresh frames + the captured yaw swing, never a stale frame. A hard reject never stops
     the camera either - the live preview keeps running so "Try again" (or an automatic re-match)
     never needs to reopen it. */
- const calLabel=POLICY.debugPunch&&$('#calLabel')?$('#calLabel').value:'';
- if(calLabel){
-  const calBody={faceDescriptors:CAM.frames.map(f=>f.descriptor),antiSpoofFrames:CAM.frames.map(f=>({scale2p7Pixels:f.scale2p7Pixels,scale4p0Pixels:f.scale4p0Pixels})),label:calLabel,condition:$('#calCond')?$('#calCond').value:''};
-  let calResult;
-  try{const res=await fetch('/api/attendx/punch/calibrate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(calBody)});calResult=await res.json()}
-  catch(e){calResult={ok:false,error:'Could not reach the server — check connection and retry.'}}
-  debugServerNote(calResult);
-  toast(calResult.ok?`Calibration saved · match ${calResult.row.faceMatched} · live ${calResult.row.livenessAvgScore}`:(calResult.error||'Calibration failed'));
-  CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;CAM.loop=false;fvSync();
-  return}
+ /* FUTURE-PROOF FIX (2026-12, direct instruction) - this function is now
+    UNCONDITIONAL: it always does a real punch, never checks any
+    calibration dropdown/label. Calibration submission is a fully
+    separate action (submitCalibrationSample() below, reachable only via
+    its own explicit debug-only button - see tryAutoPunch's own comment)
+    that this function has no knowledge of at all. */
  /* FACE_SECURITY.md #4 (request replay/tampering, 2026-12) - a fresh, single-use nonce is
     fetched right before THIS specific real submission (not once per punchSheet() window) -
     a requiresChallenge/requiresBetterLight resubmission is its own distinct real request and
@@ -477,6 +482,21 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
  PUNCHES.push(p);savePunches();
  log(`Punch ${p.type} ${ME} · ${now.toLocaleTimeString('en-IN')} · face match ${p.face.score}% · ${p.lat.toFixed(4)},${p.lng.toFixed(4)} ±${p.acc}m · ${p.mode==='OUTDOOR'?'OUTDOOR DUTY ('+p.duty+')':p.wfh?'WFH':'office: '+p.site} · ${p.device}`,emp(ME).name);
  fvSuccess(p,now);setTimeout(()=>{closeM();toast(`Punch ${p.type} marked at ${tStr(p.ts)} · face ${p.face.score}%`);render()},2200)}
+/* FUTURE-PROOF FIX (2026-12, direct instruction) - calibration submission,
+   fully separate from confirmPunch()/tryAutoPunch() above, reachable ONLY
+   via the debug-only #calSubmitBtn's own explicit onclick - never by the
+   automatic face-match flow every real employee punch also goes through. */
+async function submitCalibrationSample(){
+ if(!POLICY.debugPunch||!$('#calLabel'))return;
+ const calLabel=$('#calLabel').value;if(!calLabel)return;
+ const calBody={faceDescriptors:CAM.frames.map(f=>f.descriptor),antiSpoofFrames:CAM.frames.map(f=>({scale2p7Pixels:f.scale2p7Pixels,scale4p0Pixels:f.scale4p0Pixels})),label:calLabel,condition:$('#calCond')?$('#calCond').value:''};
+ let calResult;
+ try{const res=await fetch('/api/attendx/punch/calibrate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(calBody)});calResult=await res.json()}
+ catch(e){calResult={ok:false,error:'Could not reach the server — check connection and retry.'}}
+ debugServerNote(calResult);
+ toast(calResult.ok?`Calibration saved · match ${calResult.row.faceMatched} · live ${calResult.row.livenessAvgScore}`:(calResult.error||'Calibration failed'));
+ CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;CAM.loop=false;fvSync();
+ const b=$('#calSubmitBtn');if(b)b.style.display='none'}
 /* success screen: shows the last camera frame on screen only (never saved or sent) */
 function fvSnap(){const v=$('#pvid');if(!v||!v.videoWidth)return null;try{const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);return c}catch(_){return null}}
 function fvSuccess(p,now){CAM.done=true;const w=$('#camwrap');if(w){w.classList.add('done');const fr=w.querySelector('video');if(CAM.snap){CAM.snap.className='fvsnap';if(fr)fr.replaceWith(CAM.snap)}else if(fr){fr.outerHTML=`<div class="fvav">${ini(emp(ME).name)}</div>`}const cs=$('#camst');if(cs)cs.remove();const r=$('#fring');if(r)r.className='fring ok'}CAM.snap=null;

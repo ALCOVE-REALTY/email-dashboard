@@ -960,3 +960,26 @@ Failed checks:
  - The error banner has a visible Retry button
 Real API calls: 0 · cost $0.0000
 ```
+
+## check-whatsapp-engine.js
+Flaked on 2026-12-14T12:55:59.945Z - failed once, passed on a lone solo retry.
+```
+Using a local in-memory fake Upstash store (http://127.0.0.1:51355) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+SUITE CRASHED SyntaxError: Unexpected end of JSON input
+    at JSON.parse (<anonymous>)
+    at loadStoredTokens (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\src\auth.js:64:25)
+    at Object.<anonymous> (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\src\auth.js:81:1)
+    at Module._compile (node:internal/modules/cjs/loader:1872:14)
+    at Object..js (node:internal/modules/cjs/loader:2003:10)
+    at Module.load (node:internal/modules/cjs/loader:1594:32)
+    at Module._load (node:internal/modules/cjs/loader:1396:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.require (node:internal/modules/cjs/loader:1617:12)
+    at require (node:internal/modules/helpers:153:16)
+    at Object.<anonymous> (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\src\gmailService.js:3:26)
+    at Module._compile (node:internal/modules/cjs/loader:1872:14)
+    at Object..js (node:internal/modules/cjs/loader:2003:10)
+    at Module.load (node:internal/modules/cjs/loader:1594:32)
+    at Module._load (node:internal/modules/cjs/loader:1396:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+```

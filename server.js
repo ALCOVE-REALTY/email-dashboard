@@ -732,6 +732,16 @@ app.post('/api/reply', requireAuth, async (req, res) => {
   }
 });
 
+// FUTURE-PROOF FIX (2026-12, direct instruction) - item 4: a startup WARNING
+// (never fatal) when AP_DEBUG_PUNCH is left set in production. The flag is
+// already structurally ignored there (punchService.debugPunchEnabled() /
+// the /punch/calibrate 404 guard both independently require NODE_ENV !==
+// 'production'), so this is a visibility aid for whoever deploys, not a
+// second enforcement point.
+if (process.env.NODE_ENV === 'production' && process.env.AP_DEBUG_PUNCH === '1') {
+  console.warn('WARNING: AP_DEBUG_PUNCH=1 is set in production - this is ignored here (debug/calibration mode never activates in production), but should be removed from this deployment\'s environment.');
+}
+
 if (!process.env.VERCEL) {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Email dashboard running at http://localhost:${PORT} (and on your LAN IP, port ${PORT})`);

@@ -579,14 +579,30 @@ async function buildTemplatedEngineScript(empCode) {
   // gate punchService.debugPunchEnabled() already enforces server-side (the
   // server never even INCLUDES a `debug` field in its response unless this
   // is true) - gates the client's own debug panel the same way demoMode
-  // gates "Demo only · simulate match": never present outside AP_LOCAL_STORE
+  // gates "Demo only · simulate match": never present outside AP_DEBUG_PUNCH
   // + non-production, not even as a hidden/disabled element.
+  //
+  // localTest (REGRESSION FIX, 2026-12, direct instruction - found live) -
+  // a SEPARATE flag, bridging apStore.isLocalStoreEnabled() directly
+  // (AP_LOCAL_STORE=1), deliberately independent of debugPunch/
+  // AP_DEBUG_PUNCH. Briefly, incorrectly conflated onto the same
+  // debugPunch flag when the calibration-panel fix landed, which silently
+  // blocked the desktop-punch/virtual-camera exemptions for an ordinary
+  // local dev run (AP_LOCAL_STORE=1, AP_DEBUG_PUNCH unset) - a real
+  // regression, confirmed live. gates ONLY those two local-dev
+  // conveniences (punchSheet's mobile-UA check, startCam's virtual-camera
+  // check) - never the debug/calibration panel, which stays on
+  // debugPunch alone.
   const debugPunchAllowed = punchService.debugPunchEnabled();
+  // Same belt-and-braces NODE_ENV!=='production' guard as demoModeAllowed
+  // just above (and for the exact same reason, per that fix's own
+  // comment) - AP_LOCAL_STORE alone must never be trusted on its own.
+  const localTestAllowed = apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
   const realPolicy = await policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY);
   src = src.replace(
-    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100\};/,
+    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
-      ',demoMode:' + demoModeAllowed + ',debugPunch:' + debugPunchAllowed + ',spoofMode:' + jsLiteral(realPolicy.spoofMode) + ',plAnnual:' + jsLiteral(realPolicy.plAnnual) + ',mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
+      ',demoMode:' + demoModeAllowed + ',debugPunch:' + debugPunchAllowed + ',localTest:' + localTestAllowed + ',spoofMode:' + jsLiteral(realPolicy.spoofMode) + ',plAnnual:' + jsLiteral(realPolicy.plAnnual) + ',mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
       ',esicEE:' + jsLiteral(realPolicy.esicEeRate * 100) + ',esicER:' + jsLiteral(realPolicy.esicErRate * 100) +
       ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:' + jsLiteral(realPolicy.hrWhatsappNumber) + ',otMult:' + jsLiteral(realPolicy.otMultiplier) +

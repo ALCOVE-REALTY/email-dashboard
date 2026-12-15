@@ -321,7 +321,16 @@ async function buildTemplatedConsoleScript(hrEmail) {
     // gained a new gpsMaxAccuracyM field; this regex must track that literal
     // EXACTLY (same lesson as the debugPunch staleness this check already
     // guards above) or the whole substitution silently stops matching again.
-    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100\};/,
+    // CAUGHT LIVE (2026-12, check-attendance-payroll-console-bridge.js) - the
+    // regression fix that split debugPunch into debugPunch+localTest added
+    // `localTest:false,` to the shared literal without updating THIS regex,
+    // so this replace silently stopped matching for a while - the Console
+    // kept serving demo-engine.js's own raw fixture POLICY values instead of
+    // the real ones below, with no test catching it until this one did.
+    // Neither debugPunch nor localTest is emitted in the replacement string
+    // below (same as before) - the Console is always HR-facing/desktop, so
+    // both fields are correctly absent (falsy) there, never bridged.
+    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
       ',demoMode:false,spoofMode:' + jsLiteral(realPolicy.spoofMode) + ',plAnnual:' + jsLiteral(realPolicy.plAnnual) + ',mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
