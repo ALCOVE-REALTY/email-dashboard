@@ -43,7 +43,7 @@ New, added for this feature:
 - `AP_KV_SQL_ENABLED` — set to `1` to route Attendance & Payroll's KV reads/writes through MySQL instead of Upstash, for the pilot.
 - `AP_PILOT_MODE` — set to `1` during the pilot. Structurally refuses to resolve any table prefix other than `pilot_ap_` while this is set (`src/attendancePayroll/sql/apSqlClient.js`) — cannot accidentally touch production (`ap_*`) or test (`test_ap_*`) tables.
 - `AP_DB_TABLE_PREFIX` — set to `pilot_ap_` during the pilot (`ap_` is production, `test_ap_` is local/test only — never set either of those here).
-- `AP_SQL_HOST`, `AP_SQL_PORT`, `AP_SQL_USER`, `AP_SQL_PASSWORD`, `AP_SQL_DATABASE` — the real MySQL connection (same `alcove_attendance` database as production will eventually use, IT confirmed no separate database is provisioned — the `pilot_ap_` prefix is what keeps pilot data isolated, not a separate database).
+- `AP_SQL_HOST`, `AP_SQL_PORT`, `AP_SQL_USER`, `AP_SQL_PASSWORD`, `AP_SQL_DATABASE` — the real MySQL connection (same `alcove_attendance` database as production will eventually use, IT confirmed no separate database is provisioned — the `pilot_ap_` prefix is what keeps pilot data isolated, not a separate database). Decision (2026-12): the app connects as Subhodeep's own existing MySQL user (IT is not provisioning a separate app-only user) — `AP_SQL_PASSWORD` lives only in the server's own environment, never logged, printed, or committed anywhere. **If this password is ever changed, Alcove Deploy's own environment must be updated to match at the same time**, or every SQL-backed request starts failing.
 - `AP_PILOT_EMPLOYEES` — **required** once `AP_PILOT_MODE=1`: comma-separated real employee codes (e.g. `E012,E034,E050`). While pilot mode is on, login (WhatsApp OTP / HR-generated one-time code) is refused for every employee NOT on this list, even though their Employee Data record is perfectly real and active (`src/attendancePayroll/employeeAuthService.js`). Leaving this unset/empty during the pilot means **no one can log in at all** — not a soft default, a hard structural gate.
 - `AP_TEST_WHATSAPP_ALLOWLIST` — optional, recommended defense-in-depth for the pilot: comma-separated phone numbers (any format). When set, a real WhatsApp OTP send only reaches numbers on this list — anyone else is silently skipped (`{ok:true, skipped:true}`, never treated as a failure). Setting this to the same pilot employees' own numbers as `AP_PILOT_EMPLOYEES` is a second, independent guard against a WhatsApp OTP ever reaching someone outside the pilot group. Unset (default): zero behavior change, every real employee's number is sent to as normal.
 
@@ -75,6 +75,37 @@ list into this feature's own `ap_holidays` store (§6b of the handover).
 It has not happened yet as of this branch. When it does, it will be a
 copy-only operation (nothing in SUBH's existing holiday data is deleted
 or modified), backed up to `docs/backups/` first.
+
+### Real-SQL verification commands (office network only — `test_ap_*`)
+
+These run against the disposable `test_ap_*` table prefix only (never
+`pilot_ap_*`/`ap_*`), reading the real `AP_SQL_*` credentials from
+`.env.local`. Each script independently refuses to run if its required
+env vars aren't exactly right (`REFUSING: ...`) — note the two scripts
+below use **different** gating vars (`AP_LOCAL_STORE` vs.
+`AP_KV_SQL_ENABLED`), each matching how that script resolves
+`test_ap_` without touching the other prefixes' own guards.
+
+**1. One-off connectivity + round-trip check** (`scripts/ap-test-sql-connectivity.js` — gates on `AP_LOCAL_STORE=1`):
+```powershell
+$env:AP_LOCAL_STORE='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'; $env:AP_PILOT_MODE=$null
+node scripts/ap-test-sql-connectivity.js
+Remove-Item Env:\AP_LOCAL_STORE,Env:\AP_DB_TABLE_PREFIX -ErrorAction SilentlyContinue
+```
+
+**2. Full real-SQL suite run** (`scripts/ap-real-sql-suite-runner.js` — gates on `AP_KV_SQL_ENABLED=1`, **not** `AP_LOCAL_STORE`; the runner itself sets the narrower `AP_SQL_TEST_MODE` flag internally for each suite it spawns):
+```powershell
+$env:AP_KV_SQL_ENABLED='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'; $env:AP_PILOT_MODE=$null
+node scripts/ap-real-sql-suite-runner.js
+Remove-Item Env:\AP_KV_SQL_ENABLED,Env:\AP_DB_TABLE_PREFIX -ErrorAction SilentlyContinue
+```
+
+**3. Manual cleanup** (`scripts/ap-cleanup-test-sql.js` — same gating var as #2; the suite runner already cleans before/after every suite automatically, this is only for a manual/aborted run):
+```powershell
+$env:AP_KV_SQL_ENABLED='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'
+node scripts/ap-cleanup-test-sql.js
+Remove-Item Env:\AP_KV_SQL_ENABLED,Env:\AP_DB_TABLE_PREFIX -ErrorAction SilentlyContinue
+```
 
 ## Rollback
 
