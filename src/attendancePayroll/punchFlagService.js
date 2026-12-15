@@ -209,7 +209,9 @@ async function listFaceApiBorderlineFromPunchRecords(lim) {
 async function listSfaceUnderReviewFromPunchRecords(lim) {
   const punchService = require('./punchService');
   const all = await punchService.listRecords();
-  const underReview = all.filter((r) => r && r.sface && r.sface.status === 'under_review');
+  // Bug-fix (2026-12-15, direct instruction): once HR rejects a punch
+  // (voidPunch), it must stop surfacing here as still-needing-review.
+  const underReview = all.filter((r) => r && r.sface && r.sface.status === 'under_review' && !r.voided);
   return underReview.slice(0, lim).map((r) => ({
     kind: 'sface_under_review',
     status: 'under_review',
@@ -226,7 +228,7 @@ async function listSfaceUnderReviewFromPunchRecords(lim) {
 async function countSfaceUnderReview() {
   const punchService = require('./punchService');
   const all = await punchService.listRecords();
-  return all.filter((r) => r && r.sface && r.sface.status === 'under_review').length;
+  return all.filter((r) => r && r.sface && r.sface.status === 'under_review' && !r.voided).length;
 }
 
 // HR-facing "Flagged" list - merges independently-sourced feeds into one
@@ -314,5 +316,5 @@ async function voidPunch(punchId, reason, by) {
 module.exports = {
   isBlocked, getBlock, blockEmployee, unblockEmployee, recordSpoofRejection,
   listFlaggedPunches, listCurrentlyBlocked, clearFlag, isSpoofReason, isSuspectedSpoofReason, spoofBlockThreshold,
-  voidPunch, countSfaceUnderReview
+  voidPunch, countSfaceUnderReview, listSfaceUnderReviewFromPunchRecords
 };

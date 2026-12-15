@@ -288,6 +288,26 @@ function buildDebugPayload({ faceResult, liveness, consistency } = {}) {
   return out;
 }
 
+// Bug-fix (2026-12-15, direct instruction, pilot-blocking privacy gap) - the
+// full `record` recordPunch() returns carries forensic-only fields (face
+// match score/distance, liveness score, spoof-suspected flag, frame
+// consistency, the live async SFace verify status) meant for HR/audit
+// use only. The real punch route (attendxRoutes.js POST /punch) used to
+// send this WHOLE object straight to the employee's own browser - an
+// employee must never see a score/percentage or any verify/under-review
+// status, ever. This strips it down to exactly what the ESS client
+// legitimately needs to render its own punch confirmation (no face/sface
+// data at all) - HR-facing routes (Flagged Punches, reports, console)
+// are untouched and keep reading the full real record directly.
+function sanitizeRecordForEmployee(record) {
+  return {
+    id: record.id, empCode: record.empCode, type: record.type, serverTs: record.serverTs, shiftDate: record.shiftDate,
+    lat: record.lat, lng: record.lng, accuracyM: record.accuracyM,
+    mode: record.mode, officeId: record.officeId, distanceM: record.distanceM,
+    outdoorAccessId: record.outdoorAccessId, duty: record.duty, site: record.site
+  };
+}
+
 // Local-only server console log (2026-12, direct instruction after the
 // AR000356 live incident) - prints every real punch attempt's own
 // best-match distance, each captured frame's nearest-OTHER-employee
@@ -882,5 +902,6 @@ module.exports = {
   // logs its own reject reason through this SAME reason-code mechanism every
   // other rejection already uses, so item 17's eventual weekly report sees it
   // too - exported, not duplicated, since it was already purely internal before.
-  logRejection
+  logRejection,
+  sanitizeRecordForEmployee
 };

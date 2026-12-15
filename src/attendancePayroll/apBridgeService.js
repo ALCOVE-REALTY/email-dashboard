@@ -116,7 +116,8 @@ async function buildEmpsAndMgrMap(empCode) {
   return { emps, me, myHod, myReports };
 }
 
-async function buildPunchesFor(empCodes) {
+async function buildPunchesFor(empCodes, opts) {
+  const forEss = Boolean(opts && opts.forEss);
   const all = [];
   // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round): ONE
   // listRecords() fetch (the full punches table, already sorted desc by
@@ -136,16 +137,19 @@ async function buildPunchesFor(empCodes) {
         lat: r.lat, lng: r.lng, acc: r.accuracyM,
         dist: r.distanceM, inside: r.mode === 'OFFICE', wfh: r.mode === 'WFH',
         mode: r.mode, odaId: r.outdoorAccessId, duty: r.duty, site: r.site,
-        face: { score: r.face ? r.face.score : null, dist: r.face ? r.face.dist : null, ms: 0, live: r.face ? r.face.live : 'passed', demo: false },
+        // Bug-fix (2026-12-15, direct instruction, privacy): an employee
+        // must NEVER see their own face-match score/distance or the live
+        // SFace verify status (not even bare "under_review"/"pending") -
+        // those are HR/audit-only forensic signals. forEss strips both to
+        // null/none here, at the single shared page-load bridge both the
+        // ESS app and the HR console template from; the console call site
+        // (apConsoleBridgeService.js) passes no opts, so HR's own view is
+        // completely unchanged. `voided` is new either way - lets the ESS
+        // client render "Punch not accepted" after an HR reject.
+        face: forEss ? { demo: false } : { score: r.face ? r.face.score : null, dist: r.face ? r.face.dist : null, ms: 0, live: r.face ? r.face.live : 'passed', demo: false },
         device: 'Mobile', src: 'Face match + GPS',
-        // Face B (2026-12, direct instruction) - the async SFace background
-        // re-check's own result, read-only here (never written from the
-        // client). ONLY the status rides along to the client - never the
-        // reason code, score, distance or threshold (HR's own Flagged
-        // Punches page, a separate owner/full-access-gated route, carries
-        // that detail; this shared templated global reaches the employee
-        // app too, so it must never carry more than "Under review" needs).
-        sface: r.sface ? { status: r.sface.status } : null
+        sface: forEss ? null : (r.sface ? { status: r.sface.status } : null),
+        voided: Boolean(r.voided)
       });
     }
   }
@@ -420,7 +424,7 @@ async function buildTemplatedEngineScript(empCode) {
 
   const { emps, me, myHod, myReports } = await buildEmpsAndMgrMap(empCode);
   const empCodes = emps.map((e) => e.id);
-  const punches = await buildPunchesFor(empCodes);
+  const punches = await buildPunchesFor(empCodes, { forEss: true });
   // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round): ONE
   // listRecords() fetch instead of one listForEmployee() call PER
   // employee - see buildPunchesFor's own comment above for the same

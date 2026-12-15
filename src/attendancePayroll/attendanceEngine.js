@@ -49,7 +49,12 @@ function minutesFromMidnight(shiftDate, serverTs) {
 // listForEmployee() fetch as before, byte-identical behavior.
 async function getSessionsForDate(empCode, shiftDate, cachedPunches) {
   const all = cachedPunches ? cachedPunches.filter((r) => r.empCode === empCode) : await punchService.listForEmployee(empCode);
-  const rows = all.filter((r) => r.shiftDate === shiftDate).sort((a, b) => a.serverTs - b.serverTs);
+  // Bug-fix (2026-12-15, direct instruction): a punch an HR owner has
+  // voided (punchFlagService.voidPunch) is "attendance recompute" purely
+  // by being excluded here, the single choke point every session/day
+  // derivation starts from - no separate batch job needed, since this app
+  // computes attendance live on every read.
+  const rows = all.filter((r) => r.shiftDate === shiftDate && !r.voided).sort((a, b) => a.serverTs - b.serverTs);
   const firstInRow = rows.find((r) => r.type === 'IN');
   if (!firstInRow) return [];
   const lastOutRow = [...rows].reverse().find((r) => r.type === 'OUT' && r.serverTs > firstInRow.serverTs) || null;

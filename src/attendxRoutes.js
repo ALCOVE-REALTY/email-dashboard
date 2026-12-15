@@ -249,7 +249,14 @@ router.post('/punch', employeeAuthService.requireEmployeeAuth, async (req, res) 
   if (result.requiresChallenge) return res.json(result); // not an error - client resubmits with the challenge
   if (result.requiresBetterLight) return res.json(result); // not an error - client silently recaptures and resubmits, no counter incremented
   if (!result.ok) return res.status(400).json(result);
-  res.json(result);
+  // Bug-fix (2026-12-15, direct instruction, privacy) - result.record carries
+  // forensic-only fields (face score/distance, the live async SFace verify
+  // status) meant for HR/audit use only; the employee's own browser must
+  // never receive them. Sanitized here, not in punchService.recordPunch
+  // itself, so every other (HR-facing) caller of recordPunch - calibration
+  // tooling, tests - still gets the real record unchanged.
+  const safeResult = result.record ? Object.assign({}, result, { record: punchService.sanitizeRecordForEmployee(result.record) }) : result;
+  res.json(safeResult);
 });
 
 // ANTI-SPOOF CALIBRATION MODE (2026-12, direct instruction) - local-store

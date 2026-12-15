@@ -1652,6 +1652,17 @@ Test: `scripts/check-attendance-payroll-demo-sync.js` gains 1 new patch entry fo
 
 New file: `public/px-sw.js` — a minimal service worker, cache-first-then-network-fill, narrowly scoped to the exact pinned face-api CDN URL prefix only (`https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15`); every other request (same-origin API calls, any other host) passes through untouched.
 
+4 new `demo-engine.js` patch entries (whitelist indices #125-#128), all `APP==='ess'`-gated — HR/console mode is completely unchanged in every one of these (reads the exact same `p.face`/`p.sface` real data it always has).
+
+| Function | Change | Keno |
+|---|---|---|
+| `punchLog()` | ESS: drops the `· face {score}%` sub-text and the live `sfaceChip` "Under review"/"Verifying…" badge; shows the new `essPunchNote(p)` ("Punch not accepted — contact HR") only when `p.voided`. Console: byte-identical to before. | Direct instruction (2026-12-15, privacy): an employee never sees their own face-match score or the live SFace verify status, at any stage — only HR's own explicit reject decision, after the fact. |
+| `confirmPunch()` | ESS: both the demo-simulation branch's and the real path's `log()`/`toast()` drop `· face {score}%`. The real path's local punch object no longer reads `r.face.score`/`r.face.dist`/`r.face.livenessMode` off the server response (now sanitized server-side — see below — so those fields no longer exist on it). | Same instruction — coordinated with the server-side sanitizer; the client must stop referencing fields the server no longer sends. |
+| `faceChip`/`sfaceChip` | New `faceChipEss` (plain "✓ Face match" checkmark, no score/distance/ms) + new `essPunchNote(p)` helper; `faceChip` dispatches `APP==='ess'?faceChipEss(p):faceChipFull(p)` (old implementation renamed, unchanged). `sfaceChip` returns `''` unconditionally for ESS. | Same instruction. |
+| `photoM()` | ESS: drops the `· {ms} ms · liveness {live}` detail and the old "Status"/"HR is verifying this punch" block; shows `essPunchNote(p)` instead, only when `p.voided`. | Same instruction. |
+
+Server-side counterpart (not a demo-sync patch, real files): `punchService.sanitizeRecordForEmployee()` strips `face`/`sface` from the live punch response (`attendxRoutes.js`'s `POST /punch`); `apBridgeService.js`'s `buildPunchesFor(empCodes, {forEss:true})` does the same for the page-load punch-history bridge and adds a new `voided` field; `attendanceEngine.js`'s `getSessionsForDate` excludes `voided` punches (the "attendance recompute" after an HR reject); `punchFlagService.js`'s under-review listings exclude already-voided punches. See `FACE_SECURITY.md`'s new "Employee-facing verify status" section for the full design.
+
 Server-side: `punchService.js` gains a non-production-gated timing log on `recordPunch`'s real path (tap-to-server-done breakdown), and an audit of the synchronous path confirmed SFace stays in its existing async queue — no heavy work added to the sync path.
 
 New regression guard: `scripts/check-attendance-payroll-punch-perf-ui.js`, registered in `run-pre-push-checks.js`, asserting face models preload at app-load (not tap), `getUserMedia` is the first call in the tap handler, and GPS/nonce/model all start in parallel (never a further sequential await) — a new security/UX step added later that breaks this parallel shape fails this test loudly instead of silently regressing punch latency.

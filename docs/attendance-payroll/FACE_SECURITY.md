@@ -448,6 +448,38 @@ job pending forever.
 
 ---
 
+## Employee-facing verify status — nothing, ever, except an HR reject (2026-12-15,
+## direct instruction — supersedes this doc's earlier "employee sees Under
+## review" design)
+
+Face B's live status (`pending`/`under_review`/`match`) and face-match
+score/distance are **forensic signals for HR only** — an employee's own ESS
+view (`demo-engine.js`'s `APP==='ess'` mode) never shows any of it, at any
+stage, not even a bare "Under review"/"Verifying…" badge. A punch always
+displays as a normal Check-in/Check-out while Face B is pending or has
+passed. The one and only thing an employee ever sees from this pipeline is
+after HR has explicitly rejected a flagged punch (`punchFlagService.voidPunch`,
+console-only, `POST /api/attendance/punches/:id/void`) — a small red "Punch
+not accepted — contact HR" note on that specific punch, and the day's
+attendance recomputes to exclude it (`attendanceEngine.js`'s
+`getSessionsForDate` filters `!r.voided`). An HR **accept** (no void call made)
+produces no visible change for the employee at all.
+
+This is enforced in two layers, both employee-facing surfaces:
+- **Server**: `punchService.sanitizeRecordForEmployee()`, applied in
+  `attendxRoutes.js`'s `POST /punch` route, strips `face`/`sface` entirely
+  from the live punch response. `apBridgeService.js`'s `buildPunchesFor(...,
+  {forEss:true})` does the same for the page-load punch history bridge (the
+  console's own call, with no `forEss`, is unchanged — HR still sees real
+  score/distance/status there).
+- **Client**: `demo-engine.js`'s `faceChip`/`sfaceChip` are `APP==='ess'`-gated
+  (plain checkmark only, no score/status ever); a new `essPunchNote(p)` shows
+  the reject message only when `p.voided` is true. Covered by
+  `scripts/check-attendance-payroll-phase3.js` (the "Bug-fix (2026-12-15,
+  direct instruction)" section).
+
+---
+
 ## Confirmed priority + order (2026-12-10, direct instruction)
 
 **GO-LIVE-ER AGE, in this exact order — one item at a time, each with its own

@@ -985,7 +985,7 @@ SUITE CRASHED SyntaxError: Unexpected end of JSON input
 ```
 
 ## check-integrations-ui.js
-Flaked on 2026-12-15T08:00:43.738Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-15T12:55:24.747Z - failed once, passed on a lone solo retry.
 ```
 [ok] page loaded with the ☰ menu button present
 [ok] drawer opens with an "Integrations" entry (registered exactly like SUBH Settings)

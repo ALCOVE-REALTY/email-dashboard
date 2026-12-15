@@ -961,6 +961,57 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('Bug-fix (2026-12-15, direct instruction) - employee never sees face score / SFace verify status; a voided punch recomputes attendance and stops nagging HR');
+    console.log('='.repeat(70));
+    advanceClock(70000);
+    let e7OutId;
+    await checkAsync('a real accepted punch\'s response record carries no face/sface fields at all (employee-facing POST /punch is sanitized server-side)', async () => {
+      const issued = await callAttendxRoute(attendxRoutes, 'get', '/punch/nonce', { empCode: 'E7' });
+      const res = await callAttendxRoute(attendxRoutes, 'post', '/punch', { empCode: 'E7', body: { type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E7_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, nonce: issued.body.nonce } });
+      if (res.body && res.body.ok) e7OutId = res.body.record.id;
+      return res.status === 200 && res.body.ok === true && !('face' in res.body.record) && !('sface' in res.body.record)
+        && typeof res.body.record.lat === 'number' && typeof res.body.record.type === 'string';
+    });
+    await checkAsync('apBridgeService.buildPunchesFor(..., {forEss:true}) strips face.score/dist and the whole sface field, but the non-ESS (console) call keeps them real', async () => {
+      const apBridgeService = require('../src/attendancePayroll/apBridgeService');
+      const essPunches = await apBridgeService.buildPunchesFor(['E7'], { forEss: true });
+      const consolePunches = await apBridgeService.buildPunchesFor(['E7']);
+      const essRow = essPunches.find((p) => p.emp === 'E7');
+      const consoleRow = consolePunches.find((p) => p.emp === 'E7');
+      return essRow && consoleRow
+        && essRow.face.score === undefined && essRow.face.dist === undefined && essRow.sface === null
+        && 'voided' in essRow && essRow.voided === false
+        && consoleRow.face.demo === false; // console path unchanged in shape
+    });
+    await checkAsync('HR voiding the OUT punch (punchFlagService.voidPunch) excludes it from attendanceEngine.getSessionsForDate - the "attendance recompute" (o reverts to null, no other OUT exists) - and the ESS bridge now marks it voided', async () => {
+      const attendanceEngine = require('../src/attendancePayroll/attendanceEngine');
+      const rows = await punchService.listForEmployee('E7');
+      const lastOut = rows.find((r) => r.id === e7OutId);
+      const beforeSessions = await attendanceEngine.getSessionsForDate('E7', lastOut.shiftDate);
+      const beforeHasOut = beforeSessions.length > 0 && beforeSessions[0].o != null;
+      await punchFlagService.voidPunch(lastOut.id, 'test reject', 'owner@test.local');
+      const afterSessions = await attendanceEngine.getSessionsForDate('E7', lastOut.shiftDate);
+      const afterHasOut = afterSessions.length > 0 && afterSessions[0].o != null;
+      const essPunchesAfter = await require('../src/attendancePayroll/apBridgeService').buildPunchesFor(['E7'], { forEss: true });
+      const voidedRow = essPunchesAfter.find((p) => p.id === lastOut.id);
+      return beforeHasOut === true && afterHasOut === false && voidedRow && voidedRow.voided === true;
+    });
+    await checkAsync('an HR accept (no void call, left exactly as recorded) makes no visible difference - the remaining IN punch still carries voided:false and is still part of today\'s attendance', async () => {
+      const rows = await punchService.listForEmployee('E7');
+      const firstIn = rows.find((r) => r.type === 'IN');
+      const attendanceEngine = require('../src/attendancePayroll/attendanceEngine');
+      const sessions = await attendanceEngine.getSessionsForDate('E7', firstIn.shiftDate);
+      return sessions.length > 0 && sessions[0].i != null && !firstIn.voided;
+    });
+    await checkAsync('the now-voided OUT punch no longer surfaces in punchFlagService.listSfaceUnderReviewFromPunchRecords, even if its sface status is still under_review', async () => {
+      const parsed = await punchService.getRecord(e7OutId);
+      parsed.sface = { status: 'under_review', reason: 'test' };
+      await punchService.saveRecord(parsed);
+      const list = await punchFlagService.listSfaceUnderReviewFromPunchRecords(50);
+      return !list.some((e) => e.after && e.after.punchId === e7OutId);
+    });
+
+    console.log('='.repeat(70));
     console.log('LIVE BUG FIX (2026-12) - debugPunchEnabled() unit matrix: AP_DEBUG_PUNCH is the one required flag, AP_LOCAL_STORE is irrelevant, NODE_ENV=production always wins');
     console.log('='.repeat(70));
     await checkAsync('AP_LOCAL_STORE=1 + AP_DEBUG_PUNCH unset -> debugPunchEnabled() is false', () => {
