@@ -745,7 +745,11 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     await saveRecord(Object.assign({}, record));
   }
 
-  return { ok: true, record, debug: buildDebugPayload({ faceResult, liveness }) };
+  // Late/Grace/OT plan, Phase 2 - lazy require, see todayState's own
+  // comment on why (circular with attendanceEngine.js at the top level).
+  const attendanceEngine = require('./attendanceEngine');
+  const evalToday = await attendanceEngine.evalToday(empCode, shiftDate).catch(() => null);
+  return { ok: true, record, evalToday, debug: buildDebugPayload({ faceResult, liveness }) };
 }
 
 // MULTIPLE PUNCH rule - the button state machine (point 3): no IN yet
@@ -760,6 +764,13 @@ async function todayState(empCode) {
   const empPunches = await listForEmployee(empCode);
   const shiftDate = await resolveShiftDateForNewPunch(empCode, now, empPunches);
   const state = await sessionStateForDate(empCode, shiftDate, empPunches);
+  // Late/Grace/OT plan, Phase 2 - lazy require (not top-level): attendanceEngine.js
+  // itself requires THIS file at module-load time, so a top-level
+  // require here would be circular (same convention already used by
+  // punchFlagService.js for its own circular pair with this file) - by
+  // the time this function actually RUNS both modules are fully loaded.
+  const attendanceEngine = require('./attendanceEngine');
+  const evalToday = state.firstIn ? await attendanceEngine.evalToday(empCode, shiftDate).catch(() => null) : null;
   return {
     open: Boolean(state.firstIn) && !state.lastOut,
     next: state.firstIn ? 'OUT' : 'IN',
@@ -767,7 +778,8 @@ async function todayState(empCode) {
     shiftDate,
     firstInTs: state.firstIn ? state.firstIn.serverTs : null,
     lastOutTs: state.lastOut ? state.lastOut.serverTs : null,
-    punchCount: state.count
+    punchCount: state.count,
+    evalToday
   };
 }
 

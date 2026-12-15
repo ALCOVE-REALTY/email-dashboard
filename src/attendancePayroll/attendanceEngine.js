@@ -383,6 +383,162 @@ async function evalDay(empCode, ds, ctx, sessionsOverride, prefetch) {
   return await applyOverlays(empCode, ds, r, shift, cachedLeave);
 }
 
+// 12-hour time-of-day formatter (e.g. "9:55 PM") for LIVE message text only
+// (Late/Grace/OT plan, Phase 2) - deliberately separate from any 24-hour
+// formatter used elsewhere (e.g. calendar rows), per the plan's own note.
+// Accepts a minute-of-day value that may exceed 1440 (an overnight
+// shift's own minute scale, same as everywhere else in this file) -
+// normalized back into a real 0-1439 clock time before formatting.
+function m2t12(min) {
+  const m = ((Math.round(min) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(m / 60);
+  const mm = m % 60;
+  const ampm = h24 < 12 ? 'AM' : 'PM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return h12 + ':' + String(mm).padStart(2, '0') + ' ' + ampm;
+}
+
+function ordinal(n) {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+// Live, in-progress "today" evaluation (Late/Grace/OT plan, Phase 2) - NOT
+// evalDay(). evalDay evaluates a CLOSED day (an IN with no OUT yet is
+// simply "MP", never computes reqOut/late-grace at all - see its own
+// `!done.length` branch above) - this instead mirrors evalDay's late/
+// grace logic for the case that actually matters while an employee is
+// still clocked in: "what should I expect, what time can I leave". Ctx
+// (graceUsed/graceAttempts) is NOT a fresh {0,0} (that is
+// overviewService's own, deliberately cycle-unaware, "Today" tile
+// convention) - it is replayed from the REAL cycle-to-date history
+// (every day from this cycle's start through YESTERDAY), so today's
+// grace/late evaluation is genuinely cycle-aware, same as a real evalRange
+// would be if today were already a closed day.
+//
+// NEW RULE (direct instruction, 2026-12, false-reject-adjacent hardening -
+// "full day must never look reachable once it mathematically isn't"): the
+// required-OUT time for a FULL day can never be communicated past the
+// shift's own window end - if completing the required hours from this
+// IN time would run past shift end (reqOut > eMin), OR the employee is
+// already late beyond the grace/maxIn cutoff in a way that forces Half
+// Day (the existing lateHD mechanic), a full day is already impossible
+// today: the hint shows the HALF-day completion time instead, never the
+// (already-impossible) full-day reqOut.
+// `sessionsOverride` ({i, o} in minutes, `o` omittable for an open IN) -
+// a testing seam only, exactly like evalDay's own (see its comment) -
+// every real call site omits it and gets the real getSessionsForDate.
+async function evalToday(empCode, ds, sessionsOverride) {
+  const shift = await resolveShiftForEngine(empCode, ds);
+  const policy = await ruleVersionEngine.policyOf(empCode, ds);
+  if (!shift || !policy) return null;
+  if (shift.off) return { punched: false, off: true, holiday: Boolean(shift.holiday) };
+
+  // Cycle-to-date replay, strictly BEFORE today - never includes today
+  // itself (today is evaluated fresh, below, with the replayed ctx).
+  const cycleStartYmd = payCycleService.ymd(payCycleService.cycleStartForDate(ds));
+  const ctx = { graceUsed: 0, graceAttempts: 0 };
+  if (cycleStartYmd < ds) {
+    const yesterday = payCycleService.ymd(new Date(new Date(ds + 'T00:00:00').getTime() - 24 * 60 * 60 * 1000));
+    if (cycleStartYmd <= yesterday) {
+      for (const d of dateRange(cycleStartYmd, yesterday)) await evalDay(empCode, d, ctx);
+    }
+  }
+
+  const ses = fiLo(sessionsOverride || await getSessionsForDate(empCode, ds));
+  if (!ses.length) return { punched: false, off: false };
+  const firstIn = ses[0].i;
+  const done = ses.filter((x) => x.o != null && x.o > x.i);
+  const outM = done.length ? done[done.length - 1].o : null;
+
+  const sMin = t2m(shift.s);
+  let eMin = t2m(shift.e);
+  if (eMin <= sMin) eMin += 24 * 60;
+
+  // Mirrors evalDay's own late/grace block exactly (same ctx mutation
+  // convention), applied to TODAY's firstIn.
+  const base = shift.maxIn ? t2m(shift.maxIn) : sMin;
+  const gEnd = base + (shift.graceMin || 0);
+  let late = false, lateMin = 0, grace = false, lateMark = false, lateHD = false;
+  if (shift.lateAct === 'NONE') {
+    // no late rule for this shift
+  } else if (firstIn <= base) {
+    // on time
+  } else {
+    let excused = false;
+    if (shift.graceMin && firstIn <= gEnd) {
+      ctx.graceAttempts = (ctx.graceAttempts || 0) + 1;
+      if (!shift.graceDays) { excused = true; }
+      else if (ctx.graceUsed < shift.graceDays) { ctx.graceUsed++; grace = true; excused = true; }
+    }
+    if (!excused) {
+      late = true;
+      lateMin = Math.round(firstIn - base);
+      if (shift.lateAct === 'MARK') lateMark = true; else lateHD = true;
+    }
+  }
+  const graceAttempts = ctx.graceAttempts || 0;
+
+  let veryLate = false;
+  if (shift.veryLateCutoff && firstIn > t2m(shift.veryLateCutoff)) { veryLate = true; lateHD = true; }
+
+  const reqOut = Math.max(firstIn, sMin) + shift.req * 60;
+  const halfOut = Math.max(firstIn, sMin) + shift.half * 60;
+  // Gated on `late` (unexcused lateness) - NEVER for an on-time or a
+  // grace-EXCUSED arrival, even if reqOut's own math would exceed eMin
+  // for them too. Grace's whole point is to forgive minor lateness with
+  // no penalty - for some shifts (e.g. HO1, whose maxIn+req lands
+  // EXACTLY on its own shift end) any grace-window arrival at all pushes
+  // reqOut past eMin, but that is NOT "impossible", it only means
+  // completing the day runs a little past the shift's nominal end time,
+  // same as evalDay's own real close-of-day logic already allows (status
+  // only depends on hours worked >= req, never on reqOut vs eMin).
+  const impossibleFullDay = late && reqOut > eMin;
+  const forcedHalfDay = lateHD || impossibleFullDay;
+
+  const shiftType = shift.type === 'FLEXI' ? 'FLEXI' : 'FIXED';
+  let ot = 0;
+  if (outM != null) {
+    const otBoundary = shiftType === 'FLEXI' ? Math.max(eMin, reqOut) : eMin;
+    let otRawMin = Math.max(0, outM - Math.max(firstIn, otBoundary));
+    const otThresholdMin = policy.otThresholdMin != null ? policy.otThresholdMin : 30;
+    const otRoundingMin = policy.otRoundingMin > 0 ? policy.otRoundingMin : 15;
+    if (otRawMin > 0) otRawMin = otRawMin < otThresholdMin ? 0 : Math.floor(otRawMin / otRoundingMin) * otRoundingMin;
+    ot = otRawMin / 60;
+  }
+
+  // Message priority (Late/Grace/OT plan's message list, adapted for a
+  // live/open "today"): forcedHalfDay always wins first - a full day is
+  // already impossible, so nothing else is worth telling the employee.
+  let message;
+  if (forcedHalfDay) {
+    message = 'Late arrival — today will be Half Day. Half day OUT after ' + m2t12(halfOut) + '.';
+  } else if (shiftType === 'FIXED' && lateMark) {
+    message = 'Late arrival recorded: ' + ordinal(graceAttempts || 1) + ' this cycle.';
+    const latePer = policy.latePer || 0;
+    if (latePer && (ctx.graceAttempts || 0) % latePer === 0) {
+      const d = Math.floor((ctx.graceAttempts || 0) / latePer);
+      message += ' ' + (ctx.graceAttempts || 0) + ' late arrivals this cycle — ' + d + ' day(s) deducted from present days.';
+    }
+  } else if (grace) {
+    message = 'Grace used: ' + ctx.graceUsed + ' of ' + shift.graceDays + ' this cycle. Complete ' + shift.req + 'h — you can punch out after ' + m2t12(reqOut) + '.';
+  } else {
+    message = 'Required OUT: ' + m2t12(reqOut) + ' to complete your ' + shift.req + 'h.';
+  }
+  if (outM != null && ot > 0) {
+    message += ' Overtime today: ' + ot.toFixed(1) + 'h.';
+  }
+
+  return {
+    punched: true, firstIn, outM, shiftType,
+    late, lateMin, lateMark, grace, graceUsed: ctx.graceUsed, graceAttempts, graceCap: shift.graceDays || 0,
+    veryLate, reqOut, halfOut, impossibleFullDay, forcedHalfDay,
+    ot, otThresholdMin: policy.otThresholdMin != null ? policy.otThresholdMin : 30,
+    message
+  };
+}
+
 // Every calendar date in [fromYmd, toYmd] inclusive, ascending.
 function dateRange(fromYmd, toYmd) {
   const out = [];
@@ -443,4 +599,4 @@ function summ(empCode, days, policy) {
   return s;
 }
 
-module.exports = { t2m, minutesFromMidnight, getSessionsForDate, fiLo, resolveShiftForEngine, evalDay, dateRange, evalRange, summ };
+module.exports = { t2m, minutesFromMidnight, getSessionsForDate, fiLo, resolveShiftForEngine, evalDay, evalToday, dateRange, evalRange, summ, m2t12, ordinal };

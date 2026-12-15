@@ -162,6 +162,38 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('HO day result carries shiftType FLEXI', async () => (await attendanceEngine.evalDay('HO1E', MON, null, [{ i: 540, o: 1050 }])).shiftType === 'FLEXI');
     await checkAsync('Site day result carries shiftType FIXED', async () => (await attendanceEngine.evalDay('SITE1E', MON, null, [{ i: 480, o: 1080 }])).shiftType === 'FIXED');
+
+    console.log('='.repeat(70));
+    console.log('Phase 2 - Live punch wiring (evalToday) + the new "reqOut can never cross shift end" rule');
+    console.log('='.repeat(70));
+    await checkAsync('HO IN 13:25 (805min, past grace entirely -> lateHD already) - forcedHalfDay, the Half Day hint shows the HALF-day OUT time (5:55 PM), never the (impossible) full-day reqOut (9:55 PM)', async () => {
+      const r = await attendanceEngine.evalToday('HO1E', MON, [{ i: 805, o: null }]);
+      return r.punched === true && r.impossibleFullDay === true && r.forcedHalfDay === true
+        && r.reqOut === 1315 && r.halfOut === 1075
+        && r.message === 'Late arrival — today will be Half Day. Half day OUT after 5:55 PM.'
+        && !/9:55 PM/.test(r.message);
+    });
+    await checkAsync('Site IN 08:30 (30min late, open-ended MARK - lateHD is NOT set by the late mechanism itself) - STILL forcedHalfDay, purely because reqOut (6:30 PM) mathematically exceeds shift end (6:00 PM) - proves the rule fires on EITHER trigger independently, not just lateHD', async () => {
+      const r = await attendanceEngine.evalToday('SITE1E', MON, [{ i: 510, o: null }]);
+      return r.punched === true && r.late === true && r.lateMark === true
+        && r.impossibleFullDay === true && r.forcedHalfDay === true
+        && r.reqOut === 1110 && r.halfOut === 810
+        && r.message === 'Late arrival — today will be Half Day. Half day OUT after 1:30 PM.';
+    });
+    await checkAsync('Site IN exactly on time (08:00) - reqOut (6:00 PM) exactly EQUALS shift end, not "crosses" it - forcedHalfDay stays false (boundary case, reqOut > eMin is strict)', async () => {
+      const r = await attendanceEngine.evalToday('SITE1E', MON, [{ i: 480, o: null }]);
+      return r.impossibleFullDay === false && r.forcedHalfDay === false && r.reqOut === 1080
+        && r.message === 'Required OUT: 6:00 PM to complete your 10h.';
+    });
+    await checkAsync('HO IN on time, within an excused grace occasion - live hint shows the grace-used message with the real required-OUT time, not the Half Day message', async () => {
+      const r = await attendanceEngine.evalToday('HO1E', MON, [{ i: 605, o: null }]);
+      return r.grace === true && r.forcedHalfDay === false
+        && /^Grace used: 1 of 5 this cycle\. Complete 8\.5h/.test(r.message);
+    });
+    await checkAsync('HO IN already OUT (day closed) with real OT above threshold - message includes the Overtime line', async () => {
+      const r = await attendanceEngine.evalToday('HO1E', MON, [{ i: 540, o: 1160 }]);
+      return r.ot > 0 && /Overtime today:/.test(r.message);
+    });
   } finally {
     console.log('='.repeat(70));
     console.log(pass + ' passed, ' + fail + ' failed');
