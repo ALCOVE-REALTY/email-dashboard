@@ -25,7 +25,14 @@ const REAL_CLASS_INDEX = 1; // 3-class logits: community convention + the refere
 
 let ort = null;
 function getOrt() {
-  if (!ort) ort = require('onnxruntime-node');
+  if (!ort) {
+    ort = require('onnxruntime-node');
+    // Suppress onnxruntime-node's own "warning"/"info" graph-optimization
+    // console spam on every session create - errors/fatals still surface.
+    // Also set in faceRecognitionService.js's getOrt() (same process-wide
+    // onnxruntime-node module); set here too since load order isn't fixed.
+    ort.env.logLevel = 'error';
+  }
   return ort;
 }
 

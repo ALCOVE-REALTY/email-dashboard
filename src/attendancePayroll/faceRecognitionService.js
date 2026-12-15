@@ -46,7 +46,12 @@ const ARCFACE_DST = [
 
 let ort = null;
 function getOrt() {
-  if (!ort) ort = require('onnxruntime-node');
+  if (!ort) {
+    ort = require('onnxruntime-node');
+    // Suppress onnxruntime-node's own "warning"/"info" graph-optimization
+    // console spam on every session create - errors/fatals still surface.
+    ort.env.logLevel = 'error';
+  }
   return ort;
 }
 
