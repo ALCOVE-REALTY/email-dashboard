@@ -420,6 +420,34 @@ caught in aggregate, not just spotted ad hoc.
 
 ---
 
+## SFace verify queue — restart-safety and the retry/give-up deadline (2026-12-15, direct instruction)
+
+Face B (the async SFace/YuNet background re-verify, `sfaceVerifyQueueService.js`)
+never un-accepts an already-recorded punch — face-api's own Best-of-N verdict
+already accepted it before the punch was ever saved. Its own job is purely to
+flag a genuine mismatch for HR review, never silently, and never to leave a
+job pending forever.
+
+- **Restart-safe by construction**: every job is persisted to the store the
+  instant it's created (encrypted frames, `JOB_TTL_SECONDS` = 30 min outer
+  TTL), not held in process memory — a server restart loses nothing. The
+  periodic tick (`sweepAndProcessOneTick()`, every `TICK_INTERVAL_MS` = 2s)
+  picks up any job regardless of whether its own process ever saw it created.
+- **One forced retry before giving up**: a job pending past `SWEEP_TIMEOUT_MS`
+  (10 min) gets ONE prioritized real verification attempt — ahead of the
+  normal oldest-first pick — rather than an immediate give-up. Only if that
+  retry itself fails to resolve the job (a genuinely wedged/erroring path) is
+  it finalized, after a further `RETRY_GRACE_MS` (2 min) grace window, to
+  "Under review" with reason `verify_timeout` ("Verification timed out" in
+  HR's Flagged Punches list). No job can ever stay pending beyond
+  `SWEEP_TIMEOUT_MS + RETRY_GRACE_MS` (12 min total).
+- Covered by `scripts/check-attendance-payroll-sface-verify.js`: restart-
+  resume, the forced-retry attempt (proven via a real resolved verdict, not
+  an immediate timeout), and the backstop give-up once a retry has already
+  run and failed.
+
+---
+
 ## Confirmed priority + order (2026-12-10, direct instruction)
 
 **GO-LIVE-ER AGE, in this exact order — one item at a time, each with its own

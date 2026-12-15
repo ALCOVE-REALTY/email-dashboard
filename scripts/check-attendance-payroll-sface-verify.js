@@ -330,7 +330,24 @@ async function main() {
       const jobGone = (await sfaceVerifyQueueService.getJob(job.id)) === null;
       return stored.sface && stored.sface.status === 'match' && jobGone;
     });
-    await checkAsync('timeout sweep: a job stuck past SWEEP_TIMEOUT_MS is forced to "Under review" (reason verify_timeout) even though it was never processed at all - never a silent pass', async () => {
+    await checkAsync('forced retry: a job pending past SWEEP_TIMEOUT_MS (10 min) gets ONE prioritized real attempt, not an immediate give-up - attempts increments and it resolves via genuine verification', async () => {
+      advanceClock(70000);
+      queueEmbeddings([SF1_SFACE_EMBEDDING.map((n) => n + 0.0001), SF1_SFACE_EMBEDDING.map((n) => n + 0.0002), SF1_SFACE_EMBEDDING.map((n) => n + 0.0003)]);
+      const liveFrames = [0.0001, 0.0002, 0.0003].map((d) => FACE_API_DESCRIPTOR.map((n) => n + d));
+      const seedPunch = await punchService.recordPunch({ empCode: 'SF1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: liveFrames, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      const job = await sfaceVerifyQueueService.enqueue({ punchId: seedPunch.record.id, empCode: 'SF1', frameBuffers: [Buffer.from('a'), Buffer.from('b'), Buffer.from('c')] });
+      const redis = apStore.getClient();
+      const raw = await redis.get('ap-sface-verify:' + job.id);
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      parsed.enqueuedAt = Date.now() - (sfaceVerifyQueueService.SWEEP_TIMEOUT_MS + 5000); // just past the retry threshold, well within the grace window - not yet a give-up
+      await redis.set('ap-sface-verify:' + job.id, JSON.stringify(parsed));
+      await sfaceVerifyQueueService.sweepAndProcessOneTick(); // one tick is enough - the forced-retry branch handles it immediately, no waiting for the normal oldest-first pick
+      const stored = await punchService.getRecord(seedPunch.record.id);
+      const jobGone = (await sfaceVerifyQueueService.getJob(job.id)) === null;
+      // A real match (not 'verify_timeout') proves this was an actual retried attempt, not an immediate give-up.
+      return stored.sface && stored.sface.status === 'match' && jobGone;
+    });
+    await checkAsync('backstop: a job whose forced retry already ran (attempts>=1) and is STILL unresolved this far past SWEEP_TIMEOUT_MS+RETRY_GRACE_MS is forced to "Under review" (reason verify_timeout) - never pending forever', async () => {
       advanceClock(70000);
       const liveFrames = [0.0001, 0.0002, 0.0003].map((d) => FACE_API_DESCRIPTOR.map((n) => n + d));
       const seedPunch = await punchService.recordPunch({ empCode: 'SF1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: liveFrames, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
@@ -338,7 +355,8 @@ async function main() {
       const redis = apStore.getClient();
       const raw = await redis.get('ap-sface-verify:' + job.id);
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      parsed.enqueuedAt = Date.now() - (sfaceVerifyQueueService.SWEEP_TIMEOUT_MS + 5000); // backdate past the functional deadline
+      parsed.attempts = 1; // simulates its forced retry already having happened (and failed to resolve it)
+      parsed.enqueuedAt = Date.now() - (sfaceVerifyQueueService.SWEEP_TIMEOUT_MS + sfaceVerifyQueueService.RETRY_GRACE_MS + 5000); // backdate past the FULL give-up deadline
       await redis.set('ap-sface-verify:' + job.id, JSON.stringify(parsed));
       await sfaceVerifyQueueService.sweepAndProcessOneTick();
       const stored = await punchService.getRecord(seedPunch.record.id);
@@ -361,9 +379,13 @@ async function main() {
     console.log('='.repeat(70));
     console.log('sfaceVerifyQueueService.displaySfaceStatus - defensive display-side fallback');
     console.log('='.repeat(70));
-    await checkAsync('a punch whose sface is still "pending" well past SWEEP_TIMEOUT_MS displays as under_review even before any sweep has physically run', async () => {
-      const staleRecord = { serverTs: Date.now() - (sfaceVerifyQueueService.SWEEP_TIMEOUT_MS + 1000), sface: { status: 'pending' } };
+    await checkAsync('a punch whose sface is still "pending" well past SWEEP_TIMEOUT_MS+RETRY_GRACE_MS displays as under_review even before any sweep has physically run', async () => {
+      const staleRecord = { serverTs: Date.now() - (sfaceVerifyQueueService.SWEEP_TIMEOUT_MS + sfaceVerifyQueueService.RETRY_GRACE_MS + 1000), sface: { status: 'pending' } };
       return sfaceVerifyQueueService.displaySfaceStatus(staleRecord) === 'under_review';
+    });
+    await checkAsync('a punch still within the retry window (past SWEEP_TIMEOUT_MS but not yet past the grace deadline) still displays as pending, not under_review', async () => {
+      const retryingRecord = { serverTs: Date.now() - (sfaceVerifyQueueService.SWEEP_TIMEOUT_MS + 1000), sface: { status: 'pending' } };
+      return sfaceVerifyQueueService.displaySfaceStatus(retryingRecord) === 'pending';
     });
     await checkAsync('a genuinely fresh "pending" punch still displays as pending', async () => {
       const freshRecord = { serverTs: Date.now(), sface: { status: 'pending' } };

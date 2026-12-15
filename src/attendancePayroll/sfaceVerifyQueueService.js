@@ -40,7 +40,16 @@ const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const PREFIX = 'ap-sface-verify:';
 const IDS_KEY = 'ap-sface-verify-ids';
 const JOB_TTL_SECONDS = 30 * 60; // outer safety net on the encrypted frames' own lifetime
-const SWEEP_TIMEOUT_MS = 2 * 60 * 1000; // functional deadline - well under JOB_TTL_SECONDS
+// 2026-12-15, direct instruction, after a real incident (AR000356's punches
+// stuck "Under review" with zero retry history): a job pending past
+// SWEEP_TIMEOUT_MS now gets ONE forced, prioritized attempt (bypassing the
+// normal "1 worker, oldest-first" tick order - it's already overdue) before
+// ever giving up. Only if THAT attempt also fails to resolve the job (a
+// genuinely wedged/erroring path - applySfaceResultToPunch itself throwing,
+// say) does the unconditional backstop below finalize it to "Under review"/
+// verify_timeout - still bounded, a job can never stay pending forever.
+const SWEEP_TIMEOUT_MS = 10 * 60 * 1000; // raised from 2 min - the "give it one real attempt" deadline
+const RETRY_GRACE_MS = 2 * 60 * 1000; // additional grace after the forced retry before the unconditional backstop fires
 const TICK_INTERVAL_MS = 2000;
 const FLAG_AUDIT_GROUP = 'attendance-payroll-punch-flags'; // same group punchFlagService.js already writes to
 
@@ -241,18 +250,48 @@ async function sweepAndProcessOneTick() {
   await Promise.all(staleIds.map((id) => redis.srem(IDS_KEY, id)));
 
   const now = Date.now();
+  // Unconditional backstop - never silent pass, never pending forever: a job
+  // that already had its forced retry below (attempts>=1) and is STILL not
+  // resolved this long after being enqueued gives up for good. Pure delete,
+  // no worker-pool work - safe to run even while `processing` is true below.
+  const survivors = [];
   for (const job of jobs) {
-    if (now - job.enqueuedAt > SWEEP_TIMEOUT_MS) {
-      // Never silent pass: a job stuck past the functional deadline is
-      // forced to "Under review", regardless of whether it was ever
-      // claimed/attempted at all.
+    if (now - job.enqueuedAt > SWEEP_TIMEOUT_MS + RETRY_GRACE_MS) {
       await applySfaceResultToPunch(job.punchId, { status: 'under_review', reason: 'verify_timeout', checkedAt: now });
       await deleteJob(job.id);
+    } else {
+      survivors.push(job);
     }
   }
 
   if (processing) return; // 1 worker - never start a second concurrent verify
-  const remaining = jobs.filter((job) => now - job.enqueuedAt <= SWEEP_TIMEOUT_MS);
+
+  // A job pending past SWEEP_TIMEOUT_MS gets ONE forced, prioritized attempt
+  // (ahead of the normal oldest-first pick below) - it's already overdue.
+  // Only if that attempt itself fails to resolve the job (processJob throwing
+  // past its own internal catch, e.g. applySfaceResultToPunch/deleteJob
+  // erroring) does it fall through to the unconditional backstop above on a
+  // later tick, since attempts stays >=1 and this branch won't fire again.
+  const overdueUnretried = survivors.find((job) => now - job.enqueuedAt > SWEEP_TIMEOUT_MS && !(job.attempts > 0));
+  if (overdueUnretried) {
+    processing = true;
+    try {
+      const fresh = await getJob(overdueUnretried.id);
+      if (fresh) {
+        fresh.attempts = (fresh.attempts || 0) + 1;
+        await saveJob(fresh);
+        await processJob(fresh);
+      }
+    } catch (err) {
+      // Leave it - the backstop above finalizes it once SWEEP_TIMEOUT_MS +
+      // RETRY_GRACE_MS passes; this branch won't retry it a second time.
+    } finally {
+      processing = false;
+    }
+    return; // one job per tick, same as the normal path below
+  }
+
+  const remaining = survivors.filter((job) => now - job.enqueuedAt <= SWEEP_TIMEOUT_MS);
   if (!remaining.length) return;
   // Oldest first - a job surviving from before a restart (no in-memory
   // state at all) is exactly as eligible here as any other pending job;
@@ -292,14 +331,14 @@ function stopTicking() {
 function displaySfaceStatus(record) {
   const sf = record && record.sface;
   if (!sf) return null;
-  if (sf.status === 'pending' && Date.now() - (record.serverTs || 0) > SWEEP_TIMEOUT_MS) return 'under_review';
+  if (sf.status === 'pending' && Date.now() - (record.serverTs || 0) > SWEEP_TIMEOUT_MS + RETRY_GRACE_MS) return 'under_review';
   return sf.status;
 }
 
 module.exports = {
-  JOB_TTL_SECONDS, SWEEP_TIMEOUT_MS, TICK_INTERVAL_MS,
+  JOB_TTL_SECONDS, SWEEP_TIMEOUT_MS, RETRY_GRACE_MS, TICK_INTERVAL_MS,
   enqueue, processJobNow, sweepAndProcessOneTick, startTicking, stopTicking,
   displaySfaceStatus, flagMissingFrames,
   // exported for tests only - direct unit coverage of the pure verify step
-  runVerification, getJob, listJobIds
+  runVerification, getJob, saveJob, listJobIds
 };
