@@ -132,6 +132,31 @@ function getPool() {
       // alongside this same fix, not assumed.
       flags: '-FOUND_ROWS'
     });
+    // AP_SQL_LOG_LATENCY=1 (2026-12-15, real-SQL pilot-readiness round -
+    // fixes the 5 new normalized-table services showing "0 SQL calls" in
+    // ap-real-sql-suite-runner.js's own count, since they call
+    // pool.query() directly and never went through apKvSqlClient.js's own
+    // per-method wrapper). Centralized here at the single lowest layer
+    // every SQL service shares, so it covers every caller, present and
+    // future, with exactly one log line per real round trip - no
+    // double-counting (apKvSqlClient.js's own former per-method wrapper
+    // was removed in the same change, since it wrapped the same
+    // underlying pool.query() calls this now covers). Zero effect, zero
+    // overhead shape-wise when unset - the pool's own query method is
+    // left completely untouched.
+    if (process.env.AP_SQL_LOG_LATENCY === '1') {
+      const rawQuery = poolSingleton.query.bind(poolSingleton);
+      poolSingleton.query = async function (...args) {
+        const startedAt = process.hrtime.bigint();
+        try {
+          return await rawQuery(...args);
+        } finally {
+          const ms = Number(process.hrtime.bigint() - startedAt) / 1e6;
+          const sqlText = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].sql) || '';
+          console.log('[ap-sql-latency] query(' + JSON.stringify(String(sqlText).slice(0, 60)) + ') ' + ms.toFixed(1) + 'ms');
+        }
+      };
+    }
   }
   return poolSingleton;
 }

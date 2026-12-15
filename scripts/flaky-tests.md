@@ -1086,3 +1086,47 @@ Failed checks:
  - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
  - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(34, 181, 115)"}
 ```
+
+## check-whatsapp-gateway-v1-feed.js
+Flaked on 2026-12-15T12:07:17.514Z - failed once, passed on a lone solo retry.
+```
+at async runOldGatewayPollOnce (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:599:9)
+    at async C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:624:9
+    at async checkAsync (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:19:22)
+    at async main (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:623:7)
+[whatsapp] turn timeline 919000011004: arrived 2026-12-15T12:01:52.576Z -> no typing shown -> decided 2026-12-15T12:02:16.240Z (24s) -> outcome: holding (reply)
+[whatsapp] decideAutoReply threw for 919000011005: Error: SKIPPED_REAL_MODEL_CALL
+    at global.fetch (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\testBootstrap.js:152:23)
+    at postClaudeMessages (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\src\aiAssistant\whatsappAssistant.js:13579:22)
+    at callClaudeChat (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\src\aiAssistant\whatsappAssistant.js:13648:22)
+    at generateConversationReply (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\src\aiAssistant\whatsappAssistant.js:14867:46)
+    at decideAutoReplyCore (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\src\aiAssistant\whatsappAssistant.js:16627:13)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async decideAutoReply (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\src\aiAssistant\whatsappAssistant.js:16638:20)
+    at async actOnOfficialTurn (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\src\aiAssistant\whatsappAssistant.js:18518:18)
+    at async Object.pollOnce (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\src\aiAssistant\whatsappAssistant.js:18988:9)
+    at async runNewGatewayPollOnce (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:610:9)
+    at async C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:625:9
+    at async checkAsync (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:19:22)
+    at async main (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:623:7)
+[whatsapp] turn timeline 919000011005: arrived 2026-12-15T12:01:52.576Z -> no typing shown -> decided 2026-12-15T12:02:18.068Z (25s) -> outcome: holding (reply)
+[ok] PARITY: a message containing a password - must come out IDENTICALLY MASKED on both gateways (maskSensitiveText runs inside appendConvoHistory itself, upstream of any gateway-specific code)
+======================================================================
+LOAD TEST (direct instruction) - 20,000+ stored messages, pollOnce/catch-up feed reads stay fast, retention actually caps real storage
+======================================================================
+    (bulk-seeded 20500 messages + capped in 603ms; global stored=1000, heavy-contact stored=200)
+[ok] 20,000+ historical messages seeded (bulk, directly into the store - this backdrop represents real accumulated history, not a loop of the production write path, which is exercised for real right after) across many contacts: both the global AND a single heavy contact's own list stay capped at their configured size, never 20,000, proving ltrim/retention actually bounds real storage
+    (10 real recordFromNormalizedMessage calls against a 20k+ backdrop took 231ms total)
+[ok] with 20,000+ historical messages already sitting in the store, a handful of REAL recordFromNormalizedMessage calls (the actual production write path, single pipelined round trip each) still complete fast, one at a time
+    (listGlobalFeed(100) took 16ms)
+[ok] after 20,000+ stored messages, reading the global feed (pollOnce's own main query) is still fast - no O(total) scan
+    (listContactFeed(heavy, 50) took 17ms)
+[ok] after 20,000+ stored messages, reading one heavy contact's own feed (catch-up's own per-contact query) is still fast
+    (pollOnce() took 2561ms)
+[ok] the REAL exported whatsappAssistant.pollOnce() still completes quickly with 20,000+ historical messages sitting in the new-gateway feed (new gateway enabled)
+======================================================================
+48/49 passed
+Failed checks:
+ - a genuine recovery (close -> open) triggers an immediate /events fetch, not just a pill update
+======================================================================
+```

@@ -2,12 +2,26 @@
 // round). Run after scripts/ap-real-sql-suite-runner.js to clear out
 // every row the real-SQL suite run left behind.
 //
+// 2026-12-15 fix: this used to hardcode just test_ap_kv/test_ap_sets (the
+// 2 original generic-KV-adapter tables) - every later-added normalized
+// table (punches, leave_requests, outdoor_requests, comp_off,
+// face_registrations, daily_attendance, device_bindings, audit,
+// holidays, ...) was silently NEVER cleaned, so leftover rows from one
+// real-SQL run could collide with the NEXT run's fixed test fixtures -
+// same class of bug as the earlier WFH/outdoor-access test-fixture
+// finding this round. Fixed by discovering every test_ap_* table from
+// information_schema.TABLES at run time instead of a hand-maintained
+// list, so a future new table is covered automatically, with no second
+// place to remember to update.
+//
 // DELETE FROM only (never DROP TABLE / TRUNCATE) - the tables themselves
-// stay, only their rows are cleared, two statements total. Refuses
-// outright unless AP_DB_TABLE_PREFIX=test_ap_, AP_KV_SQL_ENABLED=1, and
-// real AP_SQL_* credentials are present - the exact same guard every
-// other real-SQL script in this app uses, so this can never reach
-// pilot_ap_* or ap_* (production) even by a copy-paste mistake.
+// stay, only their rows are cleared. Refuses outright unless
+// AP_DB_TABLE_PREFIX=test_ap_, AP_KV_SQL_ENABLED=1, and real AP_SQL_*
+// credentials are present - the exact same guard every other real-SQL
+// script in this app uses, so this can never reach pilot_ap_* or ap_*
+// (production) even by a copy-paste mistake; the information_schema
+// discovery itself is also hard-filtered to TABLE_NAME LIKE 'test\_ap\_%'
+// as a second, independent backstop.
 //
 // Run from the real office network:
 //   $env:AP_KV_SQL_ENABLED='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'
@@ -44,18 +58,51 @@ async function main() {
     return;
   }
 
-  for (const table of ['test_ap_kv', 'test_ap_sets']) {
+  // Discover every test_ap_* table live (never a hand-maintained list - see
+  // the 2026-12-15 fix note above). The LIKE pattern is a second,
+  // independent backstop beyond the AP_DB_TABLE_PREFIX guard above: even if
+  // that guard were somehow bypassed, this query itself can never name a
+  // pilot_ap_*/ap_* (production) table.
+  let tables;
+  try {
+    const [rows] = await pool.query(
+      "SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'test\\_ap\\_%' ORDER BY TABLE_NAME"
+    );
+    tables = rows.map((r) => r.name);
+  } catch (err) {
+    console.error('[FAIL] could not list test_ap_* tables: ' + (err && err.message || err));
+    process.exitCode = 1;
+    return;
+  }
+
+  if (!tables.length) {
+    console.log('[ok] no test_ap_* tables found - nothing to clean');
+  } else {
+    // FOREIGN_KEY_CHECKS=0 for the duration only - several test_ap_* tables
+    // have real FK constraints between each other (e.g. shifts/policies/
+    // assignments -> rule_versions) with no ON DELETE CASCADE, so deleting
+    // in an arbitrary table order would otherwise fail on whichever table
+    // is referenced by another. Scoped to this session only (reset to 1
+    // in the finally block below, even on error) - never a lasting change
+    // to the connection pool's other sessions.
     try {
-      const [result] = await pool.query('DELETE FROM ' + table);
-      console.log('[ok] DELETE FROM ' + table + ' - ' + result.affectedRows + ' row(s) removed');
-    } catch (err) {
-      console.error('[FAIL] cleaning ' + table + ' failed: ' + (err && err.message || err));
-      process.exitCode = 1;
+      await pool.query('SET FOREIGN_KEY_CHECKS=0');
+      for (const table of tables) {
+        try {
+          const [result] = await pool.query('DELETE FROM `' + table + '`');
+          console.log('[ok] DELETE FROM ' + table + ' - ' + result.affectedRows + ' row(s) removed');
+        } catch (err) {
+          console.error('[FAIL] cleaning ' + table + ' failed: ' + (err && err.message || err));
+          process.exitCode = 1;
+        }
+      }
+    } finally {
+      await pool.query('SET FOREIGN_KEY_CHECKS=1').catch(() => {});
     }
   }
 
   console.log('='.repeat(70));
-  console.log(process.exitCode ? 'CLEANUP: FAILED - see [FAIL] lines above' : 'CLEANUP: OK - test_ap_kv/test_ap_sets are now empty');
+  console.log(process.exitCode ? 'CLEANUP: FAILED - see [FAIL] lines above' : 'CLEANUP: OK - all ' + tables.length + ' test_ap_* table(s) are now empty');
   console.log('='.repeat(70));
 }
 

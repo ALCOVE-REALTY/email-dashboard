@@ -45,15 +45,20 @@ function fail(msg) {
 // parameterizing this one.
 const ALLOWED_PREFIXES = ['test_ap_']; // pilot_ap_/ap_ added later, explicit OK + backup first
 
+// 2026-12-15 real-run finding: "ADD COLUMN IF NOT EXISTS" is NOT supported
+// by every MySQL server this app targets (added only in MySQL 8.0.29+;
+// rejected as a syntax error on older real MySQL/MariaDB) - it silently
+// failed the real office-network run (ER_BAD_FIELD_ERROR downstream, since
+// the columns were never actually added). Fixed by checking
+// information_schema.COLUMNS first and only issuing a plain ALTER TABLE
+// ADD COLUMN when the column doesn't already exist - portable to any
+// MySQL-compatible server, same idempotent guarantee.
+const COLUMN_ADDS = [
+  { table: 'test_ap_device_bindings', column: 'last_login_at', ddl: 'DATETIME(3) NULL' },
+  { table: 'test_ap_device_bindings', column: 'user_agent', ddl: 'VARCHAR(500) NULL' }
+];
+
 const STATEMENTS = [
-  {
-    label: 'test_ap_device_bindings.last_login_at column',
-    sql: "ALTER TABLE test_ap_device_bindings ADD COLUMN IF NOT EXISTS last_login_at DATETIME(3) NULL"
-  },
-  {
-    label: 'test_ap_device_bindings.user_agent column',
-    sql: "ALTER TABLE test_ap_device_bindings ADD COLUMN IF NOT EXISTS user_agent VARCHAR(500) NULL"
-  },
   {
     label: 'test_ap_comp_off table',
     sql: `CREATE TABLE IF NOT EXISTS test_ap_comp_off (
@@ -200,6 +205,29 @@ async function main() {
 
   let okCount = 0;
   let failCount = 0;
+  const totalCount = COLUMN_ADDS.length + STATEMENTS.length;
+
+  for (const col of COLUMN_ADDS) {
+    const label = col.table + '.' + col.column + ' column';
+    try {
+      const [rows] = await pool.query(
+        'SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c',
+        { t: col.table, c: col.column }
+      );
+      if (rows[0].n > 0) {
+        console.log('[ok]', label, '(already exists)');
+        okCount++;
+      } else {
+        await pool.query('ALTER TABLE ' + col.table + ' ADD COLUMN ' + col.column + ' ' + col.ddl);
+        console.log('[ok]', label, '(added)');
+        okCount++;
+      }
+    } catch (err) {
+      console.log('[FAIL]', label, '-', err.code || '', err.message);
+      failCount++;
+    }
+  }
+
   for (const stmt of STATEMENTS) {
     try {
       await pool.query(stmt.sql);
@@ -212,7 +240,7 @@ async function main() {
   }
 
   console.log('='.repeat(70));
-  console.log(okCount + '/' + STATEMENTS.length + ' statements applied (idempotent - safe to re-run), ' + failCount + ' failed');
+  console.log(okCount + '/' + totalCount + ' statements applied (idempotent - safe to re-run), ' + failCount + ' failed');
   console.log('='.repeat(70));
   process.exitCode = failCount === 0 ? 0 : 1;
   try { await pool.end(); } catch (_) { /* best-effort */ }
