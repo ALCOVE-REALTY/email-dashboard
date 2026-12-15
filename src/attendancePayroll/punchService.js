@@ -328,8 +328,18 @@ function isOvernightShift(shift) {
 // IN (sessionsFrom()'s own exact rule - an accidental early OUT is simply
 // overridden by a later real OUT). Nothing is cached/mutated - always
 // freshly derived from the real insert-only punch rows.
-async function sessionStateForDate(empCode, shiftDate) {
-  const rows = (await listForEmployee(empCode)).filter((r) => r.shiftDate === shiftDate).sort((a, b) => a.serverTs - b.serverTs);
+// N+1 FIX (2026-12, pilot-blocking - real-SQL latency round) - optional
+// `cachedRows` (the exact shape listForEmployee(empCode) returns, i.e.
+// already scoped to this ONE employee), used instead of a fresh
+// listForEmployee() call when supplied. recordPunch/todayState below
+// each fetch listForEmployee(empCode) ONCE and thread it through every
+// one of these 3 functions, instead of each independently re-fetching
+// the same employee's whole punch history (was 3 full scans per punch).
+// Every other existing caller (unchanged - omits it) gets the exact
+// same live fetch as before, byte-identical behavior.
+async function sessionStateForDate(empCode, shiftDate, cachedRows) {
+  const all = cachedRows || await listForEmployee(empCode);
+  const rows = all.filter((r) => r.shiftDate === shiftDate).sort((a, b) => a.serverTs - b.serverTs);
   const firstIn = rows.find((r) => r.type === 'IN') || null;
   const lastOut = firstIn ? [...rows].reverse().find((r) => r.type === 'OUT' && r.serverTs > firstIn.serverTs) || null : null;
   return { firstIn, lastOut, count: rows.length };
@@ -338,10 +348,10 @@ async function sessionStateForDate(empCode, shiftDate) {
 // An overnight shift (IN yesterday, no OUT recorded since) stays on
 // yesterday's shift date for every NEW punch (IN or OUT) - ported from
 // the demo's own todayState()'s `yOpen` check.
-async function resolveShiftDateForNewPunch(empCode, now) {
+async function resolveShiftDateForNewPunch(empCode, now, cachedRows) {
   const todayYmd = payCycleService.ymd(new Date(now));
   const yesterdayYmd = payCycleService.ymd(new Date(now - 24 * 60 * 60 * 1000));
-  const yState = await sessionStateForDate(empCode, yesterdayYmd);
+  const yState = await sessionStateForDate(empCode, yesterdayYmd, cachedRows);
   if (yState.firstIn && !yState.lastOut) {
     const yShift = await ruleVersionEngine.shiftOf(empCode, yesterdayYmd);
     if (isOvernightShift(yShift)) return yesterdayYmd;
@@ -352,8 +362,9 @@ async function resolveShiftDateForNewPunch(empCode, now) {
 // point 6 - a same-type punch within SPAM_WINDOW_MS of the previous
 // same-type punch is treated as a duplicate tap/retry, never a second
 // real punch - the existing record is returned as-is, nothing new saved.
-async function findSpamDuplicate(empCode, shiftDate, type, now) {
-  const rows = (await listForEmployee(empCode)).filter((r) => r.shiftDate === shiftDate && r.type === type);
+async function findSpamDuplicate(empCode, shiftDate, type, now, cachedRows) {
+  const all = cachedRows || await listForEmployee(empCode);
+  const rows = all.filter((r) => r.shiftDate === shiftDate && r.type === type);
   if (!rows.length) return null;
   const latest = rows.reduce((a, b) => (b.serverTs > a.serverTs ? b : a));
   return (now - latest.serverTs < SPAM_WINDOW_MS) ? latest : null;
@@ -414,12 +425,17 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
 
   const now = Date.now();
   const todayYmd = payCycleService.ymd(new Date(now));
-  const shiftDate = await resolveShiftDateForNewPunch(empCode, now);
+  // N+1 FIX (2026-12, pilot-blocking) - ONE listForEmployee() fetch for
+  // this whole recordPunch call, threaded through every lookup below
+  // (was: resolveShiftDateForNewPunch/findSpamDuplicate/sessionStateForDate
+  // each independently re-fetching this employee's entire punch history).
+  const empPunches = await listForEmployee(empCode);
+  const shiftDate = await resolveShiftDateForNewPunch(empCode, now, empPunches);
 
   // point 6 - a same-type punch within 1 minute is a duplicate tap/retry,
   // never a second real punch. Checked BEFORE the (slower) face/anti-spoof
   // work, and returns the already-recorded punch as-is.
-  const spamDuplicate = await findSpamDuplicate(empCode, shiftDate, type, now);
+  const spamDuplicate = await findSpamDuplicate(empCode, shiftDate, type, now, empPunches);
   if (spamDuplicate) return { ok: true, record: spamDuplicate, merged: true };
 
   const lockRemainingMs = calibrationModeActive ? 0 : await getFaceLockRemainingMs(empCode);
@@ -432,7 +448,7 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   // "already completed today" locked state) - only an OUT with no IN yet
   // recorded for this shift date is rejected.
   if (type === 'OUT') {
-    const state = await sessionStateForDate(empCode, shiftDate);
+    const state = await sessionStateForDate(empCode, shiftDate, empPunches);
     if (!state.firstIn) { await logRejection(empCode, 'no_open_in'); return { ok: false, error: 'Punch IN first.' }; }
   }
 
@@ -645,8 +661,11 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
 // "First IN hh:mm" / "Last OUT hh:mm" / "N punches ›" chips (point 4).
 async function todayState(empCode) {
   const now = Date.now();
-  const shiftDate = await resolveShiftDateForNewPunch(empCode, now);
-  const state = await sessionStateForDate(empCode, shiftDate);
+  // N+1 FIX (2026-12, pilot-blocking) - same single-fetch pattern as
+  // recordPunch above (was 2 separate full-history re-fetches here).
+  const empPunches = await listForEmployee(empCode);
+  const shiftDate = await resolveShiftDateForNewPunch(empCode, now, empPunches);
+  const state = await sessionStateForDate(empCode, shiftDate, empPunches);
   return {
     open: Boolean(state.firstIn) && !state.lastOut,
     next: state.firstIn ? 'OUT' : 'IN',
