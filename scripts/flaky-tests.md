@@ -983,3 +983,32 @@ SUITE CRASHED SyntaxError: Unexpected end of JSON input
     at Module._load (node:internal/modules/cjs/loader:1396:12)
     at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
 ```
+
+## check-integrations-ui.js
+Flaked on 2026-12-15T08:00:43.738Z - failed once, passed on a lone solo retry.
+```
+[ok] page loaded with the ☰ menu button present
+[ok] drawer opens with an "Integrations" entry (registered exactly like SUBH Settings)
+[ok] ☰ menu order: Data Quality -> Integrations -> SUBH Settings -> Profile
+[ok] Integrations view becomes visible (not a blank page)
+[ok] Integrations opens to the LIST (one card per integration), not the detail page directly
+[ok] The "Together We Can" list card shows its real status line ("Last synced <time> · OK/Failed", or "Not synced yet")
+[ok] The "Together We Can" card spans the FULL width of the list panel (same left/right margins as the screen/other list cards), never stopping short on the right
+[ok] The list sits a bit lower than the generic 10px convention - at least 14px of real space under the heading
+[ok] Tapping the card opens the current Together We Can detail page
+[ok] "Together We Can" card is present
+[ok] The back button from the detail page returns to the LIST (not Dashboard)
+[ok] #twcPreviewBtn is present and not clipped at 384px width
+[ok] #twcSyncNowBtn is present and not clipped at 384px width
+[ok] #twcAutoSyncEnabled is present and not clipped at 384px width
+[ok] Preview shows the counts line (ACTIVE/INACTIVE/NOTICE PERIOD) without sending anything
+[ok] Preview shows the "changed since last successful sync" count + short list
+[ok] Preview shows the full warnings list (missing HOD + unknown status)
+[ok] Sync Now button shows a spinner and is disabled while the sync is in flight
+[ok] Sync Now button returns to its normal (non-busy) state after success
+SUITE CRASHED page.waitForFunction: Timeout 15000ms exceeded.
+    at C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-integrations-ui.js:332:14 {
+  log: [],
+  name: 'TimeoutError'
+}
+```

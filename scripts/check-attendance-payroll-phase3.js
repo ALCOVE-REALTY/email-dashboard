@@ -626,7 +626,7 @@ async function main() {
       stubbedQualityOk = false;
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       stubbedQualityOk = true;
-      return r.ok === false && r.requiresBetterLight === true && !r.requiresChallenge && r.error === 'Face not clear — move to better light.';
+      return r.ok === false && r.requiresBetterLight === true && !r.requiresChallenge && r.error === 'Move to a brighter area and look straight at the camera.';
     });
     await checkAsync('every frame well below the majority threshold, default "ai" mode, shadow spoofMode: the punch still SUCCEEDS (never blocks) but is flagged spoofSuspected', async () => {
       stubbedPerFrame = [0.05, 0.08, 0.1];
@@ -676,13 +676,13 @@ async function main() {
       return r.record.face.spoofSuspected === true;
     });
     advanceClock(70000);
-    await checkAsync('ENFORCE spoofMode: the same majority-vote fail now actually BLOCKS the punch with the unified message, never a silent shadow flag', async () => {
+    await checkAsync('ENFORCE spoofMode: the same majority-vote fail now actually BLOCKS the punch with the liveness-specific message (not the identity-mismatch message), never a silent shadow flag', async () => {
       await policyService.updatePolicy({ spoofMode: 'enforce' }, 'owner@test.local');
       stubbedPerFrame = [0.05, 0.08, 0.1];
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       stubbedPerFrame = null;
       await policyService.updatePolicy({ spoofMode: 'shadow' }, 'owner@test.local');
-      return r.ok === false && !r.requiresChallenge && r.error === punchService.UNAUTHORIZED_FACE_MESSAGE;
+      return r.ok === false && !r.requiresChallenge && r.error === 'Please use your real face, not a photo/screen.';
     });
     await checkAsync('a clearly-live score (every frame well above threshold) completes the punch with no suspicion at all - no challenge, face.challenge is null', async () => {
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
@@ -699,11 +699,11 @@ async function main() {
       borderlineChallenge = r.challenge;
       return r.ok === false && r.requiresChallenge === true && borderlineChallenge && borderlineChallenge.token && (borderlineChallenge.direction === 'left' || borderlineChallenge.direction === 'right');
     });
-    await checkAsync('"ai_strict": resubmitting the challenge with the WRONG direction yaw swing is rejected with the unified message, and the token is single-use (consumed either way)', async () => {
+    await checkAsync('"ai_strict": resubmitting the challenge with the WRONG direction yaw swing is rejected with the liveness-specific message (not the identity-mismatch message), and the token is single-use (consumed either way)', async () => {
       const freshChallenge = (await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES })).challenge;
       const wrongYaws = freshChallenge.direction === 'right' ? [-0.2, -0.18, -0.19] : [0.2, 0.18, 0.19];
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, challengeToken: freshChallenge.token, challengeYaws: wrongYaws });
-      if (r.ok !== false || r.error !== punchService.UNAUTHORIZED_FACE_MESSAGE) return false;
+      if (r.ok !== false || r.error !== 'Please use your real face, not a photo/screen.') return false;
       const reuse = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES, challengeToken: freshChallenge.token, challengeYaws: wrongYaws });
       return reuse.ok === false; // the already-consumed token can never succeed on a second try either
     });
@@ -1570,7 +1570,7 @@ async function main() {
       pcStubbedAvgScore = 0.1; // confidently fake - below the default livenessChallengeScore (0.4) regardless of livenessMode
       await checkAsync('1st confidently-fake (spoof_detected) rejection - not blocked yet', async () => {
         const r = await punchService.recordPunch({ empCode: 'PC4', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_DUMMY_SPOOF_FRAMES });
-        return r.ok === false && r.error === punchService.UNAUTHORIZED_FACE_MESSAGE && (await punchFlagService.isBlocked('PC4')) === false;
+        return r.ok === false && r.error === 'Please use your real face, not a photo/screen.' && (await punchFlagService.isBlocked('PC4')) === false;
       });
       await checkAsync('2nd confidently-fake rejection the same day - still not blocked (threshold is 3)', async () => {
         const r = await punchService.recordPunch({ empCode: 'PC4', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_DUMMY_SPOOF_FRAMES });
@@ -1612,7 +1612,7 @@ async function main() {
         await punchService.recordPunch({ empCode: 'PC4', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_DUMMY_SPOOF_FRAMES });
         await punchService.recordPunch({ empCode: 'PC4', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_DUMMY_SPOOF_FRAMES });
         const third = await punchService.recordPunch({ empCode: 'PC4', type: 'OUT', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: PC4_LIVE_FRAMES, antiSpoofFrames: PC_DUMMY_SPOOF_FRAMES });
-        return third.ok === false && third.error === punchService.UNAUTHORIZED_FACE_MESSAGE && (await punchFlagService.isBlocked('PC4')) === true;
+        return third.ok === false && third.error === 'Please use your real face, not a photo/screen.' && (await punchFlagService.isBlocked('PC4')) === true;
       });
       await punchFlagService.unblockEmployee('PC4', 'full-p3@test.local');
     } finally {
@@ -1668,7 +1668,7 @@ async function main() {
         await checkAsync('with calibration mode active, 5 confidently-fake REAL /punch rejections in a row never block CALX (would auto-block at the 3rd otherwise - see the PC4 proof above)', async () => {
           for (let i = 0; i < 5; i++) {
             const r = await punchService.recordPunch({ empCode: 'CALX', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: CALX_LIVE_FRAMES, antiSpoofFrames: CAL_DUMMY_SPOOF_FRAMES });
-            if (r.ok !== false || r.error !== punchService.UNAUTHORIZED_FACE_MESSAGE) return false;
+            if (r.ok !== false || r.error !== 'Please use your real face, not a photo/screen.') return false;
           }
           return (await punchFlagService.isBlocked('CALX')) === false;
         });

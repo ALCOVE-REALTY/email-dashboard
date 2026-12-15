@@ -20,21 +20,37 @@ const outdoorAccessService = require('./outdoorAccessService');
 const payCycleService = require('./payCycleService');
 const punchFlagService = require('./punchFlagService');
 const sfaceVerifyQueueService = require('./sfaceVerifyQueueService');
+const faceRejectAuditService = require('./faceRejectAuditService');
 
 const PREFIX = 'ap-punch:';
 const IDS_KEY = 'ap-punch-ids';
 const REJECTION_AUDIT_GROUP = 'attendance-payroll-punch-rejections';
 
-// FACE PUNCH UX SIMPLIFY (2026-12, direct instruction): every face/liveness
-// identity reject the EMPLOYEE can see is this one message, regardless of
-// the real reason (wrong person, too close to another employee's template,
-// spoof, or a technical capture problem) - the real reason stays distinct
-// in the audit log (logRejection's own `reason`) for Part C's future
-// "Flagged punches" HR review, never shown to the employee. Reasons that
-// are actionable/operational rather than an identity verdict (not
+// FACE PUNCH UX SIMPLIFY (2026-12, direct instruction) - the employee only
+// ever sees one of 3 distinct messages for a face/liveness reject, split by
+// what they should actually DO about it (direct instruction, false-reject
+// hardening, 2026-12):
+//  - an identity mismatch (wrong person, or too close to another
+//    employee's template) -> UNAUTHORIZED_FACE_MESSAGE ("check and try
+//    again" - no specific guidance, since there's nothing actionable to
+//    tell a genuine mismatch to fix)
+//  - a liveness/anti-spoof failure (photo/screen/replay suspected, or a
+//    failed active challenge) -> LIVENESS_FAIL_MESSAGE
+//  - a dark/blurry/partial frame -> its own distinct, non-"Unauthorized"
+//    message (see the Frame Quality Gate below) - a lighting/angle problem
+//    must NEVER be told "Unauthorized", since it isn't an identity verdict
+//    at all and is silently retried, not counted as a real attempt.
+// The real reason always stays distinct in the audit log (logRejection's
+// own `reason`, plus faceRejectAuditService's structured numeric record)
+// for Part C's "Flagged punches" HR review - never exposed to the
+// employee beyond which of these 3 buckets it falls into. Reasons that are
+// actionable/operational rather than an identity/liveness verdict (not
 // registered, no GPS, outside location, the 10-fail lockout, an expired
-// 'ai_strict' challenge token) keep their own specific message, unchanged.
+// 'ai_strict' challenge token's OWN "no token present" case) keep their own
+// specific message, unchanged.
 const UNAUTHORIZED_FACE_MESSAGE = 'Unauthorized face found. Please check & try again.';
+const LIVENESS_FAIL_MESSAGE = 'Please use your real face, not a photo/screen.';
+const FRAME_QUALITY_MESSAGE = 'Move to a brighter area and look straight at the camera.';
 
 // Face B - async SFace verify queue (2026-12, direct instruction). The
 // client sends 3 full JPEG frames from the SAME capture moment as the
@@ -272,6 +288,27 @@ function buildDebugPayload({ faceResult, liveness, consistency } = {}) {
   return out;
 }
 
+// Local-only server console log (2026-12, direct instruction after the
+// AR000356 live incident) - prints every real punch attempt's own
+// best-match distance, each captured frame's nearest-OTHER-employee
+// (empCode + distance), the policy threshold in force, and the final
+// matched/fail verdict, to stdout only (never written anywhere
+// persistent - the real audit trail is the separate, pre-existing
+// settingsAuditLog-based logRejection() path). Gated the same way as
+// debugPunchEnabled()'s second guard, but WITHOUT requiring
+// AP_DEBUG_PUNCH=1 - this is a plain server console print, not a
+// client-facing field, so it is safe to always show on a non-production
+// server (and strictly never on one, regardless of any other flag).
+function logFaceMatchLocal(empCode, faceResult, threshold) {
+  if (process.env.NODE_ENV === 'production') return;
+  if (!faceResult) return;
+  if (!faceResult.ok) { console.log(`[face-match] ${empCode}: ERROR - ${faceResult.error}`); return; }
+  const frameLines = (faceResult.frames || []).map((f, i) =>
+    `frame ${i}: ownDistance=${f.distance.toFixed(4)} nearestOther=${f.nearestOtherEmpCode || 'none'}(${f.nearestOtherDistance != null ? f.nearestOtherDistance.toFixed(4) : 'n/a'}) matched=${f.matched}`
+  ).join(' | ');
+  console.log(`[face-match] ${empCode}: threshold=${threshold} bestDistance=${faceResult.bestDistance.toFixed(4)} matched=${faceResult.matched} - ${frameLines}`);
+}
+
 function getClient() {
   return apStore.getClient();
 }
@@ -372,6 +409,36 @@ async function findSpamDuplicate(empCode, shiftDate, type, now, cachedRows) {
 
 async function logRejection(empCode, reason, extra) {
   await settingsAuditLog.logSettingsAudit(REJECTION_AUDIT_GROUP, { action: 'rejected', before: null, after: Object.assign({ empCode, reason }, extra || {}), source: empCode }).catch(() => {});
+}
+
+// STRUCTURED FACE/LIVENESS AUDIT (2026-12, direct instruction, false-reject
+// hardening after the AR000356 incident) - the numbers-only companion to
+// logRejection() above, for every face-matching or liveness outcome that
+// isn't a clean confident accept (a hard reject, OR a borderline accept
+// flagged "Under review" - see faceTemplateService.verifyMatchBestOfN's
+// `borderline`). Routed through faceRejectAuditService (apStore-backed,
+// works in local/SQL/pilot/production alike), NOT settingsAuditLog, which
+// has been found to silently no-op outside a real-Redis-configured
+// environment. Never called for the non-face reasons (no_gps, blocked,
+// no_open_in, not_registered, outside_location, rate_limited) - those have
+// no face/liveness numbers to report anyway.
+async function auditFaceOutcome(empCode, outcome, reasonCode, { faceResult, liveness, threshold, frameQualityOk } = {}) {
+  let nearestOtherEmpCode = null;
+  let nearestOtherDistance = null;
+  if (faceResult && Array.isArray(faceResult.frames) && faceResult.frames.length) {
+    const closest = faceResult.frames.reduce((best, f) => (
+      f.nearestOtherDistance != null && (!best || f.nearestOtherDistance < best.nearestOtherDistance) ? f : best
+    ), null);
+    if (closest) { nearestOtherEmpCode = closest.nearestOtherEmpCode; nearestOtherDistance = closest.nearestOtherDistance; }
+  }
+  await faceRejectAuditService.record({
+    empCode, outcome, reasonCode, threshold,
+    ownDistance: faceResult && faceResult.bestDistance != null ? faceResult.bestDistance : null,
+    nearestOtherEmpCode, nearestOtherDistance,
+    livenessAvgScore: liveness ? liveness.avgScore : null,
+    livenessMinScore: liveness ? liveness.minScore : null,
+    frameQualityOk: frameQualityOk == null ? null : frameQualityOk
+  }).catch(() => {});
 }
 
 // Priority order per handover §10: inside an office geofence -> approved
@@ -481,9 +548,15 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   // match to another employee on that same frame. Replaces the earlier
   // "every frame must independently match" rule.
   const faceResult = await faceTemplateService.verifyMatchBestOfN(empCode, faceDescriptors, policy.faceThreshold);
-  if (!faceResult.ok) { await logRejection(empCode, 'face_error', { error: faceResult.error }); return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult }) }; }
+  logFaceMatchLocal(empCode, faceResult, policy.faceThreshold);
+  if (!faceResult.ok) {
+    await logRejection(empCode, 'face_error', { error: faceResult.error });
+    await auditFaceOutcome(empCode, 'rejected', 'face_error', { faceResult, threshold: policy.faceThreshold });
+    return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult }) };
+  }
   if (!faceResult.matched) {
     await logRejection(empCode, 'face_no_match', { frames: faceResult.frames });
+    await auditFaceOutcome(empCode, 'rejected', 'face_no_match', { faceResult, threshold: policy.faceThreshold });
     if (!calibrationModeActive && await shouldCountRejectionForAttempt(empCode, attemptId)) await recordFaceMismatch(empCode);
     return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult }) };
   }
@@ -492,18 +565,25 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   // calibration data) - checked BEFORE any liveness verdict, for both
   // policy modes: a dark/washed-out frame can't be trusted for a pass OR
   // a fail, so the employee is asked to improve lighting and silently
-  // retry - never counted as a real attempt (no logRejection, no fail/
-  // spoof counter, no sticky-reject state). See antiSpoofService.
-  // assessFrameQuality's own comment for why (and its cutoffs' caveat).
+  // retry - never counted as a real attempt (no fail/spoof counter, no
+  // sticky-reject state) - but still fully audited (faceRejectAuditService)
+  // so HR forensics has the real numbers, same as every other outcome.
+  // The employee-facing message is deliberately never "Unauthorized" - a
+  // lighting/angle problem is not an identity verdict.
   const quality = antiSpoofService.assessFrameQuality(antiSpoofFrames);
   if (!quality.ok) {
-    return { ok: false, requiresBetterLight: true, error: 'Face not clear — move to better light.', debug: buildDebugPayload({ faceResult }) };
+    await auditFaceOutcome(empCode, 'rejected', 'frame_quality', { faceResult, threshold: policy.faceThreshold, frameQualityOk: false });
+    return { ok: false, requiresBetterLight: true, error: FRAME_QUALITY_MESSAGE, debug: buildDebugPayload({ faceResult }) };
   }
 
   // AI ANTI-SPOOF (passive liveness) - a real MiniFASNet score per
   // submitted frame (antiSpoofService.assessLiveness).
   const liveness = await antiSpoofService.assessLiveness(antiSpoofFrames);
-  if (!liveness.ok) { await logRejection(empCode, 'liveness_error', { error: liveness.error }); return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult }) }; }
+  if (!liveness.ok) {
+    await logRejection(empCode, 'liveness_error', { error: liveness.error });
+    await auditFaceOutcome(empCode, 'rejected', 'liveness_error', { faceResult, threshold: policy.faceThreshold });
+    return { ok: false, error: LIVENESS_FAIL_MESSAGE, debug: buildDebugPayload({ faceResult }) };
+  }
 
   // 'ai_strict' (explicit opt-in, HR site-wise) always runs the active
   // head-turn challenge, regardless of score - UNCHANGED. A confidently-
@@ -514,8 +594,9 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   if (policy.livenessMode === 'ai_strict') {
     if (liveness.avgScore < policy.livenessChallengeScore) {
       await logRejection(empCode, 'spoof_detected', { avgScore: liveness.avgScore });
+      await auditFaceOutcome(empCode, 'rejected', 'spoof_detected', { faceResult, liveness, threshold: policy.faceThreshold });
       if (!calibrationModeActive && await shouldCountRejectionForAttempt(empCode, attemptId)) await punchFlagService.recordSpoofRejection(empCode, 'spoof_detected');
-      return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
+      return { ok: false, error: LIVENESS_FAIL_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
     }
     if (!challengeToken) {
       const challenge = await challengeTokenService.issueChallenge(empCode);
@@ -524,12 +605,14 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     const consumed = await challengeTokenService.consumeChallenge(challengeToken, empCode);
     if (!consumed) {
       await logRejection(empCode, 'challenge_expired');
-      return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
+      await auditFaceOutcome(empCode, 'rejected', 'challenge_expired', { faceResult, liveness, threshold: policy.faceThreshold });
+      return { ok: false, error: LIVENESS_FAIL_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
     }
     const passed = challengeTokenService.yawSwingMatchesDirection(consumed.direction, challengeYaws);
     if (!passed) {
       await logRejection(empCode, 'challenge_failed', { direction: consumed.direction });
-      return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
+      await auditFaceOutcome(empCode, 'rejected', 'challenge_failed', { faceResult, liveness, threshold: policy.faceThreshold });
+      return { ok: false, error: LIVENESS_FAIL_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
     }
     challengeResult = { direction: consumed.direction, passed: true };
   } else {
@@ -548,8 +631,9 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     if (spoofSuspected) {
       await logRejection(empCode, 'spoof_suspected_shadow', { avgScore: liveness.avgScore, passCount, frameCount: perFrame.length });
       if (policy.spoofMode === 'enforce') {
+        await auditFaceOutcome(empCode, 'rejected', 'spoof_suspected_shadow', { faceResult, liveness, threshold: policy.faceThreshold });
         if (!calibrationModeActive && await shouldCountRejectionForAttempt(empCode, attemptId)) await punchFlagService.recordSpoofRejection(empCode, 'spoof_suspected_shadow');
-        return { ok: false, error: UNAUTHORIZED_FACE_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
+        return { ok: false, error: LIVENESS_FAIL_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
       }
       // SHADOW MODE (default, 'shadow') - never blocks: face match +
       // location are still enforced normally below: only the suspicion
@@ -602,11 +686,21 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
       // FACE SWAP MID-CAPTURE FIX (2026-12) - real shadow data for every
       // ACCEPTED punch too (not just rejections, via logRejection above),
       // so the 0.55 threshold can be re-tightened later from real traffic.
-      frameConsistencyMax: Number(consistency.maxDistance.toFixed(3))
+      frameConsistencyMax: Number(consistency.maxDistance.toFixed(3)),
+      // BORDERLINE MATCH (2026-12, false-reject hardening) - a genuine
+      // accept whose own distance was within BORDERLINE_MATCH_MARGIN of
+      // the threshold NEVER gets hard-rejected, but IS flagged for HR
+      // (punchFlagService.listFlaggedPunches, same list the SFace
+      // background check already flags into) - a real match on a weaker
+      // frame deserves a second look, not a false reject.
+      borderline: faceResult.borderline || false
       // Never a photo/descriptor/pixel crop - only these summary numbers.
     },
     clientTimestamp: clientTimestamp || null
   };
+  if (faceResult.borderline) {
+    await auditFaceOutcome(empCode, 'under_review', 'faceapi_borderline', { faceResult, liveness, threshold: policy.faceThreshold });
+  }
   await saveRecord(record);
   await clearFaceMismatches(empCode);
 
@@ -743,7 +837,7 @@ async function recordCalibrationAttempt({ empCode, faceDescriptors, antiSpoofFra
 module.exports = {
   listRecords, listForEmployee, recordPunch, recordCalibrationAttempt, todayState, resolveMode,
   getFaceLockRemainingMs, listCurrentlyLocked, clearFaceLock, FACE_FAIL_MAX, FACE_LOCK_MS,
-  UNAUTHORIZED_FACE_MESSAGE, debugPunchEnabled,
+  UNAUTHORIZED_FACE_MESSAGE, LIVENESS_FAIL_MESSAGE, FRAME_QUALITY_MESSAGE, debugPunchEnabled,
   // Record-level read/write (2026-12, direct instruction - Owner-only void
   // route, punchFlagService.js's own voidPunch()) - plain CRUD, never the
   // face-matching logic itself, which stays untouched by this export.

@@ -52,6 +52,18 @@ const MAX_TEMPLATES_PER_EMPLOYEE = 3;
 // motivating case), essentially never crosses 0.55.
 const FRAME_IDENTITY_CONSISTENCY_THRESHOLD = 0.55;
 
+// BORDERLINE MATCH MARGIN (2026-12, direct instruction - false-reject
+// hardening after the AR000356 incident) - a match whose own distance is
+// within this margin BELOW the policy threshold (e.g. 0.45-0.50 for the
+// default 0.50 threshold) is still a genuine accept (never rejected
+// purely for being close to the line), but is flagged "Under review" for
+// HR, same list the SFace background check already flags into
+// (punchFlagService.listFlaggedPunches) - a real match that happened to
+// be a weaker frame deserves a second look, not a false reject. Provisional
+// value, same reasoning/revisit convention as SFACE_FRAME_CONSISTENCY_THRESHOLD
+// above - no real pilot false-reject-rate data exists yet to tune this from.
+const BORDERLINE_MATCH_MARGIN = 0.05;
+
 function getClient() {
   return apStore.getClient();
 }
@@ -412,6 +424,7 @@ async function verifyMatchBestOfN(empCode, liveDescriptors, threshold) {
     frames.push({
       distance,
       nearestOtherDistance: nearestOther ? nearestOther.distance : null,
+      nearestOtherEmpCode: nearestOther ? nearestOther.empCode : null,
       matched: distance < threshold && !matchesOtherInstead
     });
   }
@@ -423,7 +436,11 @@ async function verifyMatchBestOfN(empCode, liveDescriptors, threshold) {
   const bestDistance = matched
     ? Math.min(...frames.filter((f) => f.matched).map((f) => f.distance))
     : Math.min(...frames.map((f) => f.distance));
-  return { ok: true, matched, frames, bestDistance };
+  // BORDERLINE MATCH (2026-12, see BORDERLINE_MATCH_MARGIN above) - only
+  // meaningful when matched (an accepted punch), based on the best/closest
+  // accepted frame's own distance, same frame bestDistance already uses.
+  const borderline = matched && bestDistance >= threshold - BORDERLINE_MATCH_MARGIN;
+  return { ok: true, matched, frames, bestDistance, borderline };
 }
 
 // FACE MATCH INCIDENT FORENSICS (2026-12, direct instruction, live incident -
@@ -446,9 +463,51 @@ async function templateForensics(empCode) {
       pairwiseDistances.push({ a: meta.templates[i].id, b: meta.templates[j].id, distance: Number(descriptorDistance(descriptors[i], descriptors[j]).toFixed(4)) });
     }
   }
+  // Anti-buddy cross-check (2026-12, direct instruction after AR000356
+  // live incident) - same "nearest OTHER employee" comparison
+  // findNearestOther/findNearestOtherSface do at punch time, but reported
+  // for EVERY other registered employee here (not just the single
+  // closest one) so HR can see the full distance landscape, not just the
+  // winner. Own face-api distance uses the BEST (closest) of this
+  // employee's own templates, same convention verifyMatchBestOfN uses.
+  const sfaceOwnEmbeddings = (meta.sfaceTemplates || []).map((t) => decryptDescriptor(t.templateEncrypted));
+  const all = await listMeta();
+  const nearestOthers = [];
+  for (const raw of all) {
+    const otherMeta = normalizeMeta(raw);
+    if (!otherMeta || otherMeta.empCode === empCode) continue;
+    let faceApiDistance = null;
+    for (const t of (otherMeta.templates || [])) {
+      let otherDescriptor;
+      try { otherDescriptor = decryptDescriptor(t.templateEncrypted); } catch (err) { continue; }
+      for (const ownDescriptor of descriptors) {
+        const d = descriptorDistance(ownDescriptor, otherDescriptor);
+        if (faceApiDistance === null || d < faceApiDistance) faceApiDistance = d;
+      }
+    }
+    let sfaceDistance = null;
+    if (sfaceOwnEmbeddings.length) {
+      for (const t of (otherMeta.sfaceTemplates || [])) {
+        let otherEmbedding;
+        try { otherEmbedding = decryptDescriptor(t.templateEncrypted); } catch (err) { continue; }
+        for (const ownEmbedding of sfaceOwnEmbeddings) {
+          const d = faceRecognitionService.cosineDistance(ownEmbedding, otherEmbedding);
+          if (sfaceDistance === null || d < sfaceDistance) sfaceDistance = d;
+        }
+      }
+    }
+    if (faceApiDistance !== null || sfaceDistance !== null) {
+      nearestOthers.push({
+        empCode: otherMeta.empCode,
+        faceApiDistance: faceApiDistance !== null ? Number(faceApiDistance.toFixed(4)) : null,
+        sfaceDistance: sfaceDistance !== null ? Number(sfaceDistance.toFixed(4)) : null
+      });
+    }
+  }
+  nearestOthers.sort((a, b) => (a.faceApiDistance ?? Infinity) - (b.faceApiDistance ?? Infinity));
   return {
     ok: true, empCode, registeredAt: meta.registeredAt, registeredBy: meta.registeredBy,
-    templateCount: meta.templates.length, templates, pairwiseDistances
+    templateCount: meta.templates.length, templates, pairwiseDistances, nearestOthers
   };
 }
 
@@ -552,7 +611,7 @@ function assessSfaceFrameConsistency(embeddings) {
 
 module.exports = {
   DUPLICATE_DISTANCE_THRESHOLD, DESCRIPTOR_LENGTH, MAX_TEMPLATES_PER_EMPLOYEE,
-  FRAME_IDENTITY_CONSISTENCY_THRESHOLD, SFACE_FRAME_CONSISTENCY_THRESHOLD,
+  FRAME_IDENTITY_CONSISTENCY_THRESHOLD, SFACE_FRAME_CONSISTENCY_THRESHOLD, BORDERLINE_MATCH_MARGIN,
   descriptorDistance, validateDescriptor, normalizeMeta,
   listMeta, getMeta, getMetaBatch, registerFace, removeFace, findNearestOther, verifyMatch, verifyMatchBestOfN,
   assessFrameIdentityConsistency,

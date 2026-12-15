@@ -176,6 +176,28 @@ async function listSuspectedFromPunchRecords(lim) {
   }));
 }
 
+// BORDERLINE FACE-API MATCH (2026-12, false-reject hardening, direct
+// instruction) - same read-from-the-punch-record-itself convention as
+// listSuspectedFromPunchRecords above, never a second parallel log. A
+// borderline-but-genuine accept (faceTemplateService.verifyMatchBestOfN's
+// own `borderline`, see BORDERLINE_MATCH_MARGIN) is NEVER rejected, but is
+// surfaced here for HR the same way an SFace disagreement is - this is a
+// DIFFERENT signal from sface_under_review (that one is a background
+// SECOND embedding space disagreeing; this one is "the PRIMARY match
+// itself was close to the line") - a punch can appear under either, both,
+// or neither.
+async function listFaceApiBorderlineFromPunchRecords(lim) {
+  const punchService = require('./punchService');
+  const all = await punchService.listRecords();
+  const borderline = all.filter((r) => r && r.face && r.face.borderline === true);
+  return borderline.slice(0, lim).map((r) => ({
+    kind: 'faceapi_borderline',
+    status: 'under_review',
+    at: new Date(r.serverTs).toISOString(),
+    after: { empCode: r.empCode, reason: 'faceapi_borderline', punchId: r.id, type: r.type, dist: r.face.dist != null ? r.face.dist : null }
+  }));
+}
+
 // Face B - async SFace verify queue (2026-12, direct instruction). Reads
 // punchService's own already-existing listRecords() the exact same way
 // listSuspectedFromPunchRecords (shadow-mode) already does - never a
@@ -227,17 +249,18 @@ async function listFlaggedPunches(limit) {
   // circular; by the time this function actually RUNS both modules are
   // already fully loaded, so this is always safe.
   const punchService = require('./punchService');
-  const [rejectionEntries, suspected, sfaceUnderReview, deviceEntries, blockedRecords, lockedRecords] = await Promise.all([
+  const [rejectionEntries, suspected, sfaceUnderReview, faceApiBorderline, deviceEntries, blockedRecords, lockedRecords] = await Promise.all([
     settingsAuditLog.listSettingsAudit(REJECTION_AUDIT_GROUP, lim),
     listSuspectedFromPunchRecords(lim),
     listSfaceUnderReviewFromPunchRecords(lim),
+    listFaceApiBorderlineFromPunchRecords(lim),
     deviceBindingService.listBlockedLoginAttempts(lim),
     listCurrentlyBlocked(),
     punchService.listCurrentlyLocked()
   ]);
   const spoof = rejectionEntries.filter((e) => e && e.after && isSpoofReason(e.after.reason)).map((e) => Object.assign({ kind: 'spoof' }, e));
   const device = deviceEntries.map((e) => Object.assign({ kind: 'device' }, e));
-  const historical = spoof.concat(suspected).concat(sfaceUnderReview).concat(device).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, lim);
+  const historical = spoof.concat(suspected).concat(sfaceUnderReview).concat(faceApiBorderline).concat(device).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, lim);
   // Every currently-blocked/currently-cooldown-locked employee is ALWAYS
   // included, never subject to the historical-log cap above - a block or
   // an active cooldown is a durable/live state, not a log entry that
