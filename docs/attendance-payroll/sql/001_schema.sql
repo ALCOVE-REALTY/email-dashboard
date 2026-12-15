@@ -309,13 +309,22 @@ CREATE TABLE ap_co_approvals (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- =====================================================================
--- 11. deviceBindingService.js (attendance-payroll-device-binding)
+-- 11. deviceBindingService.js (attendance-payroll-device-binding) -
+--     last_login_at/user_agent added (2026-12, MySQL source-of-truth
+--     round, A7 item 2) - this table was originally schema-only (no
+--     service, no data ever loaded, confirmed against 002_check_data.sql/
+--     999_delete_check_data.sql - neither ever references this table),
+--     so completing its column set here is safe: every real field
+--     saveBinding/touchLastLogin actually store (empCode, deviceId,
+--     boundAt, lastLoginAt, by, userAgent) was missing its last two.
 -- =====================================================================
 CREATE TABLE ap_device_bindings (
   emp_code      VARCHAR(20)  NOT NULL,
   device_id     VARCHAR(150) NOT NULL,
   bound_at      DATETIME(3)  NOT NULL,
+  last_login_at DATETIME(3)  NULL,
   `by`            VARCHAR(190) NULL,
+  user_agent    VARCHAR(500) NULL,
   check_source  VARCHAR(20)  NULL,
   PRIMARY KEY (emp_code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -632,3 +641,188 @@ CREATE TABLE ap_daily_attendance (
   KEY idx_daily_attendance_date (`date`),
   KEY idx_daily_attendance_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- =====================================================================
+-- 21. coLedgerService.js (attendance-payroll-co-approval) - pilot's own
+--     comp-off-approval design (2026-12, MySQL source-of-truth round,
+--     A7): unlike ap_co_approvals above (table #10, which only ever
+--     persisted the bare HOD decision - status/by/decided_on - for a
+--     Comp-off credit that was itself always recomputed live, never
+--     stored), this table persists the CREDIT ITSELF - one row per
+--     (emp_code, date earned), nightly-GENERATED as Pending (the days/why
+--     evalDay's own `co`/`coWhy` fields already decided, see
+--     coLedgerService.buildLedger's own `credits` array this mirrors),
+--     then HOD/HR decide it: Approved carries a 30-day validity window
+--     FROM THE GENERATION DATE (expires_at, fixed at generation time -
+--     the pilot's own simplified rule, not ruleVersionEngine's
+--     per-policy coValid month/cycle/custom-days variants, which stay
+--     the live `coExpiryFor` calculation's own concern for anything
+--     beyond this table), Rejected credits nothing (no usable days,
+--     ever - a rejected row simply never counts toward any balance).
+--     `auto` mirrors coLedgerService's own 4-day-no-decision
+--     auto-approve flag; `co_wfh_request_id` mirrors a WFH-sourced
+--     credit's own link back to ap_leave_requests. ap_co_approvals
+--     itself is left untouched (still schema-only, no data, no service) -
+--     not removed, not migrated, purely superseded going forward by this
+--     richer design; a future cleanup decision is Subhodeep's call, not
+--     made here.
+-- =====================================================================
+CREATE TABLE ap_comp_off (
+  emp_code          VARCHAR(20)  NOT NULL,
+  `date`            DATE         NOT NULL,
+  days              DECIMAL(3,1) NOT NULL,
+  why               VARCHAR(200) NULL,
+  generated_at      DATETIME(3)  NOT NULL,
+  status            ENUM('Pending','Approved','Rejected') NOT NULL DEFAULT 'Pending',
+  decided_by        VARCHAR(190) NULL,
+  decided_on        DATE         NULL,
+  expires_at        DATE         NULL,
+  auto              TINYINT(1)   NOT NULL DEFAULT 0,
+  co_wfh_request_id VARCHAR(20)  NULL,
+  check_source      VARCHAR(20)  NULL,
+  PRIMARY KEY (emp_code, `date`),
+  KEY idx_comp_off_status (status),
+  KEY idx_comp_off_expires_at (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- =====================================================================
+-- 22. faceTemplateService.js (attendance-payroll-face-templates) -
+--     METADATA ONLY (2026-12, MySQL source-of-truth round, A7 item 3) -
+--     CRITICAL CONSTRAINT: never store the face descriptor or any photo
+--     here. The actual AES-256-GCM-encrypted descriptors (both the
+--     face-api `templates` array and the SFace `sfaceTemplates` array)
+--     stay exactly where they are today (the Redis-backed
+--     ap-face-template:<empCode> record) - untouched by this table.
+--     This is a SEPARATE table from ap_face_templates/
+--     ap_face_template_entries above (table group #5, still schema-only,
+--     no service) - that pair already mirrors the real descriptor-
+--     bearing record shape (never loaded with data, per direct
+--     instruction) and is left as-is; this table instead exists purely
+--     so HR/IT can see WHO is registered, WHEN, by WHOM, how many
+--     templates they have on file, and the last reset - in plain
+--     Workbench SELECT *, with zero biometric data ever touching SQL.
+--     template_count mirrors registerFace's own `templates.length`
+--     (face-api descriptors); sface_template_count mirrors
+--     `sfaceTemplates.length` (the separate SFace embedding space) -
+--     both are just counts, never the templates themselves.
+--     last_reset_at/by is new relative to the Redis record (removeFace
+--     simply deletes the whole Redis key, so the Redis version itself
+--     has no memory of a past reset) - this row persists across a
+--     reset/re-register cycle specifically so that history survives.
+-- =====================================================================
+CREATE TABLE ap_face_registrations (
+  emp_code             VARCHAR(20)  NOT NULL,
+  registered_at        DATETIME(3)  NULL,
+  registered_by        VARCHAR(190) NULL,
+  consent_by           VARCHAR(190) NULL,
+  consent_at           DATETIME(3)  NULL,
+  template_count       SMALLINT     NOT NULL DEFAULT 0,
+  sface_template_count SMALLINT     NOT NULL DEFAULT 0,
+  last_reset_at        DATETIME(3)  NULL,
+  last_reset_by        VARCHAR(190) NULL,
+  check_source         VARCHAR(20)  NULL,
+  PRIMARY KEY (emp_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- =====================================================================
+-- Reporting VIEWS (2026-12, MySQL source-of-truth round, A7 item 5) -
+-- plain `CREATE VIEW` statements so HR/IT can literally
+-- `SELECT * FROM v_daily_attendance` (etc.) in Workbench/phpMyAdmin,
+-- with no app code involved. PRODUCTION ONLY in this file - the
+-- test-prefixed twins (test_v_*, against the test_ap_* tables) live in
+-- 001_schema_test.sql, same mirroring convention as every table above.
+--
+-- NO employee-master JOIN (direct instruction's own "+ employee info"
+-- wording is honored as far as this schema CAN honor it): this schema's
+-- own, repeatedly-stated rule (see this file's header "Conventions" -
+-- "emp_code is never a foreign key to an employees table - this schema
+-- holds ONLY Attendance & Payroll's own data; the real employee master
+-- stays the Google Sheet") means there is no `employees` table in this
+-- database to join against - every view below exposes `emp_code` (and
+-- whatever AP-local fields already exist, e.g. `site`) only, never a
+-- name/designation/department that would require duplicating the HR
+-- sheet into SQL. Flagged back to Subhodeep in this round's own final
+-- report as the one place this item's literal wording and this
+-- codebase's own established architecture don't fully line up.
+--
+-- NO PILOT-PREFIXED TWIN (same flagged item): a pilot_ap_* mirror would
+-- need to JOIN pilot-prefixed versions of ap_punches/ap_leave_requests/
+-- ap_audit/ap_comp_off/etc., none of which exist anywhere in this
+-- codebase today - the pilot currently only has the generic KV adapter
+-- (pilot_ap_kv/pilot_ap_sets, see 003_kv_schema_pilot.sql), not these
+-- normalized tables (same gap A7 item 6's own exportPilotTables()
+-- extension hits - see that function's own comment). Creating these
+-- views against pilot_ap_* table names today would fail outright at
+-- CREATE VIEW time (MySQL validates the referenced tables/columns
+-- exist) - building a full pilot-prefixed mirror of every normalized
+-- table is a materially larger, unapproved scope expansion, not
+-- something inferable from this round's own brief, so it is not done
+-- here either.
+-- =====================================================================
+
+-- v_daily_attendance - ap_daily_attendance's own already-Workbench-
+-- readable columns, plus a real punch_count (ap_punches rows for that
+-- employee/shift-date) so a reader can see at a glance whether a day's
+-- computed status is backed by any raw punches at all.
+CREATE VIEW v_daily_attendance AS
+SELECT
+  d.emp_code, d.`date`, d.shift_code, d.first_in, d.last_out, d.required_out,
+  d.worked_hours, d.status, d.late, d.grace, d.half_day, d.late_min, d.ot_hours,
+  d.comp_off_days, d.comp_off_why, d.leave_type, d.site, d.rule_version_id,
+  d.computed_at,
+  (SELECT COUNT(*) FROM ap_punches p WHERE p.emp_code = d.emp_code AND p.shift_date = d.`date`) AS punch_count
+FROM ap_daily_attendance d;
+
+-- v_monthly_muster - the classic monthly muster roll: one row per
+-- employee per calendar month, aggregated straight from
+-- ap_daily_attendance (never re-deriving any attendance rule - every
+-- number here is a plain SUM/COUNT of what the engine already decided).
+CREATE VIEW v_monthly_muster AS
+SELECT
+  emp_code,
+  YEAR(`date`) AS `year`, MONTH(`date`) AS `month`,
+  COUNT(*) AS days_recorded,
+  SUM(status = 'P') AS present_days,
+  SUM(status = 'HD') AS half_days,
+  SUM(status = 'A') AS absent_days,
+  SUM(status = 'MP') AS single_punch_days,
+  SUM(status = 'WO') AS week_off_days,
+  SUM(status = 'H') AS holiday_days,
+  SUM(status = 'L') AS leave_days,
+  SUM(status = 'WFH') AS wfh_days,
+  SUM(late) AS late_count,
+  SUM(grace) AS grace_count,
+  ROUND(SUM(worked_hours), 2) AS total_worked_hours,
+  ROUND(SUM(ot_hours), 2) AS total_ot_hours,
+  ROUND(SUM(comp_off_days), 2) AS total_comp_off_earned
+FROM ap_daily_attendance
+GROUP BY emp_code, YEAR(`date`), MONTH(`date`);
+
+-- v_leave_summary - per employee, per leave type: a balance-style
+-- summary straight from ap_leave_requests (Approved/Pending/Rejected/
+-- Cancelled day totals + the most recent application), never
+-- recomputing leaveRequestService's own balance/cap math.
+CREATE VIEW v_leave_summary AS
+SELECT
+  emp_code, type,
+  SUM(CASE WHEN status = 'Approved' THEN days ELSE 0 END) AS approved_days,
+  SUM(CASE WHEN status = 'Pending' THEN days ELSE 0 END) AS pending_days,
+  SUM(CASE WHEN status = 'Rejected' THEN days ELSE 0 END) AS rejected_days,
+  SUM(CASE WHEN status = 'Cancelled' THEN days ELSE 0 END) AS cancelled_days,
+  COUNT(*) AS request_count,
+  MAX(applied_at) AS last_applied_at
+FROM ap_leave_requests
+GROUP BY emp_code, type;
+
+-- v_audit_readable - ap_audit's own JSON columns rendered as indented,
+-- human-readable text (JSON_PRETTY) instead of the raw single-line JSON
+-- Workbench would otherwise show, newest entry first.
+CREATE VIEW v_audit_readable AS
+SELECT
+  id, `at`, `group`, action, source, emp_code,
+  JSON_PRETTY(before_json) AS before_readable,
+  JSON_PRETTY(after_json) AS after_readable,
+  JSON_PRETTY(extra_json) AS extra_readable,
+  check_source
+FROM ap_audit
+ORDER BY `at` DESC;

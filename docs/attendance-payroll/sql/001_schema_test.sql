@@ -315,13 +315,17 @@ CREATE TABLE test_ap_co_approvals (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- =====================================================================
--- 11. deviceBindingService.js (attendance-payroll-device-binding)
+-- 11. deviceBindingService.js (attendance-payroll-device-binding) -
+--     last_login_at/user_agent added (2026-12, MySQL source-of-truth
+--     round, A7 item 2) - see 001_schema.sql's own section 11 comment.
 -- =====================================================================
 CREATE TABLE test_ap_device_bindings (
   emp_code      VARCHAR(20)  NOT NULL,
   device_id     VARCHAR(150) NOT NULL,
   bound_at      DATETIME(3)  NOT NULL,
+  last_login_at DATETIME(3)  NULL,
   `by`            VARCHAR(190) NULL,
+  user_agent    VARCHAR(500) NULL,
   check_source  VARCHAR(20)  NULL,
   PRIMARY KEY (emp_code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -633,3 +637,110 @@ CREATE TABLE test_ap_daily_attendance (
   KEY idx_daily_attendance_date (`date`),
   KEY idx_daily_attendance_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- =====================================================================
+-- 21. coLedgerService.js (attendance-payroll-co-approval) - test-prefixed
+--     twin of ap_comp_off (see 001_schema.sql's own section 21 comment for
+--     the full design reasoning - the pilot's own comp-off-approval
+--     design: nightly-generated Pending credits, HOD/HR approve with a
+--     30-day validity from the generation date, reject credits nothing).
+-- =====================================================================
+CREATE TABLE test_ap_comp_off (
+  emp_code          VARCHAR(20)  NOT NULL,
+  `date`            DATE         NOT NULL,
+  days              DECIMAL(3,1) NOT NULL,
+  why               VARCHAR(200) NULL,
+  generated_at      DATETIME(3)  NOT NULL,
+  status            ENUM('Pending','Approved','Rejected') NOT NULL DEFAULT 'Pending',
+  decided_by        VARCHAR(190) NULL,
+  decided_on        DATE         NULL,
+  expires_at        DATE         NULL,
+  auto              TINYINT(1)   NOT NULL DEFAULT 0,
+  co_wfh_request_id VARCHAR(20)  NULL,
+  check_source      VARCHAR(20)  NULL,
+  PRIMARY KEY (emp_code, `date`),
+  KEY idx_comp_off_status (status),
+  KEY idx_comp_off_expires_at (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- =====================================================================
+-- 22. faceTemplateService.js (attendance-payroll-face-templates) -
+--     test-prefixed twin of ap_face_registrations - METADATA ONLY, see
+--     001_schema.sql's own section 22 comment for the full CRITICAL
+--     CONSTRAINT reasoning (never the face descriptor or any photo).
+-- =====================================================================
+CREATE TABLE test_ap_face_registrations (
+  emp_code             VARCHAR(20)  NOT NULL,
+  registered_at        DATETIME(3)  NULL,
+  registered_by        VARCHAR(190) NULL,
+  consent_by           VARCHAR(190) NULL,
+  consent_at           DATETIME(3)  NULL,
+  template_count       SMALLINT     NOT NULL DEFAULT 0,
+  sface_template_count SMALLINT     NOT NULL DEFAULT 0,
+  last_reset_at        DATETIME(3)  NULL,
+  last_reset_by        VARCHAR(190) NULL,
+  check_source         VARCHAR(20)  NULL,
+  PRIMARY KEY (emp_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- =====================================================================
+-- Reporting VIEWS - test-prefixed twins of 001_schema.sql's own 4 views
+-- (A7 item 5) - see that file's own comment for the full reasoning,
+-- including why there is no employee-master JOIN and no pilot-prefixed
+-- twin. Named test_v_* (not test_ap_v_*) - same "test_" prefix-on-the-
+-- identifier convention this file already uses for its own constraint
+-- names (e.g. test_fk_face_entries_emp), since a view name must be
+-- globally unique within this shared database and "v_daily_attendance"
+-- is already taken by 001_schema.sql's own production view.
+-- =====================================================================
+CREATE VIEW test_v_daily_attendance AS
+SELECT
+  d.emp_code, d.`date`, d.shift_code, d.first_in, d.last_out, d.required_out,
+  d.worked_hours, d.status, d.late, d.grace, d.half_day, d.late_min, d.ot_hours,
+  d.comp_off_days, d.comp_off_why, d.leave_type, d.site, d.rule_version_id,
+  d.computed_at,
+  (SELECT COUNT(*) FROM test_ap_punches p WHERE p.emp_code = d.emp_code AND p.shift_date = d.`date`) AS punch_count
+FROM test_ap_daily_attendance d;
+
+CREATE VIEW test_v_monthly_muster AS
+SELECT
+  emp_code,
+  YEAR(`date`) AS `year`, MONTH(`date`) AS `month`,
+  COUNT(*) AS days_recorded,
+  SUM(status = 'P') AS present_days,
+  SUM(status = 'HD') AS half_days,
+  SUM(status = 'A') AS absent_days,
+  SUM(status = 'MP') AS single_punch_days,
+  SUM(status = 'WO') AS week_off_days,
+  SUM(status = 'H') AS holiday_days,
+  SUM(status = 'L') AS leave_days,
+  SUM(status = 'WFH') AS wfh_days,
+  SUM(late) AS late_count,
+  SUM(grace) AS grace_count,
+  ROUND(SUM(worked_hours), 2) AS total_worked_hours,
+  ROUND(SUM(ot_hours), 2) AS total_ot_hours,
+  ROUND(SUM(comp_off_days), 2) AS total_comp_off_earned
+FROM test_ap_daily_attendance
+GROUP BY emp_code, YEAR(`date`), MONTH(`date`);
+
+CREATE VIEW test_v_leave_summary AS
+SELECT
+  emp_code, type,
+  SUM(CASE WHEN status = 'Approved' THEN days ELSE 0 END) AS approved_days,
+  SUM(CASE WHEN status = 'Pending' THEN days ELSE 0 END) AS pending_days,
+  SUM(CASE WHEN status = 'Rejected' THEN days ELSE 0 END) AS rejected_days,
+  SUM(CASE WHEN status = 'Cancelled' THEN days ELSE 0 END) AS cancelled_days,
+  COUNT(*) AS request_count,
+  MAX(applied_at) AS last_applied_at
+FROM test_ap_leave_requests
+GROUP BY emp_code, type;
+
+CREATE VIEW test_v_audit_readable AS
+SELECT
+  id, `at`, `group`, action, source, emp_code,
+  JSON_PRETTY(before_json) AS before_readable,
+  JSON_PRETTY(after_json) AS after_readable,
+  JSON_PRETTY(extra_json) AS extra_readable,
+  check_source
+FROM test_ap_audit
+ORDER BY `at` DESC;

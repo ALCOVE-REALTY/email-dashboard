@@ -31,16 +31,69 @@ function assertPilotContext() {
   if (prefix !== apSqlClient.PILOT_PREFIX) throw new Error('AP_DB_TABLE_PREFIX resolved to "' + prefix + '", not "' + apSqlClient.PILOT_PREFIX + '" - refusing to run the pilot MySQL backup against the wrong tables.');
 }
 
+// Every normalized table that now exists (2026-12, MySQL source-of-truth
+// round, A7 item 6) - the 5 pre-existing ones (punches, leave_requests +
+// its own trail child table, outdoor_requests, holidays, audit) plus
+// this round's own 4 new ones (daily_attendance, comp_off,
+// device_bindings + its own device_owners reverse-index child table,
+// face_registrations).
+//
+// NONE OF THESE HAVE A pilot_ap_* TABLE TODAY (flagged explicitly, same
+// gap v_daily_attendance's own "no pilot twin" comment calls out) - the
+// pilot currently only has the generic KV adapter (pilot_ap_kv/
+// pilot_ap_sets), never a normalized pilot_ap_punches/pilot_ap_comp_off/
+// etc. Creating those tables is a materially larger, unapproved scope
+// expansion (mirroring 8 more tables under a third prefix), not
+// something this item's own brief asks for or that's inferable from it -
+// so rather than either (a) silently doing that extra work, or (b)
+// crashing this already-working daily backup the moment it's deployed,
+// each table below is queried defensively: a genuinely missing
+// pilot-prefixed table (MySQL errno 1146, ER_NO_SUCH_TABLE) is reported
+// as `{ rows: [], tableMissing: true }` rather than thrown - the pilot
+// kv/sets export (today's real, working backup) is NEVER put at risk by
+// this extension, and the moment a normalized pilot_ap_* table is ever
+// actually created (a separate, later, explicitly-approved step), this
+// same code starts including its real rows automatically, with no
+// further change needed here.
+const NORMALIZED_TABLES = [
+  'punches', 'leave_requests', 'leave_request_trail', 'outdoor_requests',
+  'holidays', 'audit', 'daily_attendance', 'comp_off',
+  'device_bindings', 'device_owners', 'face_registrations'
+];
+
+async function selectAllOrMissing(pool, baseName) {
+  const table = apSqlClient.tableName(baseName);
+  try {
+    const [rows] = await pool.query('SELECT * FROM ' + table);
+    return { rows, tableMissing: false };
+  } catch (err) {
+    if (err && (err.code === 'ER_NO_SUCH_TABLE' || err.errno === 1146)) {
+      return { rows: [], tableMissing: true };
+    }
+    throw err;
+  }
+}
+
 async function exportPilotTables() {
   assertPilotContext();
   const pool = apSqlClient.getPool();
   const [kvRows] = await pool.query('SELECT * FROM ' + apSqlClient.tableName('kv'));
   const [setRows] = await pool.query('SELECT * FROM ' + apSqlClient.tableName('sets'));
+
+  const normalized = {};
+  const normalizedSummary = {};
+  for (const baseName of NORMALIZED_TABLES) {
+    const { rows, tableMissing } = await selectAllOrMissing(pool, baseName);
+    normalized[baseName] = rows;
+    normalizedSummary[baseName] = { count: rows.length, tableMissing };
+  }
+
   return {
     exportedAt: new Date().toISOString(),
-    summary: { kvCount: kvRows.length, setsCount: setRows.length },
+    summary: Object.assign({ kvCount: kvRows.length, setsCount: setRows.length }, normalizedSummary),
     kv: kvRows,
-    sets: setRows
+    sets: setRows,
+    normalized
   };
 }
 
