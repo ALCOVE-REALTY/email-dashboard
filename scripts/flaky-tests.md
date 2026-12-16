@@ -1044,8 +1044,9 @@ Suite crashed: Error: requestOtp did not resolve within 200ms - it is still bloc
 ```
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-15T08:58:20.729Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-15T13:13:37.757Z - failed once, passed on a lone solo retry.
 ```
+[ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
 [ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
 [ok] Settings history: its own top-level view (#settingsHistoryView) is visible
@@ -1081,20 +1082,19 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
 [ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-318/320 passed, 2 FAILED
+319/320 passed, 1 FAILED
 Failed checks:
- - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
- - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(34, 181, 115)"}
+ - Company details: the edit sheet closes itself after a successful Save
 ```
 
 ## check-whatsapp-gateway-v1-feed.js
-Flaked on 2026-12-15T12:07:17.514Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-15T13:11:55.492Z - failed once, passed on a lone solo retry.
 ```
 at async runOldGatewayPollOnce (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:599:9)
     at async C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:624:9
     at async checkAsync (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:19:22)
     at async main (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:623:7)
-[whatsapp] turn timeline 919000011004: arrived 2026-12-15T12:01:52.576Z -> no typing shown -> decided 2026-12-15T12:02:16.240Z (24s) -> outcome: holding (reply)
+[whatsapp] turn timeline 919000011004: arrived 2026-12-15T12:59:58.380Z -> no typing shown -> decided 2026-12-15T13:00:18.311Z (20s) -> outcome: holding (reply)
 [whatsapp] decideAutoReply threw for 919000011005: Error: SKIPPED_REAL_MODEL_CALL
     at global.fetch (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\testBootstrap.js:152:23)
     at postClaudeMessages (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\src\aiAssistant\whatsappAssistant.js:13579:22)
@@ -1109,20 +1109,20 @@ at async runOldGatewayPollOnce (C:\Users\Subhodeep\Desktop\Coding\Personal\email
     at async C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:625:9
     at async checkAsync (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:19:22)
     at async main (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-whatsapp-gateway-v1-feed.js:623:7)
-[whatsapp] turn timeline 919000011005: arrived 2026-12-15T12:01:52.576Z -> no typing shown -> decided 2026-12-15T12:02:18.068Z (25s) -> outcome: holding (reply)
+[whatsapp] turn timeline 919000011005: arrived 2026-12-15T12:59:58.380Z -> no typing shown -> decided 2026-12-15T13:00:19.646Z (21s) -> outcome: holding (reply)
 [ok] PARITY: a message containing a password - must come out IDENTICALLY MASKED on both gateways (maskSensitiveText runs inside appendConvoHistory itself, upstream of any gateway-specific code)
 ======================================================================
 LOAD TEST (direct instruction) - 20,000+ stored messages, pollOnce/catch-up feed reads stay fast, retention actually caps real storage
 ======================================================================
-    (bulk-seeded 20500 messages + capped in 603ms; global stored=1000, heavy-contact stored=200)
+    (bulk-seeded 20500 messages + capped in 3700ms; global stored=1000, heavy-contact stored=200)
 [ok] 20,000+ historical messages seeded (bulk, directly into the store - this backdrop represents real accumulated history, not a loop of the production write path, which is exercised for real right after) across many contacts: both the global AND a single heavy contact's own list stay capped at their configured size, never 20,000, proving ltrim/retention actually bounds real storage
-    (10 real recordFromNormalizedMessage calls against a 20k+ backdrop took 231ms total)
+    (10 real recordFromNormalizedMessage calls against a 20k+ backdrop took 253ms total)
 [ok] with 20,000+ historical messages already sitting in the store, a handful of REAL recordFromNormalizedMessage calls (the actual production write path, single pipelined round trip each) still complete fast, one at a time
-    (listGlobalFeed(100) took 16ms)
+    (listGlobalFeed(100) took 24ms)
 [ok] after 20,000+ stored messages, reading the global feed (pollOnce's own main query) is still fast - no O(total) scan
-    (listContactFeed(heavy, 50) took 17ms)
+    (listContactFeed(heavy, 50) took 26ms)
 [ok] after 20,000+ stored messages, reading one heavy contact's own feed (catch-up's own per-contact query) is still fast
-    (pollOnce() took 2561ms)
+    (pollOnce() took 2252ms)
 [ok] the REAL exported whatsappAssistant.pollOnce() still completes quickly with 20,000+ historical messages sitting in the new-gateway feed (new gateway enabled)
 ======================================================================
 48/49 passed

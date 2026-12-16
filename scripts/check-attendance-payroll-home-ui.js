@@ -5,11 +5,12 @@
 //     IN"), every extra OUT just updates the last-out.
 // (2) NEW "early OUT" hint (ported from the demo source's own tInfo()) - an
 //     OUT recorded before the shift's own end time, while "now" is still
-//     within shift-end+4h, shows the OUT-time label as "LAST OUT" (not
-//     "OUT TIME") plus a .hint-early note naming the real shift end time;
-//     a LATER OUT at/after shift end clears both back to normal, and the
-//     hint itself expires (reverts to "OUT TIME") once "now" moves past
-//     shift-end+4h even with no further punch.
+//     within shift-end+4h, shows the OUT-time label as "LAST CHECK-OUT" (not
+//     "CHECK-OUT") plus a .hint-early note naming the real shift end time
+//     (12-hour format, e.g. "6:30 PM" - the shared time-formatter fix,
+//     2026-12-15); a LATER OUT at/after shift end clears both back to
+//     normal, and the hint itself expires (reverts to "CHECK-OUT") once
+//     "now" moves past shift-end+4h even with no further punch.
 // (3) VERIFY the Home screen's own WORKED figure is the RAW first-IN ->
 //     last-OUT span (never clipped to the shift's own start time) - the
 //     real engine (evalDay, see check-attendance-payroll-phase4.js) DOES
@@ -117,19 +118,19 @@ async function main() {
     console.log('='.repeat(70));
     console.log('Early-OUT hint (point 2, new) - OUT before shift end shows LAST OUT + hint-early; clears once the real last OUT is at/after shift end');
     console.log('='.repeat(70));
-    check('a shift with no OUT yet shows the default OUT TIME label, no hint', none.outLbl === 'OUT TIME' && !none.early);
+    check('a shift with no OUT yet shows the default CHECK-OUT label, no hint', none.outLbl === 'CHECK-OUT' && !none.early);
     check('shift confirmed as HO1 09:00-18:30 (this suite\'s own assumption about the demo\'s seed roster)', none.shiftS === '09:00' && none.shiftE === '18:30');
 
     const earlyMistake = await readHomeState(browser, ts('11:05'), [{ id: 1, type: 'IN', sd: SD, ts: ts('10:00') }, { id: 2, type: 'OUT', sd: SD, ts: ts('11:00') }]);
-    check('OUT at 11:00 (shift ends 18:30, now 11:05, well within +4h) -> label is LAST OUT', earlyMistake.outLbl === 'LAST OUT');
-    check('... and the hint-early text is shown, naming the real shift end time', /shift ends 18:30/.test(earlyMistake.early || ''));
+    check('OUT at 11:00 (shift ends 18:30, now 11:05, well within +4h) -> label is LAST CHECK-OUT', earlyMistake.outLbl === 'LAST CHECK-OUT');
+    check('... and the hint-early text is shown, naming the real shift end time (12-hour format)', /shift ends 6:30 PM/.test(earlyMistake.early || ''));
     check('WORKED reflects only the recorded (early, mistaken) OUT so far: 10:00->11:00 = 1h00m', Math.abs(earlyMistake.worked - 1) < 0.01);
 
     const afterFarWindow = await readHomeState(browser, ts('23:00'), [{ id: 1, type: 'IN', sd: SD, ts: ts('10:00') }, { id: 2, type: 'OUT', sd: SD, ts: ts('11:00') }]);
-    check('the SAME early OUT, but "now" has moved past shift-end+4h (18:30+4h=22:30) -> hint clears, label reverts to OUT TIME (a stale hint is never shown forever)', afterFarWindow.outLbl === 'OUT TIME' && !afterFarWindow.early);
+    check('the SAME early OUT, but "now" has moved past shift-end+4h (18:30+4h=22:30) -> hint clears, label reverts to CHECK-OUT (a stale hint is never shown forever)', afterFarWindow.outLbl === 'CHECK-OUT' && !afterFarWindow.early);
 
     const realOutAtEnd = await readHomeState(browser, ts('18:35'), [{ id: 1, type: 'IN', sd: SD, ts: ts('10:00') }, { id: 2, type: 'OUT', sd: SD, ts: ts('11:00') }, { id: 3, type: 'OUT', sd: SD, ts: ts('18:30') }]);
-    check('a real final OUT AT shift end (18:30) -> label back to OUT TIME, hint gone (point 2\'s own worked example)', realOutAtEnd.outLbl === 'OUT TIME' && !realOutAtEnd.early);
+    check('a real final OUT AT shift end (18:30) -> label back to CHECK-OUT, hint gone (point 2\'s own worked example)', realOutAtEnd.outLbl === 'CHECK-OUT' && !realOutAtEnd.early);
     check('WORKED now reflects the real span 10:00->18:30 = 8h30m', Math.abs(realOutAtEnd.worked - 8.5) < 0.01);
 
     const SUN = '2026-12-06'; // the Sunday immediately before SD -> weekly off (HO3)
@@ -141,7 +142,7 @@ async function main() {
     console.log('='.repeat(70));
     const beforeShift = await readHomeState(browser, ts('19:35'), [{ id: 1, type: 'IN', sd: SD, ts: ts('08:30') }, { id: 2, type: 'OUT', sd: SD, ts: ts('19:30') }]);
     check('IN 08:30 (30 min before the 09:00 shift start) -> dashboard WORKED is the raw 08:30->19:30 = 11h00m (never clipped to 09:00)', Math.abs(beforeShift.worked - 11) < 0.01);
-    check('an OUT after shift end (19:30 > 18:30) never shows the early hint', beforeShift.outLbl === 'OUT TIME' && !beforeShift.early);
+    check('an OUT after shift end (19:30 > 18:30) never shows the early hint', beforeShift.outLbl === 'CHECK-OUT' && !beforeShift.early);
   } finally {
     await browser.close();
     server.close();
