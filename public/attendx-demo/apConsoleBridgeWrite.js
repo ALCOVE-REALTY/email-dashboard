@@ -721,7 +721,7 @@
           log('Office pin captured on site: ' + site.n + ' (±' + Math.round(p.coords.accuracy) + ' m)');
           toast('Pin set · ±' + Math.round(p.coords.accuracy) + ' m');
           return refreshSites();
-        }).catch(function () {});
+        }).catch(onWriteFailure);
       }, function (e) { toast('Could not read location: ' + e.message); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
     };
   }
@@ -770,7 +770,7 @@
         FREG.photo = null;
         FREG.pending.sfaceOk = !!(result && result.record && result.record.sfaceOk);
         origFregSave.apply(this, args);
-      }).catch(function () { FREG.photo = null; });
+      }).catch(function (err) { FREG.photo = null; onWriteFailure(err); });
     };
   }
 
@@ -840,7 +840,7 @@
         closeM();
         toast('Face registration removed');
         render();
-      }).catch(function () {});
+      }).catch(onWriteFailure);
     };
   }
 
@@ -917,7 +917,7 @@
         var spoofMode = k === 'spoofMode' ? value : POLICY.spoofMode;
         runButtonAction(function () {
           return postJson('/api/attendance/policy/matching', { faceThreshold: faceThreshold, livenessMode: livenessMode, spoofMode: spoofMode });
-        }).then(function () { origSetPol.apply(this, args); }).catch(function () {});
+        }).then(function () { origSetPol.apply(this, args); }).catch(onWriteFailure);
         return;
       }
       if (MISC_SETPOL_KEYS[k]) {
@@ -926,7 +926,7 @@
         payload[k] = miscValue;
         runButtonAction(function () {
           return postJson('/api/attendance/policy', payload);
-        }).then(function () { origSetPol.apply(this, args); }).catch(function () {});
+        }).then(function () { origSetPol.apply(this, args); }).catch(onWriteFailure);
         return;
       }
       return origSetPol.apply(this, args);
@@ -953,7 +953,7 @@
       if (!u) return;
       runButtonAction(function () {
         return postJson('/api/attendance/section-access', { email: u.email, name: u.name, permission: r, active: u.active });
-      }).then(function () { origSetHrRole(i, r); }).catch(function () {});
+      }).then(function () { origSetHrRole(i, r); }).catch(onWriteFailure);
     };
   }
   function wrapToggleHr() {
@@ -965,7 +965,7 @@
       var nextActive = !u.active;
       runButtonAction(function () {
         return postJson('/api/attendance/section-access', { email: u.email, name: u.name, permission: u.role, active: nextActive });
-      }).then(function () { origToggleHr(i); }).catch(function () {});
+      }).then(function () { origToggleHr(i); }).catch(onWriteFailure);
     };
   }
   function wrapAddHr() {
@@ -984,7 +984,7 @@
       var permission = byId('hp').value;
       runButtonAction(function () {
         return postJson('/api/attendance/section-access', { email: e, name: n, permission: permission, active: true });
-      }).then(function () { origAddHr(); }).catch(function () {});
+      }).then(function () { origAddHr(); }).catch(onWriteFailure);
     };
   }
 
@@ -1071,7 +1071,7 @@
       codes.forEach(function (c) { delete S.dm.sel[c]; });
       if (typeof closeM === 'function') closeM();
       return refreshDeviceMgmt();
-    }).then(function () { render(); }).catch(function () {});
+    }).then(function () { render(); }).catch(onWriteFailure);
   }
   window.dmConfirmReset = dmConfirmReset;
 
@@ -1099,7 +1099,7 @@
       return postJson('/api/attendance/employee-access/' + encodeURIComponent(empCode) + '/' + route, {});
     }).then(function () {
       return refreshFlaggedPunches();
-    }).then(function () { render(); }).catch(function () {});
+    }).then(function () { render(); }).catch(onWriteFailure);
   }
   window.flagAction = flagAction;
 
