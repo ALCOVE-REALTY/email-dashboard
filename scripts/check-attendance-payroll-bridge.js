@@ -295,6 +295,13 @@ async function main() {
         depts[0].name === 'Finance' && depts[0].hod === 'E2' && depts[0].mgr === true &&
         depts[1].name === 'Finance' && depts[1].hod === '' && depts[1].mgr === false;
     });
+    await checkAsync('DEPTS/approver - Item 3 (2026-12, direct instruction): an HR Reporting Head Override changes the bridged approver entry, not just raw hodService - E2 (blank HOD-1 ID, "Approval: HR" above) overridden onto E1 now shows E1 as her approver here', async () => {
+      const effectiveApproverService = require('../src/attendancePayroll/effectiveApproverService');
+      const set = await effectiveApproverService.setOverride('E2', 'E1', 'hr@test.local');
+      const r = await apBridgeService.buildTemplatedEngineScript('E2');
+      await effectiveApproverService.clearOverride('E2', 'hr@test.local');
+      return set.ok === true && r.script.includes('"name":"Finance","hod":"E1","mgr":true');
+    });
     await checkAsync('LADJ is real (leaveService ledger) - a real HR leave credit for this employee shows up, replacing the demo\'s own ALC1113/ALC1108 fixture', async () => {
       const leaveService = require('../src/attendancePayroll/leaveService');
       await leaveService.creditLedger({ empCode: 'E1', type: 'BL', days: 4, remark: 'test bereavement credit', by: 'owner@test.local' });
@@ -413,6 +420,22 @@ async function main() {
         /leave-requests\/' \+ encodeURIComponent\(id\) \+ '\/cancel'/.test(codeOnly) &&
         /leave-requests\/' \+ encodeURIComponent\(id\) \+ '\/resubmit'/.test(codeOnly);
     })());
+  // Item 3 (2026-12, direct instruction) - act/coAct, AttendX ESS's own
+  // "Switch to Manager" mode decide actions, wrapped the SAME way as
+  // cancelReq/resubmit above (existing-record mutation by id/key, no
+  // id-diff needed) - but hitting the NEW effective-approver-enforced
+  // /api/attendx/manager/* routes, never the plain /leave-requests ones
+  // (those are the employee's own self-service routes, a different
+  // authorization shape entirely).
+  check('wraps the bare `act`/`coAct` identifiers, gating act on k===\'L\' (comp-off goes through coAct, not act), hitting the real effective-approver-enforced manager decide routes',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      return /^\s*act\s*=\s*function/m.test(codeOnly) && /^\s*coAct\s*=\s*function/m.test(codeOnly) &&
+        /k === 'L'/.test(codeOnly) &&
+        /manager\/leave-requests\/' \+ encodeURIComponent\(id\) \+ '\/decide'/.test(codeOnly) &&
+        /manager\/comp-off\/' \+ encodeURIComponent\(empCode\) \+ '\/' \+ encodeURIComponent\(date\) \+ '\/decide'/.test(codeOnly);
+    })());
+  check('coAct splits its own `empCode|date` key on the FIRST pipe only (never String.split, which would be fine here too, but confirms the real code path: indexOf+slice)', /sep\s*=\s*key\.indexOf\('\|'\)/.test(writeBridgeSrc));
   // LIVE BUG, found and fixed while building the ODR write-path (2026-12):
   // the ORIGINAL wrapPersist also compared against a `before` snapshot taken
   // at the START of the SAME call - but lvSubmit() always pushes to LEAVES
@@ -509,9 +532,16 @@ async function main() {
   check('cancelReq/resubmit each treat a non-2xx HTTP response as a failure and call notifySyncFailed',
     (() => {
       const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
-      const resubmitBody = codeOnly.slice(codeOnly.indexOf('function wrapCancelResubmit'));
+      const resubmitBody = codeOnly.slice(codeOnly.indexOf('function wrapCancelResubmit'), codeOnly.indexOf('function wrapActCoAct'));
       return (resubmitBody.match(/if \(!res\.ok\) throw new Error/g) || []).length === 2 &&
         (resubmitBody.match(/notifySyncFailed\(/g) || []).length === 2;
+    })());
+  check('act/coAct each treat a non-2xx HTTP response as a failure and call notifySyncFailed',
+    (() => {
+      const codeOnly = writeBridgeSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      const actBody = codeOnly.slice(codeOnly.indexOf('function wrapActCoAct'));
+      return (actBody.match(/if \(!res\.ok\) throw new Error/g) || []).length === 2 &&
+        (actBody.match(/notifySyncFailed\(/g) || []).length === 2;
     })());
   check('notifySyncFailed wraps its own toast() call in try/catch (defensive - must never throw out and break the page it\'s attached to, even if toast() is ever unavailable)',
     (() => {
@@ -519,13 +549,13 @@ async function main() {
       const helperBody = codeOnly.slice(codeOnly.indexOf('function notifySyncFailed'), codeOnly.indexOf('function notifySyncFailed') + 400);
       return /try\s*\{[^}]*toast\(/.test(helperBody) && /catch\s*\(/.test(helperBody);
     })());
-  await checkAsync('the whole file (with its new notifySyncFailed helper + 4 failure-branch call sites) is still syntactically valid JS and still a no-op when persist/saveOdr/cancelReq/resubmit/LEAVES/ODR/ME/toast are all undefined (defensive guards unaffected by this change)', async () => {
+  await checkAsync('the whole file (with its new notifySyncFailed helper + 6 failure-branch call sites, including act/coAct) is still syntactically valid JS and still a no-op when persist/saveOdr/cancelReq/resubmit/act/coAct/LEAVES/ODR/ME/toast are all undefined (defensive guards unaffected by this change)', async () => {
     new Function(writeBridgeSrc); // throws on any syntax error
     const vm = require('vm');
     const sandbox = { console };
     vm.createContext(sandbox);
     vm.runInContext(writeBridgeSrc, sandbox); // every wrap*() guard bails before ever touching the undefined globals
-    return true;
+    return sandbox.act === undefined && sandbox.coAct === undefined;
   });
 
   console.log('\n' + pass + ' passed, ' + fail + ' failed');

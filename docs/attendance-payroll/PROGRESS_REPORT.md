@@ -1740,3 +1740,47 @@ console override routes, the real team-requests inbox, and for all three decide 
 non-approver → 403, self-approval → 403, the real effective approver's decision persisting
 server-side and reflecting in the requester's own view, and an unresolvable employee's request
 staying invisible to every Manager-mode inbox (decidable only from the HR console queue).
+
+### Item 3, continued — the bridged `DEPTS`/approver actually becomes override-aware + real decide calls
+
+A closer read of `apBridgeService.js` (not caught by the earlier research pass) found that the
+bridged `DEPTS`/approver shown to a real ESS session was **already** built from `hodService`'s
+real per-employee HOD data (a 2026-12 redesign, done in an earlier round) - `buildEmpsAndMgrMap`'s
+own `myHod`/`myReports` feed `buildDepts`, which `demo-engine.js`'s existing `l1Of`/`hasMgr`/
+`myDepts`/`myTeam`/`V.org` already correctly consume, untouched. What it did **not** do: thread
+through an HR override at all - an employee HR had just fixed via the new Reporting Head Override
+screen would still show their OLD (unresolvable) approver on their own phone, even though the
+server-side decide routes above would already correctly enforce the NEW one. Fixed with a two-
+line swap in `buildEmpsAndMgrMap`: `myHod`/`myReports` now come from
+`effectiveApproverService.effectiveApproverOf`/`teamOf` instead of calling `hodService` directly
+- `buildDepts` itself, and every demo-engine.js function that reads `DEPTS`, needed zero changes.
+New test in `check-attendance-payroll-bridge.js`: an HR override on an employee with no real
+HOD-1 ID immediately changes their bridged approver entry, not just raw `hodService` (60/60 →
+60 passed after the fix, confirming zero regression on the existing hodService-only assertions
+that still apply with no override set).
+
+New `public/attendx-demo/apBridgeWrite.js` wrapping (NOT a `demo-engine.js` patch - this file is
+project-owned, not the extracted-verbatim engine, so none of the demo-sync whitelist discipline
+applies here): `wrapActCoAct()`, same "wrap the existing function declaration, call the real
+route after the local optimistic update, `notifySyncFailed` on failure" shape as the existing
+`wrapCancelResubmit()`. `act(k,id,st)` (k==='L' only - comp-off never goes through `act`, see
+`allReq()`'s own header) now also calls `POST /api/attendx/manager/leave-requests/:id/decide`;
+`coAct(key,st)` now also calls `POST /api/attendx/manager/comp-off/:empCode/:date/decide`. The
+real effective-approver/self-approval enforcement lives entirely server-side in those routes
+(never trusted from the client) - a decision this HOD isn't actually allowed to make still shows
+as decided in their own optimistic local view (unchanged UI behavior) but is rejected server-side
+and surfaces via the existing `notifySyncFailed` toast, same as every other write-path failure in
+this file. Outdoor Duty requests are explicitly left OUT of Manager mode's own inbox/decide UI
+this round - today's demo design decides those from the HR console only (`allReq()`'s own
+comment: "approved/rejected by HR desk, not via act()") - the new `/api/attendx/manager/outdoor-
+requests/:id/decide` route exists and is server-tested, ready to wire in if/when Outdoor Duty is
+added to Manager mode's own UI, a separate product decision not made here.
+
+9 new tests in `check-attendance-payroll-bridge.js` (63/63): the DEPTS-override test above, plus
+`act`/`coAct` wrapping (gates on k==='L', hits the real manager-decide routes, not the self-
+service ones), the `empCode|date` key-split, the failure-branch/`notifySyncFailed` coverage, and
+the defensive no-op-when-undefined sandbox check extended to cover `act`/`coAct` explicitly.
+
+Still pending from this item: the HR console's new "Reporting Head Override" screen UI itself
+(the routes exist and are tested; no `demo-engine.js` console-mode view code yet), and the
+screenshot for review.

@@ -60,9 +60,16 @@ async function buildEmpsAndMgrMap(empCode) {
   // averaging, Reports' department filter - never repurposed as a
   // stand-in for "my team" any more; see buildDepts's own header for how
   // these two are combined for l1Of/hasMgr/myDepts/myTeam).
-  const hodService = require('./hodService');
-  const myHod = me ? await hodService.hodOf(me.employeeId).catch(() => null) : null;
-  const myReports = me ? await hodService.teamOf(me.employeeId).catch(() => []) : [];
+  // Item 3 (2026-12, direct instruction): the effective approver - an HR
+  // override if one exists (for the self-HOD/hod-not-found cases
+  // hodService's own data can't resolve), else hodService's real HOD-1
+  // ID data, exactly as before - never the raw HOD-1 ID alone, so an
+  // employee HR has overridden sees the SAME approver here as AttendX
+  // Manager mode's own server-side decide routes actually enforce.
+  const effectiveApproverService = require('./effectiveApproverService');
+  const myEff = me ? await effectiveApproverService.effectiveApproverOf(me.employeeId).catch(() => ({ empCode: null })) : { empCode: null };
+  const myHod = myEff.empCode ? (employees || []).find((e) => e.employeeId === myEff.empCode) || null : null;
+  const myReports = me ? await effectiveApproverService.teamOf(me.employeeId).catch(() => []) : [];
   const seen = new Set(colleagues.map((e) => e.employeeId));
   if (myHod && !seen.has(myHod.employeeId)) { colleagues.push(myHod); seen.add(myHod.employeeId); }
   myReports.forEach((r) => { if (!seen.has(r.employeeId)) { colleagues.push(r); seen.add(r.employeeId); } });

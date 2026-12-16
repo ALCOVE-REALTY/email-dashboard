@@ -194,7 +194,53 @@
     }
   }
 
+  // act/coAct (Item 3, 2026-12, direct instruction) - AttendX ESS's own
+  // "Switch to Manager" mode decide actions. Same shape as cancelReq/
+  // resubmit above: both already take the exact id/key being decided as
+  // an argument and only ever mutate an EXISTING record's status in
+  // place, so no id-diff is needed - just "whichever id/key this call
+  // was made with". The real server-side effective-approver/self-
+  // approval checks (effectiveApproverService.js) are enforced by the
+  // route itself, never trusted from the client - a request this HOD
+  // isn't actually allowed to decide fails server-side even though the
+  // demo's own optimistic local mutation has already shown it as
+  // decided; notifySyncFailed covers that case the same as every other
+  // write here. act's own `k==='L'` is the only real branch (comp-off
+  // credits go through coAct, not act - see allReq()'s own header);
+  // other k values pass through locally only, same as cancelReq/resubmit.
+  function wrapActCoAct() {
+    if (typeof act === 'function') {
+      const origAct = act;
+      act = function (k, id, st) {
+        const result = origAct.apply(this, arguments);
+        if (k === 'L') {
+          fetch('/api/attendx/manager/leave-requests/' + encodeURIComponent(id) + '/decide', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ decision: st })
+          }).then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); })
+            .catch((err) => { console.error('[AttendX bridge] real leave-request decide failed', err); notifySyncFailed('decision'); });
+        }
+        return result;
+      };
+    }
+    if (typeof coAct === 'function') {
+      const origCoAct = coAct;
+      coAct = function (key, st) {
+        const result = origCoAct.apply(this, arguments);
+        const sep = key.indexOf('|');
+        const empCode = key.slice(0, sep), date = key.slice(sep + 1);
+        fetch('/api/attendx/manager/comp-off/' + encodeURIComponent(empCode) + '/' + encodeURIComponent(date) + '/decide', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ decision: st })
+        }).then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); })
+          .catch((err) => { console.error('[AttendX bridge] real comp-off decide failed', err); notifySyncFailed('decision'); });
+        return result;
+      };
+    }
+  }
+
   wrapPersist();
   wrapSaveOdr();
   wrapCancelResubmit();
+  wrapActCoAct();
 })();
