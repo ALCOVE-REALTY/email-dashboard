@@ -1113,12 +1113,28 @@
       renderFacesList(data.items || []);
     } catch (err) { listEl.innerHTML = '<div class="wf-auto-err">Could not load.</div>'; }
   }
+  // "Needs face re-upload" (2026-12, direct instruction, AR000356
+  // investigation) - an employee registered before the server-side SFace
+  // verification template existed (or whose sfaceTemplates was never
+  // backfilled) has a working face-api punch gate but NOTHING for the
+  // background SFace check to compare against - every one of their punches
+  // structurally cannot pass that check, through no fault of their own
+  // (sfaceVerifyQueueService.js's own "no_template" status never flags this
+  // as a mismatch/security concern any more). HR needs a way to find and
+  // fix these employees (ask them to re-upload a photo) WITHOUT confusing
+  // this with a real Flagged Punches entry - surfaced here, on the same
+  // screen HR already manages face templates from, never mixed into the
+  // separate Flagged Punches list.
   function renderFacesList(items) {
     const listEl = document.getElementById('apFacesList');
     if (!items.length) { listEl.innerHTML = '<div class="wf-rem-empty">No one registered yet.</div>'; return; }
-    listEl.innerHTML = items.map((m) =>
+    const needsReupload = items.filter((m) => !m.sfaceOk).length;
+    const hint = needsReupload
+      ? '<div class="wf-auto-hint" style="color:var(--bad,#c0392b);padding:0 0 8px;font-weight:600">⚠ ' + needsReupload + ' employee(s) need face re-upload — registered before server-side face verification existed, so there is nothing to verify their punches against. Ask them to re-upload a photo (Register above); this is not a security flag.</div>'
+      : '';
+    listEl.innerHTML = hint + items.map((m) =>
       '<div class="wf-site-alias-chip" style="width:100%;justify-content:space-between">' +
-        '<span>' + escapeHtml(m.empCode) + ' · registered ' + new Date(m.registeredAt).toLocaleDateString() + '</span>' +
+        '<span>' + escapeHtml(m.empCode) + ' · registered ' + new Date(m.registeredAt).toLocaleDateString() + (m.sfaceOk ? '' : ' <strong style="color:var(--bad,#c0392b)">· Needs face re-upload</strong>') + '</span>' +
         '<button type="button" class="wf-site-alias-chip-delete" data-ap-remove-face="' + escapeHtml(m.empCode) + '" aria-label="Remove">' +
           '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
         '</button>' +
