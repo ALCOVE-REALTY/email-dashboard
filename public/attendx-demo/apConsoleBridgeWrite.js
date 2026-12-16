@@ -32,6 +32,30 @@
     if (typeof toast === 'function') toast(msg); else console.error('[AttendX console bridge]', msg);
   }
 
+  // Bug-fix item D (2026-12, direct instruction) - a write-wrapping promise
+  // chain's final `.catch(function () {})` previously swallowed a failure
+  // completely once it reached that point (no console entry, no visible
+  // indicator) - HR could believe a save succeeded when the server never
+  // got it, or when a post-write local step (e.g. the ORIGINAL demo
+  // function's own mutation) threw. runButtonAction's own internal catch
+  // already shows a toast with the real server message for the common
+  // "the write itself failed" case (showError above) - this is the generic
+  // catch every genuine write-wrapping chain below now ends with instead of
+  // a bare no-op, so NOTHING reaching this point is ever silent: always
+  // logged for debugging, always a small, fixed, visible indicator (never
+  // blocking) so HR is never left believing an unsaved change went through.
+  // Deliberately NOT used on a pure READ-refresh catch (one that only
+  // re-fetches a list/table AFTER its own write already succeeded, e.g.
+  // refreshRv/refreshHol/refreshSites/refreshAudit/refreshDeviceMgmt/
+  // refreshFlaggedPunches on their own, or afterCreate's own internal
+  // catch) - a refresh failing there does not mean the save failed, and
+  // showing this same "couldn't save" text for it would mislead in the
+  // other direction.
+  function onWriteFailure(err) {
+    console.error('[AttendX console bridge] write failed', err);
+    if (typeof toast === 'function') toast("Couldn't save — please try again");
+  }
+
   // Finds the button that triggered the CURRENT synchronous click dispatch.
   // These are all classic inline onclick="..." attributes (not
   // addEventListener), so `window.event` correctly reflects the live event
@@ -151,7 +175,7 @@
       var args = arguments;
       runButtonAction(function () {
         return postJson('/api/attendance/leave-requests/' + encodeURIComponent(id) + '/decide', { decision: st });
-      }).then(function () { origAct.apply(this, args); }).catch(function () {});
+      }).then(function () { origAct.apply(this, args); }).catch(onWriteFailure);
     };
   }
 
@@ -166,7 +190,7 @@
       var empCode = parts[0], date = parts[1];
       runButtonAction(function () {
         return postJson('/api/attendance/comp-off/' + encodeURIComponent(empCode) + '/' + encodeURIComponent(date) + '/decide', { decision: st });
-      }).then(function () { origCoAct.apply(this, args); }).catch(function () {});
+      }).then(function () { origCoAct.apply(this, args); }).catch(onWriteFailure);
     };
   }
 
@@ -204,7 +228,7 @@
         // LADJ local-shadow-id fix - origAssignLeave's own local mutation
         // pushes each credited employee's new row with id:Date.now()+Math.random().
         return afterCreate('ladj', function (data) { LADJ = data.ladj; });
-      }).catch(function () {});
+      }).catch(onWriteFailure);
     };
   }
 
@@ -247,7 +271,7 @@
       }).then(function () {
         origLaConfirmApply.apply(this, args);
         return afterCreate('ladj', function (data) { LADJ = data.ladj; });
-      }).catch(function () {});
+      }).catch(onWriteFailure);
     };
   }
 
@@ -287,7 +311,7 @@
         // own header) - an immediate "Revoke now" on that exact row would
         // otherwise 400 against the real server.
         return afterCreate('oda', function (data) { ODA = data.oda; });
-      }).catch(function () {});
+      }).catch(onWriteFailure);
     };
   }
 
@@ -300,7 +324,7 @@
       var remark = rjEl ? rjEl.value.trim() : '';
       runButtonAction(function () {
         return postJson('/api/attendance/outdoor-requests/' + encodeURIComponent(id) + '/decide', { decision: 'Rejected', remark: remark });
-      }).then(function () { origOdrReject.apply(this, args); }).catch(function () {});
+      }).then(function () { origOdrReject.apply(this, args); }).catch(onWriteFailure);
     };
   }
 
@@ -357,7 +381,7 @@
         // the local ODA array if the server skipped any employee for an
         // overlap the client's own best-effort local check missed.
         return afterCreate('oda', function (data) { ODA = data.oda; });
-      }).catch(function () {});
+      }).catch(onWriteFailure);
     };
   }
 
@@ -368,7 +392,7 @@
       var args = arguments;
       runButtonAction(function () {
         return fetch('/api/attendance/outdoor-access/' + encodeURIComponent(id) + '/revoke', { method: 'POST' }).then(parseJsonOrThrow);
-      }).then(function () { origOdaRevoke.apply(this, args); }).catch(function () {});
+      }).then(function () { origOdaRevoke.apply(this, args); }).catch(onWriteFailure);
     };
   }
 
@@ -433,7 +457,7 @@
       runButtonAction(function () {
         return postJson('/api/attendance/shift-rules/shifts', Object.assign({ effectiveFrom: ef, isNew: !orig, code: code }, x))
           .then(function () { return Promise.all(latePatches.map(function (body) { return postJson('/api/attendance/shift-rules/policies', body); })); });
-      }).then(function () { origSaveShift.apply(this, args); return refreshRv(); }).catch(function () {});
+      }).then(function () { origSaveShift.apply(this, args); return refreshRv(); }).catch(onWriteFailure);
     };
   }
 
@@ -449,7 +473,7 @@
       if (pol.length || ov.length) { toast(c + ' is in use (' + pol.join(', ') + (ov.length ? (pol.length ? ' · ' : '') + ov.length + ' employee override' : '') + ') — change those first'); return; }
       runButtonAction(function () {
         return fetch('/api/attendance/shift-rules/shifts/' + encodeURIComponent(c) + '?effectiveFrom=' + encodeURIComponent(ef), { method: 'DELETE' }).then(parseJsonOrThrow);
-      }).then(function () { origDelShift.apply(this, args); return refreshRv(); }).catch(function () {});
+      }).then(function () { origDelShift.apply(this, args); return refreshRv(); }).catch(onWriteFailure);
     };
   }
 
@@ -475,7 +499,7 @@
       var ng = { name: name, days: days, pxLop: +v('g_px'), latePer: lp, otCO: c('g_ot'), otHalf: oh, otFull: of2, offHalf: wh, offFull: wf, coValid: cv, coAutoAdj: c('g_adj') };
       runButtonAction(function () {
         return postJson('/api/attendance/shift-rules/policies', Object.assign({ effectiveFrom: ef, isNew: !orig, code: g }, ng));
-      }).then(function () { origSaveGrp.apply(this, args); return refreshRv(); }).catch(function () {});
+      }).then(function () { origSaveGrp.apply(this, args); return refreshRv(); }).catch(onWriteFailure);
     };
   }
 
@@ -491,7 +515,7 @@
       if (Object.keys(GRP).length < 2) { toast('At least one policy is required'); return; }
       runButtonAction(function () {
         return fetch('/api/attendance/shift-rules/policies/' + encodeURIComponent(g) + '?effectiveFrom=' + encodeURIComponent(ef), { method: 'DELETE' }).then(parseJsonOrThrow);
-      }).then(function () { origDelGrp.apply(this, args); return refreshRv(); }).catch(function () {});
+      }).then(function () { origDelGrp.apply(this, args); return refreshRv(); }).catch(onWriteFailure);
     };
   }
 
@@ -520,7 +544,7 @@
       }
       runButtonAction(function () {
         return postJson('/api/attendance/shift-rules/bulk-assign', { effectiveFrom: ef, empCodes: codes, policyCode: g, shiftOverride: sh || null });
-      }).then(function () { origSaConfirmApply.apply(this, args); return refreshRv(); }).catch(function () {});
+      }).then(function () { origSaConfirmApply.apply(this, args); return refreshRv(); }).catch(onWriteFailure);
     };
   }
 
@@ -539,7 +563,7 @@
       if (HOL[d]) { toast(fdy(d) + ' is already a holiday (' + HOL[d] + ')'); return; }
       runButtonAction(function () {
         return postJson('/api/attendance/holidays', { date: d, name: n, type: t });
-      }).then(function () { origAddHol.apply(this, args); return refreshHol(); }).catch(function () {});
+      }).then(function () { origAddHol.apply(this, args); return refreshHol(); }).catch(onWriteFailure);
     };
   }
 
@@ -551,7 +575,7 @@
       if (isLocked(d)) { toast('🔒 Closed pay cycle — cannot be changed'); return; }
       runButtonAction(function () {
         return fetch('/api/attendance/holidays/' + encodeURIComponent(d), { method: 'DELETE' }).then(parseJsonOrThrow);
-      }).then(function () { origDelHol.apply(this, args); return refreshHol(); }).catch(function () {});
+      }).then(function () { origDelHol.apply(this, args); return refreshHol(); }).catch(onWriteFailure);
     };
   }
 
@@ -568,7 +592,7 @@
       if (!v || isLocked(d)) { render(); return; }
       runButtonAction(function () {
         return postJson('/api/attendance/holidays', { date: d, name: v, type: HOLT[d] || 'Festival' });
-      }).then(function () { origRenHol.apply(this, args); return refreshHol(); }).catch(function () {});
+      }).then(function () { origRenHol.apply(this, args); return refreshHol(); }).catch(onWriteFailure);
     };
   }
 
@@ -580,7 +604,7 @@
       if (isLocked(d)) { render(); return; }
       runButtonAction(function () {
         return postJson('/api/attendance/holidays', { date: d, name: HOL[d] || '', type: t });
-      }).then(function () { origTypHol.apply(this, args); return refreshHol(); }).catch(function () {});
+      }).then(function () { origTypHol.apply(this, args); return refreshHol(); }).catch(onWriteFailure);
     };
   }
 
@@ -611,7 +635,7 @@
       var lng = k === 'lng' ? Number(v) : site.lng;
       runButtonAction(function () {
         return postJson('/api/attendance/office-locations', { id: site.id, name: name, lat: lat, lng: lng, radiusM: site.r });
-      }).then(function () { origSetSite.apply(this, args); return refreshSites(); }).catch(function () {});
+      }).then(function () { origSetSite.apply(this, args); return refreshSites(); }).catch(onWriteFailure);
     };
   }
 
@@ -632,7 +656,7 @@
       var radiusM = Math.round(m);
       runButtonAction(function () {
         return postJson('/api/attendance/office-locations', { id: site.id, name: site.n, lat: site.lat, lng: site.lng, radiusM: radiusM });
-      }).then(function () { origSetRad.apply(this, args); return refreshSites(); }).catch(function () {});
+      }).then(function () { origSetRad.apply(this, args); return refreshSites(); }).catch(onWriteFailure);
     };
   }
 
@@ -649,7 +673,7 @@
         // id at all (unlike ODA/LADJ's Date.now() shadow ids) until this
         // refetch replaces it with the real server record.
         return refreshSites();
-      }).catch(function () {});
+      }).catch(onWriteFailure);
     };
   }
 
@@ -662,7 +686,7 @@
       if (!site) return;
       runButtonAction(function () {
         return fetch('/api/attendance/office-locations/' + encodeURIComponent(site.id), { method: 'DELETE' }).then(parseJsonOrThrow);
-      }).then(function () { origDelSite.apply(this, args); return refreshSites(); }).catch(function () {});
+      }).then(function () { origDelSite.apply(this, args); return refreshSites(); }).catch(onWriteFailure);
     };
   }
 
