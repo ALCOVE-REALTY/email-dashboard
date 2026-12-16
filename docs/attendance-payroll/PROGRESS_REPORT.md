@@ -2140,3 +2140,61 @@ that had, it turned out, already landed via that same existing-patch modificatio
 check caught again as a now-stale/redundant anchor. Both were root-caused and fixed before commit;
 the final 164/164 clean run (including the full byte-for-byte identity check) is the actual proof
 of correctness here, not just syntax validity.
+
+## Item C2 — NO-FAKE-ATTENDANCE fix, 2026-12-16 (direct instruction, live incident AR000356)
+
+You reported real-session attendance showing an Oct/Nov 2026 cycle with 23 Present days, LOP
+4 ≈ ₹0, 209 Hours — plausible-looking but fabricated. Root cause, found by reading the code (not
+guessed): `getDaysRaw()`'s synthetic session generator (`genSes`) ran unconditionally for ANY day
+with no real punch, for ANY employee, with no gate distinguishing a real authenticated session
+from the owner's own pure demo/preview source. Your own local store confirms this precisely — all
+17 real AR000356 punch records are Dec 6-16, 2026; zero exist for Oct/Nov, yet the UI showed a
+fully populated cycle for those months.
+
+**Confirmed NOT the bug**: the server-side bridge (`apBridgeService.js`'s `buildTemplatedEngineScript`)
+already correctly templates real ME/PUNCHES/LEAVES/HOL/HOLT/RV/SITES/ODA/ODR/FACES/DEPTS/LADJ/
+PRIOR/POLICY for every real, authenticated session (`GET /api/attendance.../demo-engine.js`,
+`employeeAuthService.requireEmployeeAuth`-gated) — this was never reachable without a real login,
+`/dev-login` in your own test included.
+
+**Fix**: new `POLICY.realData` (always `true` for every real session, injected unconditionally in
+`apBridgeService.js` — not gated on local/production like `demoMode`, since it must suppress the
+generator even during your own local real-session testing) gates `getDaysRaw`'s synthetic branch
+off entirely for real sessions; a day with no real punch instead feeds an empty session into the
+SAME real `evalDay()` every other day already uses, resolving to a genuine Absent. New
+`POLICY.attendanceStartDate` (`AP_ATTENDANCE_START_DATE`, optional `YYYY-MM-DD`, malformed values
+never trusted) additionally distinguishes "not tracked yet" from "genuinely absent" for a working
+day before the company's own pilot/go-live date — a new `'NR'` status (`SC`/`SN`/`stChip` entries
+added, `summ()`'s `attPct`/`base` calculation excludes it, never counted toward LOP/payable). A
+REAL punch is never hidden by this, even if it predates the start date — confirmed by a dedicated
+test.
+
+**Also fixed (same root cause family)**: `POLICY.payrollReady` (hardcoded `false` in
+`apBridgeService.js` — Payroll Phase 2 isn't built, so any ₹ figure shown today would be wrong)
+hides the Home screen's Payslip quick-action, the "My Payslip" view (shows a clear "not live yet"
+message if ever reached directly), and every LOP "≈ ₹X salary impact" estimate across Attendance
+Card/Home KPI/Analytics insights — the LOP DAY COUNT itself stays real and visible throughout.
+
+**New live-route local-store cleanup** (your own ask: "a live-route command, not a side script"):
+`GET /api/attendance/local-store/reset` (Owner-only, same `localStoreResetService.resetLocalStore()`
+the existing CLI script/test suite already prove correct — refuses without `AP_LOCAL_STORE=1`,
+refuses when `AP_KV_SQL_ENABLED=1`, dry-run by default, `?confirm=yes` performs a real reset with a
+full backup written first).
+
+**Tests**: 5 new tests in `check-attendance-payroll-bridge.js` (POLICY.realData/attendanceStartDate/
+payrollReady server-side injection, malformed-date fallback), 14 new tests appended to
+`check-attendance-payroll-reset-transactional.js` (the new route: owner-only, both refusal guards,
+dry-run default, real reset), and a new headless-browser suite
+`check-attendance-payroll-no-fake-attendance-ui.js` (14/14) covering every status transition
+(demo-default unchanged, real-no-start-date, NR-before/on/after-start-date boundary, real-punch-
+never-hidden, summ() exclusion, payrollReady on/off). 14 new/modified `demo-engine.js` patches
+added to the demo-sync whitelist (178/178 passing, byte-for-byte identical) — built this time using
+only the append-new-patch method throughout (never modifying an existing patch's text), after the
+Item C4 patch-chain lesson above; a genuine test-harness bug (missing `charset=utf-8` on the test
+HTTP server's responses, corrupting non-ASCII currency symbols in one assertion) was also found and
+fixed while building the UI suite.
+
+Still open from item C2: hooking a real `pay()`/payroll-math correctness pass for `'NR'` days is
+deliberately deferred (payslip is hidden this round, so the gap is moot until Payroll Phase 2,
+flagged in code rather than silently left incorrect). Item C3 (verify speed) is still pending
+before the final 3x gate + `pilot-candidate-1` retag.

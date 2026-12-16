@@ -316,13 +316,27 @@ async function buildTemplatedConsoleScript(hrEmail) {
     // Neither debugPunch nor localTest is emitted in the replacement string
     // below (same as before) - the Console is always HR-facing/desktop, so
     // both fields are correctly absent (falsy) there, never bridged.
-    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100\};/,
+    // NO-FAKE-ATTENDANCE FIX (item C2, 2026-12, direct instruction, live
+    // incident AR000356) - realData:true applies here too: the Console
+    // renders real employees' calendars/attendance via this SAME shared
+    // getDaysRaw(), so HR must never see a fabricated "Present" day for a
+    // period before an employee's own real punch history starts, same as
+    // the AttendX ESS bridge (apBridgeService.js's own comment). attendance
+    // StartDate (AP_ATTENDANCE_START_DATE) and payrollReady:false (Payroll
+    // Phase 2 not built) are bridged identically to that same file, for
+    // the same reasons - kept duplicated here (not a shared helper) only
+    // because this file already duplicates the rest of its own POLICY-
+    // building logic inline, matching its established pattern.
+    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
       ',demoMode:false,spoofMode:' + jsLiteral(realPolicy.spoofMode) + ',plAnnual:' + jsLiteral(realPolicy.plAnnual) + ',mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
       ',esicEE:' + jsLiteral(realPolicy.esicEeRate * 100) + ',esicER:' + jsLiteral(realPolicy.esicErRate * 100) +
       ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:' + jsLiteral(realPolicy.hrWhatsappNumber) + ',otMult:' + jsLiteral(realPolicy.otMultiplier) +
-      ',gpsMaxAccuracyM:' + jsLiteral(realPolicy.gpsMaxAccuracyM) + '};'
+      ',gpsMaxAccuracyM:' + jsLiteral(realPolicy.gpsMaxAccuracyM) +
+      ',realData:true,attendanceStartDate:' + jsLiteral(
+        process.env.AP_ATTENDANCE_START_DATE && /^\d{4}-\d{2}-\d{2}$/.test(process.env.AP_ATTENDANCE_START_DATE) ? process.env.AP_ATTENDANCE_START_DATE : null
+      ) + ',payrollReady:false};'
   );
 
   // SITES/ODA localStorage bug fix, widened to every real-backed variable

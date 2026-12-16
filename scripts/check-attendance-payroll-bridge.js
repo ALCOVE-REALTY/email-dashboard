@@ -350,6 +350,34 @@ async function main() {
       await policyService.updatePolicy({ gpsMaxAccuracyM: 100 }, 'owner@test.local'); // restore default for tests below
       return matches;
     });
+    console.log('='.repeat(70));
+    console.log('NO-FAKE-ATTENDANCE FIX (item C2, 2026-12, live incident AR000356) - POLICY.realData/attendanceStartDate/payrollReady');
+    console.log('='.repeat(70));
+    await checkAsync('POLICY.realData is always true for a real, bridged employee session - never the demo\'s own realData:false default', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.script.includes('realData:true') && !r.script.includes('realData:false');
+    });
+    await checkAsync('POLICY.attendanceStartDate is null when AP_ATTENDANCE_START_DATE is unset (no start-date distinction - every pre-punch working day is a real Absent, not a silently-hidden "no record")', async () => {
+      delete process.env.AP_ATTENDANCE_START_DATE;
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.script.includes('attendanceStartDate:null');
+    });
+    await checkAsync('POLICY.attendanceStartDate bridges a real, well-formed AP_ATTENDANCE_START_DATE value', async () => {
+      process.env.AP_ATTENDANCE_START_DATE = '2026-12-01';
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      delete process.env.AP_ATTENDANCE_START_DATE;
+      return r.script.includes('attendanceStartDate:"2026-12-01"');
+    });
+    await checkAsync('a malformed AP_ATTENDANCE_START_DATE is never trusted - falls back to null rather than silently misparsing a bad date', async () => {
+      process.env.AP_ATTENDANCE_START_DATE = 'not-a-date';
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      delete process.env.AP_ATTENDANCE_START_DATE;
+      return r.script.includes('attendanceStartDate:null');
+    });
+    await checkAsync('POLICY.payrollReady is false for a real, bridged employee session (Payroll Phase 2 isn\'t built yet) - never the demo\'s own payrollReady:true default', async () => {
+      const r = await apBridgeService.buildTemplatedEngineScript('E1');
+      return r.script.includes('payrollReady:false') && !r.script.includes('payrollReady:true');
+    });
 
     console.log('='.repeat(70));
     console.log('LIVE BUG FIX - SITES/ODA (and every other real-backed global) localStorage override, widened per direct instruction ("shob variable check koro, shudhu SITES/ODA na")');

@@ -46,6 +46,7 @@ New, added for this feature:
 - `AP_SQL_HOST`, `AP_SQL_PORT`, `AP_SQL_USER`, `AP_SQL_PASSWORD`, `AP_SQL_DATABASE` — the real MySQL connection (same `alcove_attendance` database as production will eventually use, IT confirmed no separate database is provisioned — the `pilot_ap_` prefix is what keeps pilot data isolated, not a separate database). Decision (2026-12): the app connects as Subhodeep's own existing MySQL user (IT is not provisioning a separate app-only user) — `AP_SQL_PASSWORD` lives only in the server's own environment, never logged, printed, or committed anywhere. **If this password is ever changed, Alcove Deploy's own environment must be updated to match at the same time**, or every SQL-backed request starts failing.
 - `AP_PILOT_EMPLOYEES` — **required** once `AP_PILOT_MODE=1`: comma-separated real employee codes (e.g. `E012,E034,E050`). While pilot mode is on, login (WhatsApp OTP / HR-generated one-time code) is refused for every employee NOT on this list, even though their Employee Data record is perfectly real and active (`src/attendancePayroll/employeeAuthService.js`). Leaving this unset/empty during the pilot means **no one can log in at all** — not a soft default, a hard structural gate.
 - `AP_TEST_WHATSAPP_ALLOWLIST` — optional, recommended defense-in-depth for the pilot: comma-separated phone numbers (any format). When set, a real WhatsApp OTP send only reaches numbers on this list — anyone else is silently skipped (`{ok:true, skipped:true}`, never treated as a failure). Setting this to the same pilot employees' own numbers as `AP_PILOT_EMPLOYEES` is a second, independent guard against a WhatsApp OTP ever reaching someone outside the pilot group. Unset (default): zero behavior change, every real employee's number is sent to as normal.
+- `AP_ATTENDANCE_START_DATE` — optional, `YYYY-MM-DD` (e.g. `2026-12-01`), recommended for the pilot: the date real attendance tracking actually starts. Any working day BEFORE this date with no real punch shows the employee "No attendance records before `<date>`" instead of a real Absent/LOP — without it, every pre-pilot working day with no punch is a genuine Absent (correct once tracking has truly started, but noisy/wrong for the period before go-live). A malformed value is never trusted — falls back to the no-start-date behavior rather than silently misparsing a bad date. A REAL punch is never hidden by this, even if it predates the start date. See `apBridgeService.js`'s own comment (item C2, 2026-12) for the live incident this fixed.
 
 **Must NEVER be set in production — local developer testing only:**
 - `AP_LOCAL_STORE` — when set to `1`, Attendance & Payroll's own data (shift rules, punches, leave, salary, etc.) is read/written to a local JSON file on disk instead of the real KV store, and a dev-only `/dev-login` bypass becomes reachable from localhost. This must be absent (or any value other than `1`) in every real deployment. The code double-checks this at request time as well, but it should never be relied on — simply never set this variable outside a developer's own machine.
@@ -175,6 +176,15 @@ run — they do NOT gate this retag.
   queryable via `v_audit_readable` once `AP_PILOT_MODE=1`. This closes before the 5 Jan
   parallel run (`ROADMAP.md` C24), built alongside Late/Grace/OT Phase 4's own
   approval-workflow rebuild (C22) to avoid reworking the same code twice.
+- **Payslip/salary-impact figures are hidden in the real ESS app** — `POLICY.
+  payrollReady` is hardcoded `false` in `apBridgeService.js` (not an env var) for
+  every real employee session: the Home screen's Payslip quick-action, the "My
+  Payslip" view, and every LOP "≈ ₹X salary impact" estimate (Attendance Card,
+  Home KPI, Analytics insights) are hidden/omitted — the LOP DAY COUNT itself
+  stays real and visible. This is deliberate, not a bug: real gross-salary
+  wiring (Payroll Phase 2) isn't built yet, so any ₹ figure shown today would be
+  wrong. Flip `payrollReady` to `true` in `apBridgeService.js` once Payroll
+  Phase 2 ships.
 
 ## Rollback
 

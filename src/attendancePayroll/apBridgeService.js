@@ -423,11 +423,12 @@ function neutralizeLocalStorageOverrides(src) {
 }
 
 // Builds the templated engine script for ONE logged-in employee -
-// substitutes ME/EMPS/PUNCHES (and, best-effort, LEAVES for THIS
-// employee's own department window) with real data; every other global
-// (HOL/HOLT/DEPTS/RV/POLICY/COAPP/LADJ/HRUSERS/WISH/AUDIT/SITES/ODA/ODR/
-// FACES) is still the demo's own fixture for now - see
-// PROGRESS_REPORT.md's own parity table for exactly which are bridged.
+// substitutes ME/EMPS/PUNCHES/LEAVES/HOL/HOLT/RV/SITES/ODA/ODR/FACES/
+// DEPTS/LADJ/PRIOR/POLICY with real data (RV/SITES only when something
+// real is actually configured, else the demo's own fixture is kept so
+// the engine never gets an empty/nonsensical array) - see this
+// function's own inline comments for which fields of each, and
+// PROGRESS_REPORT.md's own parity table for the full history.
 async function buildTemplatedEngineScript(empCode) {
   let src = fs.readFileSync(ENGINE_TEMPLATE_PATH, 'utf8');
 
@@ -612,14 +613,37 @@ async function buildTemplatedEngineScript(empCode) {
   // comment) - AP_LOCAL_STORE alone must never be trusted on its own.
   const localTestAllowed = apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
   const realPolicy = await policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY);
+  // NO-FAKE-ATTENDANCE FIX (item C2, 2026-12, direct instruction, live
+  // incident AR000356) - realData:true is injected for EVERY real,
+  // authenticated employee session, unconditionally (never gated on local/
+  // production like demoModeAllowed above) - it's what tells getDaysRaw()
+  // to never run the synthetic session generator for a day with no real
+  // punch, regardless of environment. attendanceStartDate (AP_ATTENDANCE_
+  // START_DATE, a simple deployment-time constant - no HR-editable UI yet,
+  // same posture as mpLop/cutoff/geoRadius's own already-accepted gap)
+  // additionally distinguishes "genuinely absent" from "not tracked yet"
+  // for a working day before the company's own pilot/go-live date. A
+  // malformed env value is never trusted - falls back to null (no start-
+  // date distinction, every pre-punch working day is treated as a real
+  // Absent) rather than silently misparsing a bad date.
+  const startDateRaw = process.env.AP_ATTENDANCE_START_DATE;
+  const attendanceStartDate = startDateRaw && /^\d{4}-\d{2}-\d{2}$/.test(startDateRaw) ? startDateRaw : null;
+  // payrollReady:false (Payroll Phase 2 isn't built yet, direct instruction,
+  // 2026-12) - hides the Payslip quick-action + every LOP "≈ ₹" salary-
+  // impact estimate in the real ESS app (the LOP DAY COUNT itself stays
+  // real and visible - only the monetary estimate, which needs real gross-
+  // salary wiring this codebase doesn't have yet, is hidden). A hardcoded
+  // literal, not an env var - flip to true once Payroll Phase 2 ships.
+  const payrollReady = false;
   src = src.replace(
-    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100\};/,
+    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
       ',demoMode:' + demoModeAllowed + ',debugPunch:' + debugPunchAllowed + ',localTest:' + localTestAllowed + ',spoofMode:' + jsLiteral(realPolicy.spoofMode) + ',plAnnual:' + jsLiteral(realPolicy.plAnnual) + ',mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
       ',esicEE:' + jsLiteral(realPolicy.esicEeRate * 100) + ',esicER:' + jsLiteral(realPolicy.esicErRate * 100) +
       ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:' + jsLiteral(realPolicy.hrWhatsappNumber) + ',otMult:' + jsLiteral(realPolicy.otMultiplier) +
-      ',gpsMaxAccuracyM:' + jsLiteral(realPolicy.gpsMaxAccuracyM) + '};'
+      ',gpsMaxAccuracyM:' + jsLiteral(realPolicy.gpsMaxAccuracyM) +
+      ',realData:true,attendanceStartDate:' + jsLiteral(attendanceStartDate) + ',payrollReady:' + payrollReady + '};'
   );
 
   src = neutralizeLocalStorageOverrides(src);

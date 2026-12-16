@@ -1269,4 +1269,36 @@ router.get('/console-refresh/:collection', async (req, res) => {
   res.status(400).json({ ok: false, error: 'Unknown collection' });
 });
 
+// LOCAL STORE RESET - live route (item C2, 2026-12, direct instruction: "a
+// live-route command, not a side script"). Same underlying
+// localStoreResetService.resetLocalStore() the CLI script (scripts/ap-
+// reset-transactional.js) already uses and this project's own test suite
+// already proves correct (check-attendance-payroll-reset-transactional.js)
+// - same safety guards (AP_LOCAL_STORE required, AP_KV_SQL_ENABLED refused,
+// Owner-only, dry-run by default, full backup written before any real
+// reset) - just reachable over HTTP instead of a terminal command, so the
+// owner can clear their own local test punches/leaves/etc. between manual
+// test passes without leaving the app.
+router.get('/local-store/reset', async (req, res) => {
+  const access = await gateOrReject(req, res);
+  if (!access) return;
+  if (!access.isOwner) return res.status(403).json({ error: 'Owner only' });
+  if (!apStore.isLocalStoreEnabled()) return res.status(400).json({ ok: false, error: 'Refusing: AP_LOCAL_STORE=1 is not set - this route only ever resets the LOCAL dev file store, never production Redis.' });
+  if (apStore.isKvSqlEnabled()) return res.status(400).json({ ok: false, error: 'Refusing: AP_KV_SQL_ENABLED=1 is set - the "local" store is routed through SQL test_ap_kv/test_ap_sets tables, not store.json; use docs/attendance-payroll/sql/000_drop_test_ap_tables.sql instead.' });
+  const path = require('path');
+  const localStoreResetService = require('./attendancePayroll/localStoreResetService');
+  const storePath = apStore.getLocalStorePath();
+  const backupDir = path.dirname(storePath);
+  const calibrationCsvPath = process.env.AP_CALIBRATION_CSV_PATH || path.join(backupDir, 'calibration.csv');
+  const yes = req.query.confirm === 'yes';
+  const result = localStoreResetService.resetLocalStore({ storePath, calibrationCsvPath, backupDir, dryRun: !yes });
+  res.json({
+    ok: true, dryRun: result.dryRun,
+    wouldClear: { valueKeys: result.plan.clearValueKeys, setKeys: result.plan.clearSetKeys },
+    kept: { valueKeys: result.plan.keepValueKeys, setKeys: result.plan.keepSetKeys },
+    backupPath: result.backupPath, calibrationCleared: result.calibrationCleared,
+    note: result.dryRun ? 'Dry run - nothing was deleted. Re-open this URL with ?confirm=yes to actually reset.' : 'Reset complete - a full backup was written first. Config (rule versions, holidays, policy, section access, departments) was never touched.'
+  });
+});
+
 module.exports = router;

@@ -21,6 +21,10 @@
 //      check-attendance-payroll-local-store.js).
 //   8. The CLI script with --yes performs a real reset against a throwaway
 //      file and prints the backup path.
+//   9. GET /api/attendance/local-store/reset (item C2, 2026-12) - the same
+//      reset reachable as a live route: Owner-only, refuses without
+//      AP_LOCAL_STORE=1, refuses when AP_KV_SQL_ENABLED=1, dry-run by
+//      default, ?confirm=yes performs the real reset.
 // Fully deterministic, zero real Redis/Sheets/Drive calls. Run with
 // `node scripts/check-attendance-payroll-reset-transactional.js`.
 require('dotenv').config({ path: '.env.local' });
@@ -245,6 +249,86 @@ async function main() {
   check('CLI --yes actually stripped CLEAR keys from the throwaway store file', !('ap-punch:abc1' in afterCliStore.values));
   check('CLI --yes kept KEEP keys in the throwaway store file', afterCliStore.values['ap-holiday:2026-01-26'] === sample.values['ap-holiday:2026-01-26']);
   check('CLI --yes cleared the throwaway calibration file', !fs.existsSync(cliCalPath));
+
+  // ---- 9. Live HTTP route GET /api/attendance/local-store/reset (item C2,
+  // 2026-12, direct instruction: "a live-route command, not a side
+  // script") - same underlying resetLocalStore() already proven correct
+  // above, reachable over HTTP instead of a terminal command. In-process
+  // (not execFileSync) since it calls the route handler directly - a
+  // dedicated throwaway store file + process.env overrides, restored
+  // afterward so nothing leaks into the rest of this file. ----
+  {
+    const express = require('express');
+    const attendancePayrollRoutes = require('../src/attendancePayrollRoutes');
+    const sectionAccessService = require('../src/attendancePayroll/sectionAccessService');
+    function findRouteHandler(router, method, routePath) {
+      for (const layer of router.stack) {
+        if (layer.route && layer.route.path === routePath && layer.route.methods[method]) {
+          return layer.route.stack[layer.route.stack.length - 1].handle;
+        }
+      }
+      throw new Error('route not found: ' + method + ' ' + routePath);
+    }
+    function fakeRes() {
+      return { statusCode: 200, _json: null, status(code) { this.statusCode = code; return this; }, json(obj) { this._json = obj; return this; } };
+    }
+    async function callRoute(email, query) {
+      const handler = findRouteHandler(attendancePayrollRoutes, 'get', '/local-store/reset');
+      const req = { body: {}, query: query || {}, params: {}, hrUser: { email: email || '' } };
+      const res = fakeRes();
+      await handler(req, res);
+      return { status: res.statusCode, body: res._json };
+    }
+
+    const routeStorePath = path.join(TMP_DIR, 'route', 'store.json');
+    const routeCalPath = path.join(TMP_DIR, 'route', 'calibration.csv');
+    fs.mkdirSync(path.dirname(routeStorePath), { recursive: true });
+    fs.writeFileSync(routeStorePath, JSON.stringify(sample), 'utf8');
+    fs.writeFileSync(routeCalPath, 'timestamp,empCode\n2026-01-01,E1\n', 'utf8');
+
+    const savedEnv = {
+      AP_LOCAL_STORE: process.env.AP_LOCAL_STORE, AP_LOCAL_STORE_PATH: process.env.AP_LOCAL_STORE_PATH,
+      AP_LOCAL_STORE_TEST_GUARD: process.env.AP_LOCAL_STORE_TEST_GUARD, AP_CALIBRATION_CSV_PATH: process.env.AP_CALIBRATION_CSV_PATH,
+      AP_KV_SQL_ENABLED: process.env.AP_KV_SQL_ENABLED
+    };
+    try {
+      process.env.AP_LOCAL_STORE_PATH = routeStorePath;
+      process.env.AP_LOCAL_STORE_TEST_GUARD = '1';
+      process.env.AP_CALIBRATION_CSV_PATH = routeCalPath;
+      process.env.AP_KV_SQL_ENABLED = '';
+
+      process.env.AP_LOCAL_STORE = '';
+      const refusedNoLocal = await callRoute(process.env.AP_OWNER_EMAIL);
+      check('route refuses (400) without AP_LOCAL_STORE=1', refusedNoLocal.status === 400 && /AP_LOCAL_STORE=1/.test(refusedNoLocal.body.error));
+
+      process.env.AP_LOCAL_STORE = '1';
+      process.env.AP_KV_SQL_ENABLED = '1';
+      const refusedSqlRoute = await callRoute(process.env.AP_OWNER_EMAIL);
+      check('route refuses (400) when AP_KV_SQL_ENABLED=1', refusedSqlRoute.status === 400 && /AP_KV_SQL_ENABLED=1/.test(refusedSqlRoute.body.error));
+      process.env.AP_KV_SQL_ENABLED = '';
+
+      const nonOwner = await sectionAccessService.upsertAccess({ email: 'full-reset@test.local', permission: 'Full access', active: true, by: process.env.AP_OWNER_EMAIL });
+      check('(setup) non-owner Full access test account created', nonOwner.ok === true);
+      const forbidden = await callRoute('full-reset@test.local');
+      check('route refuses (403, Owner only) for a non-owner Full access account', forbidden.status === 403 && forbidden.body.error === 'Owner only');
+
+      const mtimeBeforeDry = fs.statSync(routeStorePath).mtimeMs;
+      const dryRun = await callRoute(process.env.AP_OWNER_EMAIL);
+      check('route defaults to a dry run (no ?confirm=yes) - ok:true, dryRun:true', dryRun.status === 200 && dryRun.body.ok === true && dryRun.body.dryRun === true);
+      check('route dry run lists the real clear/keep keys from the plan', dryRun.body.wouldClear.valueKeys.includes('ap-punch:abc1') && dryRun.body.kept.valueKeys.includes('ap-holiday:2026-01-26'));
+      check('route dry run never touches the store file', fs.statSync(routeStorePath).mtimeMs === mtimeBeforeDry);
+
+      const realRun = await callRoute(process.env.AP_OWNER_EMAIL, { confirm: 'yes' });
+      check('route with ?confirm=yes performs a real reset - ok:true, dryRun:false, backupPath set', realRun.status === 200 && realRun.body.dryRun === false && !!realRun.body.backupPath);
+      const afterRouteStore = JSON.parse(fs.readFileSync(routeStorePath, 'utf8'));
+      check('route with ?confirm=yes actually stripped CLEAR keys from the store file', !('ap-punch:abc1' in afterRouteStore.values));
+      check('route with ?confirm=yes kept KEEP keys in the store file', afterRouteStore.values['ap-holiday:2026-01-26'] === sample.values['ap-holiday:2026-01-26']);
+      check('route with ?confirm=yes cleared the calibration file', !fs.existsSync(routeCalPath));
+      check('route with ?confirm=yes reports calibrationCleared:true', realRun.body.calibrationCleared === true);
+    } finally {
+      Object.keys(savedEnv).forEach((k) => { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; });
+    }
+  }
 
   // ---- The real store.json / calibration.csv are untouched by this whole suite ----
   const realStoreExistsAfter = fs.existsSync(REAL_STORE_FILE);
