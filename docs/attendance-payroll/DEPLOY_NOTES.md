@@ -81,30 +81,41 @@ or modified), backed up to `docs/backups/` first.
 These run against the disposable `test_ap_*` table prefix only (never
 `pilot_ap_*`/`ap_*`), reading the real `AP_SQL_*` credentials from
 `.env.local`. Each script independently refuses to run if its required
-env vars aren't exactly right (`REFUSING: ...`) — note the two scripts
-below use **different** gating vars (`AP_LOCAL_STORE` vs.
-`AP_KV_SQL_ENABLED`), each matching how that script resolves
-`test_ap_` without touching the other prefixes' own guards.
+env vars aren't exactly right (`REFUSING: ...`). All four commands below
+use the exact same 3 env vars, in the exact same order —
+`AP_KV_SQL_ENABLED=1`, `AP_SQL_TEST_MODE=1`, `AP_DB_TABLE_PREFIX=test_ap_`
+— so one copy-pasteable block works for every command here. Not every
+script actually checks all 3 (the schema-setup and connectivity scripts
+only gate on `AP_SQL_TEST_MODE`/`AP_DB_TABLE_PREFIX`; the suite runner
+and cleanup script also gate on `AP_KV_SQL_ENABLED`) — setting the extra
+var where it's unused is harmless, it's simply ignored.
 
-**1. One-off connectivity + round-trip check** (`scripts/ap-test-sql-connectivity.js` — gates on `AP_LOCAL_STORE=1`):
+**1. One-time schema setup** (`scripts/ap-new-sql-schema-setup.js` — idempotent, additive-only; run once before the suite runner against a fresh/incomplete database, safe to re-run any time after):
 ```powershell
-$env:AP_LOCAL_STORE='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'; $env:AP_PILOT_MODE=$null
+$env:AP_KV_SQL_ENABLED='1'; $env:AP_SQL_TEST_MODE='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'
+node scripts/ap-new-sql-schema-setup.js
+Remove-Item Env:\AP_KV_SQL_ENABLED,Env:\AP_SQL_TEST_MODE,Env:\AP_DB_TABLE_PREFIX -ErrorAction SilentlyContinue
+```
+
+**2. One-off connectivity + round-trip check** (`scripts/ap-test-sql-connectivity.js`):
+```powershell
+$env:AP_KV_SQL_ENABLED='1'; $env:AP_SQL_TEST_MODE='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'
 node scripts/ap-test-sql-connectivity.js
-Remove-Item Env:\AP_LOCAL_STORE,Env:\AP_DB_TABLE_PREFIX -ErrorAction SilentlyContinue
+Remove-Item Env:\AP_KV_SQL_ENABLED,Env:\AP_SQL_TEST_MODE,Env:\AP_DB_TABLE_PREFIX -ErrorAction SilentlyContinue
 ```
 
-**2. Full real-SQL suite run** (`scripts/ap-real-sql-suite-runner.js` — gates on `AP_KV_SQL_ENABLED=1`, **not** `AP_LOCAL_STORE`; the runner itself sets the narrower `AP_SQL_TEST_MODE` flag internally for each suite it spawns):
+**3. Full real-SQL suite run** (`scripts/ap-real-sql-suite-runner.js` — the runner itself also sets `AP_SQL_TEST_MODE` for each suite it spawns, and cleans `test_ap_*` before/after every suite automatically):
 ```powershell
-$env:AP_KV_SQL_ENABLED='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'; $env:AP_PILOT_MODE=$null
+$env:AP_KV_SQL_ENABLED='1'; $env:AP_SQL_TEST_MODE='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'
 node scripts/ap-real-sql-suite-runner.js
-Remove-Item Env:\AP_KV_SQL_ENABLED,Env:\AP_DB_TABLE_PREFIX -ErrorAction SilentlyContinue
+Remove-Item Env:\AP_KV_SQL_ENABLED,Env:\AP_SQL_TEST_MODE,Env:\AP_DB_TABLE_PREFIX -ErrorAction SilentlyContinue
 ```
 
-**3. Manual cleanup** (`scripts/ap-cleanup-test-sql.js` — same gating var as #2; the suite runner already cleans before/after every suite automatically, this is only for a manual/aborted run):
+**4. Manual cleanup** (`scripts/ap-cleanup-test-sql.js` — the suite runner already cleans before/after every suite automatically, this is only for a manual/aborted run):
 ```powershell
-$env:AP_KV_SQL_ENABLED='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'
+$env:AP_KV_SQL_ENABLED='1'; $env:AP_SQL_TEST_MODE='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'
 node scripts/ap-cleanup-test-sql.js
-Remove-Item Env:\AP_KV_SQL_ENABLED,Env:\AP_DB_TABLE_PREFIX -ErrorAction SilentlyContinue
+Remove-Item Env:\AP_KV_SQL_ENABLED,Env:\AP_SQL_TEST_MODE,Env:\AP_DB_TABLE_PREFIX -ErrorAction SilentlyContinue
 ```
 
 ## Pilot go-live checklist (consolidated, 2026-12-15)

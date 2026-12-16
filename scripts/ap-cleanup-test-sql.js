@@ -63,10 +63,20 @@ async function main() {
   // independent backstop beyond the AP_DB_TABLE_PREFIX guard above: even if
   // that guard were somehow bypassed, this query itself can never name a
   // pilot_ap_*/ap_* (production) table.
+  //
+  // 2026-12-15 fix: this used to have no TABLE_TYPE filter, so it also
+  // discovered this feature's own test_v_* SQL VIEWS (test_v_daily_attendance,
+  // test_v_monthly_muster, test_v_leave_summary, test_v_audit_readable -
+  // docs/attendance-payroll/sql/, scripts/ap-new-sql-schema-setup.js) and then
+  // attempted DELETE FROM on them below, which MySQL refuses for a
+  // non-trivial view (ER_NON_UPDATEABLE_TABLE or similar). AND TABLE_TYPE =
+  // 'BASE TABLE' restricts discovery to real tables only - a view's own
+  // rows live in its underlying base table(s), which are cleaned directly,
+  // so no cleanup coverage is lost by skipping the view itself.
   let tables;
   try {
     const [rows] = await pool.query(
-      "SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'test\\_ap\\_%' ORDER BY TABLE_NAME"
+      "SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'test\\_ap\\_%' AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME"
     );
     tables = rows.map((r) => r.name);
   } catch (err) {
