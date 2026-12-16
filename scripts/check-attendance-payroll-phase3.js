@@ -709,13 +709,44 @@ async function main() {
       return r.record.face.spoofSuspected === true;
     });
     advanceClock(70000);
-    await checkAsync('ENFORCE spoofMode: the same majority-vote fail now actually BLOCKS the punch with the liveness-specific message (not the identity-mismatch message), never a silent shadow flag', async () => {
+    await checkAsync('ENFORCE spoofMode, CONSISTENCY-BEFORE-BLOCK (2026-12): a single majority-vote fail no longer hard-blocks - it asks for a recheck instead (requiresRecheck, not the identity-mismatch message, never a silent shadow flag)', async () => {
       await policyService.updatePolicy({ spoofMode: 'enforce' }, 'owner@test.local');
+      stubbedPerFrame = [0.05, 0.08, 0.1];
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === false && r.requiresRecheck === true && r.error === 'Checking again — hold steady and look straight at the camera.';
+    });
+    await checkAsync('ENFORCE spoofMode: a SECOND consecutive majority-vote fail also still only asks for a recheck (2 of 3)', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      return r.ok === false && r.requiresRecheck === true && !r.requiresChallenge;
+    });
+    await checkAsync('ENFORCE spoofMode: the THIRD CONSECUTIVE majority-vote fail is the real, counted block with the liveness-specific message (not the identity-mismatch message), never a silent shadow flag', async () => {
+      const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      stubbedPerFrame = null;
+      await policyService.updatePolicy({ spoofMode: 'shadow' }, 'owner@test.local');
+      return r.ok === false && !r.requiresChallenge && !r.requiresRecheck && r.error === 'Please use your real face, not a photo/screen.';
+    });
+    // The 3 consecutive counted rejections above also correctly tripped the
+    // PRE-EXISTING, unrelated 3-spoof-per-day auto-block for E1 (proving it
+    // is genuinely unweakened by this redesign - see the dedicated PC4
+    // suite further down for the full proof). Unblock E1 here so the rest
+    // of this file's pre-existing tests, which assume E1 is never blocked,
+    // are unaffected.
+    await checkAsync('(cleanup) the 3 consecutive rejections above also auto-blocked E1 via the untouched 3-spoof-per-day mechanism - unblock before continuing', async () => {
+      const wasBlocked = await punchFlagService.isBlocked('E1');
+      const r = await punchFlagService.unblockEmployee('E1', 'full-p3@test.local');
+      return wasBlocked === true && r.ok === true && (await punchFlagService.isBlocked('E1')) === false;
+    });
+    advanceClock(70000);
+    await checkAsync('ENFORCE spoofMode: an intervening genuinely-live pass resets the consecutive-recheck counter - the next suspected attempt starts a fresh episode at recheck 1, not an immediate block', async () => {
+      await policyService.updatePolicy({ spoofMode: 'enforce' }, 'owner@test.local');
+      const good = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
+      if (!good.ok) return false;
+      advanceClock(70000);
       stubbedPerFrame = [0.05, 0.08, 0.1];
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });
       stubbedPerFrame = null;
       await policyService.updatePolicy({ spoofMode: 'shadow' }, 'owner@test.local');
-      return r.ok === false && !r.requiresChallenge && r.error === 'Please use your real face, not a photo/screen.';
+      return r.ok === false && r.requiresRecheck === true;
     });
     await checkAsync('a clearly-live score (every frame well above threshold) completes the punch with no suspicion at all - no challenge, face.challenge is null', async () => {
       const r = await punchService.recordPunch({ empCode: 'E1', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: E1_LIVE_FRAMES, antiSpoofFrames: DUMMY_SPOOF_FRAMES });

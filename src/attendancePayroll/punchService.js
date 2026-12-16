@@ -63,6 +63,38 @@ const REJECTION_AUDIT_GROUP = 'attendance-payroll-punch-rejections';
 const UNAUTHORIZED_FACE_MESSAGE = 'Unauthorized face found. Please check & try again.';
 const LIVENESS_FAIL_MESSAGE = 'Please use your real face, not a photo/screen.';
 const FRAME_QUALITY_MESSAGE = 'Move to a brighter area and look straight at the camera.';
+// CONSISTENCY-BEFORE-BLOCK (2026-12, direct instruction, false-reject
+// hardening) - a SINGLE passive-liveness majority-vote fail in spoofMode
+// 'enforce' no longer shows the scary identity-adjacent message immediately:
+// real calibration showed a genuinely live face can score low on one attempt
+// (camera angle, motion blur the frame-quality gate's brightness/contrast
+// check doesn't catch, a brief glare) without being an actual spoof. The
+// first SPOOF_RECHECK_LIMIT-1 consecutive suspected attempts ask for a fresh
+// recapture (requiresRecheck) instead - only CONSISTENT suspicion across
+// that many CONSECUTIVE attempts in a row returns the real LIVENESS_FAIL_
+// MESSAGE. This ONLY changes which message/flag the client sees: every
+// suspected attempt (recheck or final) is still counted/audited exactly as
+// before this redesign - the pre-existing 3-spoof-per-day auto-block, the
+// calibration-mode safety net, and the local-store-raised threshold are
+// UNCHANGED, never weakened (see check-attendance-payroll-phase3.js's
+// "3-spoof-per-day auto-block" section, which this redesign must keep
+// passing unmodified). Calibration mode (AP_LOCAL_STORE-only diagnostic
+// flow) deliberately bypasses the recheck softening entirely and always
+// gets the real verdict's message - it's a controlled test of the raw
+// algorithm, not a real employee's punch, and recordCalibrationAttempt's
+// own window already prevents it from ever actually counting toward a
+// block. Any non-suspected (or shadow-mode) outcome resets the counter.
+// Scope: ONLY the default 'ai' mode's passive majority vote - 'ai_strict'
+// already has its own, different mitigation (an active head-turn challenge)
+// and is deliberately untouched (see its own comment above). spoofMode
+// stays 'shadow' (never blocks at all) in real production by default - this
+// entire branch only ever runs when spoofMode is explicitly 'enforce'
+// (today, only via AP_FORCE_SPOOF_ENFORCE_LOCAL=1 locally, or a future
+// deliberate HR Shift Rules save).
+const SPOOF_RECHECK_MESSAGE = 'Checking again — hold steady and look straight at the camera.';
+const SPOOF_RECHECK_PREFIX = 'ap-spoof-recheck:';
+const SPOOF_RECHECK_LIMIT = 3; // Nth CONSECUTIVE suspected attempt is the real block
+const SPOOF_RECHECK_TTL_SECONDS = 180; // only an immediate retry sequence counts as "the same episode"
 
 // Face B - async SFace verify queue (2026-12, direct instruction). The
 // client sends 3 full JPEG frames from the SAME capture moment as the
@@ -142,6 +174,27 @@ async function shouldCountRejectionForAttempt(empCode, attemptId) {
     const got = await redis.set(ATTEMPT_DEDUP_PREFIX + empCode + ':' + attemptId, '1', { nx: true, ex: ATTEMPT_DEDUP_TTL_SECONDS });
     return got === 'OK' || got === true;
   } catch (err) { return true; }
+}
+
+// CONSISTENCY-BEFORE-BLOCK counter (see SPOOF_RECHECK_LIMIT's own comment
+// above) - returns the new CONSECUTIVE suspected-spoof count after this
+// attempt. No store available -> fails toward the existing, already-tested
+// safer behavior (treat as already at the limit, so the real block still
+// happens) rather than granting an unbounded free pass.
+async function trackSpoofRecheck(empCode) {
+  const redis = getClient();
+  if (!redis) return SPOOF_RECHECK_LIMIT;
+  try {
+    const key = SPOOF_RECHECK_PREFIX + empCode;
+    const n = await redis.incr(key);
+    if (n === 1 && typeof redis.expire === 'function') await redis.expire(key, SPOOF_RECHECK_TTL_SECONDS);
+    return n;
+  } catch (err) { return SPOOF_RECHECK_LIMIT; }
+}
+async function clearSpoofRecheck(empCode) {
+  const redis = getClient();
+  if (!redis) return;
+  try { await redis.del(SPOOF_RECHECK_PREFIX + empCode); } catch (err) { /* best-effort - a stale counter just means one extra recheck next time, never a missed block */ }
 }
 
 // CALIBRATION MODE SAFETY NET (2026-12, direct instruction, live incident -
@@ -339,6 +392,24 @@ function logFaceMatchLocal(empCode, faceResult, threshold) {
     `frame ${i}: ownDistance=${f.distance.toFixed(4)} nearestOther=${f.nearestOtherEmpCode || 'none'}(${f.nearestOtherDistance != null ? f.nearestOtherDistance.toFixed(4) : 'n/a'}) matched=${f.matched}`
   ).join(' | ');
   console.log(`[face-match] ${empCode}: threshold=${threshold} bestDistance=${faceResult.bestDistance.toFixed(4)} matched=${faceResult.matched} - ${frameLines}`);
+}
+
+// Local-only server console log for the passive-liveness/anti-spoof path
+// (2026-12, direct instruction, false-reject hardening) - prints every
+// per-frame MiniFASNet score vs. livenessMajorityThreshold, the frame-
+// quality brightness/contrast scores, the CONSECUTIVE suspected-spoof
+// recheck count (see SPOOF_RECHECK_LIMIT), and the final verdict. Gated
+// behind AP_DEBUG_PUNCH=1 (debugPunchEnabled(), NOT logFaceMatchLocal's
+// always-on-local behavior) - matches this round's own explicit ask,
+// never shown without that flag, never in production either way.
+function logLivenessLocal(empCode, { liveness, quality, policy, recheckCount, verdict }) {
+  if (!debugPunchEnabled()) return;
+  const perFrame = (liveness && liveness.perFrame) || [];
+  const passCount = perFrame.filter((s) => s >= policy.livenessMajorityThreshold).length;
+  const majorityNeeded = Math.ceil(perFrame.length / 2);
+  const frameScores = perFrame.map((s, i) => `f${i}=${s.toFixed(3)}`).join(' ');
+  const qualityScores = (quality && quality.scores || []).map((q, i) => `f${i}(b=${q.brightness.toFixed(1)},c=${q.contrast.toFixed(1)})`).join(' ');
+  console.log(`[liveness] ${empCode}: mode=${policy.livenessMode} threshold=${policy.livenessMajorityThreshold} passCount=${passCount}/${perFrame.length} needed=${majorityNeeded} avgScore=${liveness && liveness.avgScore != null ? liveness.avgScore.toFixed(3) : 'n/a'} scores=[${frameScores}] quality=[${qualityScores}] spoofMode=${policy.spoofMode} recheckCount=${recheckCount != null ? recheckCount : 'n/a'}/${SPOOF_RECHECK_LIMIT} verdict=${verdict}`);
 }
 
 // PUNCH SPEED, server side (2026-12, direct instruction, item 2e) - a plain
@@ -681,14 +752,35 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     if (spoofSuspected) {
       await logRejection(empCode, 'spoof_suspected_shadow', { avgScore: liveness.avgScore, passCount, frameCount: perFrame.length });
       if (policy.spoofMode === 'enforce') {
-        await auditFaceOutcome(empCode, 'rejected', 'spoof_suspected_shadow', { faceResult, liveness, threshold: policy.faceThreshold });
+        // Calibration mode always gets the real verdict's message (no
+        // recheck softening) - it's a controlled diagnostic of the raw
+        // algorithm, and recordCalibrationAttempt's own window already
+        // keeps it from ever counting toward the daily block below.
+        const recheckCount = calibrationModeActive ? SPOOF_RECHECK_LIMIT : await trackSpoofRecheck(empCode);
+        const isFinalInEpisode = recheckCount >= SPOOF_RECHECK_LIMIT;
+        // Reset the counter once an episode resolves (consistent or not) so
+        // the next attempt starts fresh, never stuck permanently at the limit.
+        if (isFinalInEpisode && !calibrationModeActive) await clearSpoofRecheck(empCode);
+        logLivenessLocal(empCode, { liveness, quality, policy, recheckCount, verdict: isFinalInEpisode ? 'blocked' : 'recheck' });
+        // Every suspected attempt is still counted/audited exactly as
+        // before this redesign - SPOOF_RECHECK_LIMIT only governs which
+        // MESSAGE the client sees, never whether the attempt counts toward
+        // the pre-existing 3-spoof-per-day auto-block.
+        await auditFaceOutcome(empCode, isFinalInEpisode ? 'rejected' : 'recheck', isFinalInEpisode ? 'spoof_suspected_shadow' : 'spoof_suspected_recheck', { faceResult, liveness, threshold: policy.faceThreshold });
         if (!calibrationModeActive && await shouldCountRejectionForAttempt(empCode, attemptId)) await punchFlagService.recordSpoofRejection(empCode, 'spoof_suspected_shadow');
+        if (!isFinalInEpisode) {
+          return { ok: false, requiresRecheck: true, error: SPOOF_RECHECK_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
+        }
         return { ok: false, error: LIVENESS_FAIL_MESSAGE, debug: buildDebugPayload({ faceResult, liveness }) };
       }
+      logLivenessLocal(empCode, { liveness, quality, policy, recheckCount: null, verdict: 'shadow_suspected' });
       // SHADOW MODE (default, 'shadow') - never blocks: face match +
       // location are still enforced normally below: only the suspicion
       // itself is non-blocking. The punch record is flagged further down,
       // once it's actually built.
+    } else {
+      logLivenessLocal(empCode, { liveness, quality, policy, recheckCount: null, verdict: 'pass' });
+      if (policy.spoofMode === 'enforce') await clearSpoofRecheck(empCode);
     }
   }
 
