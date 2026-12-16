@@ -334,7 +334,14 @@ async function previewRequest({ empCode, type, session, from, to }) {
 // takes `empName` as a plain input instead (same "never duplicate
 // Employee Data" reasoning as apOutdoorRequestsSqlService.createRequest)
 // - that lookup stays the caller's responsibility.
-async function createRequest({ empCode, empName, type, session, from, to, reason, workPlan, by }, checkSource) {
+// idOverride (2026-12, write-path wiring round) - when leaveRequestService.js
+// mirrors an already-created real (KV-backed) request into this SQL table,
+// the SQL row MUST carry the exact same id as the real record (decideRequest/
+// cancelRequest/resubmitRequest below all look a row up BY id) - this
+// module's own newId() would otherwise mint an unrelated id, silently
+// orphaning the mirror. Omitted (undefined), this generates its own id
+// exactly as before - a purely additive, backward-compatible parameter.
+async function createRequest({ empCode, empName, type, session, from, to, reason, workPlan, by, idOverride }, checkSource) {
   if (!REQUEST_TYPES.includes(type)) return { ok: false, error: 'Unknown leave type.' };
   if (!from || !to || from > to) return { ok: false, error: 'Enter a valid date range.' };
   const sess = session || 'full';
@@ -368,7 +375,7 @@ async function createRequest({ empCode, empName, type, session, from, to, reason
   }
 
   const capFlag = type === 'WFH' ? await wfhCapFlagFor(empCode, from, wdays, null) : null;
-  const id = newId();
+  const id = idOverride || newId();
   const appliedAt = Date.now();
   const pool = apSqlClient.getPool();
   const table = apSqlClient.tableName(TABLE);

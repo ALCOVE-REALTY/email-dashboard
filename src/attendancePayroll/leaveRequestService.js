@@ -9,6 +9,11 @@ const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const employeeService = require('../employeeService');
 const ruleVersionEngine = require('./ruleVersionEngine');
 const payCycleService = require('./payCycleService');
+const apSqlClient = require('./sql/apSqlClient');
+const apLeaveRequestsSqlService = require('./sql/apLeaveRequestsSqlService');
+// apDailyAttendanceRecomputeService is required LAZILY, inside decideRequest,
+// NOT here at module top - same circular-require hazard as punchService.js
+// (it requires attendanceEngine.js, which itself requires THIS file).
 
 const PREFIX = 'ap-leave-request:';
 const IDS_KEY = 'ap-leave-request-ids';
@@ -295,6 +300,22 @@ async function createRequest({ empCode, type, session, from, to, reason, workPla
     appliedAt: Date.now()
   };
   await saveRecord(record);
+  // SQL write-path wiring (2026-12, pilot source-of-truth) - same
+  // convention as punchService.recordPunch: a mirror write into
+  // ap_leave_requests/pilot_ap_leave_requests right after the real KV
+  // write succeeds, strictly AP_PILOT_MODE-gated (zero behavior change
+  // otherwise). idOverride keeps the SQL row's id identical to this real
+  // record's id, so decide/cancel/resubmit below can find it again. A SQL
+  // failure here fails the WHOLE request (no silent loss), matching the
+  // punch-save precedent.
+  if (apSqlClient.isPilotModeEnabled()) {
+    try {
+      await apLeaveRequestsSqlService.createRequest({ empCode, empName: emp.name, type, session: sess, from, to, reason, workPlan, by: by || empCode, idOverride: record.id }, 'leave-request');
+    } catch (err) {
+      console.error('[attendance-payroll] SQL mirror write failed for leave request', record.id, err);
+      return { ok: false, error: "Couldn't save your request — please try again." };
+    }
+  }
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'applied', before: null, after: record, source: by || empCode });
   return { ok: true, record };
 }
@@ -322,6 +343,25 @@ async function decideRequest(id, decision, by) {
     trail: record.trail.concat([{ s: decision, at: Date.now(), by: by || null }])
   });
   await saveRecord(updated);
+  // SQL write-path wiring (2026-12, pilot source-of-truth) - mirror the
+  // decision (same id as createRequest's own mirror write above), then
+  // trigger a daily-attendance recompute for the affected date range (only
+  // meaningful once the request is actually decided - a Pending request
+  // never affects attendance). Fail-closed on the SQL write itself (same
+  // "no silent loss" rule as punch-save); the recompute trigger is
+  // fire-and-forget, same as punchService's own wiring - a recompute
+  // failure never fails the decision response, only logged.
+  if (apSqlClient.isPilotModeEnabled()) {
+    try {
+      await apLeaveRequestsSqlService.decideRequest(id, decision, by);
+    } catch (err) {
+      console.error('[attendance-payroll] SQL mirror write failed for leave decide', id, err);
+      return { ok: false, error: "Couldn't save this decision — please try again." };
+    }
+    require('./sql/apDailyAttendanceRecomputeService').onLeaveOrOutdoorDecided(updated, 'leave-decide').catch((err) => {
+      console.error('[attendance-payroll] daily-attendance recompute failed after leave decide', id, err);
+    });
+  }
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'decided', before: record, after: updated, source: by || null });
   return { ok: true, record: updated };
 }
@@ -344,6 +384,17 @@ async function cancelRequest(id, by) {
     trail: record.trail.concat([{ s: 'Cancelled', at: Date.now(), by: by || null }])
   });
   await saveRecord(updated);
+  // SQL write-path wiring (2026-12) - a Pending (never-decided) request
+  // never affected attendance, so no recompute trigger here, only the
+  // mirror write (same fail-closed rule as above).
+  if (apSqlClient.isPilotModeEnabled()) {
+    try {
+      await apLeaveRequestsSqlService.cancelRequest(id, by);
+    } catch (err) {
+      console.error('[attendance-payroll] SQL mirror write failed for leave cancel', id, err);
+      return { ok: false, error: "Couldn't cancel this request — please try again." };
+    }
+  }
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'cancelled', before: record, after: updated, source: by || null });
   return { ok: true, record: updated };
 }
@@ -358,6 +409,16 @@ async function resubmitRequest(id, by) {
     trail: record.trail.concat([{ s: 'Resubmitted', at: Date.now(), by: by || null }])
   });
   await saveRecord(updated);
+  // SQL write-path wiring (2026-12) - back to Pending, same "no recompute
+  // needed yet" reasoning as cancelRequest above.
+  if (apSqlClient.isPilotModeEnabled()) {
+    try {
+      await apLeaveRequestsSqlService.resubmitRequest(id, by);
+    } catch (err) {
+      console.error('[attendance-payroll] SQL mirror write failed for leave resubmit', id, err);
+      return { ok: false, error: "Couldn't resubmit this request — please try again." };
+    }
+  }
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'resubmitted', before: record, after: updated, source: by || null });
   return { ok: true, record: updated };
 }
