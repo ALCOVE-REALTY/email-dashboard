@@ -2080,3 +2080,36 @@ Next: approval-rule verification tests (HOD's own request -> override approver; 
 needs-assignment list; approver-without-Manager-access safety case — now closed by construction
 since visibility is auto-derived, to be covered by a regression test instead of a runtime alert),
 then the final 3x gate and `pilot-candidate-1` retag.
+
+## Item C1 — false spoof reject, consistency-before-block, 2026-12-16 (direct instruction)
+
+Local-test video review found the passive liveness check's majority-vote fail hard-blocking a
+genuine real face on a single bad frame-set (angle, motion blur, a brief glare) in `spoofMode:
+'enforce'`. Fix (`punchService.js`, commit `511edc3`): the first 2 consecutive suspected attempts
+(per employee, short Redis-backed counter, `SPOOF_RECHECK_TTL_SECONDS=180`) now return
+`requiresRecheck` with a soft "Checking again — hold steady…" message instead of the scary
+identity-adjacent `LIVENESS_FAIL_MESSAGE`; only the 3rd consecutive suspected attempt in the same
+episode returns the real block message. Scope: only the default `'ai'` mode's passive majority
+vote — `'ai_strict'`'s active head-turn challenge is untouched.
+
+**Critical constraint, verified not weakened**: every suspected attempt — recheck or final — is
+still counted/audited exactly as before this change. The pre-existing 3-spoof-per-day auto-block,
+the calibration-mode safety net, and the local-store-raised threshold are unchanged (caught twice
+while building this: an earlier draft only counted the 3rd attempt, which would have silently
+required 9 bad attempts instead of 3 to trip the daily block — fixed before it ever reached a
+commit). Calibration mode bypasses the recheck softening entirely (always the real verdict,
+never counts toward a block) since it's a controlled diagnostic, not a real employee's punch.
+`check-attendance-payroll-phase3.js`: 262/262 passing, including a new "intervening genuinely-live
+pass resets the counter" test and an explicit cleanup step acknowledging that 3 consecutive test
+rejections also correctly trip the unrelated daily auto-block.
+
+**Client-side (`demo-engine.js`)**: new `result.requiresRecheck` handler mirrors the existing
+`requiresBetterLight` shape exactly — `CAM.tries` cancelled back out of the client's own
+sticky-reject window, frames/match state cleared, the soft message shown, camera loop restarted
+automatically. 1 new demo-sync patch added to the whitelist (162/162 passing, byte-for-byte
+identical).
+
+Still open from item C1: the 20-attempt real-face calibration table (needs the user's own device
+testing) and confirming production's `spoofMode` behavior matches `AP_FORCE_SPOOF_ENFORCE_LOCAL`'s
+semantics in the closing report. Items C2 (fake/demo data), C3 (verify speed), and C4 (label miss)
+are still pending before the final 3x gate + `pilot-candidate-1` retag.

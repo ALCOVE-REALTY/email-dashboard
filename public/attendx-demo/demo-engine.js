@@ -509,6 +509,18 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   const ring3=$('#fring');if(ring3)ring3.className='fring warn';
   const st3=$('#camst');if(st3){st3.textContent=result.error||'Face not clear — move to better light';st3.className='camst'}
   CAM.loop=true;faceLoop();return}
+ if(result&&result.requiresRecheck){
+  /* CONSISTENCY-BEFORE-BLOCK (2026-12, direct instruction, false-reject hardening) - a single
+     suspected-spoof frame-set never shows the scary "not a photo/screen" message: same client-side
+     shape as requiresBetterLight above (an invisible, automatic recapture, CAM.tries cancelled back
+     out of the client's OWN sticky-reject window). The server still separately counts every
+     suspected attempt toward its own 3-spoof-per-day auto-block regardless of this client-side
+     softening (see punchService.js's own comment) - this only changes what the employee sees. */
+  CAM.tries=Math.max(0,(CAM.tries||1)-1);
+  CAM.frames=[];CAM.sfaceFrames=[];CAM.match=null;CAM.lastCapture=0;CAM.done=false;
+  const ring3b=$('#fring');if(ring3b)ring3b.className='fring warn';
+  const st3b=$('#camst');if(st3b){st3b.textContent=result.error||'Checking again — hold steady and look straight at the camera.';st3b.className='camst'}
+  CAM.loop=true;faceLoop();return}
  if(result&&result.invalidNonce){
   /* FACE_SECURITY.md #4 (direct instruction, 2026-12) - a nonce problem is a network/replay-layer
      issue, never a face mismatch: shown immediately (never hidden behind the sticky 2-try window
