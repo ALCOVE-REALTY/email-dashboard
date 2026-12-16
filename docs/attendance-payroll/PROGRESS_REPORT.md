@@ -2113,3 +2113,30 @@ Still open from item C1: the 20-attempt real-face calibration table (needs the u
 testing) and confirming production's `spoofMode` behavior matches `AP_FORCE_SPOOF_ENFORCE_LOCAL`'s
 semantics in the closing report. Items C2 (fake/demo data), C3 (verify speed), and C4 (label miss)
 are still pending before the final 3x gate + `pilot-candidate-1` retag.
+
+## Item C4 — "Punch IN/OUT" label miss, remaining ESS spots, 2026-12-16 (direct instruction)
+
+6 genuinely employee-facing spots in `demo-engine.js` still said "Punch IN"/"Punch OUT" after the
+earlier Check-in/Check-out rename: the Face Verification header subtitle, the "already marked"/
+"first" toasts, both real/demo-path success toasts, the final success-overlay text, and the
+"Punch / Apply" quick-actions sheet's punch item label. Fixed all 6 to the dynamic
+`type==='IN'?'Check-in':'Check-out'` pattern already used elsewhere in the file (no new helper
+function, matching the existing inline-ternary convention). Confirmed out of scope and left
+unchanged, by design: the internal `log()` calls (write to the `AUDIT` trail, which `V.audit`'s
+own comment states is "Owner/Full access only", never shown to the employee) and the HR console's
+"Attendance (Punch IN/OUT) report" (explicitly `APP==='console'`-gated, an AttendX employee
+session can never reach it).
+
+New static gate test `check-attendance-payroll-ess-labels.js` (registered in
+`run-pre-push-checks.js`): scans `demo-engine.js` for any `Punch IN/OUT/In/Out` occurrence outside
+the 2 documented, allowlisted exceptions above — fails loudly on any new employee-facing miss.
+
+3 new/modified `demo-engine.js` patches added to the demo-sync whitelist (164/164 passing,
+byte-for-byte identical). **Process note**: building this patch update hit real breakage twice —
+an initial batch-replacement script wrongly modified an existing patch's OLD string (not its NEW
+string), silently corrupting the sequential patch chain in a way that the "anchor text is still
+present" per-patch check caught immediately once re-run; a follow-up fix then duplicated 2 fixes
+that had, it turned out, already landed via that same existing-patch modification, which the same
+check caught again as a now-stale/redundant anchor. Both were root-caused and fixed before commit;
+the final 164/164 clean run (including the full byte-for-byte identity check) is the actual proof
+of correctness here, not just syntax validity.
