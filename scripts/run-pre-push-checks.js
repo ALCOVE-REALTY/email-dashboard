@@ -150,6 +150,7 @@ const DETERMINISTIC_SUITES = [
   'check-attendance-payroll-sql-device-bindings.js',
   'check-attendance-payroll-sql-face-registrations.js',
   'check-attendance-payroll-sql-views.js',
+  'check-attendance-payroll-sql-write-path-punch.js',
   'check-attendance-payroll-sface-verify.js'
 ];
 // Headless Playwright UI checks (also deterministic/mocked - no real

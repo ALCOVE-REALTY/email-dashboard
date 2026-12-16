@@ -21,6 +21,18 @@ const payCycleService = require('./payCycleService');
 const punchFlagService = require('./punchFlagService');
 const sfaceVerifyQueueService = require('./sfaceVerifyQueueService');
 const faceRejectAuditService = require('./faceRejectAuditService');
+const apSqlClient = require('./sql/apSqlClient');
+const apPunchesSqlService = require('./sql/apPunchesSqlService');
+// apDailyAttendanceRecomputeService is required LAZILY (inside recordPunch,
+// at the actual call site below), NOT here at module top - it requires
+// attendanceEngine.js, which itself requires THIS file (punchService.js),
+// a real circular require. Requiring it eagerly here hands
+// attendanceEngine.js this module's still-INCOMPLETE module.exports (this
+// file hasn't finished executing yet), which left punchService.listForEmployee
+// undefined for every caller of attendanceEngine.js for the rest of the
+// process's life (found via the phase3 suite regressing from 258/258 to
+// 255/258 the moment this require was added at the top level - fixed by
+// moving it below, after every export this file defines already exists).
 
 const PREFIX = 'ap-punch:';
 const IDS_KEY = 'ap-punch-ids';
@@ -741,6 +753,26 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
     await auditFaceOutcome(empCode, 'under_review', 'faceapi_borderline', { faceResult, liveness, threshold: policy.faceThreshold });
   }
   await saveRecord(record);
+  // SQL write-path wiring (2026-12, pilot source-of-truth) - a ONE-TIME,
+  // audit-grade mirror of the punch's core facts into ap_punches/
+  // pilot_ap_punches, taken right here (before the SFace async flow below
+  // ever starts mutating record.sface) - NOT a live-updating mirror of
+  // SFace review state, which stays purely in the Redis/KV record above,
+  // untouched by this. Strictly pilot-mode-gated (AP_PILOT_MODE=1) - zero
+  // behavior change anywhere else. Direct instruction: MySQL commit first,
+  // then respond; a SQL failure here fails the WHOLE punch (no silent
+  // loss) rather than accepting a punch MySQL never actually recorded.
+  if (apSqlClient.isPilotModeEnabled()) {
+    try {
+      await apPunchesSqlService.saveRecord(record, 'punch');
+    } catch (err) {
+      console.error('[attendance-payroll] SQL mirror write failed for punch', record.id, err);
+      return { ok: false, error: "Couldn't save your punch — please try again." };
+    }
+    require('./sql/apDailyAttendanceRecomputeService').onPunchRecorded(record, 'punch').catch((err) => {
+      console.error('[attendance-payroll] daily-attendance recompute failed after punch', record.id, err);
+    });
+  }
   await clearFaceMismatches(empCode);
   timing.tSaveDone = Date.now();
 

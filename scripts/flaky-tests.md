@@ -1151,4 +1151,3 @@ Failed checks:
  - a genuine recovery (close -> open) triggers an immediate /events fetch, not just a pill update
 ======================================================================
 ```
-
