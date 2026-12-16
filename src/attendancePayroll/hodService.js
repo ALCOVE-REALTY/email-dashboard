@@ -30,6 +30,20 @@ async function activeEmployees() {
   return (employees || []).filter((e) => e.status === 'ACTIVE');
 }
 
+// ALL employees regardless of status - used only to tell "this HOD-1 code
+// never matched any employee record at all" apart from "it matches a REAL
+// employee record who has since gone INACTIVE" (2026-12, direct
+// instruction - the Department HODs console screen must say which one it
+// is, so HR knows whether to fix a typo or just update the employee's new
+// HOD). Every approval/routing function above this comment (hodOf/teamOf/
+// isManager) deliberately keeps using activeEmployees()/indexById() only -
+// an inactive HOD must still resolve to "no approver" for routing
+// purposes, this distinction is for HUMAN-READABLE reporting only.
+async function allEmployees() {
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  return employees || [];
+}
+
 function indexById(employees) {
   const map = new Map();
   employees.forEach((e) => map.set(e.employeeId, e));
@@ -71,36 +85,49 @@ async function isManager(empCode) {
 // department's employees have no resolvable HOD (blank/inactive/unknown
 // code - these fall back to HR for approvals).
 //
-// blankCount/issueCount (2026-12, Department HODs console redesign) -
-// missingCount's own two distinct sub-reasons, split out for the
-// console's own "No HOD: X employees" (neutral, blankCount - HOD-1 ID
-// simply never set) vs. "X HOD data issue(s)" (red, issueCount -
-// HOD-1 ID IS set but doesn't resolve to any current ACTIVE employee,
-// i.e. the same case listHodDataIssues() reports as 'hod_not_found') UI
-// badges. missingCount itself is kept, unchanged, as blankCount+
-// issueCount, so any existing caller reading only missingCount keeps
-// working exactly as before.
+// blankCount/notFoundCount/inactiveCount (2026-12, Department HODs console
+// redesign) - missingCount's own three distinct sub-reasons, split out
+// for the console's own badges: "No HOD: X employees" (neutral,
+// blankCount - HOD-1 ID simply never set), "X HOD data issue(s)" (red,
+// notFoundCount - HOD-1 ID IS set but doesn't match ANY employee record
+// at all, active or not - a typo/deleted code, the same case
+// listHodDataIssues() reports as 'hod_not_found'), and "HOD inactive -
+// update in Employee Data" (red, inactiveCount - HOD-1 ID matches a REAL
+// employee record who has since gone INACTIVE - self-healing once HR
+// updates that employee's own HOD-1 field, no override needed; same case
+// listHodDataIssues() reports as 'hod_inactive'). issueCount is kept,
+// unchanged, as notFoundCount+inactiveCount, and missingCount unchanged
+// as blankCount+issueCount, so any existing caller reading only
+// missingCount/issueCount keeps working exactly as before.
 async function listDepartmentHodSummary() {
   const employees = await activeEmployees();
   const idMap = indexById(employees);
+  const idMapAll = indexById(await allEmployees());
   const byDept = new Map();
   employees.forEach((e) => {
     const dept = (e.department || '').trim();
     if (!dept) return;
-    if (!byDept.has(dept)) byDept.set(dept, { name: dept, headcount: 0, hodCounts: new Map(), blankCount: 0, issueCount: 0 });
+    if (!byDept.has(dept)) byDept.set(dept, { name: dept, headcount: 0, hodCounts: new Map(), blankCount: 0, notFoundCount: 0, inactiveCount: 0 });
     const d = byDept.get(dept);
     d.headcount++;
     const hod = e.hodEmpCode && idMap.get(e.hodEmpCode);
-    if (!hod) { if (e.hodEmpCode) d.issueCount++; else d.blankCount++; return; }
+    if (!hod) {
+      if (!e.hodEmpCode) { d.blankCount++; return; }
+      const anyHod = idMapAll.get(e.hodEmpCode);
+      if (anyHod && anyHod.status !== 'ACTIVE') d.inactiveCount++; else d.notFoundCount++;
+      return;
+    }
     d.hodCounts.set(hod.employeeId, (d.hodCounts.get(hod.employeeId) || 0) + 1);
   });
   return Array.from(byDept.values())
     .map((d) => ({
       name: d.name,
       headcount: d.headcount,
-      missingCount: d.blankCount + d.issueCount,
+      missingCount: d.blankCount + d.notFoundCount + d.inactiveCount,
       blankCount: d.blankCount,
-      issueCount: d.issueCount,
+      issueCount: d.notFoundCount + d.inactiveCount,
+      notFoundCount: d.notFoundCount,
+      inactiveCount: d.inactiveCount,
       hods: Array.from(d.hodCounts.entries())
         .map(([empCode, teamSize]) => ({ empCode, name: (idMap.get(empCode) || {}).name || empCode, teamSize }))
         .sort((a, b) => b.teamSize - a.teamSize)
@@ -111,15 +138,25 @@ async function listDepartmentHodSummary() {
 // "Confusing data" report (direct instruction, item 7) - flagged for
 // Subhodeep, never auto-corrected or silently worked around:
 // - self_hod: an employee whose own HOD-1 ID is their own employee code.
-// - hod_not_found: an HOD-1 ID that doesn't match any currently ACTIVE
-//   employee (blank is NOT reported here - that's the normal, expected
-//   "HOD missing" fallback case, already visible via missingCount above;
-//   this is specifically a NON-blank code that still doesn't resolve).
+// - hod_not_found: an HOD-1 ID that doesn't match ANY employee record at
+//   all, active or not (blank is NOT reported here - that's the normal,
+//   expected "HOD missing" fallback case, already visible via
+//   missingCount above; this is specifically a NON-blank code that still
+//   doesn't resolve to any employee record - a typo or a deleted code).
+// - hod_inactive (2026-12, direct instruction) - an HOD-1 ID that DOES
+//   match a real employee record, but that record's own status is no
+//   longer ACTIVE. Distinct from hod_not_found so HR's own fix is
+//   obvious: update the AFFECTED employee's HOD-1 field in Employee
+//   Data, nothing to do on the (former) HOD's own record. Self-healing -
+//   once HR makes that edit, this stops being flagged on the next read,
+//   no override needed for this specific case (though HR may still
+//   choose one via Reporting Head Override meanwhile).
 // - cross_company_hod: a resolved HOD whose own Company differs from the
 //   employee's own Company.
 async function listHodDataIssues() {
   const employees = await activeEmployees();
   const idMap = indexById(employees);
+  const idMapAll = indexById(await allEmployees());
   const issues = [];
   employees.forEach((e) => {
     if (!e.hodEmpCode) return;
@@ -129,7 +166,12 @@ async function listHodDataIssues() {
     }
     const hod = idMap.get(e.hodEmpCode);
     if (!hod) {
-      issues.push({ type: 'hod_not_found', empCode: e.employeeId, name: e.name, department: e.department, hodEmpCode: e.hodEmpCode });
+      const anyHod = idMapAll.get(e.hodEmpCode);
+      if (anyHod && anyHod.status !== 'ACTIVE') {
+        issues.push({ type: 'hod_inactive', empCode: e.employeeId, name: e.name, department: e.department, hodEmpCode: anyHod.employeeId, hodName: anyHod.name });
+      } else {
+        issues.push({ type: 'hod_not_found', empCode: e.employeeId, name: e.name, department: e.department, hodEmpCode: e.hodEmpCode });
+      }
       return;
     }
     if (hod.company && e.company && hod.company !== e.company) {

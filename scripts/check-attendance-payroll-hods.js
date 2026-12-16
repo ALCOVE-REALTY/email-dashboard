@@ -57,7 +57,11 @@ const FAKE_EMPLOYEES = [
   { employeeId: 'SELF', name: 'Self Reporting Person', department: 'Weird', status: 'ACTIVE', company: 'Alcove Developers', hodEmpCode: 'SELF' },
   { employeeId: 'GHOST', name: 'Ghost Code Person', department: 'Weird', status: 'ACTIVE', company: 'Alcove Developers', hodEmpCode: 'NOBODY-999' },
   { employeeId: 'XC1', name: 'Cross Company Member', department: 'Weird', status: 'ACTIVE', company: 'Alcove Construction', hodEmpCode: 'FHOD' },
-  { employeeId: 'INACTIVE1', name: 'Left Already', department: 'MDO', status: 'INACTIVE', company: 'Alcove Developers', hodEmpCode: 'HD1' }
+  { employeeId: 'INACTIVE1', name: 'Left Already', department: 'MDO', status: 'INACTIVE', company: 'Alcove Developers', hodEmpCode: 'HD1' },
+  // hod_inactive (2026-12, direct instruction) - INACTIVE1 is a REAL employee
+  // record (just no longer ACTIVE), distinct from GHOST's truly-nonexistent
+  // 'NOBODY-999' code. ORPH1's own raw HOD-1 ID still points at INACTIVE1.
+  { employeeId: 'ORPH1', name: 'Orphaned Report', department: 'Weird', status: 'ACTIVE', company: 'Alcove Developers', hodEmpCode: 'INACTIVE1' }
 ];
 function fakeEmployeeData() { return { employees: FAKE_EMPLOYEES.slice() }; }
 
@@ -135,10 +139,15 @@ async function main() {
       const noHod = depts.find((d) => d.name === 'NoHod');
       return noHod.blankCount === 1 && noHod.issueCount === 0;
     });
-    await checkAsync('blankCount/issueCount split: Weird dept\'s GHOST has a non-blank HOD-1 ID that resolves to no ACTIVE employee - counted in issueCount (red "HOD data issue"), never blankCount', async () => {
+    await checkAsync('blankCount/issueCount split: Weird dept\'s GHOST has a non-blank HOD-1 ID that resolves to no employee record AT ALL - counted in issueCount (red "HOD data issue"), never blankCount', async () => {
       const depts = await hodService.listDepartmentHodSummary();
       const weird = depts.find((d) => d.name === 'Weird');
-      return weird.issueCount === 1 && weird.blankCount === 0;
+      return weird.issueCount === 2 && weird.blankCount === 0;
+    });
+    await checkAsync('notFoundCount/inactiveCount split (2026-12, hod_inactive): Weird dept\'s GHOST (truly nonexistent code) counts as notFoundCount 1, ORPH1 (reports to a REAL but now-INACTIVE employee) counts as inactiveCount 1 - issueCount still their sum (2)', async () => {
+      const depts = await hodService.listDepartmentHodSummary();
+      const weird = depts.find((d) => d.name === 'Weird');
+      return weird.notFoundCount === 1 && weird.inactiveCount === 1 && weird.issueCount === weird.notFoundCount + weird.inactiveCount;
     });
     await checkAsync('departments are sorted alphabetically by name', async () => {
       const depts = await hodService.listDepartmentHodSummary();
@@ -153,9 +162,18 @@ async function main() {
       const issues = await hodService.listHodDataIssues();
       return issues.some((i) => i.type === 'self_hod' && i.empCode === 'SELF');
     });
-    await checkAsync('hod_not_found flags GHOST (a non-blank HOD-1 ID matching no ACTIVE employee)', async () => {
+    await checkAsync('hod_not_found flags GHOST (a non-blank HOD-1 ID matching no employee record AT ALL, active or not)', async () => {
       const issues = await hodService.listHodDataIssues();
       return issues.some((i) => i.type === 'hod_not_found' && i.empCode === 'GHOST' && i.hodEmpCode === 'NOBODY-999');
+    });
+    await checkAsync('hod_inactive (2026-12, direct instruction) flags ORPH1, DISTINCT from hod_not_found - ORPH1\'s HOD-1 ID (INACTIVE1) matches a REAL employee record that has since gone INACTIVE, with that employee\'s own name surfaced for HR', async () => {
+      const issues = await hodService.listHodDataIssues();
+      const hit = issues.find((i) => i.empCode === 'ORPH1');
+      return hit && hit.type === 'hod_inactive' && hit.hodEmpCode === 'INACTIVE1' && hit.hodName === 'Left Already';
+    });
+    await checkAsync('ORPH1 is never ALSO reported as hod_not_found - each employee gets exactly one issue type', async () => {
+      const issues = await hodService.listHodDataIssues();
+      return issues.filter((i) => i.empCode === 'ORPH1').length === 1;
     });
     await checkAsync('cross_company_hod flags XC1 (resolves to FHOD, a DIFFERENT real Company)', async () => {
       const issues = await hodService.listHodDataIssues();

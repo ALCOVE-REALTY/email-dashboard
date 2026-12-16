@@ -139,13 +139,17 @@ async function isManager(empCode) {
 }
 
 // Employees HR should consider assigning an override for - the self-HOD/
-// hod-not-found cases hodService.listHodDataIssues() already detects,
-// MINUS anyone who already has a working override set (so the alert
-// clears once HR fixes it).
+// hod-not-found/hod-inactive cases hodService.listHodDataIssues() already
+// detects, MINUS anyone who already has a working override set (so the
+// alert clears once HR fixes it). hod_inactive is included here too
+// (2026-12, direct instruction) - the employee has no resolvable approver
+// RIGHT NOW regardless of why, exactly like self_hod/hod_not_found, even
+// though its own Department HODs console badge wording is distinct
+// ("HOD inactive - update in Employee Data") to point HR at the right fix.
 async function listOverrideCandidates() {
   const employees = await activeEmployees();
   const idMap = indexById(employees);
-  const issues = (await hodService.listHodDataIssues()).filter((i) => i.type === 'self_hod' || i.type === 'hod_not_found');
+  const issues = (await hodService.listHodDataIssues()).filter((i) => i.type === 'self_hod' || i.type === 'hod_not_found' || i.type === 'hod_inactive');
   const out = [];
   const seen = new Set();
   for (const issue of issues) {

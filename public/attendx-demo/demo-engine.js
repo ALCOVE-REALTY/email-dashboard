@@ -1748,8 +1748,9 @@ V.hrdash=()=>{const td=ymd(TODAY),ck=cycleOf(td);const rows=EMPS.map(e=>({e,d:ge
 function hodDeptFiltered(){const q=(S.hodDeptQ||'').toLowerCase();if(!q)return HODDEPTS;return HODDEPTS.filter(d=>d.name.toLowerCase().includes(q)||d.hods.some(h=>h.name.toLowerCase().includes(q)))}
 function hodDeptRow(d){const hodBadges=d.hods.length?d.hods.map(h=>`<span class="c ok" style="margin:2px 4px 2px 0">${h.name} · ${h.teamSize}</span>`).join(''):'<span class="muted">No real HOD yet</span>';
  const blankBadge=d.blankCount?`<a class="c warn" style="margin:2px 4px 2px 0;cursor:pointer" onclick="go('hodOverride')">No HOD: ${d.blankCount} employee${d.blankCount>1?'s':''}</a>`:'';
- const issueBadge=d.issueCount?`<a class="c bad" style="margin:2px 4px 2px 0;cursor:pointer" onclick="go('hodOverride')">${d.issueCount} HOD data issue${d.issueCount>1?'s':''}</a>`:'';
- return {name:d.name,headcount:d.headcount,badges:hodBadges+blankBadge+issueBadge};}
+ const issueBadge=d.notFoundCount?`<a class="c bad" style="margin:2px 4px 2px 0;cursor:pointer" onclick="go('hodOverride')">${d.notFoundCount} HOD data issue${d.notFoundCount>1?'s':''}</a>`:'';
+ const inactiveBadge=d.inactiveCount?`<a class="c bad" style="margin:2px 4px 2px 0;cursor:pointer" onclick="go('hodOverride')">HOD inactive — update in Employee Data (${d.inactiveCount} employee${d.inactiveCount>1?'s':''} affected)</a>`:'';
+ return {name:d.name,headcount:d.headcount,badges:hodBadges+blankBadge+issueBadge+inactiveBadge};}
 function hodDeptListBody(){const rows=hodDeptFiltered().map(hodDeptRow);
  return isM()?`<div class="hodl">${rows.map(r=>`<div class="hodr"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b>${r.name}</b><span class="muted" style="font-size:11.5px">${r.headcount} active</span></div><div style="font-size:12.5px;margin-top:4px">${r.badges}</div></div>`).join('')||'<div class="muted">No department matches your search</div>'}</div>`
  :`<div class="tw"><table><thead><tr><th>Department</th><th class="n">Active</th><th>Real HOD(s)</th></tr></thead><tbody>${rows.map(r=>`<tr><td><b>${r.name}</b></td><td class="n">${r.headcount}</td><td>${r.badges}</td></tr>`).join('')||'<tr><td colspan="3" class="muted">No department matches your search</td></tr>'}</tbody></table></div>`}
