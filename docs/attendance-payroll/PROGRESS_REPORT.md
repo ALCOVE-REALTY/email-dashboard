@@ -1821,3 +1821,44 @@ decide routes with server-side self-approval/non-approver 403s, the override-awa
 DEPTS data + real `act`/`coAct` decide calls, and this console screen for HR to actually set/
 clear an override. Screenshot taken for review (see chat). Next: SQL write-path wiring, then the
 final 3x gate and `pilot-candidate-1` retag.
+
+## Item 3, 2 small follow-up gaps closed, 2026-12-16
+
+A status review before starting SQL write-path wiring found 2 real gaps in the otherwise-complete
+Item 3 work, both now fixed:
+
+1. **ESS "Reporting line" subtitle was static**: `V.org`'s subtitle always read "Your leave, WFH &
+   attendance requests go to your HOD" regardless of who the real approver actually is. Now reads
+   "...go to {approver's real name}" when one resolves (override-aware, via the same `up=l1Of(ME)`
+   the chain display already uses), or "...need a reporting head assigned" when none does - the
+   existing "Reporting manager not set - contact HR" line in the chart body still covers that case
+   too, so nothing is duplicated.
+2. **No alert for an override whose TARGET later went inactive**: `effectiveApproverService.
+   listOverrideCandidates()` only ever scanned `hodService.listHodDataIssues()`'s raw-sheet
+   self-HOD/HOD-not-found cases - an employee whose own raw HOD-1 data is perfectly fine, but
+   whose HR-set override now points at someone inactive, was never flagged anywhere for HR to
+   notice, even though `effectiveApproverOf()` was already correctly resolving them to "no
+   approver" (`reason: 'override_inactive'`). Fixed: `listOverrideCandidates()` now also scans
+   `listOverrides()` for exactly this case and adds a new, distinct issue type
+   (`type: 'override_inactive'`), deduped against the first loop so an employee is never listed
+   twice. The console's `hovIssueLabel()` shows this as "Reporting head inactive - reassign",
+   distinct from "Reports to themselves" / "Reporting head not found" - per the original spec,
+   since HR is replacing a pick they already made, not making a first one.
+
+New test in `check-attendance-payroll-manager-wiring.js` (31/31): overrides MW-EMP2 (whose own
+raw HOD-1, MW-HOD1, is perfectly valid - never flagged by `listHodDataIssues()`) directly onto the
+inactive MW-LEFTHOD fixture, confirms `listOverrideCandidates()` now surfaces it with the new
+`override_inactive` type, then clears the override and confirms MW-EMP2's real MW-HOD1 approver
+is restored (it's reused by later tests in the same file with its normal approver relationship).
+
+2 new `demo-engine.js` patches added to the demo-sync whitelist (157/157 passing, including the
+final byte-for-byte-identical check): the dynamic subtitle, and the new `hovIssueLabel` branch.
+
+Agent 2 relaunched in its existing worktree (`worktree-agent-ade94eb7f960380a2`) to finish item D's
+remainder (Shift Rules/HR-role/user-management silent-catch sites in `apConsoleBridgeWrite.js`)
+and build item E (SFace-missing-template vs genuine-mismatch detection + a "Needs face re-upload"
+surface for HR + a worker cold-start/preload investigation) - both now pilot-blocking per direct
+instruction, order changed to E before D, must land before the `pilot-candidate-1` retag.
+
+Next: SQL write-path wiring (punch-save, leave/WFH/outdoor/comp-off decide, rule-version change,
+nightly recompute), then merge Agent 2's finished work, then the final 3x gate and retag.

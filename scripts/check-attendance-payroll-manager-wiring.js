@@ -131,6 +131,22 @@ async function main() {
       const eff = await effectiveApproverService.effectiveApproverOf('MW-BADHOD');
       return eff.empCode === null && eff.reason === 'override_inactive';
     });
+    await checkAsync('listOverrideCandidates surfaces an override whose TARGET went inactive even when the employee\'s own raw HOD-1 data is fine (distinct type override_inactive)', async () => {
+      const apStore = require('../src/attendancePayroll/apStore');
+      const redis = apStore.getClient();
+      // MW-EMP2's raw HOD-1 (MW-HOD1) is perfectly valid - hodService.listHodDataIssues()
+      // never flags it - so this exercises the SEPARATE override-target-went-inactive
+      // path, not the self_hod/hod_not_found one MW-BADHOD/MW-SELFHOD already cover.
+      await redis.set('ap-hod-override:MW-EMP2', JSON.stringify({ hodEmpCode: 'MW-LEFTHOD', hodName: 'Left Hod', setBy: 'hr@test.local', setAt: new Date().toISOString() }));
+      const eff = await effectiveApproverService.effectiveApproverOf('MW-EMP2');
+      const cands = await effectiveApproverService.listOverrideCandidates();
+      const found = cands.find((c) => c.empCode === 'MW-EMP2');
+      // Clean up immediately - MW-EMP2 is used later with its real MW-HOD1 approver.
+      await redis.del('ap-hod-override:MW-EMP2');
+      const effAfter = await effectiveApproverService.effectiveApproverOf('MW-EMP2');
+      return eff.reason === 'override_inactive' && Boolean(found) && found.type === 'override_inactive'
+        && effAfter.empCode === 'MW-HOD1';
+    });
     await checkAsync('clearOverride resets MW-SELFHOD back to its raw (unresolvable) HR data', async () => {
       const cleared = await effectiveApproverService.clearOverride('MW-SELFHOD', 'hr@test.local');
       const eff = await effectiveApproverService.effectiveApproverOf('MW-SELFHOD');

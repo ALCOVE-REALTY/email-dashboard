@@ -143,8 +143,11 @@ async function isManager(empCode) {
 // MINUS anyone who already has a working override set (so the alert
 // clears once HR fixes it).
 async function listOverrideCandidates() {
+  const employees = await activeEmployees();
+  const idMap = indexById(employees);
   const issues = (await hodService.listHodDataIssues()).filter((i) => i.type === 'self_hod' || i.type === 'hod_not_found');
   const out = [];
+  const seen = new Set();
   for (const issue of issues) {
     // Skip only if the override actually RESOLVES - a broken override
     // (target gone inactive since it was set) is exactly as unresolved
@@ -153,6 +156,30 @@ async function listOverrideCandidates() {
     const eff = await effectiveApproverOf(issue.empCode);
     if (eff.empCode) continue;
     out.push(issue);
+    seen.add(issue.empCode);
+  }
+  // Separately (direct instruction) - an override HR already set, whose
+  // TARGET has since gone inactive. The employee's own raw HOD-1 data may
+  // be perfectly fine (so hodService.listHodDataIssues() never flags
+  // them at all), but the override itself now resolves to nothing. This
+  // needs its own distinct alert ("Reporting head inactive - reassign"),
+  // not the generic self-HOD/not-found wording above, since HR is being
+  // asked to REPLACE a pick they already made, not make a first-time one.
+  const overrides = await listOverrides();
+  for (const ov of overrides) {
+    if (seen.has(ov.empCode)) continue;
+    const eff = await effectiveApproverOf(ov.empCode);
+    if (eff.empCode || eff.reason !== 'override_inactive') continue;
+    const me = idMap.get(ov.empCode);
+    out.push({
+      type: 'override_inactive',
+      empCode: ov.empCode,
+      name: (me && me.name) || ov.empName,
+      department: me && me.department,
+      hodEmpCode: ov.hodEmpCode,
+      hodName: ov.hodName
+    });
+    seen.add(ov.empCode);
   }
   return out;
 }

@@ -1277,7 +1277,7 @@ V.reportees=()=>{const team=S.role==='hr'?EMPS:myTeam();
 V.org=()=>{const oc=(e,cls,tag)=>`<div class="oc ${cls||''}"><div class="av">${ini(e.name)}</div><div><b>${e.name}</b><div class="muted" style="font-size:11.5px">${e.desig}</div><div class="muted" style="font-size:11px">${e.dept}</div>${tag?`<span class="c teal" style="margin-top:3px">${tag}</span>`:''}</div></div>`;
  if(S.role==='hr')return `<div class="card"><h3>Organisation · department heads</h3><div class="sub">HODs with manager access approve their department's leave, WFH and Comp-off credits — final approval</div><div class="grid g3 mt">${DEPTS.map(d=>{const h=d.hod&&emp(d.hod);const mem=EMPS.filter(e=>e.dept===d.name&&e.id!==d.hod);return `<div class="rqc" style="margin:0"><div class="row" style="justify-content:space-between"><b>${d.name}</b>${d.mgr&&h?'<span class="c ok">Manager access</span>':'<span class="c grey">No manager access</span>'}</div><div style="margin:8px 0">${h?oc(h,'self','HOD'):'<span class="muted">HOD not set — requests go to HR</span>'}</div><div class="muted" style="font-size:12px">${mem.length} member(s): ${mem.map(e=>e.name.split(' ')[0]).join(', ')||'—'}</div></div>`}).join('')}</div></div>`;
  const self=emp(ME),up=l1Of(ME),up2=up?l1Of(up.id):null,down=S.role==='mgr'?myTeam():[];
- return `<div class="card"><h3>Reporting line</h3><div class="sub">Your leave, WFH & attendance requests go to your HOD</div><div class="org">
+ return `<div class="card"><h3>Reporting line</h3><div class="sub">${up?`Your leave, WFH & attendance requests go to ${up.name}`:'Your leave, WFH & attendance requests need a reporting head assigned'}</div><div class="org">
  ${up2?`<div class="lvt">HOD</div><div class="lvl">${oc(up2,'','Approver')}</div><div class="vline"></div>`:''}
  ${up?`<div class="lvt">HOD</div><div class="lvl">${oc(up,'','Approver')}</div><div class="vline"></div>`:'<div class="muted mb">Reporting manager not set — contact HR</div>'}
  <div class="lvt">Self</div><div class="lvl">${oc(self,'self',hasMgr(ME)?'HOD · '+myDepts().join(', '):'')}</div>
@@ -1962,7 +1962,7 @@ V.deviceMgmt=()=>{const F=S.dm,rows=dmFiltered(),depts=[...new Set(DEVROWS.map(r
    "pick a new reporting head" control is a plain <select> over HODOV_EMPS,
    same pattern V.hods's own addDept() already uses for "pick an employee". */
 function hovFiltered(){const q=(S.hov.q||'').toLowerCase();if(!q)return HODOV_CANDIDATES;return HODOV_CANDIDATES.filter(c=>c.empCode.toLowerCase().includes(q)||(c.name||'').toLowerCase().includes(q))}
-function hovIssueLabel(t){return t==='self_hod'?'Reports to themselves':t==='hod_not_found'?'Reporting head not found':t}
+function hovIssueLabel(t){return t==='self_hod'?'Reports to themselves':t==='hod_not_found'?'Reporting head not found':t==='override_inactive'?'Reporting head inactive — reassign':t}
 V.hodOverride=()=>{const cands=hovFiltered();
  return `<div class="card"><div class="hd"><div><h3>Reporting Head Override</h3><div class="sub">Who approves this employee's leave, WFH, outdoor & comp-off requests when HR data alone can't say</div></div></div>
  ${HODOV_CANDIDATES.length?`<div class="note mb" style="border-color:var(--red,#c0392b)"><b>${HODOV_CANDIDATES.length} employee${HODOV_CANDIDATES.length>1?'s need':' needs'} a reporting head assigned</b> — their requests have nowhere to go until HR picks one below.</div>`:`<div class="note mb">No unresolved reporting-head cases right now.</div>`}
