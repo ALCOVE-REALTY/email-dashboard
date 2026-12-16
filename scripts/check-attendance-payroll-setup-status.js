@@ -4,6 +4,18 @@
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
 
+// Self-provide a test-only key (2026-12, root-caused after this suite flaked
+// in the full gate - see scripts/flaky-tests.md's entry for this file,
+// 2026-12-16T07:20:02.042Z) - a git worktree does not inherit untracked
+// files like .env.local from the main checkout, so AP_FACE_ENCRYPTION_KEY
+// can be missing here even though this suite's own faces/2-of-2 assertions
+// call the real faceTemplateService.registerFace (which needs it for
+// AES-256-GCM template encryption). Matches the same ||= convention already
+// used by check-attendance-payroll-phase2.js, check-attendance-payroll-
+// phase3.js, check-attendance-payroll-sface-verify.js, check-attendance-
+// payroll-console-write-bridge.js and check-attendance-payroll-bridge.js.
+process.env.AP_FACE_ENCRYPTION_KEY = process.env.AP_FACE_ENCRYPTION_KEY || 'test-only-face-key-for-setup-status-suite';
+
 let pass = 0, fail = 0;
 const failures = [];
 function check(label, condition) {
