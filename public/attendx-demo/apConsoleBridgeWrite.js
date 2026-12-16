@@ -1131,14 +1131,14 @@
       return postJson('/api/attendance/hod-overrides/' + encodeURIComponent(empCode), { hodEmpCode: hodEmpCode });
     }).then(function () {
       return refreshHodOverrides();
-    }).then(function () { render(); }).catch(function () {});
+    }).then(function () { render(); }).catch(onWriteFailure);
   }
   function hovReset(empCode) {
     runButtonAction(function () {
       return fetch('/api/attendance/hod-overrides/' + encodeURIComponent(empCode), { method: 'DELETE' }).then(parseJsonOrThrow);
     }).then(function () {
       return refreshHodOverrides();
-    }).then(function () { render(); }).catch(function () {});
+    }).then(function () { render(); }).catch(onWriteFailure);
   }
   window.hovSave = hovSave;
   window.hovReset = hovReset;

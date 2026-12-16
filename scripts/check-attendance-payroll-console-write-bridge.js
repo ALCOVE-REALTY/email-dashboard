@@ -1576,19 +1576,23 @@ async function main() {
       const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendx-demo', 'apConsoleBridgeWrite.js'), 'utf8');
       const totalCatchOnWriteFailure = (src.match(/\.catch\(onWriteFailure\)/g) || []).length;
       const fregSaveCallsOnWriteFailure = /FREG\.photo = null; onWriteFailure\(err\); \}\);/.test(src);
-      // 30 = the 21 sites from the original WIP commit (leave/comp-off/LADJ/
-      // ODA/outdoor/shift-rules/holidays/office-locations) + the 9 genuinely
-      // new sites this round fixed (pinHere, setPol x2, setHrRole, toggleHr,
-      // addHr, faceDel, dmConfirmReset, flagAction). fregSave is checked
-      // separately above (its catch calls onWriteFailure(err) alongside its
-      // own FREG.photo cleanup, not a bare `.catch(onWriteFailure)`).
-      return totalCatchOnWriteFailure === 30 && fregSaveCallsOnWriteFailure;
+      // 32 = the 21 sites from the original WIP commit (leave/comp-off/LADJ/
+      // ODA/outdoor/shift-rules/holidays/office-locations) + the 9 sites
+      // fixed in the item-D-remainder round (pinHere, setPol x2, setHrRole,
+      // toggleHr, addHr, faceDel, dmConfirmReset, flagAction) + 2 more found
+      // during the post-merge regression gate (hovSave/hovReset, the Item 3
+      // "Reporting Head Override" writes - same silent-swallow bug class,
+      // introduced after item D's own round, so not caught until this exact
+      // count assertion flagged the drift). fregSave is checked separately
+      // above (its catch calls onWriteFailure(err) alongside its own
+      // FREG.photo cleanup, not a bare `.catch(onWriteFailure)`).
+      return totalCatchOnWriteFailure === 32 && fregSaveCallsOnWriteFailure;
     });
-    await checkAsync('the deliberately-untouched READ-ONLY refresh catches (refreshRv/refreshHol/refreshSites/refreshMatchingPolicy/refreshMiscPolicy/refreshAudit, the wrapGo nav-refreshes, wrapRestore, applyAuditFilter) are still bare no-ops - a failed refresh after an already-successful write must never show the misleading "Couldn\'t save" toast', async () => {
+    await checkAsync('the deliberately-untouched READ-ONLY refresh catches (refreshRv/refreshHol/refreshSites/refreshMatchingPolicy/refreshMiscPolicy/refreshAudit, the wrapGo nav-refreshes incl. deviceMgmt/flaggedPunches/hodOverride, wrapRestore, applyAuditFilter) are still bare no-ops - a failed refresh after an already-successful write must never show the misleading "Couldn\'t save" toast', async () => {
       const fs = require('fs');
       const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendx-demo', 'apConsoleBridgeWrite.js'), 'utf8');
       const bareCatchCount = (src.match(/\.catch\(function \(\) \{\}\)/g) || []).length;
-      return bareCatchCount === 17; // 16 real read-only refresh sites + 1 literal mention of this exact text inside onWriteFailure's own explanatory comment
+      return bareCatchCount === 18; // 17 real read-only refresh sites (incl. wrapGo's deviceMgmt/flaggedPunches/hodOverride nav-refreshes, added after the original "16" count) + 1 literal mention of this exact text inside onWriteFailure's own explanatory comment
     });
 
     console.log('\n' + pass + ' passed, ' + fail + ' failed');
