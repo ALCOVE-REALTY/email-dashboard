@@ -2,14 +2,17 @@
 // call sites from the retag's own handoff list (2026-12, pilot
 // source-of-truth round): outdoorRequestService.js's new mirror writes
 // (createRequest/decideRequest) + recompute trigger, coLedgerService's
-// decideCoCredit recompute trigger (deliberately NO SQL data mirror yet -
-// see coLedgerService.js's own top-of-file comment for why), and
-// ruleVersionEngine.js's new recompute trigger on saveShift/savePolicy/
-// setAssignment (bulkAssign is covered for free - it only ever calls
-// setAssignment in a loop). Fully deterministic - every SQL/recompute
-// function is stubbed here, same convention as
-// check-attendance-payroll-sql-write-path-punch.js/-leave.js. Run with
-// `node scripts/check-attendance-payroll-sql-write-path-remainder.js`.
+// decideCoCredit recompute trigger (deliberately NO SQL DATA mirror yet -
+// see coLedgerService.js's own top-of-file comment for why) PLUS its
+// separate SQL AUDIT mirror (added 2026-12, direct instruction - every
+// comp-off decision must be auditable via v_audit_readable even while the
+// credit data itself still lives only in Upstash, so deferring the full
+// ap_comp_off data mirror to Phase 4 stays safe), and ruleVersionEngine.js's
+// new recompute trigger on saveShift/savePolicy/setAssignment (bulkAssign
+// is covered for free - it only ever calls setAssignment in a loop). Fully
+// deterministic - every SQL/recompute function is stubbed here, same
+// convention as check-attendance-payroll-sql-write-path-punch.js/-leave.js.
+// Run with `node scripts/check-attendance-payroll-sql-write-path-remainder.js`.
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
 
@@ -45,18 +48,21 @@ async function main() {
   const coLedgerService = require('../src/attendancePayroll/coLedgerService');
   const apOutdoorRequestsSqlService = require('../src/attendancePayroll/sql/apOutdoorRequestsSqlService');
   const apDailyAttendanceRecomputeService = require('../src/attendancePayroll/sql/apDailyAttendanceRecomputeService');
+  const apAuditSqlService = require('../src/attendancePayroll/sql/apAuditSqlService');
 
   const origOutdoorCreate = apOutdoorRequestsSqlService.createRequest;
   const origOutdoorDecide = apOutdoorRequestsSqlService.decideRequest;
   const origOnLeaveOrOutdoorDecided = apDailyAttendanceRecomputeService.onLeaveOrOutdoorDecided;
   const origOnCompOffDecided = apDailyAttendanceRecomputeService.onCompOffDecided;
   const origOnRuleVersionChanged = apDailyAttendanceRecomputeService.onRuleVersionChanged;
+  const origAuditLog = apAuditSqlService.logSettingsAudit;
 
   let outdoorCreateCalls = [];
   let outdoorDecideCalls = [];
   let outdoorRecomputeCalls = [];
   let coRecomputeCalls = [];
   let ruleVersionRecomputeCalls = [];
+  let auditLogCalls = [];
   let outdoorCreateShouldThrow = false;
   let outdoorDecideShouldThrow = false;
 
@@ -82,10 +88,13 @@ async function main() {
     ruleVersionRecomputeCalls.push({ effectiveFrom, empCodes: empCodes.slice(), checkSource });
     return [];
   };
+  apAuditSqlService.logSettingsAudit = async (group, entry) => {
+    auditLogCalls.push({ group, entry });
+  };
 
   function resetCalls() {
     outdoorCreateCalls = []; outdoorDecideCalls = []; outdoorRecomputeCalls = [];
-    coRecomputeCalls = []; ruleVersionRecomputeCalls = [];
+    coRecomputeCalls = []; ruleVersionRecomputeCalls = []; auditLogCalls = [];
     outdoorCreateShouldThrow = false; outdoorDecideShouldThrow = false;
   }
 
@@ -191,6 +200,46 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('SQL AUDIT mirror (not the comp-off DATA itself, which stays deferred) - every decideCoCredit decision must reach v_audit_readable');
+    console.log('='.repeat(70));
+
+    await checkAsync('AP_PILOT_MODE unset (default) - decideCoCredit NEVER calls the SQL audit mirror (zero behavior change, Upstash-only as today)', async () => {
+      delete process.env.AP_PILOT_MODE;
+      resetCalls();
+      const r = await coLedgerService.decideCoCredit('WR1', addDays(MON, 7), 'Approved', 'hr@test.local');
+      return r.ok === true && auditLogCalls.length === 0;
+    });
+
+    await checkAsync('AP_PILOT_MODE=1 - decideCoCredit(Approved) ALSO mirrors the SAME decision into apAuditSqlService under the AP comp-off audit group', async () => {
+      process.env.AP_PILOT_MODE = '1';
+      resetCalls();
+      const r = await coLedgerService.decideCoCredit('WR1', addDays(MON, 8), 'Approved', 'hr@test.local');
+      const call = auditLogCalls[0];
+      return r.ok === true && auditLogCalls.length === 1
+        && call.group === 'attendance-payroll-co-approval'
+        && call.entry.action === 'decided'
+        && call.entry.source === 'hr@test.local'
+        && call.entry.after.empCode === 'WR1' && call.entry.after.date === addDays(MON, 8) && call.entry.after.st === 'Approved';
+    });
+
+    await checkAsync('AP_PILOT_MODE=1 - decideCoCredit(Rejected) also mirrors into the SQL audit log, decision recorded as Rejected', async () => {
+      process.env.AP_PILOT_MODE = '1';
+      resetCalls();
+      const r = await coLedgerService.decideCoCredit('WR1', addDays(MON, 9), 'Rejected', 'hr@test.local');
+      return r.ok === true && auditLogCalls.length === 1 && auditLogCalls[0].entry.after.st === 'Rejected';
+    });
+
+    await checkAsync('AP_PILOT_MODE=1 - a SQL audit-mirror failure never fails the decision response (fire-and-forget, best-effort)', async () => {
+      process.env.AP_PILOT_MODE = '1';
+      resetCalls();
+      apAuditSqlService.logSettingsAudit = async () => { throw new Error('simulated SQL audit failure'); };
+      let r;
+      try { r = await coLedgerService.decideCoCredit('WR1', addDays(MON, 10), 'Approved', 'hr@test.local'); }
+      finally { apAuditSqlService.logSettingsAudit = async (group, entry) => { auditLogCalls.push({ group, entry }); }; }
+      return r.ok === true;
+    });
+
+    console.log('='.repeat(70));
     console.log('SQL write-path wiring - rule-version change (recompute trigger, correct affected-empCode resolution)');
     console.log('='.repeat(70));
 
@@ -254,6 +303,7 @@ async function main() {
     apDailyAttendanceRecomputeService.onLeaveOrOutdoorDecided = origOnLeaveOrOutdoorDecided;
     apDailyAttendanceRecomputeService.onCompOffDecided = origOnCompOffDecided;
     apDailyAttendanceRecomputeService.onRuleVersionChanged = origOnRuleVersionChanged;
+    apAuditSqlService.logSettingsAudit = origAuditLog;
     if (origPilotMode === undefined) delete process.env.AP_PILOT_MODE; else process.env.AP_PILOT_MODE = origPilotMode;
   }
 

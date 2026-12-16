@@ -162,6 +162,20 @@ run — they do NOT gate this retag.
    path always sends a photo — see `FACE_SECURITY.md`/`faceTemplateService.
    registerFace`'s own comment on `photoJpeg`).
 
+### Known pilot limitations (accepted, with their own closing condition)
+
+- **Comp-off credit data is NOT yet in MySQL** — `coLedgerService.js` still reads/writes
+  comp-off credits (amount, expiry, FIFO usage) only via the real production Upstash
+  store; `apCompOffSqlService.js` (the `ap_comp_off` table's CRUD layer) exists and is
+  tested in isolation but is deliberately NOT wired into `coLedgerService.js` yet — see
+  `ROADMAP.md`'s C24. **Accepted for the pilot on one condition**: every comp-off
+  *decision* (who approved/rejected, when, for which employee/date) IS fully auditable
+  in SQL from day one of the pilot — `coLedgerService.js`'s `decideCoCredit` mirrors
+  every decision into `apAuditSqlService` (group `attendance-payroll-co-approval`),
+  queryable via `v_audit_readable` once `AP_PILOT_MODE=1`. This closes before the 5 Jan
+  parallel run (`ROADMAP.md` C24), built alongside Late/Grace/OT Phase 4's own
+  approval-workflow rebuild (C22) to avoid reworking the same code twice.
+
 ## Rollback
 
 Since this feature is fully additive (new routes, new views, new Redis

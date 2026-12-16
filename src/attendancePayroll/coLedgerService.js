@@ -35,6 +35,7 @@ const leaveRequestService = require('./leaveRequestService');
 // the user as an open item rather than forcing a mismatched write.
 const apSqlClient = require('./sql/apSqlClient');
 const apDailyAttendanceRecomputeService = require('./sql/apDailyAttendanceRecomputeService');
+const apAuditSqlService = require('./sql/apAuditSqlService');
 
 const CO_LEDGER_LOOKBACK_DAYS = 90;
 const APPROVAL_PREFIX = 'ap-co-approval:';
@@ -126,15 +127,28 @@ async function decideCoCredit(empCode, date, decision, by) {
   const record = { st: decision, by: by || null, on: payCycleService.ymd(new Date()) };
   await saveCoApproval(empCode, date, record);
   // SQL write-path wiring (2026-12) - recompute trigger only, see this
-  // file's own top-of-file comment for why there is no SQL data mirror
-  // here yet. Fire-and-forget, same convention as every other recompute
-  // trigger - never fails the decision response, only logged.
+  // file's own top-of-file comment for why there is no SQL DATA mirror
+  // (an `ap_comp_off` row for the credit itself) here yet. Fire-and-forget,
+  // same convention as every other recompute trigger - never fails the
+  // decision response, only logged.
   if (apSqlClient.isPilotModeEnabled()) {
     apDailyAttendanceRecomputeService.onCompOffDecided(empCode, date, 'co-decide').catch((err) => {
       console.error('[attendance-payroll] daily-attendance recompute failed after comp-off decision', empCode, date, err);
     });
   }
-  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'decided', before, after: Object.assign({ empCode, date }, record), source: by || null });
+  const auditEntry = { action: 'decided', before, after: Object.assign({ empCode, date }, record), source: by || null };
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, auditEntry);
+  // Every comp-off DECISION (who decided what, when, approved vs rejected)
+  // is auditable in SQL even while the credit DATA itself still lives only
+  // in Upstash (above) - this is the one condition that makes deferring
+  // the full ap_comp_off data mirror to Phase 4 safe: an HR/owner can
+  // always answer "who approved/rejected this comp-off and when" via
+  // v_audit_readable, in pilot, before that larger mirror lands. Mirrors
+  // settingsAuditLog's own call exactly; best-effort, never fails the
+  // decision response (apAuditSqlService.logSettingsAudit never throws).
+  if (apSqlClient.isPilotModeEnabled()) {
+    apAuditSqlService.logSettingsAudit(AUDIT_GROUP, auditEntry).catch(() => {});
+  }
   return { ok: true, record };
 }
 
