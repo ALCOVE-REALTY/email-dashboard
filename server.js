@@ -15,6 +15,7 @@ const insuranceRoutes = require('./src/insuranceRoutes');
 const attendancePayrollRoutes = require('./src/attendancePayrollRoutes');
 const attendxRoutes = require('./src/attendxRoutes');
 const { registerDevLogin } = require('./src/attendancePayroll/devLogin');
+const faceRecognitionWorkerPool = require('./src/attendancePayroll/faceRecognitionWorkerPool');
 const hrAuth = require('./src/hrAuth');
 const hrUserStore = require('./src/hrUserStore');
 const emailService = require('./src/emailService');
@@ -763,6 +764,18 @@ if (!process.env.VERCEL) {
   // itself on whichever click happens to be first after a (re)start or a
   // cache expiry.
   employeeService.getEmployeeData().catch(() => {});
+  // FACE B WORKER-POOL COLD-START FIX (2026-12, direct instruction,
+  // investigated after the AR000356 incident) - faceRecognitionWorkerPool.
+  // init() lazily spawns POOL_SIZE worker_threads on the FIRST real
+  // recognizeFace() call, and each worker loads+runs the YuNet/SFace ONNX
+  // models once before reporting ready (faceRecognitionWorker.js's own
+  // warmUp()) - both meaningfully slower than a warm run. Left lazy, that
+  // whole cost would land on whichever employee's punch happens to be first
+  // after a (re)start. Triggered here instead, in the background, same
+  // "never blocks startup, never throws" convention as sheetsAuth.
+  // warmSheetsClient()/employeeService.getEmployeeData() above - by the
+  // time a real punch arrives, the pool is already warm.
+  faceRecognitionWorkerPool.init().catch(() => {});
 }
 
 module.exports = app;

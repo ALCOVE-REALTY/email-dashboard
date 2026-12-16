@@ -1151,3 +1151,22 @@ Failed checks:
  - a genuine recovery (close -> open) triggers an immediate /events fetch, not just a pill update
 ======================================================================
 ```
+
+## check-attendance-payroll-setup-status.js
+Flaked on 2026-12-16T07:20:02.042Z - failed once, passed on a lone solo retry.
+```
+Using a local in-memory fake Upstash store (http://127.0.0.1:64995) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+======================================================================
+setupStatusService.todayStatus - starts at zero, never fabricates leave-opening-balance
+======================================================================
+[ok] with nothing set up yet: 0 locations (not ok), 0/2 faces, 0/2 assignments, 0/2 leave opening balance
+[ok] one office location added -> officeLocations.count=1, ok=true
+Fatal error: Error: AP_FACE_ENCRYPTION_KEY is not configured
+    at requireKey (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\.claude\worktrees\agent-ade94eb7f960380a2\src\attendancePayroll\cryptoUtil.js:12:19)
+    at Object.encryptJson (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\.claude\worktrees\agent-ade94eb7f960380a2\src\attendancePayroll\cryptoUtil.js:21:15)
+    at encryptDescriptor (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\.claude\worktrees\agent-ade94eb7f960380a2\src\attendancePayroll\faceTemplateService.js:72:21)
+    at Object.registerFace (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\.claude\worktrees\agent-ade94eb7f960380a2\src\attendancePayroll\faceTemplateService.js:304:24)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async main (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\.claude\worktrees\agent-ade94eb7f960380a2\scripts\check-attendance-payroll-setup-status.js:88:5)
+Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c, line 94
+```

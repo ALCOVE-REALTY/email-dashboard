@@ -1676,6 +1676,150 @@ New regression guard: `scripts/check-attendance-payroll-punch-perf-ui.js`, regis
 
 New `docs/attendance-payroll/FACE_SECURITY.md` section: "Punch performance budget" (tap→camera <0.7s, tap→verified <2s), written as a rule that any new check must join the parallel path, never a further sequential await.
 
+## Agent 2 — Items D (remainder) + E (built from scratch), 2026-12-16, pilot-blocking
+
+Picked up from WIP commit `1aa228d` (item D partial, untested). Coordinator
+reversed the original order mid-task (E before D, both pilot-blocking, must
+both be gate-clean before `pilot-candidate-1` is retagged) - E's own
+"restart-safe queue" sub-piece (10-min forced-retry redesign) was already
+done separately (`dd83f04`) and was NOT touched/redone here.
+
+### Item E, part 1+3 — SFace missing-template detection + worker-pool preload
+
+Root cause (AR000356 live incident, already written up earlier in this
+file under "AR000356"/"SFace"): an employee registered before SFace
+existed has a face-api descriptor but **no SFace descriptor at all** -
+every SFace check for them structurally cannot pass, since there is
+nothing to compare against. This was silently treated the same as a
+genuine mismatch/flag, which is misleading HR.
+
+| Change | File | Keno |
+|---|---|---|
+| `verifySfaceBestOfN`'s existing no-template error now also returns `noTemplate: true` | `src/attendancePayroll/faceTemplateService.js` | Gives the queue a structural signal to distinguish "nothing to compare against" from "compared and it didn't match". |
+| `runVerification` checks `matchResult.noTemplate` and finalizes as `status:'no_template', reason:'sface_no_template'` instead of `under_review`/`sface_error` | `src/attendancePayroll/sfaceVerifyQueueService.js` | `punchFlagService` and the "N under review" badge both already key strictly on `status === 'under_review'` - no changes needed there, the new status is naturally never flagged/counted. |
+| Boot-time `faceRecognitionWorkerPool.init().catch(() => {})`, same block as `sheetsAuth.warmSheetsClient()`/`employeeService.getEmployeeData()` | `server.js` | Confirmed REAL (not speculative) cold-start cost: `init()` is purely lazy (spawns `worker_threads` only on first `recognizeFace()` call), and each worker's own `warmUp()` does a real dummy ONNX inference to force-load both the YuNet and SFace models before reporting ready - a genuine first-job latency hit, unrelated to the missing-template bug but plausibly contributing to the same incident's timeout symptoms. Mirrors the exact existing "warm up in background, never block startup, never throw" pattern already used for Sheets/employee-data warmup. |
+
+**Gap found, deliberately NOT fixed (out of scope per coordinator instruction):**
+`sfaceVerifyQueueService.startTicking()` is exported but, confirmed via a
+repo-wide grep, **never called anywhere** - including `server.js`. This
+predates this round (`dd83f04` added the retry/timeout redesign inside
+the tick loop but never wired a call to start it), so the periodic
+sweep/retry/timeout backstop from that commit may never actually run in
+production. Flagging for a human to pick up separately - not touched here
+since the coordinator explicitly said the restart-safe queue piece is
+done and should not be redone.
+
+Test coverage: `scripts/check-attendance-payroll-sface-verify.js` gained
+3 new assertions (SF3's no-template punch is accepted and marked
+`no_template`/`sface_no_template`, never appears in Flagged Punches /
+"N under review", and `verifySfaceBestOfN` itself reports
+`noTemplate:true`) plus 2 new assertions for the preload (server.js
+requires `faceRecognitionWorkerPool` and calls `.init().catch(...)` at
+boot - static source checks only, `init()` itself is never actually
+invoked in this suite, which would spawn real `worker_threads`/load real
+ONNX models). 34/34 passed standalone.
+
+### Item E, part 2 — "Needs face re-upload" surfacing
+
+HR needs to see which employees have no SFace template, to ask them to
+re-register (auto-generates an SFace descriptor from the new photo, via
+the existing registration flow - confirmed in `faceTemplateService.js`).
+
+Found that the demo-engine-based "AttendX" console
+(`apConsoleBridgeService`/`apBridgeService.buildFaces`) already has this
+**fully built and tested** - a "Re-register needed" tag plus a filter
+checkbox on its own Face Registration screen, sourced from `sfaceOk`.
+That work was NOT duplicated.
+
+**Judgment call** (not product-specified, documenting per instruction):
+the hand-built production console (`public/js/attendance-payroll.js` +
+`attendancePayrollRoutes.js`'s `GET /faces`) was missing the equivalent,
+so it was added there, on the SAME Face Registration screen
+(`apFacesList`/`renderFacesList`) - matching the other console's own
+precedent (same screen is where HR already manages face templates per
+employee) rather than inventing a new screen. Deliberately visually
+distinct from Flagged Punches (different color/wording, explicit "this is
+not a security flag" text) since it is a data-migration gap, not a
+suspected-spoof case.
+
+- `GET /faces` now also returns `sfaceOk` per employee.
+- `renderFacesList` shows a per-employee "Needs face re-upload" badge plus
+  a summary hint line when any employee needs it.
+
+Test coverage: `scripts/check-attendance-payroll-phase2.js` gained 3 new
+assertions (sfaceOk:false/true for no-photo vs photo-backed registrations,
+plus a static check that `renderFacesList` keys its badge off
+`item.sfaceOk`). 116/116 passed standalone.
+
+### Item D (remainder) — apConsoleBridgeWrite.js silent-catch cleanup
+
+`1aa228d` already fixed the leave/comp-off/LADJ/ODA/holidays/office-
+locations/shift-rules sites. This commit found and fixed every REMAINING
+genuine write-wrapping silent `.catch(function () {})`, using the same
+`onWriteFailure` pattern (console.error + "Couldn't save — please try
+again" toast): `wrapPinHere`, `wrapFregSave`, `apConfirmFaceDel`,
+`wrapSetPol` (both branches), `wrapSetHrRole`/`wrapToggleHr`/`wrapAddHr`,
+`dmConfirmReset`, `flagAction`.
+
+Deliberately left untouched (read-only refresh-after-already-successful-
+write, per `1aa228d`'s own rule): `applyAuditFilter`, `wrapGo`'s 3
+nav-refreshes, `wrapRestore`'s 6 refreshes, the 6 boot-time refreshes - a
+failed refresh never means the write itself failed.
+
+Verified via grep: 30 `catch(onWriteFailure)` sites total (21 from
+`1aa228d` + 9 new), 17 remaining `catch(function () {})` sites (16
+genuine read-only refreshes + 1 comment-text mention) - both counts now
+locked in as permanent regression guards.
+
+Test coverage: `scripts/check-attendance-payroll-console-write-bridge.js`
+had **zero existing tests for `onWriteFailure`** despite testing other
+parts of this file - added 2 genuine failure-injection behavioral tests
+(forcing a real 500 on `addHol()`'s and `flagAction('CW1','clear')`'s
+underlying routes and confirming the toast fires + nothing is locally or
+server-side mutated on failure) plus the 30/17 static regression guards.
+107/107 passed standalone; OK as part of the full gate.
+
+### Test-infra judgment call — worktree-missing `AP_FACE_ENCRYPTION_KEY`
+
+While gating, found 3 attendance-payroll suites crashed/flaked purely
+because this worktree's `.env.local` lacks `AP_FACE_ENCRYPTION_KEY` (a
+git worktree doesn't inherit untracked files from the main checkout) -
+unlike several sibling suites that already self-provide a test-only key.
+Fixed `check-attendance-payroll-console-write-bridge.js` (crashed
+outright, needed for Item D's own new tests),
+`check-attendance-payroll-bridge.js` (crashed outright on its
+`sfaceOk` assertions), and `check-attendance-payroll-setup-status.js`
+(flaked once in the full gate - see its entry in `scripts/flaky-tests.md`)
+by adding the same `process.env.AP_FACE_ENCRYPTION_KEY = process.env
+.AP_FACE_ENCRYPTION_KEY || '<test-only key>'` line already used by 2 other
+suites. None of these are behavior changes - purely test-environment
+self-sufficiency, zero risk, same existing convention.
+
+### Full gate result
+
+`node scripts/run-pre-push-checks.js`: 91 of 99 suites OK. The remaining
+8 failures are confirmed pre-existing and unrelated to Items D/E (none
+touch attendance-payroll/faces/server.js/apConsoleBridgeWrite.js):
+`check-drive-templates.js` (null-reference in Drive-mock query capture),
+`check-reminders.js`/`check-whatsapp-engine.js` (missing
+`CLAUDE_MODEL_MAIN`/Google service-account credentials in this worktree),
+`check-workflow-v2-lock.js`/`check-workflow-v2-phase3.js` (workflow-route
+assertion failures, unrelated domain), `check-subh-panel-ui.js`/
+`check-wi-regression-smoke-ui.js` (unrelated UI timeouts),
+`check-attendance-payroll-org-ui.js` (the script file itself doesn't
+exist - a stale `UI_CHECKS` entry, pre-existing). All consistent with
+this worktree's incomplete `.env.local`/missing `service-account.json`
+rather than anything changed in this round. Not fixed here - out of scope
+for Items D/E; left for a human/later session to triage.
+
+### Commits (on `worktree-agent-ade94eb7f960380a2`, on top of `1aa228d`)
+- `6ccd195` — Item E (1+3): SFace missing-template detection fix + worker-pool cold-start preload
+- `b894b56` — Item E (2): "Needs face re-upload" surfacing on the hand-built production console
+- `d00d0b4` — Item D (remainder): apConsoleBridgeWrite.js silent-catch cleanup + test coverage
+- `e53a10b` — Test infra: self-provide AP_FACE_ENCRYPTION_KEY in 2 more suites (worktree env gap)
+
+Branch not merged - left for the user/a later session to review and merge.
+
 Real-phone before/after timing: not measured by this agent (requires a physical Android device) — the user will run a timing check and report numbers back.
 
 ## Item 3 — real ESS Manager-mode approval wiring, 2026-12-16 (direct instruction)

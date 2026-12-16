@@ -492,7 +492,20 @@ router.get('/faces', async (req, res) => {
   const access = await gateView(req, res, 'apFaces');
   if (!access) return;
   const items = await faceTemplateService.listMeta();
-  res.json({ ok: true, items: items.map((m) => ({ empCode: m.empCode, registeredAt: m.registeredAt, registeredBy: m.registeredBy })) });
+  // sfaceOk (2026-12, direct instruction - "Needs face re-upload" surfacing,
+  // AR000356 investigation) - true once a REAL SFace embedding has been
+  // computed from an uploaded photo, never just because a face-api template
+  // exists. normalizeMeta() back-fills `sfaceTemplates:[]` for a record
+  // saved before Face B's dual-template wiring existed, so this is false
+  // (never undefined) for exactly the employees who need to re-upload a
+  // photo - the same source of truth the AttendX console bridge
+  // (apBridgeService.buildFaces) already uses for its own "Re-register
+  // needed" tag; this is the equivalent surfacing for THIS console's own
+  // Face Registration screen, which was still missing it.
+  res.json({ ok: true, items: items.map((m) => {
+    const meta = faceTemplateService.normalizeMeta(m);
+    return { empCode: meta.empCode, registeredAt: meta.registeredAt, registeredBy: meta.registeredBy, sfaceOk: Array.isArray(meta.sfaceTemplates) && meta.sfaceTemplates.length > 0 };
+  }) });
 });
 router.post('/faces', async (req, res) => {
   const access = await gateView(req, res, 'apFaces', { write: true });

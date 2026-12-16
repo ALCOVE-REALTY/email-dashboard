@@ -77,6 +77,17 @@ const FAKE_EMPLOYEES = [
 async function main() {
   await require('./testBootstrap').setupTestEnvironment();
   process.env.AP_OWNER_EMAIL = OWNER_EMAIL;
+  // Self-provide a test-only key, same convention check-attendance-payroll-
+  // phase2.js/check-attendance-payroll-sface-verify.js already use (`||=`
+  // so a real configured value, if present, is never overridden) - this
+  // suite's own faceReg/bulk-face fixtures call registerFace() with a
+  // photoJpeg, which needs AP_FACE_ENCRYPTION_KEY to encrypt the SFace
+  // template; relying on it being ambiently set in .env/.env.local only
+  // (never self-provided here before) meant this suite silently depended
+  // on whatever happened to be in the invoking environment - broke outright
+  // in a fresh worktree whose own .env.local (untracked, never copied by
+  // `git worktree add`) didn't have it.
+  process.env.AP_FACE_ENCRYPTION_KEY = process.env.AP_FACE_ENCRYPTION_KEY || 'test-only-face-key-for-console-write-bridge-suite';
 
   const employeeService = require('../src/employeeService');
   employeeService.getEmployeeData = async () => ({ employees: FAKE_EMPLOYEES.slice() });
@@ -1506,6 +1517,79 @@ async function main() {
        'function resubmit(k,id){const o=k===\'L\'?LEAVES.find(x=>String(x.id)===String(id)):REGS.find(x=>String(x.id)===String(id));',
        'function photoM(id){const p=PUNCHES.find(x=>String(x.id)===String(id));']
         .every((s) => require('fs').readFileSync(path.join(__dirname, '..', 'public', 'attendx-demo', 'demo-engine.js'), 'utf8').includes(s)));
+
+    console.log('='.repeat(70));
+    console.log('Bug-fix item D (2026-12, direct instruction) - onWriteFailure: a genuine server-write failure is never silently swallowed, always a visible "Couldn\'t save" toast + console.error, never the misleading-success case where HR believes an unsaved change went through');
+    console.log('='.repeat(70));
+    // addHol (fixed in the original WIP half of item D) - forces the real
+    // POST /api/attendance/holidays route to fail and confirms (1) the
+    // toast fires with the real onWriteFailure wording, (2) the ORIGINAL
+    // demo mutation never ran (no local HOL entry), and (3) the server
+    // genuinely never got the write either - the exact "HR believes a save
+    // succeeded when the server never got it" bug this item fixes.
+    await checkAsync('addHol() on a real server failure shows the onWriteFailure toast, never silently swallows it, and never mutates local HOL (the original WIP half of item D)', async () => {
+      await page.route('**/api/attendance/holidays', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'simulated failure' }) }));
+      await page.evaluate(() => {
+        window.__toasts = [];
+        const origToast = toast;
+        toast = function (msg) { window.__toasts.push(msg); return origToast.apply(this, arguments); };
+        go('holidays');
+      });
+      await page.waitForSelector('#hd', { timeout: 5000 });
+      await page.evaluate(() => {
+        document.getElementById('hd').value = '2032-02-02';
+        document.getElementById('hn2').value = 'Should Never Save';
+        document.getElementById('ht').value = 'Company';
+        return addHol();
+      });
+      await page.waitForTimeout(400);
+      await page.unroute('**/api/attendance/holidays');
+      const sawFailureToast = await page.evaluate(() => (window.__toasts || []).some((m) => /Couldn.t save/.test(m)));
+      const neverMutatedLocally = await page.evaluate(() => !HOL['2032-02-02']);
+      const neverSavedOnServer = !(await apHolidaysService.getRecord('2032-02-02'));
+      return sawFailureToast && neverMutatedLocally && neverSavedOnServer;
+    });
+    // flagAction (a NEW item-D-remainder fix, Flagged Punches) - forces the
+    // real POST .../clear-punch-flag route to fail and confirms the same
+    // visible-failure contract as above, for one of the genuinely new
+    // catch sites this round fixed.
+    await checkAsync('flagAction(\'CW1\',\'clear\') on a real server failure shows the onWriteFailure toast (item D remainder - Flagged Punches was previously a silent swallow)', async () => {
+      await page.route('**/employee-access/CW1/clear-punch-flag', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'simulated failure' }) }));
+      await page.evaluate(() => {
+        window.__toasts = [];
+        const origToast = toast;
+        toast = function (msg) { window.__toasts.push(msg); return origToast.apply(this, arguments); };
+        flagAction('CW1', 'clear');
+      });
+      await page.waitForTimeout(400);
+      await page.unroute('**/employee-access/CW1/clear-punch-flag');
+      return page.evaluate(() => (window.__toasts || []).some((m) => /Couldn.t save/.test(m)));
+    });
+    // Static regression guard (same "read the real file, assert on its own
+    // source text" convention as the wrapCoAct()/cancelReq() checks above)
+    // for every OTHER item-D-remainder catch site this round fixed, plus an
+    // exact-count guard so a FUTURE write-hook added without wiring
+    // onWriteFailure (or an accidental revert of one of these) fails loudly
+    // here instead of silently reintroducing the original bug.
+    await checkAsync('every item-D-remainder write-wrapping catch site (pinHere/fregSave/faceDel/setPol matching+misc/setHrRole/toggleHr/addHr/dmConfirmReset) now calls onWriteFailure, and the exact expected total count of onWriteFailure call sites in the file has not silently regressed', async () => {
+      const fs = require('fs');
+      const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendx-demo', 'apConsoleBridgeWrite.js'), 'utf8');
+      const totalCatchOnWriteFailure = (src.match(/\.catch\(onWriteFailure\)/g) || []).length;
+      const fregSaveCallsOnWriteFailure = /FREG\.photo = null; onWriteFailure\(err\); \}\);/.test(src);
+      // 30 = the 21 sites from the original WIP commit (leave/comp-off/LADJ/
+      // ODA/outdoor/shift-rules/holidays/office-locations) + the 9 genuinely
+      // new sites this round fixed (pinHere, setPol x2, setHrRole, toggleHr,
+      // addHr, faceDel, dmConfirmReset, flagAction). fregSave is checked
+      // separately above (its catch calls onWriteFailure(err) alongside its
+      // own FREG.photo cleanup, not a bare `.catch(onWriteFailure)`).
+      return totalCatchOnWriteFailure === 30 && fregSaveCallsOnWriteFailure;
+    });
+    await checkAsync('the deliberately-untouched READ-ONLY refresh catches (refreshRv/refreshHol/refreshSites/refreshMatchingPolicy/refreshMiscPolicy/refreshAudit, the wrapGo nav-refreshes, wrapRestore, applyAuditFilter) are still bare no-ops - a failed refresh after an already-successful write must never show the misleading "Couldn\'t save" toast', async () => {
+      const fs = require('fs');
+      const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendx-demo', 'apConsoleBridgeWrite.js'), 'utf8');
+      const bareCatchCount = (src.match(/\.catch\(function \(\) \{\}\)/g) || []).length;
+      return bareCatchCount === 17; // 16 real read-only refresh sites + 1 literal mention of this exact text inside onWriteFailure's own explanatory comment
+    });
 
     console.log('\n' + pass + ' passed, ' + fail + ' failed');
     if (failures.length) console.log('Failures:\n - ' + failures.join('\n - '));

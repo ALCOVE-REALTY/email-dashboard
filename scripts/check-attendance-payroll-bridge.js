@@ -16,6 +16,17 @@
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
 
+// Self-provide a test-only key (2026-12, worktree-environment gap found while
+// fixing Item E's sfaceOk/"Re-register needed" tests below) - a git worktree
+// does not inherit untracked files like .env.local from the main checkout,
+// so AP_FACE_ENCRYPTION_KEY can be missing here even though this suite's own
+// FACES/sfaceOk tests call the real faceTemplateService.registerFace (which
+// needs it for AES-256-GCM template encryption). Matches the same ||=
+// convention already used by check-attendance-payroll-phase2.js,
+// check-attendance-payroll-phase3.js, check-attendance-payroll-sface-verify.js
+// and check-attendance-payroll-console-write-bridge.js.
+process.env.AP_FACE_ENCRYPTION_KEY = process.env.AP_FACE_ENCRYPTION_KEY || 'test-only-face-key-for-bridge-suite';
+
 let pass = 0, fail = 0;
 const failures = [];
 function check(label, condition) {

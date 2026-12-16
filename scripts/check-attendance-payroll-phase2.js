@@ -560,6 +560,36 @@ async function main() {
         return !!item && item.thumbnail === undefined;
       } finally { apStore.isLocalStoreEnabled = origIsLocalStoreEnabled; }
     });
+    // "Needs face re-upload" (2026-12, direct instruction, AR000356
+    // investigation) - GET /faces now carries sfaceOk per employee (this
+    // console's own equivalent of apBridgeService.buildFaces's "Re-register
+    // needed" tag) so public/js/attendance-payroll.js's renderFacesList can
+    // flag employees who have a face-api template but no server-side SFace
+    // template at all - never confused with a real Flagged Punches entry.
+    await checkAsync('GET /faces reports sfaceOk:false for an employee registered with no photo (E1, no SFace template at all - needs re-upload)', async () => {
+      const listRes = await callRoute(attendancePayrollRoutes, 'get', '/faces', { email: 'full@test.local' });
+      const item = listRes.body.items.find((i) => i.empCode === 'E1');
+      return !!item && item.sfaceOk === false;
+    });
+    await checkAsync('GET /faces reports sfaceOk:true for an employee registered WITH a photo (E4 - a real SFace template exists, no re-upload needed)', async () => {
+      const listRes = await callRoute(attendancePayrollRoutes, 'get', '/faces', { email: 'full@test.local' });
+      const item = listRes.body.items.find((i) => i.empCode === 'E4');
+      return !!item && item.sfaceOk === true;
+    });
+    // Static regression guard (same convention as the HUB_TILES check
+    // above) - confirms the client-side "Needs face re-upload" badge/hint
+    // logic in renderFacesList actually exists and branches on the new
+    // sfaceOk field, without needing a full headless-DOM UI harness for
+    // this small addition.
+    await checkAsync('public/js/attendance-payroll.js renderFacesList shows a "Needs face re-upload" badge/hint keyed off item.sfaceOk', async () => {
+      const fs = require('fs');
+      const path = require('path');
+      const clientJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'attendance-payroll.js'), 'utf8');
+      const fnMatch = clientJs.match(/function renderFacesList\(items\)\s*\{[\s\S]*?\n  \}/);
+      if (!fnMatch) return false;
+      const fn = fnMatch[0];
+      return /Needs face re-upload/.test(fn) && /m\.sfaceOk/.test(fn) && /needsReupload/.test(fn);
+    });
     if (origOwnerEmail === undefined) delete process.env.AP_OWNER_EMAIL; else process.env.AP_OWNER_EMAIL = origOwnerEmail;
   } finally {
     employeeService.getEmployeeData = origGetEmployeeData;
