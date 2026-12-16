@@ -1784,3 +1784,40 @@ the defensive no-op-when-undefined sandbox check extended to cover `act`/`coAct`
 Still pending from this item: the HR console's new "Reporting Head Override" screen UI itself
 (the routes exist and are tested; no `demo-engine.js` console-mode view code yet), and the
 screenshot for review.
+
+## Item 3, continued - the HR console's "Reporting Head Override" screen, 2026-12-16
+
+New `demo-engine.js` console-mode screen (Setup group, right after "Department HODs", nav id
+`hodOverride`), following the same "real server data, fetched on navigation, no localStorage
+restore" posture as Device Management/Flagged Punches (`HODOV_CANDIDATES`/`HODOV_LIST`/
+`HODOV_EMPS`, declared alongside `DEVROWS`/`FLAGROWS` with the same header-comment convention),
+and the same layout/search-bar conventions as `V.deviceMgmt` (`empSearchBar`, `.tw`/`.card`
+table markup). Top alert card lists every employee `effectiveApproverService.
+listOverrideCandidates()` still can't resolve (self-HOD or HOD-1-ID-not-found, minus anyone
+whose override already fixes it); each row gets a plain `<select>` of every ACTIVE employee (same
+"pick an employee" `<select>` pattern the old `V.hods`'s own `addDept()` already used) plus a
+Save button. A second table lists every override HR has actually set, each with a "Reset to HR
+data" button. `GET /api/attendance/hod-overrides` was extended to also return `employees:
+[{empCode, name, department}]` - every ACTIVE employee, sorted by name - as a dedicated list for
+this dropdown, deliberately NOT a reuse of the console's own templated `EMPS` array, since
+`EMPS`'s own scope (department window / salary visibility) varies by HR permission tier and must
+never gate who HR can pick as a reporting head.
+
+`apConsoleBridgeWrite.js` additions (project-owned, not a `demo-engine.js` patch):
+`refreshHodOverrides()` (wired into `wrapGo()` on navigating to `'hodOverride'`, same shape as
+`refreshDeviceMgmt`/`refreshFlaggedPunches`), `hovSave(empCode)` (reads the row's own `<select>`,
+`POST`s to `/api/attendance/hod-overrides/:empCode`, re-fetches on success - a rejected override,
+e.g. a self-pick or an inactive target, surfaces via the shared `toast`/`runButtonAction` error
+path, same as every other write in this file), `hovReset(empCode)` (`DELETE`s the same route).
+
+4 new `demo-engine.js` patches added to the demo-sync whitelist (155/155 passing, including the
+final byte-for-byte-identical check): the `HODOV_*` globals, the new `S.hov` search-filter state,
+the new nav entry, and the `V.hodOverride` view + its two helpers. 1 new test in
+`check-attendance-payroll-manager-wiring.js` (30/30) confirms the new `employees` field on `GET
+/hod-overrides` lists active employees (with name/department) and excludes inactive ones.
+
+Item 3 is now fully built end to end: effective-approver service, real AttendX Manager-mode
+decide routes with server-side self-approval/non-approver 403s, the override-aware bridged
+DEPTS data + real `act`/`coAct` decide calls, and this console screen for HR to actually set/
+clear an override. Screenshot taken for review (see chat). Next: SQL write-path wiring, then the
+final 3x gate and `pilot-candidate-1` retag.

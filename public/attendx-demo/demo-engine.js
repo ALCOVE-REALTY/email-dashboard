@@ -93,7 +93,7 @@ let LEAVES=[
  {id:16,emp:'ALC1057',type:'WFH',ses:'h1',from:'2026-12-09',to:'2026-12-09',days:0.5,reason:'Child\'s school PTM in the morning',plan:'Customer follow-up calls (12 leads)',status:'Pending',applied:'2026-12-03',trail:[tr('Applied','Priyanka Das','03 Dec')]},
  {id:12,emp:'ALC1113',type:'BL',ses:'full',from:'2026-11-04',to:'2026-11-05',days:2,reason:'Father passed away',status:'Approved',applied:'2026-11-06',trail:[tr('Applied','Rakesh Shaw','06 Nov'),tr('Approved','Rajarshi Basu','06 Nov')]}];
 let REGS=[];
-let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'owner@yourcompany.example'}catch(_){return 'owner@yourcompany.example'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24',site:'All'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}},sa:{dept:'All',pol:'All',sel:{}},la:{dept:'All',sel:{}},laMode:'add',oda:{dept:'All',sel:{},formOpen:false},ar:{dept:'All',site:'All',emps:[],view:'daily',loading:false,error:null}};
+let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'owner@yourcompany.example'}catch(_){return 'owner@yourcompany.example'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24',site:'All'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}},hov:{q:''},sa:{dept:'All',pol:'All',sel:{}},la:{dept:'All',sel:{}},laMode:'add',oda:{dept:'All',sel:{},formOpen:false},ar:{dept:'All',site:'All',emps:[],view:'daily',loading:false,error:null}};
 const nowT=()=>{const d=new Date();return '02 Dec 2026 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
 const UNAME={emp:'Arindam Saha',mgr:'Rajarshi Basu',hr:'HR Admin'};
 /* ---------- LIVE PUNCH ENGINE (tamper-proof) ---------- */
@@ -687,6 +687,19 @@ let BLOCKED=[];
 // review" badge), same reasoning LEAVES/ODR are templated instead of fetched.
 let FLAGROWS=[];
 let SFACE_UNDER_REVIEW_COUNT=0;
+// HODOV_* (Item 3 Reporting Head Override, 2026-12) - same real-server-only,
+// no-localStorage-restore posture as DEVROWS/FLAGROWS above. HODOV_CANDIDATES
+// is hodService's self-HOD/hod-not-found report, minus anyone whose override
+// already resolves (effectiveApproverService.listOverrideCandidates()).
+// HODOV_LIST is every override HR has actually set. HODOV_EMPS is every
+// ACTIVE employee (empCode/name/department only), for the "pick a new
+// reporting head" dropdown - a dedicated server-sent list, not a reuse of
+// EMPS, since EMPS's own scope (department window / salary visibility)
+// varies by HR permission tier and must never gate who can be picked as a
+// reporting head. wrapGo() refreshes all three on navigating to 'hodOverride'.
+let HODOV_CANDIDATES=[];
+let HODOV_LIST=[];
+let HODOV_EMPS=[];
 function uname(){return S.role==='hr'?((hrUser()||{name:'HR'}).name):emp(ME).name}
 function log(a,by){AUDIT.unshift({t:nowT(),by:by||uname(),a});persist()}
 const cyc=k=>CYCLES.find(c=>c.key===(k||S.cycle));
@@ -1941,6 +1954,23 @@ V.deviceMgmt=()=>{const F=S.dm,rows=dmFiltered(),depts=[...new Set(DEVROWS.map(r
  ${rows.length?`<div class="tw"><table><thead><tr><th><input type="checkbox" ${allSel?'checked':''} onchange="dmSelectAllVisible(this.checked)"></th><th>Emp code</th><th>Name</th><th>Department</th><th>Device</th><th>Bind time</th><th>Last login</th><th>Status</th><th></th></tr></thead><tbody>${rows.map(r=>`<tr><td><input type="checkbox" ${F.sel[r.empCode]?'checked':''} onchange="dmToggleSel('${r.empCode}')"></td><td>${r.empCode}</td><td><b>${r.name}</b></td><td>${r.department}</td><td class="muted">${r.device||'(none)'}</td><td class="muted">${r.boundAt?new Date(r.boundAt).toLocaleString():'-'}</td><td class="muted">${r.lastLoginAt?new Date(r.lastLoginAt).toLocaleString():'-'}</td><td>${dmStatusBadge(r.status)}</td><td>${r.status!=='Not bound'?`<button class="btn sm no" onclick="dmOpenReset('${r.empCode}')">Reset</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:`<div class="note" style="text-align:center;padding:20px">No devices registered yet.</div>`}`
  :`${BLOCKED.length?`<div class="tw"><table><thead><tr><th>When</th><th>Employee</th><th>Reason</th><th></th></tr></thead><tbody>${BLOCKED.map(b=>`<tr><td class="muted">${b.at?new Date(b.at).toLocaleString():''}</td><td>${b.empName?b.empName+' ('+b.empCode+')':(b.empCode||'(unknown)')}</td><td style="white-space:normal">${b.reason||b.action||''}</td><td><button class="btn sm no" onclick="dmOpenReset('${b.empCode}')">Reset</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="note" style="text-align:center;padding:20px">No blocked attempts.</div>`}`}</div>`};
 
+/* REPORTING HEAD OVERRIDE (Item 3, 2026-12) - HODOV_CANDIDATES/HODOV_LIST/
+   HODOV_EMPS are real-server-only (see their own declaration above), the
+   actual fetch (wrapGo) and the Save/Reset writes live in
+   apConsoleBridgeWrite.js, same split as Device Management/Flagged Punches
+   above. Layout follows V.deviceMgmt's card/search-bar conventions; the
+   "pick a new reporting head" control is a plain <select> over HODOV_EMPS,
+   same pattern V.hods's own addDept() already uses for "pick an employee". */
+function hovFiltered(){const q=(S.hov.q||'').toLowerCase();if(!q)return HODOV_CANDIDATES;return HODOV_CANDIDATES.filter(c=>c.empCode.toLowerCase().includes(q)||(c.name||'').toLowerCase().includes(q))}
+function hovIssueLabel(t){return t==='self_hod'?'Reports to themselves':t==='hod_not_found'?'Reporting head not found':t}
+V.hodOverride=()=>{const cands=hovFiltered();
+ return `<div class="card"><div class="hd"><div><h3>Reporting Head Override</h3><div class="sub">Who approves this employee's leave, WFH, outdoor & comp-off requests when HR data alone can't say</div></div></div>
+ ${HODOV_CANDIDATES.length?`<div class="note mb" style="border-color:var(--red,#c0392b)"><b>${HODOV_CANDIDATES.length} employee${HODOV_CANDIDATES.length>1?'s need':' needs'} a reporting head assigned</b> — their requests have nowhere to go until HR picks one below.</div>`:`<div class="note mb">No unresolved reporting-head cases right now.</div>`}
+ ${cands.length?`<div class="row mb" style="flex-wrap:wrap;gap:6px">${empSearchBar('hovQ',S.hov.q,'Search code or name','S.hov.q=this.value;render()')}</div>
+ <div class="tw"><table><thead><tr><th>Emp code</th><th>Name</th><th>Department</th><th>Issue</th><th>New reporting head</th><th></th></tr></thead><tbody>${cands.map(c=>`<tr><td>${c.empCode}</td><td><b>${c.name}</b></td><td>${c.department||''}</td><td class="muted">${hovIssueLabel(c.type)}</td><td><select class="inp" id="hovSel_${c.empCode}" style="width:200px"><option value="">Choose employee…</option>${HODOV_EMPS.filter(e=>e.empCode!==c.empCode).map(e=>`<option value="${e.empCode}">${e.name} (${e.empCode})</option>`).join('')}</select></td><td><button class="btn sm p" onclick="hovSave('${c.empCode}')">Save</button></td></tr>`).join('')}</tbody></table></div>`:''}
+ <div class="hd mt" style="margin-top:20px"><h3 style="font-size:1rem">Active overrides</h3></div>
+ ${HODOV_LIST.length?`<div class="tw"><table><thead><tr><th>Emp code</th><th>Name</th><th>Reporting head</th><th>Set by</th><th>Set at</th><th></th></tr></thead><tbody>${HODOV_LIST.map(o=>`<tr><td>${o.empCode}</td><td><b>${o.empName||''}</b></td><td>${o.hodName||o.hodEmpCode}</td><td class="muted">${o.setBy||''}</td><td class="muted">${o.setAt?new Date(o.setAt).toLocaleString():''}</td><td><button class="btn sm no" onclick="hovReset('${o.empCode}')">Reset to HR data</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="note" style="text-align:center;padding:20px">No overrides set.</div>`}</div>`};
+
 /* FLAGGED PUNCHES (Face B, 2026-12) - FLAGROWS is real-server-only (see its
    own declaration above) - the actual list fetch (wrapGo) and the real
    clear/block/unblock/clear-cooldown writes live in apConsoleBridgeWrite.js,
@@ -1989,6 +2019,7 @@ const NAV_C=[
  {id:'hrwfh',l:'WFH Applications',i:'🏠',r:['hr'],sub:'Work plan & monthly cap'},
  {id:'access',l:'Outdoor Duty Requests',i:'🧭',r:['hr'],sub:'Approve, edit dates or reject · auto-expiry'},
  {g:'Setup',id:'hods',l:'Department HODs',i:'👤',r:['hr'],sub:'HOD per department · manager access'},
+ {id:'hodOverride',l:'Reporting Head Override',i:'🔀',r:['hr'],sub:'Fix self-HOD / unresolved reporting-head cases'},
  {id:'shifts',l:'Shifts',i:'🕘',r:['hr'],sub:'Create shifts · assign to departments & employees'},
  {id:'leaveassign',l:'Leave Assignment',i:'⊕',r:['hr'],sub:'Credit / debit leave · balances'},
  {id:'sites',l:'Office Locations',i:'📍',r:['hr'],sub:'Geo-fence pins & radius'},

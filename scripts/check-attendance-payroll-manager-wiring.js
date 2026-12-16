@@ -150,6 +150,13 @@ async function main() {
       const cand = (r.body.candidates || []).find((c) => c.empCode === 'MW-BADHOD');
       return r.status === 200 && Boolean(ov) && ov.hodEmpCode === 'MW-HOD1' && Boolean(cand);
     });
+    await checkAsync('GET /hod-overrides also returns every ACTIVE employee for the "pick a reporting head" dropdown, excluding the inactive fixture', async () => {
+      const r = await callRoute(attendancePayrollRoutes, 'get', '/hod-overrides', { email: 'owner@test.local' });
+      const emps = r.body.employees || [];
+      const hasHod1 = emps.some((e) => e.empCode === 'MW-HOD1' && e.name && e.department !== undefined);
+      const hasInactive = emps.some((e) => e.empCode === 'MW-LEFTHOD');
+      return r.status === 200 && hasHod1 && !hasInactive;
+    });
     await checkAsync('DELETE /hod-overrides/MW-BADHOD (owner) resets the inactive-fallback test record, then re-overridden for later use', async () => {
       const r = await callRoute(attendancePayrollRoutes, 'delete', '/hod-overrides/:empCode', { params: { empCode: 'MW-BADHOD' }, email: 'owner@test.local' });
       return r.status === 200 && r.body.ok === true;

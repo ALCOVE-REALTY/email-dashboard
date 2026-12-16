@@ -1079,6 +1079,46 @@
   }
   window.flagAction = flagAction;
 
+  // -------------- REPORTING HEAD OVERRIDE (Item 3, 2026-12) --------------
+  //
+  // Same "no original demo function to wrap" shape as Device Management/
+  // Flagged Punches above - HODOV_CANDIDATES/HODOV_LIST/HODOV_EMPS are pure
+  // READ views (no demo seed, no restore() entry, see demo-engine.js's own
+  // comment by their declaration), refreshed via wrapGo on navigating to
+  // 'hodOverride'. Save/Reset are the two real writes, hitting the exact
+  // same GET/POST/DELETE /hod-overrides routes effectiveApproverService's
+  // own test suite already verifies (self-approval/inactive-target
+  // rejections surface as a 400 here, shown via toast).
+  function refreshHodOverrides() {
+    return fetch('/api/attendance/hod-overrides').then(parseJsonOrThrow).then(function (data) {
+      HODOV_CANDIDATES.length = 0;
+      (data.candidates || []).forEach(function (c) { HODOV_CANDIDATES.push(c); });
+      HODOV_LIST.length = 0;
+      (data.overrides || []).forEach(function (o) { HODOV_LIST.push(o); });
+      HODOV_EMPS.length = 0;
+      (data.employees || []).forEach(function (e) { HODOV_EMPS.push(e); });
+    });
+  }
+  function hovSave(empCode) {
+    var sel = byId('hovSel_' + empCode);
+    var hodEmpCode = sel ? sel.value : '';
+    if (!hodEmpCode) { if (typeof toast === 'function') toast('Choose a reporting head first'); return; }
+    runButtonAction(function () {
+      return postJson('/api/attendance/hod-overrides/' + encodeURIComponent(empCode), { hodEmpCode: hodEmpCode });
+    }).then(function () {
+      return refreshHodOverrides();
+    }).then(function () { render(); }).catch(function () {});
+  }
+  function hovReset(empCode) {
+    runButtonAction(function () {
+      return fetch('/api/attendance/hod-overrides/' + encodeURIComponent(empCode), { method: 'DELETE' }).then(parseJsonOrThrow);
+    }).then(function () {
+      return refreshHodOverrides();
+    }).then(function () { render(); }).catch(function () {});
+  }
+  window.hovSave = hovSave;
+  window.hovReset = hovReset;
+
   // go(v) is the demo's own generic nav function (S.view=v;render()) - it
   // doesn't refetch anything for any other view either (RV/HOL/SITES/POLICY
   // are only ever refreshed via a write-hook's own afterCreate or restore(),
@@ -1096,6 +1136,7 @@
       if (v === 'audit') refreshAudit(S.af).then(function () { render(); }).catch(function () {});
       if (v === 'deviceMgmt') refreshDeviceMgmt().then(function () { render(); }).catch(function () {});
       if (v === 'flaggedPunches') refreshFlaggedPunches().then(function () { render(); }).catch(function () {});
+      if (v === 'hodOverride') refreshHodOverrides().then(function () { render(); }).catch(function () {});
     };
   }
 

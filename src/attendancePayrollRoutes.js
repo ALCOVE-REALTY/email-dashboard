@@ -225,11 +225,20 @@ router.get('/hods/legacy-overlays', async (req, res) => {
 router.get('/hod-overrides', async (req, res) => {
   const access = await gateView(req, res, 'apHods');
   if (!access) return;
-  const [candidates, overrides] = await Promise.all([
+  const [candidates, overrides, { employees }] = await Promise.all([
     effectiveApproverService.listOverrideCandidates(),
-    effectiveApproverService.listOverrides()
+    effectiveApproverService.listOverrides(),
+    employeeService.getEmployeeData().catch(() => ({ employees: [] }))
   ]);
-  res.json({ ok: true, candidates, overrides });
+  // employees: every ACTIVE employee (empCode/name/department only), for
+  // the console's "pick a new reporting head" dropdown - a dedicated list
+  // rather than reusing the console's own EMPS, since EMPS's scope varies
+  // by HR permission tier (see demo-engine.js's own comment by HODOV_EMPS).
+  const employeeOptions = (employees || [])
+    .filter((e) => e.status === 'ACTIVE')
+    .map((e) => ({ empCode: e.employeeId, name: e.name, department: e.department }))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  res.json({ ok: true, candidates, overrides, employees: employeeOptions });
 });
 router.post('/hod-overrides/:empCode', async (req, res) => {
   const access = await gateView(req, res, 'apHods', { write: true });
