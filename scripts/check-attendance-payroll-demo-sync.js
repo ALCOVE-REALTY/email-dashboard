@@ -755,7 +755,11 @@ function main() {
       [" if(s.lop)out.push(I('₹','var(--warnl)','#a86a00',`LOP ${r1(s.lop)} day(s) ≈ ${inr(e.gross/s.total*s.lop)}`,`${s.A} absent · ${s.MP} single punch · ${s.HD} half day${s.lateDed?' · '+s.lateDed+' late-mark deduction':''}${s.coAdj?' · '+s.coAdj+' adjusted with Comp-off':''}.`));",
         " if(s.lop)out.push(I('₹','var(--warnl)','#a86a00',`LOP ${r1(s.lop)} day(s)${POLICY.payrollReady?' ≈ '+inr(e.gross/s.total*s.lop):''}`,`${s.A} absent · ${s.MP} single punch · ${s.HD} half day${s.lateDed?' · '+s.lateDed+' late-mark deduction':''}${s.coAdj?' · '+s.coAdj+' adjusted with Comp-off':''}.`));"],
       ["V.payslip=()=>{const p=pay(emp(ME)),s=p.s,e=p.e;const c=cyc();",
-        "V.payslip=()=>{if(!POLICY.payrollReady)return `<div class=\"card\"><h3>My Payslip</h3><div class=\"note mt\">Payroll isn't live for your account yet — HR will share payslips once it's ready.</div></div>`;const p=pay(emp(ME)),s=p.s,e=p.e;const c=cyc();"]
+        "V.payslip=()=>{if(!POLICY.payrollReady)return `<div class=\"card\"><h3>My Payslip</h3><div class=\"note mt\">Payroll isn't live for your account yet — HR will share payslips once it's ready.</div></div>`;const p=pay(emp(ME)),s=p.s,e=p.e;const c=cyc();"],
+      ["  fvSuccess(p,now);setTimeout(()=>{closeM();toast(APP==='ess'?`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)}`:`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)} · face ${m.score}%`);render()},2200);",
+        "  fvSuccess(p,now);setTimeout(()=>{closeM();toast(APP==='ess'?`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)}`:`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)} · face ${m.score}%`);render()},800);"],
+      ["fvSuccess(p,now);setTimeout(()=>{closeM();toast(`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)}`);render()},2200)}",
+        "fvSuccess(p,now);setTimeout(()=>{closeM();toast(`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)}`);render()},800)}"]
     ];
 
     patches.forEach(([from, to], i) => {

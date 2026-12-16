@@ -413,6 +413,30 @@ camera + nonce genuinely overlap in wall-clock time (not just call order) -
 a sequential regression anywhere in this path fails that suite loudly,
 before it ever reaches a real phone.
 
+**Server-side component of the budget (item C3, 2026-12, found live)**: the
+2s target above was being silently blown past on the SERVER side, not the
+client - `punchService.js`'s Face B adaptive wait (the SAME-response "did the
+background SFace check finish in time" race) was `SFACE_ADAPTIVE_WAIT_MS =
+3000`, meaning the HTTP response itself could sit blocked for a full 3
+seconds, directly matching a live-reported "Verifying…" taking 3-4s. Cut to
+`500`ms: a fast SFace run still gets its verdict in the same response (no
+behavior change for that case); anything slower now correctly, and much
+sooner, falls back to `{status:'pending'}` with the SAME background verify
+still running to completion and updating the record exactly as before - this
+is a pure response-latency knob, not a security control, so reducing it
+never skips or weakens SFace verification itself, only how long the client
+waits to hear the immediate verdict vs. seeing it update shortly after. The
+success-screen hold (`fvSuccess`'s own `setTimeout` before auto-closing) was
+separately found hardcoded to 2200ms in both the demo and real punch paths -
+cut to 800ms, matching this budget's own target.
+
+**Still open**: the right STEADY-STATE value for `SFACE_ADAPTIVE_WAIT_MS`
+depends on real SFace per-frame timing on actual pilot hardware (ROADMAP
+B12's Xeon benchmark, not yet run) - 500ms is a deliberately conservative
+interim value, not a measured one. Real phone measurement of the full
+tap-to-verified number (client steps above + this server component) is
+still the user's own to do, per the standing note below.
+
 Post-pilot (not required before go-live): log real punch timing server-side
 in a daily summary (building on `punchService.js`'s existing non-production
 `[punch-timing]` per-attempt console breakdown) so a slow stage can be

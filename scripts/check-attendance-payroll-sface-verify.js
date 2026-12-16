@@ -189,6 +189,10 @@ async function main() {
     console.log('='.repeat(70));
     console.log('punchService.recordPunch - Face B wiring (adaptive wait, missing/malformed sfaceFrames always flags Under review)');
     console.log('='.repeat(70));
+    check(
+      'PUNCH SPEED (item C3, 2026-12, found live) - SFACE_ADAPTIVE_WAIT_MS stays well under the 2s tap-to-verified budget (found live blocking the response for 3000ms, directly matching a reported "Verifying..." taking 3-4s) - this is a response-latency knob only, never a security control: reducing it only changes how often the same response carries the immediate verdict vs. falling back to pending, the background SFace verify itself is completely unaffected either way',
+      punchService.SFACE_ADAPTIVE_WAIT_MS <= 1000
+    );
     // A controlled clock is needed through the rest of this suite - same
     // reason/technique as check-attendance-payroll-phase3.js: point 6's
     // same-type-within-60s spam/duplicate guard would otherwise silently

@@ -447,7 +447,7 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   // exception just because its score is locally-fabricated, not server
   // data.
   log(APP==='ess'?`Punch ${p.type} ${ME} · ${t12(now)} (DEMO simulation) · ${p.lat.toFixed(4)},${p.lng.toFixed(4)} ±${p.acc}m · ${p.mode==='OUTDOOR'?'OUTDOOR DUTY ('+p.duty+')':p.wfh?'WFH':'office: '+p.site} · ${p.device}`:`Punch ${p.type} ${ME} · ${t12(now)} · face match ${m.score}% in ${m.ms} ms (DEMO simulation) · ${p.lat.toFixed(4)},${p.lng.toFixed(4)} ±${p.acc}m · ${p.mode==='OUTDOOR'?'OUTDOOR DUTY ('+p.duty+')':p.wfh?'WFH':'office: '+p.site} · ${p.device}`,emp(ME).name);
-  fvSuccess(p,now);setTimeout(()=>{closeM();toast(APP==='ess'?`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)}`:`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)} · face ${m.score}%`);render()},2200);
+  fvSuccess(p,now);setTimeout(()=>{closeM();toast(APP==='ess'?`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)}`:`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)} · face ${m.score}%`);render()},800);
   return}
  /* SECURITY-FIRST (direct instruction): every captured frame (face-api descriptor + both anti-spoof
     crops) is sent for the server to verify independently - identity/liveness are never judged
@@ -587,7 +587,7 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   face:{demo:false},device:(navigator.userAgentData&&navigator.userAgentData.mobile)||/Mobi|Android|iPhone/.test(navigator.userAgent)?'Mobile':'Desktop',src:'Face match + GPS'};
  PUNCHES.push(p);savePunches();
  log(`Punch ${p.type} ${ME} · ${t12(now)} · ${p.lat.toFixed(4)},${p.lng.toFixed(4)} ±${p.acc}m · ${p.mode==='OUTDOOR'?'OUTDOOR DUTY ('+p.duty+')':p.wfh?'WFH':'office: '+p.site} · ${p.device}`,emp(ME).name);
- fvSuccess(p,now);setTimeout(()=>{closeM();toast(`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)}`);render()},2200)}
+ fvSuccess(p,now);setTimeout(()=>{closeM();toast(`${p.type==='IN'?'Check-in':'Check-out'} marked at ${tStr(p.ts)}`);render()},800)}
 /* FUTURE-PROOF FIX (2026-12, direct instruction) - calibration submission,
    fully separate from confirmPunch()/tryAutoPunch() above, reachable ONLY
    via the debug-only #calSubmitBtn's own explicit onclick - never by the

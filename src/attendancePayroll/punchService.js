@@ -109,7 +109,21 @@ const SPOOF_RECHECK_TTL_SECONDS = 180; // only an immediate retry sequence count
 // Flagged Punches/the "N under review" badge. No client-side path can skip
 // SFace entirely.
 const SFACE_FRAME_COUNT = 3;
-const SFACE_ADAPTIVE_WAIT_MS = 3000;
+// PUNCH SPEED FIX (item C3, 2026-12, direct instruction) - found live: this
+// was 3000ms, meaning the punch response itself could sit blocked for a
+// full 3 seconds waiting on the background SFace check before ever
+// replying - directly matching the user-reported "Verifying…" taking
+// 3-4s. Cut to 500ms: a genuinely fast SFace run still gets its verdict
+// in the SAME response (no behavior change for that case); anything
+// slower now correctly falls back to "pending" much sooner, with the
+// SAME background verify still running to completion and updating the
+// record exactly as before - no security check is skipped, weakened, or
+// made optional by this change, only how long the HTTP response is
+// willing to wait for it. The right steady-state number depends on real
+// SFace per-frame timing on actual pilot hardware (ROADMAP B12's Xeon
+// benchmark, not yet run) - 500ms is a deliberately conservative interim
+// value, not a measured one.
+const SFACE_ADAPTIVE_WAIT_MS = 500;
 function decodeSfaceFrames(sfaceFrames) {
   if (!Array.isArray(sfaceFrames) || sfaceFrames.length !== SFACE_FRAME_COUNT) return null;
   const buffers = sfaceFrames.map((f) => faceTemplateService.dataUrlToBuffer(f));
@@ -1018,6 +1032,7 @@ module.exports = {
   listRecords, listForEmployee, recordPunch, recordCalibrationAttempt, todayState, resolveMode,
   getFaceLockRemainingMs, listCurrentlyLocked, clearFaceLock, FACE_FAIL_MAX, FACE_LOCK_MS,
   UNAUTHORIZED_FACE_MESSAGE, LIVENESS_FAIL_MESSAGE, FRAME_QUALITY_MESSAGE, debugPunchEnabled,
+  SFACE_ADAPTIVE_WAIT_MS,
   // Record-level read/write (2026-12, direct instruction - Owner-only void
   // route, punchFlagService.js's own voidPunch()) - plain CRUD, never the
   // face-matching logic itself, which stays untouched by this export.

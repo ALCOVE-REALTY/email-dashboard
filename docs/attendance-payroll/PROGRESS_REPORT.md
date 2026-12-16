@@ -2196,5 +2196,57 @@ fixed while building the UI suite.
 
 Still open from item C2: hooking a real `pay()`/payroll-math correctness pass for `'NR'` days is
 deliberately deferred (payslip is hidden this round, so the gap is moot until Payroll Phase 2,
-flagged in code rather than silently left incorrect). Item C3 (verify speed) is still pending
-before the final 3x gate + `pilot-candidate-1` retag.
+flagged in code rather than silently left incorrect).
+
+## Item C3 — verify-speed fix, 2026-12-16 (direct instruction)
+
+You reported (laptop video): tap→camera ~1-2s (fine), "Verifying…" ~3-4s, "Face Matched" success
+screen held another ~2-3s, total ~8s. Target: tap→verified <2s, success screen max 0.8s then auto-
+home. Investigated using the existing client-side `pMark`/`PPERF` instrumentation
+(`demo-engine.js`) plus reading the actual server punch flow (not guessed) - found 2 confirmed root
+causes, both fixed without touching any security check:
+
+1. **Server-side (the real "Verifying…" 3-4s cause)**: `punchService.js`'s Face B "adaptive wait" -
+   the HTTP response to `POST /punch` deliberately blocks (`Promise.race`) for up to
+   `SFACE_ADAPTIVE_WAIT_MS` waiting for the background SFace check, so the same response can carry
+   the final verdict for the common fast case. This was `3000`ms - meaning the response itself could
+   sit blocked for a full 3 seconds, directly matching your reported number. **This is a pure
+   response-latency knob, never a security control** - the background SFace verify always runs
+   fully regardless of this value; reducing it only changes how often the client gets the immediate
+   verdict in the same response vs. seeing it update moments later as "pending". Cut to `500`ms
+   (flagged as a deliberately conservative interim value - the real steady-state number depends on
+   SFace per-frame timing on actual pilot hardware, ROADMAP B12's Xeon benchmark, not yet run).
+2. **Client-side (the "Face Matched" screen hold)**: `fvSuccess`'s own `setTimeout` before auto-
+   closing was hardcoded to `2200`ms in BOTH the real and demo-simulation punch paths - cut to `800`ms
+   in both, matching your own target exactly.
+
+**Confirmed NOT a bottleneck** (already correctly parallelized/optimized by earlier punch-speed
+work, verified via `check-attendance-payroll-punch-perf-ui.js`'s own mocked-timing assertions,
+re-run clean after this change): face-api model load (preloaded/memoized, never re-run at tap),
+`getUserMedia()` (first call on tap, before the modal is even built), the one-time nonce fetch and
+GPS fix (genuinely parallel with camera init, GPS reused from a warm background watch with zero
+extra hardware round-trip). Cross-frame detection (`frameTarget:3`) was NOT touched - reducing it
+would weaken the existing anti-spoof/identity check, which you explicitly said never to weaken.
+
+**Before/after** (✅ = measured via this suite's own instrumented/mocked timing; the rest are
+structural bounds from the fixed constants, not a real-phone measurement - that's still yours to do):
+
+| Stage | Before | After | Source |
+|---|---|---|---|
+| Tap → camera/nonce/GPS all started | ~0ms gap (parallel) | unchanged | ✅ measured, `check-attendance-payroll-punch-perf-ui.js` |
+| Tap → camera+nonce both resolved | tracks slower of the two (~300ms in the mocked test) | unchanged | ✅ measured, same suite |
+| Server: adaptive SFace wait (worst case) | up to 3000ms | up to 500ms | constant change, `punchService.js` |
+| "Face Matched" success-screen hold | 2200ms | 800ms | constant change, `demo-engine.js` (both paths) |
+| **Worst-case total (client steps + full server wait + success hold)** | **~1s + 3000ms + 2200ms ≈ 6.2s+** (close to your own reported ~8s, plus real network/model time) | **~1s + 500ms + 800ms ≈ 2.3s** worst case; **much faster whenever SFace finishes quickly** | derived from the two fixed constants |
+
+Tests: new static check in `check-attendance-payroll-punch-perf-ui.js` (success-screen hold ≤800ms,
+never regresses to 2200ms, both call sites found) and a new regression guard in
+`check-attendance-payroll-sface-verify.js` (`SFACE_ADAPTIVE_WAIT_MS <= 1000`). `FACE_SECURITY.md`'s
+"Punch performance budget" section updated with the server-side component this item added. 2 new
+`demo-engine.js` patches (180/180 demo-sync, byte-for-byte identical).
+
+**Still open**: a real-phone measured number (the actual "tap→verified" wall-clock time on target
+hardware) - this remains yours to do, as previously agreed; the fixes above are structural bounds,
+not a substitute for that measurement.
+
+All 4 items (C1/C4/C2/C3) are now done. Ready for the final 3x gate + `pilot-candidate-1` retag.

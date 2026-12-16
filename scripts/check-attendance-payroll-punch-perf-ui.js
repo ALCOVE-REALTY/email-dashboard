@@ -26,6 +26,7 @@
 const { chromium } = require('playwright');
 const path = require('path');
 const http = require('http');
+const fs = require('fs');
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -219,6 +220,23 @@ async function main() {
     await browser.close();
     server.close();
   }
+
+  // 4) SUCCESS-SCREEN HOLD (item C3, 2026-12, found live) - the "Face
+  // Matched" success screen was hardcoded to hold for 2200ms before
+  // auto-closing in BOTH the real and demo-simulation punch paths, part of
+  // the user-reported "~8s total" punch experience. Cut to 800ms, matching
+  // this budget's own target - static source check (not a browser drive)
+  // since this is a plain literal, cheaper and just as reliable.
+  console.log('='.repeat(70));
+  console.log('Success-screen auto-close hold (static source check)');
+  console.log('='.repeat(70));
+  const engineSrc = fs.readFileSync(ENGINE_PATH, 'utf8');
+  const holdMatches = [...engineSrc.matchAll(/fvSuccess\([^)]*\);setTimeout\(\(\)=>\{closeM\(\);toast\([^]*?\);render\(\)\},(\d+)\)/g)];
+  check('found both fvSuccess auto-close call sites (real + demo-simulation punch paths)', holdMatches.length === 2);
+  check('neither auto-close hold regressed back to the old 2200ms value', !engineSrc.includes('render()},2200)'));
+  holdMatches.forEach((m, i) => {
+    check(`auto-close hold #${i + 1} is at or under the 800ms budget target (found ${m[1]}ms)`, Number(m[1]) <= 800);
+  });
 
   console.log('='.repeat(70));
   console.log(`${pass}/${pass + fail} passed`);
