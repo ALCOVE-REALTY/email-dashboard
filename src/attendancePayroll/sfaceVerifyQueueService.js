@@ -196,6 +196,26 @@ async function runVerification(job) {
   }
   const matchResult = await faceTemplateService.verifySfaceBestOfN(job.empCode, embeddings, job.threshold);
   if (!matchResult.ok) {
+    // MISSING-TEMPLATE MISCLASSIFICATION FIX (2026-12, direct instruction,
+    // root-caused from a real incident - AR000356) - an employee registered
+    // before Face B's dual-template wiring existed has a face-api template
+    // but NO SFace template at all to compare against (faceTemplateService.
+    // verifySfaceBestOfN's own `noTemplate: true`) - every SFace attempt for
+    // them structurally CANNOT pass, through no fault of their own. This is
+    // NOT a security concern (nothing suspicious happened - there is simply
+    // nothing to check against yet), so it must never land in the SAME
+    // 'under_review' bucket a genuine mismatch/spoof-adjacent disagreement
+    // does (that bucket feeds Flagged Punches + the "N under review" badge -
+    // see punchFlagService.js). A distinct 'no_template' status is returned
+    // instead; applySfaceResultToPunch below only audit-logs/flags on
+    // 'under_review', so this never reaches either surface. HR instead sees
+    // this employee via the separate, pre-existing "Re-register needed"/
+    // sfaceOk tag on the Face Registration screen (apBridgeService.
+    // buildFaces) - this is a data-migration gap to fix at the employee
+    // level (re-upload a photo), not a per-punch flag to review.
+    if (matchResult.noTemplate) {
+      return { status: 'no_template', reason: 'sface_no_template', checkedAt: Date.now() };
+    }
     return { status: 'under_review', reason: 'sface_error', detail: matchResult.error, checkedAt: Date.now() };
   }
   if (!matchResult.matched) {

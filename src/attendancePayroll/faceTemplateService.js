@@ -559,7 +559,19 @@ async function verifySfaceBestOfN(empCode, embeddings, threshold) {
     return { ok: false, error: 'No usable SFace embeddings were provided.' };
   }
   const meta = normalizeMeta(await getMeta(empCode));
-  if (!meta || !meta.sfaceTemplates.length) return { ok: false, error: 'No SFace template registered for this employee.' };
+  // MISSING-TEMPLATE FIX (2026-12, direct instruction, root-caused from a
+  // real incident where a genuinely matching employee was flagged by SFace
+  // simply because they were registered before Face B's dual-template
+  // wiring existed, so they have a face-api template but NO SFace template
+  // at all to compare against) - `noTemplate: true` lets
+  // sfaceVerifyQueueService.runVerification distinguish this structural
+  // "there is nothing to check against" case from a genuine SFace error/
+  // mismatch, so it is never treated as a flag/security concern (see that
+  // function's own comment). This employee is instead surfaced via the
+  // separate, pre-existing "Re-register needed"/sfaceOk surfacing
+  // (apBridgeService.buildFaces) - a data-migration gap, not a punch-time
+  // security signal.
+  if (!meta || !meta.sfaceTemplates.length) return { ok: false, error: 'No SFace template registered for this employee.', noTemplate: true };
   const ownEmbeddings = meta.sfaceTemplates.map((t) => decryptDescriptor(t.templateEncrypted));
   // N+1 FIX (2026-12, pilot-blocking) - fetch ONCE before the frame loop
   // below, same fix as verifyMatchBestOfN above.

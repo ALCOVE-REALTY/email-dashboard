@@ -256,14 +256,23 @@ async function main() {
         faceRecognitionWorkerPool.recognizeFace = origRecognizeFaceLocal;
       }
     });
-    await checkAsync('an employee with no SFace template at all (SF3, pre-Face-B registration) still gets flagged "Under review", never a silent skip', async () => {
+    await checkAsync('MISSING-TEMPLATE FIX (2026-12, direct instruction, root-caused from a real incident): an employee with no SFace template at all (SF3, pre-Face-B registration) is accepted and marked "no_template" (reason sface_no_template) - NOT "under_review" - there is nothing to verify against, so this is never treated as a flag/mismatch', async () => {
       queueEmbeddings([SF1_SFACE_EMBEDDING, SF1_SFACE_EMBEDDING, SF1_SFACE_EMBEDDING]); // content irrelevant - SF3 has zero sfaceTemplates to compare against
       // SF3 was registered with descriptor FACE_API_DESCRIPTOR.map(n=>n+10) - resend the SAME shape with small per-frame deltas so face-api's own accept still succeeds.
       const liveFrames = [0.0001, 0.0002, 0.0003].map((d) => FACE_API_DESCRIPTOR.map((n) => n + 10 + d));
       const r2 = await punchService.recordPunch({ empCode: 'SF3', type: 'IN', lat: 22.5517, lng: 88.3516, accuracyM: 10, faceDescriptors: liveFrames, antiSpoofFrames: DUMMY_SPOOF_FRAMES, sfaceFrames: THREE_FAKE_FRAMES });
       if (!r2.ok) return false;
       const stored = await punchService.getRecord(r2.record.id);
-      return stored.sface && stored.sface.status === 'under_review' && stored.sface.reason === 'sface_error';
+      return stored.sface && stored.sface.status === 'no_template' && stored.sface.reason === 'sface_no_template';
+    });
+    await checkAsync('MISSING-TEMPLATE FIX (2026-12): the "no_template" punch above is never counted in "N under review" and never appears in Flagged Punches - it is a data-migration gap, not a security concern', async () => {
+      const items = await punchFlagService.listFlaggedPunches(500);
+      const flaggedForSf3 = items.some((it) => it.kind === 'sface_under_review' && it.after && it.after.empCode === 'SF3');
+      return !flaggedForSf3;
+    });
+    await checkAsync('faceTemplateService.verifySfaceBestOfN still reports noTemplate:true on its own ok:false result for SF3 (the signal sfaceVerifyQueueService keys off of)', async () => {
+      const r = await faceTemplateService.verifySfaceBestOfN('SF3', [SF1_SFACE_EMBEDDING], 0.5828);
+      return r.ok === false && r.noTemplate === true;
     });
     await checkAsync('CORRECTION (2026-12): malformed sfaceFrames (1 frame) is still accepted but flagged "Under review" (sface_frames_missing), never a silent skip, and never queued', async () => {
       advanceClock(70000);
@@ -393,6 +402,30 @@ async function main() {
     });
     await checkAsync('a punch with no sface field at all displays as null (Face B never ran for it)', async () => {
       return sfaceVerifyQueueService.displaySfaceStatus({ serverTs: Date.now() }) === null;
+    });
+
+    console.log('='.repeat(70));
+    console.log('faceRecognitionWorkerPool - cold-start preload (2026-12, investigated after the AR000356 incident)');
+    console.log('='.repeat(70));
+    // Static source check, not a real boot - actually calling init() here
+    // would spawn real worker_threads and load the real ONNX models (the
+    // exact "heavy/real-model dependency" this suite otherwise stubs
+    // throughout via faceRecognitionWorkerPool.recognizeFace). server.js
+    // itself can't be require()'d directly in a test either (it calls
+    // app.listen() unconditionally off Vercel). A source-text assertion is
+    // the same convention check-attendance-payroll-punch-perf-ui.js already
+    // uses client-side for "models preload at app-load, not at tap".
+    await checkAsync('server.js preloads the SFace worker pool in the background right after boot (never on the first real punch) - faceRecognitionWorkerPool.init() is called, not left purely lazy', async () => {
+      const fs = require('fs');
+      const path = require('path');
+      const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+      const requiresPool = /require\(['"]\.\/src\/attendancePayroll\/faceRecognitionWorkerPool['"]\)/.test(serverJs);
+      const callsInit = /faceRecognitionWorkerPool\.init\(\)\.catch\(/.test(serverJs);
+      return requiresPool && callsInit;
+    });
+    await checkAsync('faceRecognitionWorkerPool.init is exported and is a function (the exact call server.js makes at boot) - never actually invoked here, which would spawn real worker_threads/load real ONNX models in this otherwise-stubbed suite', () => {
+      const pool = require('../src/attendancePayroll/faceRecognitionWorkerPool');
+      return typeof pool.init === 'function';
     });
 
     Date.now = origDateNow;
