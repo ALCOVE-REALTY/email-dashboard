@@ -1677,3 +1677,66 @@ New regression guard: `scripts/check-attendance-payroll-punch-perf-ui.js`, regis
 New `docs/attendance-payroll/FACE_SECURITY.md` section: "Punch performance budget" (tap→camera <0.7s, tap→verified <2s), written as a rule that any new check must join the parallel path, never a further sequential await.
 
 Real-phone before/after timing: not measured by this agent (requires a physical Android device) — the user will run a timing check and report numbers back.
+
+## Item 3 — real ESS Manager-mode approval wiring, 2026-12-16 (direct instruction)
+
+A research pass against the real code (not the demo) found a complete, already-correct
+per-employee HOD module, `hodService.js` (2026-12 redesign, built on `employeeService`'s own
+`hodEmpCode` column — confirmed per-EMPLOYEE, not per-department), already solving "who is this
+employee's real HOD" and already detecting the self-HOD / HOD-not-found data issues. What did
+**not** exist: an HR-settable override for those unresolvable cases, and any real server-side
+decide path for AttendX ESS's own "Switch to Manager" mode — that UI's `act()`/`coAct()` handlers
+were pure in-memory demo mutations with zero `fetch()` call, built on a separately-dead,
+hardcoded `DEPTS` concept, not `hodService` at all. A real HOD tapping Approve on their phone did
+nothing server-side, for anyone, before this change.
+
+New `src/attendancePayroll/effectiveApproverService.js` — the one new concept this item adds.
+`effectiveApproverOf(empCode)` = an HR override (if one exists AND its target is a currently
+ACTIVE employee) else `hodService.hodOf(empCode)`; never resolves to the employee themself
+(treated identically to "no approver available", reason `'self'`). `teamOf(empCode)` is the
+override-aware inverse — every active employee whose effective approver is this code — the real
+scope for both the console's own HOD/HR queues and AttendX Manager mode's team inbox.
+`listOverrideCandidates()` = `hodService.listHodDataIssues()`'s `self_hod`/`hod_not_found` cases
+whose effective approver *still* doesn't resolve (so a broken override — its target went
+inactive after being set — correctly keeps the employee flagged, not silently hidden; found by
+this item's own test). Overrides are stored via `apStore.getClient()` (`ap-hod-override:`
+prefix — SQL-backed once `AP_KV_SQL_ENABLED`/pilot mode is on, same convention as
+`coLedgerService.js`'s own approval records), audited via `settingsAuditLog` under
+`attendance-payroll-reporting-head-override` (visible in the existing `v_audit_readable` SQL
+view).
+
+New HR console routes (`attendancePayrollRoutes.js`, gated on the existing `apHods` view —
+**no new console permission tier**, per direct instruction): `GET /hod-overrides` (current
+overrides + remaining candidates), `POST /hod-overrides/:empCode` (set, write-gated), `DELETE
+/hod-overrides/:empCode` ("Reset to HR data", write-gated).
+
+New AttendX ESS routes (`attendxRoutes.js`, `employeeAuthService.requireEmployeeAuth` —
+empCode-based identity, **not** the HR console's email-based tier, per direct instruction that
+HODs approve from their own phone, never the console):
+
+| Route | What |
+|---|---|
+| `GET /manager/team-requests` | `effectiveApproverService.teamOf(me)`; if empty, `{isManager:false}` with empty lists, no error. Otherwise the real team's Pending leave/WFH records (`leaveRequestService.listRecords`), Pending outdoor requests (`outdoorRequestService.listRecords`), and Pending comp-off credits (`coLedgerService.buildLedger(...).credits` per team member, filtered `st==='Pending'`) — all filtered to the override-aware team set, never the client's own claim. |
+| `POST /manager/leave-requests/:id/decide` | Fetches the real record; 403 "You cannot approve your own request" if the owner is the caller; 403 "You are not the approver for this request" unless `effectiveApproverOf(owner).empCode === caller`; then calls the existing real `leaveRequestService.decideRequest(id, decision, caller)` — same balance/closed-cycle checks as the HR console path, unchanged. |
+| `POST /manager/outdoor-requests/:id/decide` | Same two guards, then `outdoorRequestService.decideRequest(id, decision, {approvedFrom, approvedTo, remark, by: caller})` — the known `approvedFrom`/`approvedTo` param names vs. `apFrom`/`apTo` stored field names gotcha (flagged by this item's own research pass) confirmed correct by the new test. |
+| `POST /manager/comp-off/:empCode/:date/decide` | Same two guards (against the target `:empCode` directly, no record fetch needed), then the existing real `coLedgerService.decideCoCredit(empCode, date, decision, caller)`. |
+
+Self-approval is blocked twice over: structurally (`effectiveApproverOf` never names the employee
+as their own approver) and explicitly (every decide route's own owner-equality check, for a
+clear, specific error rather than a generic 403 if the two ever diverged).
+
+Explicitly **not** built this round, confirmed out of scope by direct instruction: no change to
+the HR console's own email-based permission tiers ("Approvals only" stays HR-only, unchanged,
+no new per-HOD console restriction); `demo-engine.js`'s Manager-mode UI (`V.team()`/`act()`/
+`coAct()`/`V.org()`) itself is **not yet rewired** to call these new real routes — it still reads
+its own dead `DEPTS` concept for ESS today. That rewiring (console-mode stays local-demo
+unchanged; ESS mode calls the 4 routes above) is the next piece of this item, plus a screenshot
+of the HR console's new "Reporting Head Override" screen, both still pending.
+
+New test suite: `scripts/check-attendance-payroll-manager-wiring.js` (29/29), registered in
+`run-pre-push-checks.js`. Covers: effective-approver resolution (plain HOD, self-HOD, HOD-not-
+found), override set/clear/reject-self/reject-inactive-target, override-aware `teamOf`, the HR
+console override routes, the real team-requests inbox, and for all three decide routes —
+non-approver → 403, self-approval → 403, the real effective approver's decision persisting
+server-side and reflecting in the requester's own view, and an unresolvable employee's request
+staying invisible to every Manager-mode inbox (decidable only from the HR console queue).

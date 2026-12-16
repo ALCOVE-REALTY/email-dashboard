@@ -48,6 +48,7 @@ const multer = require('multer');
 const employeeService = require('./employeeService');
 const { normalizePhone } = require('./whatsappGatewayFacade');
 const hodService = require('./attendancePayroll/hodService');
+const effectiveApproverService = require('./attendancePayroll/effectiveApproverService');
 
 const salaryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
@@ -212,6 +213,37 @@ router.get('/hods/legacy-overlays', async (req, res) => {
   const access = await gateView(req, res, 'apHods');
   if (!access) return;
   res.json({ ok: true, items: await departmentService.listAllOverlaysRaw() });
+});
+
+// Reporting Head Override (Item 3, 2026-12, direct instruction) - the
+// one place HR can set a real approver for employees hodService's own
+// data can't resolve one for (self-HOD, or an HOD-1 ID pointing nowhere)
+// - never a general override of real HR data, only a fallback for the
+// cases listHodDataIssues() already flags. Drives BOTH the ESS
+// "Reporting line" display and who may actually decide a request in
+// AttendX Manager mode (effectiveApproverService.js, shared by both).
+router.get('/hod-overrides', async (req, res) => {
+  const access = await gateView(req, res, 'apHods');
+  if (!access) return;
+  const [candidates, overrides] = await Promise.all([
+    effectiveApproverService.listOverrideCandidates(),
+    effectiveApproverService.listOverrides()
+  ]);
+  res.json({ ok: true, candidates, overrides });
+});
+router.post('/hod-overrides/:empCode', async (req, res) => {
+  const access = await gateView(req, res, 'apHods', { write: true });
+  if (!access) return;
+  const result = await effectiveApproverService.setOverride(req.params.empCode, (req.body || {}).hodEmpCode, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.delete('/hod-overrides/:empCode', async (req, res) => {
+  const access = await gateView(req, res, 'apHods', { write: true });
+  if (!access) return;
+  const result = await effectiveApproverService.clearOverride(req.params.empCode, req.hrUser.email);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
 });
 
 // ---------------- Office Locations (apLocations) ----------------

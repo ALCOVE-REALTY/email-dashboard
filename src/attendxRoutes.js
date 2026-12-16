@@ -486,6 +486,96 @@ router.post('/outdoor-requests', employeeAuthService.requireEmployeeAuth, async 
   res.json(result);
 });
 
+// ---------------- Manager mode (Item 3, 2026-12, direct instruction) -
+// real server-side wiring for AttendX ESS's own "Switch to Manager"
+// view. Team membership and "who may decide this request" are BOTH
+// derived from effectiveApproverService (HR override if set, else
+// hodService's real per-employee HOD data) - never the client's own
+// claim of who manages whom, and never an email-based HR-console
+// permission tier (that stays untouched, HR-only, per direct
+// instruction). Self-approval is impossible by construction
+// (effectiveApproverOf never resolves to the employee themself) but is
+// also checked explicitly below for a clear, specific error rather than
+// a generic 403. An employee whose effective approver cannot be
+// resolved (no HOD, inactive override target, or self-HOD with no
+// override yet) is a known, already-detected state - their requests
+// simply never appear in any Manager-mode inbox, and HR decides them
+// from the console queue instead (unchanged today).
+const effectiveApproverService = require('./attendancePayroll/effectiveApproverService');
+
+router.get('/manager/team-requests', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  try {
+    const me = req.apEmployee.empCode;
+    const team = await effectiveApproverService.teamOf(me);
+    if (!team.length) return res.json({ ok: true, isManager: false, team: [], leave: [], outdoor: [], compOff: [] });
+    const teamCodes = new Set(team.map((e) => e.employeeId));
+    const nameOf = new Map(team.map((e) => [e.employeeId, e.name]));
+
+    const [allLeave, allOutdoor] = await Promise.all([
+      leaveRequestService.listRecords(),
+      outdoorRequestService.listRecords()
+    ]);
+    const leave = allLeave.filter((r) => r.status === 'Pending' && teamCodes.has(r.empCode));
+    const outdoor = allOutdoor.filter((r) => r.status === 'Pending' && teamCodes.has(r.empCode));
+
+    const compOffLists = await Promise.all(team.map((e) =>
+      coLedgerService.buildLedger(e.employeeId).then((ledger) =>
+        ledger.credits.filter((c) => c.st === 'Pending').map((c) => ({
+          empCode: e.employeeId, empName: e.name, date: c.date, days: c.days, exp: c.exp, why: c.why
+        }))
+      ).catch(() => [])
+    ));
+    const compOff = [].concat(...compOffLists);
+
+    res.json({
+      ok: true,
+      isManager: true,
+      team: team.map((e) => ({ empCode: e.employeeId, name: e.name })),
+      leave, outdoor, compOff
+    });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not load your team requests.' });
+  }
+});
+
+router.post('/manager/leave-requests/:id/decide', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const me = req.apEmployee.empCode;
+  const { decision } = req.body || {};
+  const record = await leaveRequestService.getRecord(req.params.id);
+  if (!record) return res.status(404).json({ ok: false, error: 'That request no longer exists.' });
+  if (record.empCode === me) return res.status(403).json({ ok: false, error: 'You cannot approve your own request.' });
+  const eff = await effectiveApproverService.effectiveApproverOf(record.empCode);
+  if (eff.empCode !== me) return res.status(403).json({ ok: false, error: 'You are not the approver for this request.' });
+  const result = await leaveRequestService.decideRequest(req.params.id, decision, me);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+router.post('/manager/outdoor-requests/:id/decide', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const me = req.apEmployee.empCode;
+  const { decision, approvedFrom, approvedTo, remark } = req.body || {};
+  const record = await outdoorRequestService.getRecord(req.params.id);
+  if (!record) return res.status(404).json({ ok: false, error: 'That request no longer exists.' });
+  if (record.empCode === me) return res.status(403).json({ ok: false, error: 'You cannot approve your own request.' });
+  const eff = await effectiveApproverService.effectiveApproverOf(record.empCode);
+  if (eff.empCode !== me) return res.status(403).json({ ok: false, error: 'You are not the approver for this request.' });
+  const result = await outdoorRequestService.decideRequest(req.params.id, decision, { approvedFrom, approvedTo, remark, by: me });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+router.post('/manager/comp-off/:empCode/:date/decide', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const me = req.apEmployee.empCode;
+  const target = req.params.empCode;
+  const { decision } = req.body || {};
+  if (target === me) return res.status(403).json({ ok: false, error: 'You cannot approve your own request.' });
+  const eff = await effectiveApproverService.effectiveApproverOf(target);
+  if (eff.empCode !== me) return res.status(403).json({ ok: false, error: 'You are not the approver for this request.' });
+  const result = await coLedgerService.decideCoCredit(target, req.params.date, decision, me);
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
 // ---------------- Payslip (handover's own rule: an employee sees ONLY
 // their own, never a report/list of others - no empCode is ever accepted
 // from the client, only req.apEmployee.empCode) ----------------

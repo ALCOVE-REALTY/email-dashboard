@@ -129,6 +129,7 @@ const DETERMINISTIC_SUITES = [
   'check-attendance-payroll-phase4.js',
   'check-attendance-payroll-phase5.js',
   'check-attendance-payroll-phase6.js',
+  'check-attendance-payroll-manager-wiring.js',
   'check-attendance-payroll-setup-status.js',
   'check-attendance-payroll-pilot-sql-backup.js',
   'check-attendance-payroll-local-store.js',
