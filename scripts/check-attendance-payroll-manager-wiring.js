@@ -267,6 +267,51 @@ async function main() {
     }
 
     console.log('='.repeat(70));
+    console.log('A HOD\'s OWN request routes to their Reporting Head Override (end-to-end, not just the abstract effectiveApproverOf/teamOf checks above)');
+    console.log('='.repeat(70));
+    // MW-SELFHOD is itself a self-HOD (its own HOD-1 ID points at itself) and is still
+    // overridden -> MW-HOD1 from the earlier "re-set MW-SELFHOD -> HOD1" step. This proves
+    // the override actually drives the real /manager/* routes for a HOD's own request, not
+    // just the unit-level effectiveApproverOf/teamOf resolution checked near the top of this
+    // file.
+    const selfHodOwnLeave = await leaveRequestService.createRequest({ empCode: 'MW-SELFHOD', type: 'WFH', session: 'full', from: '2027-01-18', to: '2027-01-18', reason: 'test', workPlan: 'Remote work', by: 'MW-SELFHOD' });
+    await checkAsync('fixture: MW-SELFHOD (still overridden -> HOD1) has a Pending leave request', async () => {
+      return selfHodOwnLeave.ok === true && selfHodOwnLeave.record.status === 'Pending';
+    });
+    await checkAsync('HOD1\'s team-requests INCLUDES the self-HOD\'s own request (override, not raw HR data, drives routing)', async () => {
+      const r = await callRoute(attendxRoutes, 'get', '/manager/team-requests', { empCode: 'MW-HOD1' });
+      return (r.body.leave || []).some((x) => x.id === selfHodOwnLeave.record.id);
+    });
+    await checkAsync('MW-SELFHOD cannot approve their own request even though it is self-HOD: 403', async () => {
+      const r = await callRoute(attendxRoutes, 'post', '/manager/leave-requests/:id/decide', { params: { id: selfHodOwnLeave.record.id }, body: { decision: 'Approved' }, empCode: 'MW-SELFHOD' });
+      return r.status === 403 && /cannot approve your own/i.test(r.body.error || '');
+    });
+    await checkAsync('HOD1 (the override target) CAN approve the self-HOD\'s own request - persists server-side', async () => {
+      const r = await callRoute(attendxRoutes, 'post', '/manager/leave-requests/:id/decide', { params: { id: selfHodOwnLeave.record.id }, body: { decision: 'Approved' }, empCode: 'MW-HOD1' });
+      if (r.status !== 200 || !r.body.ok) return false;
+      const persisted = await leaveRequestService.getRecord(selfHodOwnLeave.record.id);
+      return persisted.status === 'Approved';
+    });
+
+    console.log('='.repeat(70));
+    console.log('Regression invariant: "Switch to Manager" visibility is 100% auto-derived from effectiveApproverService, so it can never desync from real approval routing (replaces a runtime "approver without Manager access" alert, which this design makes structurally impossible)');
+    console.log('='.repeat(70));
+    await checkAsync('HOD1 has a real team (per effectiveApproverService.teamOf, override-aware) -> isManager is true -> would see "Switch to Manager" in the real app', async () => {
+      const team = await effectiveApproverService.teamOf('MW-HOD1');
+      const isManager = await effectiveApproverService.isManager('MW-HOD1');
+      return team.length > 0 && isManager === true;
+    });
+    await checkAsync('MW-EMP1 (plain employee, no reports) -> isManager is false -> would NOT see "Switch to Manager", consistent with having no team-requests to decide', async () => {
+      const isManager = await effectiveApproverService.isManager('MW-EMP1');
+      const r = await callRoute(attendxRoutes, 'get', '/manager/team-requests', { empCode: 'MW-EMP1' });
+      return isManager === false && r.body.isManager === false;
+    });
+    await checkAsync('apBridgeService (the real ESS app\'s own template builder) derives myReports/isManager from this SAME effectiveApproverService.teamOf - not a separate raw-HOD lookup that could drift out of sync', async () => {
+      const apBridgeServiceSrc = require('fs').readFileSync(require.resolve('../src/attendancePayroll/apBridgeService'), 'utf8');
+      return /effectiveApproverService\.teamOf\(/.test(apBridgeServiceSrc) && !/hodService\.teamOf\(/.test(apBridgeServiceSrc);
+    });
+
+    console.log('='.repeat(70));
     console.log('Unresolvable approver: a request from a self-HOD with no override stays invisible to every Manager-mode inbox');
     console.log('='.repeat(70));
     await effectiveApproverService.clearOverride('MW-SELFHOD', 'hr@test.local');

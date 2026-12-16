@@ -252,12 +252,14 @@ async function buildOutdoor(empCodes) {
 // Built correctly for the ONE person this whole page is for (`me`),
 // per direct instruction + its own test ("employee app's shown approver
 // == server's real approver"):
-//   - ME's own team (if ME manages anyone, hodService.teamOf via
-//     `myReports`): one entry PER DISTINCT real department name among
-//     ME's real reports, hod=ME, mgr=true - this is what makes
-//     hasMgr(ME)/myDepts(ME)/myTeam(ME) correctly reflect ME's real,
-//     employee-wise reports, never a whole department.
-//   - ME's own approver (hodService.hodOf via `myHod`): one entry named
+//   - ME's own team (if ME manages anyone, effectiveApproverService.teamOf
+//     via `myReports` - override-aware, not raw hodService): one entry PER
+//     DISTINCT real department name among ME's real reports, hod=ME,
+//     mgr=true - this is what makes hasMgr(ME)/myDepts(ME)/myTeam(ME)
+//     correctly reflect ME's real, employee-wise (and override-aware)
+//     reports, never a whole department.
+//   - ME's own approver (effectiveApproverService.effectiveApproverOf via
+//     `myHod` - override-aware, not raw hodService): one entry named
 //     ME's own real department, hod=ME's own real HOD-1 ID, or no HOD
 //     at all (empty string) when none resolves - the demo's OWN existing
 //     approverOf()/l1Of() text ("HR (no HOD set)") already matches the
