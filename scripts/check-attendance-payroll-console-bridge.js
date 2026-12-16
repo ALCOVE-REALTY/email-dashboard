@@ -168,12 +168,13 @@ async function main() {
         !('ALC1042' in prior) && !templated.script.includes('ALC1042:{PL:3}');
     })());
 
-    await checkAsync('Console Phase 2 - "delDept hide" + "Add department hide": neither button\'s onclick survives in the console-bridged script, and the replacement note is present exactly once', async () => {
+    await checkAsync('Department HODs console redesign (2026-12-16) - delDept/addDept/setHod/setMgrAcc are gone entirely (not just console-hidden) from the console-bridged script, and the new read-only V.hods/hodDeptListBody/empSearchBar wiring is present', async () => {
       fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
       const t = await apConsoleBridgeService.buildTemplatedConsoleScript('owner@alcoverealty.in');
       new Function(t.script); // eslint-disable-line no-new-func
       return !t.script.includes('onclick="delDept(') && !t.script.includes('onclick="addDept()') &&
-        t.script.split('Departments come from Employee Data.').length - 1 === 1;
+        !t.script.includes('function setHod(') && !t.script.includes('function setMgrAcc(') &&
+        t.script.includes('function hodDeptListBody()') && t.script.includes("HODs come from Employee Data and automatically get Manager access");
     });
     await checkAsync('Console Phase 2 - "Wish/setWish lukano (deferred)": wishBtn never renders a real wish button in the console-bridged script', async () => {
       fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
@@ -187,12 +188,12 @@ async function main() {
       new Function(t.script); // eslint-disable-line no-new-func
       return t.script.includes("const phoneOf=e=>e.ph||'';") && !t.script.includes("'919830'+e.id.slice(3)");
     });
-    await checkAsync('the SAME hide patch never touches the employee-app bridge (apBridgeService.js) - delDept/addDept stay reachable there, this is console-only', async () => {
+    await checkAsync('Department HODs console redesign (2026-12-16) - delDept/addDept are ALSO gone from the employee-app bridge (apBridgeService.js), confirming this is a full removal, not a console-only hide', async () => {
       const apBridgeService = require('../src/attendancePayroll/apBridgeService');
       const employeeService = require('../src/employeeService');
       employeeService.getEmployeeData = async () => ({ employees: FAKE_EMPLOYEES.slice() });
       const result = await apBridgeService.buildTemplatedEngineScript('E1');
-      return result.script.includes('onclick="delDept(') && result.script.includes('onclick="addDept()');
+      return !result.script.includes('onclick="delDept(') && !result.script.includes('onclick="addDept()');
     });
 
     await checkAsync('Approvals-only HOD gets a scoped script (2 employees, no salary) that is still syntactically valid', async () => {

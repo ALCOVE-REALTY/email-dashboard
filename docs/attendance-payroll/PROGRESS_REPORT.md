@@ -2006,3 +2006,77 @@ instruction, order changed to E before D, must land before the `pilot-candidate-
 
 Next: SQL write-path wiring (punch-save, leave/WFH/outdoor/comp-off decide, rule-version change,
 nightly recompute), then merge Agent 2's finished work, then the final 3x gate and retag.
+
+## Real-SQL suite on `94d02f0` — 16/16 pass, 2026-12-16
+
+Full `ap-new-sql-schema-setup.js` (9/9) + `ap-real-sql-suite-runner.js` (all 16 suites, including
+`sql-comp-off`, `sql-daily-attendance-recompute`, `sql-device-bindings` 16/16, and `sql-views`) run
+from the office network against real MySQL, `test_ap_` prefix only. All 16/16 passed clean, incl.
+`phase3` at 488s (within its 900s per-suite cap). No SQL-side regressions. This run stays the valid
+real-SQL baseline for `94d02f0` and everything built on top of it in this same session, since
+nothing since then (Department HODs redesign, Reporting Head Override search/refresh fix) touches
+any SQL code path — only `hodService.js` (pure in-memory Employee Data logic, no store I/O at all)
+and the `demo-engine.js`/`apConsoleBridgeWrite.js` client bridge. A fresh real-SQL run is only
+needed again once a future commit actually changes SQL-touching code.
+
+## Department HODs console redesign + Reporting Head Override UX fixes, 2026-12-16 (direct instruction)
+
+**Root cause, Department HODs showing only "HR DEPT" (4 members)**: the screen was reading from
+`DEPTS`, server-templated by `apBridge.buildDepts(me, myHod, myReports)` — a function built for the
+**employee app's own personal** "my department + my own direct reports' departments" fixture
+(drives the real ESS app's already-correct, already override-aware Switch-to-Manager visibility
+and Reporting line chain). For the HR console, `me` is the logged-in HR user's own resolved
+employee record and `myReports` is only their own direct reports — so the console's screen only
+ever showed the HR user's own department. Not a pilot-mode filter or a local-store subset, as
+suspected — confirmed by reading `buildDepts`/`resolveConsoleEmployeeScope` directly.
+
+Separately confirmed real HOD data is genuinely per-EMPLOYEE, not per-department
+(`hodService.js`'s own header: 20 of 53 real departments have 2+ distinct real HODs, one has 6
+across 14 employees) — a single "pick one HOD per department" dropdown structurally cannot grant
+Manager-access/Switch-to-Manager visibility to every real approver in a multi-HOD department. Also
+confirmed the OLD manual dropdown + Manager-access toggle (`setHod`/`setMgrAcc`/`addDept`/
+`delDept`) never actually persisted anything server-side — pure in-memory `DEPTS` mutation, lost on
+every reload, demo-fixture-only, never wired to any write route.
+
+**Design chosen (direct instruction, after presenting the tradeoff)**: Department HODs becomes a
+**read-only** screen, live from `hodService.listDepartmentHodSummary()` (already correct,
+auto-derived, already used by the existing `/hods` route — previously built but never wired into
+any console UI at all). "Manager access" / Switch to Manager in the real app stays 100%
+auto-derived from `effectiveApproverService.isManager()` (already override-aware, unaffected by
+this change) — no manual toggle, which can only ever drift out of sync with the real per-employee
+data.
+
+**Backend**: `hodService.listDepartmentHodSummary()` now also returns `blankCount` (HOD-1 ID never
+set) and `issueCount` (HOD-1 ID set but resolves to no current ACTIVE employee) as explicit,
+separate fields — `missingCount` kept, unchanged, as their sum, so no existing caller breaks. New
+tests in `check-attendance-payroll-hods.js` (30/30) confirm the split for MDO/NoHod (blank-only)
+and the `Weird` fixture's `GHOST` (set-but-unresolved, the red-badge case).
+
+**Frontend (`demo-engine.js`, `apConsoleBridgeWrite.js`)**: new `HODDEPTS` state (real-server-only,
+`GET /api/attendance/hods`, refreshed via `wrapGo` on navigating to `'hods'`, plus a manual
+"Refresh now" button using the route's own already-documented `?refresh=1` force-refresh param).
+New read-only `V.hods`: shared search bar (`empSearchBar`, same component as Device Management),
+one row per active department with its real HOD(s) + team size, a "No HOD: N employees" amber badge
+and an "N HOD data issue(s)" red badge (both link straight to Reporting Head Override), and the new
+info text: *"HODs come from Employee Data and automatically get Manager access in AttendX. For
+HODs themselves and employees without a HOD, set the approver in Reporting Head Override."* Old
+`setHod`/`setMgrAcc`/`addDept`/`delDept` deleted (dead, never-persisted demo code).
+
+**Reporting Head Override, 2 real UX bugs fixed**: (1) the search bar's `oninput` called a full
+`render()` per keystroke — switched to a targeted `#hovCandList` DOM update (`hovListUpdate()`,
+same convention as `faceListUpdate()`), so the input never lags or loses focus. (2) the search
+bar + candidates table were only rendered when the *filtered* list was non-empty — so a stale
+search string left over from resolving the last matching candidate could filter the fresh,
+non-empty `HODOV_CANDIDATES` down to zero and hide the entire section, including the search bar
+itself, with no way back short of a hard reload. Fixed: the section now shows whenever there are
+ANY real unresolved candidates; an empty filtered result just shows a "No candidates match your
+search" row. `hovSave`/`hovReset` now also clear `S.hov.q` and show a success toast
+("Reporting head updated" / "Reset to HR data") on completion.
+
+5 new `demo-engine.js` patches added to the demo-sync whitelist (162/162 passing, including the
+final byte-for-byte-identical check).
+
+Next: approval-rule verification tests (HOD's own request -> override approver; no-HOD employee ->
+needs-assignment list; approver-without-Manager-access safety case — now closed by construction
+since visibility is auto-derived, to be covered by a regression test instead of a runtime alert),
+then the final 3x gate and `pilot-candidate-1` retag.

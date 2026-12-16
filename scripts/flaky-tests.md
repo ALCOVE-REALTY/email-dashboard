@@ -1214,3 +1214,81 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 Failed checks:
  - Data & backups: "Backup now" shows the loading state while the job is still running
 ```
+
+## check-whatsapp-poll-scheduler.js
+Flaked on 2026-12-16T09:01:56.071Z - failed once, passed on a lone solo retry.
+```
+[ok] the backgrounded slow job does eventually run to completion on its own
+[ok] the backgrounded job still records a normal heartbeat once it finishes
+[ok] a second firing of the SAME job while the first is still in flight is skipped outright - never double-started
+[ok] once the first run finishes, its own onResult still fires exactly once
+[ok] after the in-flight run finishes, the same job name can run again normally (never permanently locked out)
+[ok] recordProcessStart returns the incremented today-count
+[ok] getProcessStartInfo reflects the same start just recorded (commit id, same count)
+[ok] a shutdown reason recorded before this start surfaces as previousShutdownReason
+[ok] restarts-today keeps incrementing across multiple starts in the same IST day
+[ok] a later start with no NEW shutdown reason recorded shows previousShutdownReason: null - the earlier one was consumed, never repeated
+[ok] recordProcessStart surfaces the last activity breadcrumb recorded before an uncatchable death, with a real elapsed time
+[ok] a later start with no NEW breadcrumb since the last start still re-reports the SAME last-known breadcrumb (never silently disappears) - acceptable: a stale breadcrumb is still better evidence than none, and a real incident is diagnosed from the FIRST start after it, not a much later one
+======================================================================
+CRASH LOOP (2026-11-23) fix - richer shutdown evidence + unhandledRejection no longer kills the process
+======================================================================
+[ok] installProcessExitDiagnostics actually attached a NEW unhandledRejection listener
+[ok] an unhandled rejection does NOT call process.exit - the live reply pipeline must keep running
+[ok] the rejection is still recorded as non-fatal crash evidence, tagged kind:rejection, with uptime/memory captured
+[ok] an uncaughtException still exits the process (unchanged - continuing after one risks acting on corrupted state)
+[ok] the exception is recorded with its own stack captured, tagged kind:exception
+[ok] a SIGTERM still exits cleanly (code 0, unchanged)
+[ok] a SIGTERM is recorded with kind:signal and NO stack - the card's own cue that this was not an application error, likely a host-initiated stop
+[ok] listRecentShutdowns is capped (never grows unbounded) - at most 5 entries after many more than 5 were recorded
+======================================================================
+HARDENING (2026-11-24, direct instruction) - single-instance KV lease (point 4) + graceful shutdown draining (point 3)
+======================================================================
+[ok] with no existing lease, a fresh instance acquires it and its real tick work (pollOnce) proceeds normally
+[ok] the lease key in Redis now holds a real instance id (not empty/null) after acquisition
+[ok] LIVE CONCERN (direct instruction, point 4) - while ANOTHER instance holds the lease, this one never calls pollOnce (stays in standby) - protects against a duplicate app instance double-processing messages
+[ok] the OTHER instance's lease is left completely untouched (never stolen/overwritten) by the standby instance
+[ok] setup: this instance holds the lease and its tick is running before shutdown is simulated
+[ok] setup: the lease key holds THIS instance's own id before shutdown
+[ok] HARDENING, point 3 (graceful shutdown) - the drain hook releases this instance's own lease immediately on SIGTERM, rather than waiting out its 30s TTL, so a replacement process can take over right away
+[ok] after the drain hook runs, this instance never schedules/accepts further tick work (shuttingDown stops the recursive chain)
+======================================================================
+49/50 passed
+Failed checks:
+ - after pollOnce() stops hanging, later ticks still proceed normally -- before: 7, after: 7
+======================================================================
+```
+
+## check-workflow-v2-lock-ui.js
+Flaked on 2026-12-16T09:08:18.145Z - failed once, passed on a lone solo retry.
+```
+[ok] Create Workflow opens fresh: #wfSubject/#wfAsk start empty, #wfEditingId has no saved workflow yet (Send test is gated on it)
+[FAIL] Ask SUBH (mocked /workflows/ask) fills the Subject/Body fields and renders the drafted rule(s) from the real response -- got: {"subject":"","body":"","ruleCount":0,"understandText":"","yesBtnPresent":false}
+[FAIL] Ask SUBH renders the "SUBH understood" summary with a Yes/Change-it confirmation row, not yet marked confirmed -- got: {"subject":"","body":"","ruleCount":0,"understandText":"","yesBtnPresent":false}
+[ok] Ask SUBH: no JS error was thrown
+[ok] "Yes, that's right" marks the plan confirmed (✓ confirmed badge appears, the Yes/Change-it row is gone)
+[ok] the Summary panel reflects the live form (Mail · Monthly, naming the real next-run date from the mocked /preview call)
+[ok] clicking "Send test" before ever saving makes no send-test request (route requires wfEditingId)
+[ok] Save (fresh create) POSTs to the real create route with the subject/plan/schedule actually on the form
+[ok] after a successful Save, the page navigates away to the Automated Workflows list (never stays on a stale create form)
+[ok] Save: no JS error was thrown
+[ok] Automated Workflows list shows the real saved "Pending probation confirmation" workflow (from the mocked GET /workflows)
+[ok] EDIT mode (wfPopulateForm, reached via the list's real "Edit" button): Subject/Ask/Body/Date/Time/rule count all re-populate from the real saved record
+[ok] EDIT mode: the saved askDetail rule's own "SUBH asks" question field is visible (never collapsed/lost on reload)
+[ok] Opening EDIT mode: no JS error was thrown
+[ok] "Preview" (EDIT mode, real #wfPreviewBtn) opens the preview sheet with the mocked /workflows/preview response's own real message text rendered
+[ok] Preview: no JS error was thrown
+[ok] Preview: the Also-send message's "To:" line shows the addresses ONCE, never duplicated ("To: a, b <a, b>")
+[ok] Preview: the Also-send message lists its generated-document attachments (first filename + total count)
+[ok] "Send test" (EDIT mode) now that a workflow id exists actually POSTs to the real send-test route
+[ok] switching the repeat segment to Weekly reveals the weekday picker (#wfWeekdaysSeg)
+[ok] Save (EDIT mode) POSTs an UPDATE to /workflows/:id (never re-creating a new workflow), carrying the new Weekly schedule
+[ok] Save (EDIT mode): no JS error was thrown
+======================================================================
+20/22 passed, 2 FAILED
+Failed checks:
+ - Ask SUBH (mocked /workflows/ask) fills the Subject/Body fields and renders the drafted rule(s) from the real response -- got: {"subject":"","body":"","ruleCount":0,"understandText":"","yesBtnPresent":false}
+ - Ask SUBH renders the "SUBH understood" summary with a Yes/Change-it confirmation row, not yet marked confirmed -- got: {"subject":"","body":"","ruleCount":0,"understandText":"","yesBtnPresent":false}
+Real API calls: 0 · cost $0.0000
+======================================================================
+```

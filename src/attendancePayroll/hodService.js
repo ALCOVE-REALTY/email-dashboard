@@ -70,6 +70,16 @@ async function isManager(empCode) {
 // size within THIS department), headcount, and how many of this
 // department's employees have no resolvable HOD (blank/inactive/unknown
 // code - these fall back to HR for approvals).
+//
+// blankCount/issueCount (2026-12, Department HODs console redesign) -
+// missingCount's own two distinct sub-reasons, split out for the
+// console's own "No HOD: X employees" (neutral, blankCount - HOD-1 ID
+// simply never set) vs. "X HOD data issue(s)" (red, issueCount -
+// HOD-1 ID IS set but doesn't resolve to any current ACTIVE employee,
+// i.e. the same case listHodDataIssues() reports as 'hod_not_found') UI
+// badges. missingCount itself is kept, unchanged, as blankCount+
+// issueCount, so any existing caller reading only missingCount keeps
+// working exactly as before.
 async function listDepartmentHodSummary() {
   const employees = await activeEmployees();
   const idMap = indexById(employees);
@@ -77,18 +87,20 @@ async function listDepartmentHodSummary() {
   employees.forEach((e) => {
     const dept = (e.department || '').trim();
     if (!dept) return;
-    if (!byDept.has(dept)) byDept.set(dept, { name: dept, headcount: 0, hodCounts: new Map(), missingCount: 0 });
+    if (!byDept.has(dept)) byDept.set(dept, { name: dept, headcount: 0, hodCounts: new Map(), blankCount: 0, issueCount: 0 });
     const d = byDept.get(dept);
     d.headcount++;
     const hod = e.hodEmpCode && idMap.get(e.hodEmpCode);
-    if (!hod) { d.missingCount++; return; }
+    if (!hod) { if (e.hodEmpCode) d.issueCount++; else d.blankCount++; return; }
     d.hodCounts.set(hod.employeeId, (d.hodCounts.get(hod.employeeId) || 0) + 1);
   });
   return Array.from(byDept.values())
     .map((d) => ({
       name: d.name,
       headcount: d.headcount,
-      missingCount: d.missingCount,
+      missingCount: d.blankCount + d.issueCount,
+      blankCount: d.blankCount,
+      issueCount: d.issueCount,
       hods: Array.from(d.hodCounts.entries())
         .map(([empCode, teamSize]) => ({ empCode, name: (idMap.get(empCode) || {}).name || empCode, teamSize }))
         .sort((a, b) => b.teamSize - a.teamSize)

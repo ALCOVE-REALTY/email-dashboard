@@ -125,6 +125,21 @@ async function main() {
       const noHod = depts.find((d) => d.name === 'NoHod');
       return noHod && noHod.hods.length === 0 && noHod.missingCount === noHod.headcount;
     });
+    await checkAsync('blankCount/issueCount split (2026-12, Department HODs console redesign): MDO\'s 2 missing are both blank HOD-1 IDs (HD1/HD2 themselves) - blankCount 2, issueCount 0', async () => {
+      const depts = await hodService.listDepartmentHodSummary();
+      const mdo = depts.find((d) => d.name === 'MDO');
+      return mdo.blankCount === 2 && mdo.issueCount === 0 && mdo.missingCount === mdo.blankCount + mdo.issueCount;
+    });
+    await checkAsync('blankCount/issueCount split: NoHod\'s 1 missing is a blank HOD-1 ID (NH1) - blankCount 1, issueCount 0', async () => {
+      const depts = await hodService.listDepartmentHodSummary();
+      const noHod = depts.find((d) => d.name === 'NoHod');
+      return noHod.blankCount === 1 && noHod.issueCount === 0;
+    });
+    await checkAsync('blankCount/issueCount split: Weird dept\'s GHOST has a non-blank HOD-1 ID that resolves to no ACTIVE employee - counted in issueCount (red "HOD data issue"), never blankCount', async () => {
+      const depts = await hodService.listDepartmentHodSummary();
+      const weird = depts.find((d) => d.name === 'Weird');
+      return weird.issueCount === 1 && weird.blankCount === 0;
+    });
     await checkAsync('departments are sorted alphabetically by name', async () => {
       const depts = await hodService.listDepartmentHodSummary();
       const names = depts.map((d) => d.name);

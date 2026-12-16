@@ -1588,11 +1588,11 @@ async function main() {
       // FREG.photo cleanup, not a bare `.catch(onWriteFailure)`).
       return totalCatchOnWriteFailure === 32 && fregSaveCallsOnWriteFailure;
     });
-    await checkAsync('the deliberately-untouched READ-ONLY refresh catches (refreshRv/refreshHol/refreshSites/refreshMatchingPolicy/refreshMiscPolicy/refreshAudit, the wrapGo nav-refreshes incl. deviceMgmt/flaggedPunches/hodOverride, wrapRestore, applyAuditFilter) are still bare no-ops - a failed refresh after an already-successful write must never show the misleading "Couldn\'t save" toast', async () => {
+    await checkAsync('the deliberately-untouched READ-ONLY refresh catches (refreshRv/refreshHol/refreshSites/refreshMatchingPolicy/refreshMiscPolicy/refreshAudit, the wrapGo nav-refreshes incl. deviceMgmt/flaggedPunches/hodOverride/hods, wrapRestore, applyAuditFilter) are still bare no-ops - a failed refresh after an already-successful write must never show the misleading "Couldn\'t save" toast', async () => {
       const fs = require('fs');
       const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendx-demo', 'apConsoleBridgeWrite.js'), 'utf8');
       const bareCatchCount = (src.match(/\.catch\(function \(\) \{\}\)/g) || []).length;
-      return bareCatchCount === 18; // 17 real read-only refresh sites (incl. wrapGo's deviceMgmt/flaggedPunches/hodOverride nav-refreshes, added after the original "16" count) + 1 literal mention of this exact text inside onWriteFailure's own explanatory comment
+      return bareCatchCount === 19; // 18 real read-only refresh sites (incl. wrapGo's deviceMgmt/flaggedPunches/hodOverride/hods nav-refreshes, added after the original "16" count) + 1 literal mention of this exact text inside onWriteFailure's own explanatory comment
     });
 
     console.log('\n' + pass + ' passed, ' + fail + ' failed');

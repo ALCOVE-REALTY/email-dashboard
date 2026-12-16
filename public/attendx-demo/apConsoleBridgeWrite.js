@@ -1131,17 +1131,42 @@
       return postJson('/api/attendance/hod-overrides/' + encodeURIComponent(empCode), { hodEmpCode: hodEmpCode });
     }).then(function () {
       return refreshHodOverrides();
-    }).then(function () { render(); }).catch(onWriteFailure);
+    }).then(function () {
+      // Clear any leftover search text (2026-12 fix) - otherwise a search
+      // that matched ONLY the just-resolved employee would filter the
+      // fresh, non-empty HODOV_CANDIDATES down to zero and look "stuck".
+      if (S && S.hov) S.hov.q = '';
+      if (typeof toast === 'function') toast('Reporting head updated');
+      render();
+    }).catch(onWriteFailure);
   }
   function hovReset(empCode) {
     runButtonAction(function () {
       return fetch('/api/attendance/hod-overrides/' + encodeURIComponent(empCode), { method: 'DELETE' }).then(parseJsonOrThrow);
     }).then(function () {
       return refreshHodOverrides();
-    }).then(function () { render(); }).catch(onWriteFailure);
+    }).then(function () {
+      if (typeof toast === 'function') toast('Reset to HR data');
+      render();
+    }).catch(onWriteFailure);
   }
   window.hovSave = hovSave;
   window.hovReset = hovReset;
+
+  // -------------- DEPARTMENT HODS (read-only console redesign, 2026-12) --
+  //
+  // HODDEPTS is real-server-only, same posture as HODOV_* above - the
+  // route's own comment (attendancePayrollRoutes.js) already documents
+  // `?refresh=1` as "the console's own 'Refresh now' button", so this is
+  // that button's actual implementation, not a new convention.
+  function refreshHodDepts(force) {
+    return fetch('/api/attendance/hods' + (force ? '?refresh=1' : '')).then(parseJsonOrThrow).then(function (data) {
+      HODDEPTS.length = 0;
+      (data.departments || []).forEach(function (d) { HODDEPTS.push(d); });
+    });
+  }
+  function refreshHodDeptsForce() { return refreshHodDepts(true); }
+  window.refreshHodDepts = refreshHodDeptsForce;
 
   // go(v) is the demo's own generic nav function (S.view=v;render()) - it
   // doesn't refetch anything for any other view either (RV/HOL/SITES/POLICY
@@ -1161,6 +1186,7 @@
       if (v === 'deviceMgmt') refreshDeviceMgmt().then(function () { render(); }).catch(function () {});
       if (v === 'flaggedPunches') refreshFlaggedPunches().then(function () { render(); }).catch(function () {});
       if (v === 'hodOverride') refreshHodOverrides().then(function () { render(); }).catch(function () {});
+      if (v === 'hods') refreshHodDepts(false).then(function () { render(); }).catch(function () {});
     };
   }
 

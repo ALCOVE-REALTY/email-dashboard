@@ -93,7 +93,7 @@ let LEAVES=[
  {id:16,emp:'ALC1057',type:'WFH',ses:'h1',from:'2026-12-09',to:'2026-12-09',days:0.5,reason:'Child\'s school PTM in the morning',plan:'Customer follow-up calls (12 leads)',status:'Pending',applied:'2026-12-03',trail:[tr('Applied','Priyanka Das','03 Dec')]},
  {id:12,emp:'ALC1113',type:'BL',ses:'full',from:'2026-11-04',to:'2026-11-05',days:2,reason:'Father passed away',status:'Approved',applied:'2026-11-06',trail:[tr('Applied','Rakesh Shaw','06 Nov'),tr('Approved','Rajarshi Basu','06 Nov')]}];
 let REGS=[];
-let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'owner@yourcompany.example'}catch(_){return 'owner@yourcompany.example'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24',site:'All'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}},hov:{q:''},sa:{dept:'All',pol:'All',sel:{}},la:{dept:'All',sel:{}},laMode:'add',oda:{dept:'All',sel:{},formOpen:false},ar:{dept:'All',site:'All',emps:[],view:'daily',loading:false,error:null}};
+let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'owner@yourcompany.example'}catch(_){return 'owner@yourcompany.example'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24',site:'All'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}},hov:{q:''},hodDeptQ:'',sa:{dept:'All',pol:'All',sel:{}},la:{dept:'All',sel:{}},laMode:'add',oda:{dept:'All',sel:{},formOpen:false},ar:{dept:'All',site:'All',emps:[],view:'daily',loading:false,error:null}};
 const nowT=()=>{const d=new Date();return '02 Dec 2026 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
 const UNAME={emp:'Arindam Saha',mgr:'Rajarshi Basu',hr:'HR Admin'};
 /* ---------- LIVE PUNCH ENGINE (tamper-proof) ---------- */
@@ -700,6 +700,25 @@ let SFACE_UNDER_REVIEW_COUNT=0;
 let HODOV_CANDIDATES=[];
 let HODOV_LIST=[];
 let HODOV_EMPS=[];
+// HODDEPTS (Department HODs console redesign, 2026-12, direct instruction
+// after the root cause of "only shows HR DEPT" was traced to the screen
+// reusing apBridgeService.js's buildDepts() - a PERSONAL, per-viewing-user
+// "my own dept + my own reports' depts" fixture built for the EMPLOYEE
+// APP's own Switch-to-Manager/reporting-line display, never meant to list
+// every company department). Real-server-only (GET /api/attendance/hods),
+// same no-localStorage-restore posture as HODOV_*/FLAGROWS/DEVROWS above -
+// one row per real, live, ACTIVE department, each with every distinct real
+// HOD (hodService.listDepartmentHodSummary(), already correct), a blank-
+// HOD-1 count, and an unresolved-HOD-1 ("HOD data issue") count. Read-only
+// by design (direct instruction, chosen over a manual per-department
+// picker): "Manager access" / Switch to Manager in the real app is 100%
+// auto-derived from effectiveApproverService.isManager() (apBridgeService.js's
+// own buildDepts, already override-aware) - a manual per-department toggle
+// here could only ever drift out of sync with that, since real HOD data is
+// per-EMPLOYEE, not per-department (hodService.js's own header: 20/53 real
+// departments have 2+ distinct real HODs). wrapGo() refreshes this on
+// navigating to 'hods'.
+let HODDEPTS=[];
 function uname(){return S.role==='hr'?((hrUser()||{name:'HR'}).name):emp(ME).name}
 function log(a,by){AUDIT.unshift({t:nowT(),by:by||uname(),a});persist()}
 const cyc=k=>CYCLES.find(c=>c.key===(k||S.cycle));
@@ -1720,15 +1739,25 @@ V.hrdash=()=>{const td=ymd(TODAY),ck=cycleOf(td);const rows=EMPS.map(e=>({e,d:ge
  <div class="grid g4 mb">${tile('Leave pending',pl,'gold','hrleave')}${tile('WFH pending',pw,'gold','hrwfh')}${tile('Outdoor requests',po,'gold','access')}${tile('Outdoor access active',od,'acc','access')}</div>
  <div class="card mb"><h3>Department-wise today · ${fdy(TODAY)}</h3><div class="sub">Live from face punches · HOD = Level-1 approver</div><div class="tw"><table><thead><tr><th>Department</th><th>HOD</th><th class="n">Headcount</th><th class="n">In</th><th class="n">Late</th><th class="n">Leave</th><th class="n">WFH</th><th class="n">Not punched</th></tr></thead><tbody>${[...new Set(EMPS.map(e=>e.dept))].map(dn=>{const rr=rows.filter(r=>r.e.dept===dn);const d=DEPTS.find(x=>x.name===dn);const k=f=>rr.filter(f).length;return `<tr><td><b>${dn}</b></td><td>${d&&d.hod?emp(d.hod).name+(d.mgr?'':' <span class="c grey">no access</span>'):'<span class="muted">—</span>'}</td><td class="n">${rr.length}</td><td class="n">${k(r=>['IN','P','WFH','HD'].includes(r.d.status))}</td><td class="n">${k(r=>r.d.late)}</td><td class="n">${k(r=>['L','LWP'].includes(r.d.status))}</td><td class="n">${k(r=>r.d.status==='WFH')}</td><td class="n">${k(r=>['F','A','MP'].includes(r.d.status)&&!leaveOn(r.e.id,td))}</td></tr>`}).join('')}</tbody></table></div></div>
  <div class="card"><h3>Who's in today</h3><div class="tw mt"><table><thead><tr><th>Employee</th><th>Dept</th><th>Shift</th><th>In</th><th>Status</th></tr></thead><tbody>${rows.map(r=>`<tr><td><b>${r.e.name}</b></td><td class="muted">${r.e.dept}</td><td>${r.d.shift}</td><td>${m2t(r.d.inM)}</td><td>${r.d.status==='F'?'<span class="c grey">Not punched yet</span>':stChip(r.d.status)}${r.d.late?' <span class="c bad">'+(r.d.lateMark?'Late mark':'Late → HD')+'</span>':r.d.grace?' <span class="c warn">Grace</span>':''}</td></tr>`).join('')}</tbody></table></div></div>`};
-V.hods=()=>{const fromData=[...new Set(EMPS.map(e=>e.dept))].filter(n=>!DEPTS.some(d=>d.name===n));
- return `<div class="note mb">Pick each department's HOD from the employee list and switch on <b>Manager access</b>. That person then sees <b>Switch to Manager</b> in the AttendX app and approves Level-1 requests of their department. Everyone else uses the app as a normal employee.</div>
- <div class="card mb"><div class="hd"><div><h3>Department-wise HODs</h3><div class="sub">${DEPTS.filter(d=>d.mgr&&d.hod).length} department(s) with manager access · ${new Set(DEPTS.filter(d=>d.mgr&&d.hod).map(d=>d.hod)).size} manager login(s)</div></div></div>
- ${isM()?`<div class="hodl">${DEPTS.map((d,i)=>`<div class="hodr"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b>${d.name}</b><span class="muted" style="font-size:11.5px">${EMPS.filter(e=>e.dept===d.name).length} member(s)</span></div><select class="inp" onchange="setHod(${i},this.value)"><option value="">— Select HOD —</option>${EMPS.map(e=>`<option value="${e.id}" ${d.hod===e.id?'selected':''}>${e.name} · ${e.desig}</option>`).join('')}</select><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><label class="row" style="flex-wrap:nowrap;cursor:pointer;gap:8px;font-size:12px"><input type="checkbox" ${d.mgr?'checked':''} ${d.hod?'':'disabled'} onchange="setMgrAcc(${i},this.checked)" style="width:16px;height:16px"> Manager access</label>${d.mgr&&d.hod?'<span class="c ok">Granted</span>':'<span class="c grey">Off</span>'}${EMPS.some(e=>e.dept===d.name)?'':`<button class="btn sm no" onclick="delDept(${i})">Remove</button>`}</div></div>`).join('')}</div>`:`<div class="tw"><table><thead><tr><th>Department</th><th class="n">Members</th><th>HOD</th><th>Manager access</th><th></th></tr></thead><tbody>${DEPTS.map((d,i)=>`<tr><td><b>${d.name}</b></td><td class="n">${EMPS.filter(e=>e.dept===d.name).length}</td><td><select class="inp" style="min-width:170px" onchange="setHod(${i},this.value)"><option value="">— Select HOD —</option>${EMPS.map(e=>`<option value="${e.id}" ${d.hod===e.id?'selected':''}>${e.name} · ${e.desig}</option>`).join('')}</select></td><td><label class="row" style="flex-wrap:nowrap;cursor:pointer"><input type="checkbox" ${d.mgr?'checked':''} ${d.hod?'':'disabled'} onchange="setMgrAcc(${i},this.checked)" style="width:18px;height:18px"> ${d.mgr&&d.hod?'<span class="c ok">Granted</span>':'<span class="c grey">Off</span>'}</label></td><td>${EMPS.some(e=>e.dept===d.name)?'':`<button class="btn sm no" onclick="delDept(${i})">✕</button>`}</td></tr>`).join('')}</tbody></table></div>`}</div>
- <div class="card"><h3>Add department</h3><div class="sub">From HR data (Employee Data) or type a new one</div><div class="form"><div><label>Department *</label><input class="inp" id="dn" list="dlist" placeholder="Department name"><datalist id="dlist">${fromData.map(n=>`<option value="${n}">`).join('')}</datalist></div><div><label>HOD</label><select class="inp" id="dh"><option value="">— Select later —</option>${EMPS.map(e=>`<option value="${e.id}">${e.name} · ${e.dept}</option>`).join('')}</select></div><div class="full"><button class="btn p" onclick="addDept()">+ Add department</button></div></div></div>`};
-function setHod(i,v){const d=DEPTS[i];d.hod=v;if(!v)d.mgr=false;else if(d.mgr===false&&v)d.mgr=true;log(`HOD of ${d.name} set to ${v?emp(v).name:'none'}${d.mgr&&v?' · manager access granted':''}`);toast(v?emp(v).name+' is now HOD of '+d.name:'HOD removed');render()}
-function setMgrAcc(i,on){const d=DEPTS[i];d.mgr=on;log(`Manager access for ${emp(d.hod).name} (${d.name}) ${on?'granted':'removed'}`);toast(on?'Manager access granted — Switch to Manager appears in the app':'Manager access removed');render()}
-function addDept(){const n=$('#dn').value.trim();if(!n){toast('Department name required');return}if(DEPTS.some(d=>d.name.toLowerCase()===n.toLowerCase())){toast('Department already added');return}const h=$('#dh').value;DEPTS.push({name:n,hod:h,mgr:!!h});log(`Department added: ${n}${h?' · HOD '+emp(h).name:''}`);toast('Department added');render()}
-function delDept(i){const n=DEPTS[i].name;DEPTS.splice(i,1);log('Department removed: '+n);render()}
+// Department HODs (read-only console redesign, 2026-12, direct instruction
+// - see HODDEPTS's own declaration above for the full root-cause writeup).
+// hodDeptFiltered/hodDeptRow/hodDeptListBody/hodDeptListUpdate follow the
+// exact same shared-search + targeted-DOM-update convention as
+// faceFiltered/faceRowHtml/faceListBody/faceListUpdate above, so the search
+// box never loses focus or lags mid-type.
+function hodDeptFiltered(){const q=(S.hodDeptQ||'').toLowerCase();if(!q)return HODDEPTS;return HODDEPTS.filter(d=>d.name.toLowerCase().includes(q)||d.hods.some(h=>h.name.toLowerCase().includes(q)))}
+function hodDeptRow(d){const hodBadges=d.hods.length?d.hods.map(h=>`<span class="c ok" style="margin:2px 4px 2px 0">${h.name} · ${h.teamSize}</span>`).join(''):'<span class="muted">No real HOD yet</span>';
+ const blankBadge=d.blankCount?`<a class="c warn" style="margin:2px 4px 2px 0;cursor:pointer" onclick="go('hodOverride')">No HOD: ${d.blankCount} employee${d.blankCount>1?'s':''}</a>`:'';
+ const issueBadge=d.issueCount?`<a class="c bad" style="margin:2px 4px 2px 0;cursor:pointer" onclick="go('hodOverride')">${d.issueCount} HOD data issue${d.issueCount>1?'s':''}</a>`:'';
+ return {name:d.name,headcount:d.headcount,badges:hodBadges+blankBadge+issueBadge};}
+function hodDeptListBody(){const rows=hodDeptFiltered().map(hodDeptRow);
+ return isM()?`<div class="hodl">${rows.map(r=>`<div class="hodr"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b>${r.name}</b><span class="muted" style="font-size:11.5px">${r.headcount} active</span></div><div style="font-size:12.5px;margin-top:4px">${r.badges}</div></div>`).join('')||'<div class="muted">No department matches your search</div>'}</div>`
+ :`<div class="tw"><table><thead><tr><th>Department</th><th class="n">Active</th><th>Real HOD(s)</th></tr></thead><tbody>${rows.map(r=>`<tr><td><b>${r.name}</b></td><td class="n">${r.headcount}</td><td>${r.badges}</td></tr>`).join('')||'<tr><td colspan="3" class="muted">No department matches your search</td></tr>'}</tbody></table></div>`}
+function hodDeptListUpdate(){const el=$('#hodDeptList');if(el)el.innerHTML=hodDeptListBody()}
+V.hods=()=>{return `<div class="note mb">HODs come from Employee Data and automatically get Manager access in AttendX. For HODs themselves and employees without a HOD, set the approver in Reporting Head Override.</div>
+ <div class="card"><div class="hd"><div><h3>Department-wise HODs</h3><div class="sub">${HODDEPTS.length} active department(s) · live from Employee Data</div></div><button class="btn sm" onclick="refreshHodDepts().then(hodDeptListUpdate)">Refresh now</button></div>
+ <div class="row mb" style="flex-wrap:nowrap;gap:10px">${empSearchBar('hodDeptQ',S.hodDeptQ,'Search department or HOD name','S.hodDeptQ=this.value;hodDeptListUpdate()')}</div>
+ <div id="hodDeptList">${hodDeptListBody()}</div></div>`};
 function saFiltered(){const vd=vDate();return EMPS.filter(e=>empSearchMatch(e,S.shiftQ)&&(S.sa.dept==='All'||e.dept===S.sa.dept)&&(S.sa.pol==='All'||(asgOf(e.id,vd).grp||'')===S.sa.pol))}
 function saSelCount(){return Object.keys(S.sa.sel).length}
 function saSelectedCodes(){return Object.keys(S.sa.sel)}
@@ -1963,11 +1992,23 @@ V.deviceMgmt=()=>{const F=S.dm,rows=dmFiltered(),depts=[...new Set(DEVROWS.map(r
    same pattern V.hods's own addDept() already uses for "pick an employee". */
 function hovFiltered(){const q=(S.hov.q||'').toLowerCase();if(!q)return HODOV_CANDIDATES;return HODOV_CANDIDATES.filter(c=>c.empCode.toLowerCase().includes(q)||(c.name||'').toLowerCase().includes(q))}
 function hovIssueLabel(t){return t==='self_hod'?'Reports to themselves':t==='hod_not_found'?'Reporting head not found':t==='override_inactive'?'Reporting head inactive — reassign':t}
-V.hodOverride=()=>{const cands=hovFiltered();
- return `<div class="card"><div class="hd"><div><h3>Reporting Head Override</h3><div class="sub">Who approves this employee's leave, WFH, outdoor & comp-off requests when HR data alone can't say</div></div></div>
+// hovListBody/hovListUpdate (2026-12 fix - a stale S.hov.q left over from a
+// just-resolved search could filter the FRESH, non-empty HODOV_CANDIDATES
+// down to zero matches, and the old markup hid the search bar itself
+// whenever the FILTERED list was empty - so the whole section looked
+// "stuck"/unrecoverable with no way back to the full list short of a hard
+// reload. Now the search bar+table shell always shows whenever there ARE
+// real unresolved candidates; an empty FILTERED result just shows a "no
+// matches" row, never hides the box that would let you clear the search.
+// Also switched from a full render() per keystroke to this targeted
+// #hovCandList update, same convention as faceListUpdate/hodDeptListUpdate.
+function hovListBody(){const cands=hovFiltered();
+ return `<div class="tw"><table><thead><tr><th>Emp code</th><th>Name</th><th>Department</th><th>Issue</th><th>New reporting head</th><th></th></tr></thead><tbody>${cands.map(c=>`<tr><td>${c.empCode}</td><td><b>${c.name}</b></td><td>${c.department||''}</td><td class="muted">${hovIssueLabel(c.type)}</td><td><select class="inp" id="hovSel_${c.empCode}" style="width:200px"><option value="">Choose employee…</option>${HODOV_EMPS.filter(e=>e.empCode!==c.empCode).map(e=>`<option value="${e.empCode}">${e.name} (${e.empCode})</option>`).join('')}</select></td><td><button class="btn sm p" onclick="hovSave('${c.empCode}')">Save</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">No candidates match your search</td></tr>'}</tbody></table></div>`}
+function hovListUpdate(){const el=$('#hovCandList');if(el)el.innerHTML=hovListBody()}
+V.hodOverride=()=>{return `<div class="card"><div class="hd"><div><h3>Reporting Head Override</h3><div class="sub">Who approves this employee's leave, WFH, outdoor & comp-off requests when HR data alone can't say</div></div></div>
  ${HODOV_CANDIDATES.length?`<div class="note mb" style="border-color:var(--red,#c0392b)"><b>${HODOV_CANDIDATES.length} employee${HODOV_CANDIDATES.length>1?'s need':' needs'} a reporting head assigned</b> — their requests have nowhere to go until HR picks one below.</div>`:`<div class="note mb">No unresolved reporting-head cases right now.</div>`}
- ${cands.length?`<div class="row mb" style="flex-wrap:wrap;gap:6px">${empSearchBar('hovQ',S.hov.q,'Search code or name','S.hov.q=this.value;render()')}</div>
- <div class="tw"><table><thead><tr><th>Emp code</th><th>Name</th><th>Department</th><th>Issue</th><th>New reporting head</th><th></th></tr></thead><tbody>${cands.map(c=>`<tr><td>${c.empCode}</td><td><b>${c.name}</b></td><td>${c.department||''}</td><td class="muted">${hovIssueLabel(c.type)}</td><td><select class="inp" id="hovSel_${c.empCode}" style="width:200px"><option value="">Choose employee…</option>${HODOV_EMPS.filter(e=>e.empCode!==c.empCode).map(e=>`<option value="${e.empCode}">${e.name} (${e.empCode})</option>`).join('')}</select></td><td><button class="btn sm p" onclick="hovSave('${c.empCode}')">Save</button></td></tr>`).join('')}</tbody></table></div>`:''}
+ ${HODOV_CANDIDATES.length?`<div class="row mb" style="flex-wrap:wrap;gap:6px">${empSearchBar('hovQ',S.hov.q,'Search code or name','S.hov.q=this.value;hovListUpdate()')}</div>
+ <div id="hovCandList">${hovListBody()}</div>`:''}
  <div class="hd mt" style="margin-top:20px"><h3 style="font-size:1rem">Active overrides</h3></div>
  ${HODOV_LIST.length?`<div class="tw"><table><thead><tr><th>Emp code</th><th>Name</th><th>Reporting head</th><th>Set by</th><th>Set at</th><th></th></tr></thead><tbody>${HODOV_LIST.map(o=>`<tr><td>${o.empCode}</td><td><b>${o.empName||''}</b></td><td>${o.hodName||o.hodEmpCode}</td><td class="muted">${o.setBy||''}</td><td class="muted">${o.setAt?new Date(o.setAt).toLocaleString():''}</td><td><button class="btn sm no" onclick="hovReset('${o.empCode}')">Reset to HR data</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="note" style="text-align:center;padding:20px">No overrides set.</div>`}</div>`};
 
@@ -2018,7 +2059,7 @@ const NAV_C=[
  {g:'Requests',id:'hrleave',l:'Leave Applications',i:'✈',r:['hr'],sub:'Approve, send back or reject'},
  {id:'hrwfh',l:'WFH Applications',i:'🏠',r:['hr'],sub:'Work plan & monthly cap'},
  {id:'access',l:'Outdoor Duty Requests',i:'🧭',r:['hr'],sub:'Approve, edit dates or reject · auto-expiry'},
- {g:'Setup',id:'hods',l:'Department HODs',i:'👤',r:['hr'],sub:'HOD per department · manager access'},
+ {g:'Setup',id:'hods',l:'Department HODs',i:'👤',r:['hr'],sub:'Real HODs per department, live from Employee Data'},
  {id:'hodOverride',l:'Reporting Head Override',i:'🔀',r:['hr'],sub:'Fix self-HOD / unresolved reporting-head cases'},
  {id:'shifts',l:'Shifts',i:'🕘',r:['hr'],sub:'Create shifts · assign to departments & employees'},
  {id:'leaveassign',l:'Leave Assignment',i:'⊕',r:['hr'],sub:'Credit / debit leave · balances'},

@@ -21,11 +21,17 @@
 // click Save/Approve and see it "work" in the UI with nothing actually
 // persisted - a silent-data-loss risk, not shipped this round). Console
 // Phase 2 (2026-12) hid the two department actions that will never be
-// real (delDept/addDept - see the DEPTS-view patch below for why). A
-// setHod(clear)/setMgrAcc write-hook was also built this round and then
-// REVERTED - Department HOD is being redesigned as 100% auto-derived
-// from Employee Data instead of a manually-edited overlay, so a manual
-// clear/toggle action no longer fits the design (see PROGRESS_REPORT.md).
+// real (delDept/addDept). A setHod(clear)/setMgrAcc write-hook was also
+// built that round and then REVERTED - Department HOD was being
+// redesigned as 100% auto-derived from Employee Data instead of a
+// manually-edited overlay, so a manual clear/toggle action no longer fit
+// the design. That redesign is now DONE (2026-12-16, see
+// PROGRESS_REPORT.md "Department HODs console redesign") - the demo's
+// own delDept/addDept/setHod/setMgrAcc and the old manual-picker V.hods
+// are deleted entirely (not just hidden), so the hide-patch below is
+// gone too; DEPTS itself stays bridged (still used by the real app's
+// Switch-to-Manager/reporting-line display and V.hrdash's own
+// department-wise table).
 const fs = require('fs');
 const employeeService = require('../employeeService');
 const hodService = require('./hodService');
@@ -255,26 +261,6 @@ async function buildTemplatedConsoleScript(hrEmail) {
     /const PRIOR=\{ALC1042:\{PL:3\}\};/,
     'const PRIOR=' + jsLiteral(prior) + ';'
   );
-  // Console Phase 2 (2026-12, direct instruction) - "delDept hide" + "Add
-  // department hide". A department NAME is never actually deletable here
-  // (see departmentService.js's own top-of-file comment - names come live
-  // from Employee Data) and there is no real "create a department" action
-  // either (same reason) - the demo's own delDept(i)/addDept() buttons are
-  // both client-side-only (array splice/push, nothing persisted), so
-  // showing them in the real console would let an HR user click Remove/
-  // +Add and see it "work" with nothing actually saved - the exact
-  // silent-data-loss risk this file's own header already warns about for
-  // every not-yet-wired console action. Both buttons are stripped from
-  // the console's own copy of the script (string, not regex - each is an
-  // exact, unique literal confirmed via a direct grep of demo-engine.js);
-  // setHod(none)/setMgrAcc ARE real and wired below (clearOverlay/
-  // setOverlay) - only remove/create are hidden, not every department
-  // action.
-  src = src.split('<button class="btn sm no" onclick="delDept(${i})">Remove</button>').join('');
-  src = src.split('<button class="btn sm no" onclick="delDept(${i})">✕</button>').join('');
-  src = src.split(
-    '<div class="card"><h3>Add department</h3><div class="sub">From HR data (Employee Data) or type a new one</div><div class="form"><div><label>Department *</label><input class="inp" id="dn" list="dlist" placeholder="Department name"><datalist id="dlist">${fromData.map(n=>`<option value="${n}">`).join(\'\')}</datalist></div><div><label>HOD</label><select class="inp" id="dh"><option value="">— Select later —</option>${EMPS.map(e=>`<option value="${e.id}">${e.name} · ${e.dept}</option>`).join(\'\')}</select></div><div class="full"><button class="btn p" onclick="addDept()">+ Add department</button></div></div></div>'
-  ).join('<div class="card"><div class="note">Departments come from Employee Data.</div></div>');
   // "Wish/setWish lukano (deferred)" (direct instruction) - the demo's own
   // birthday/work-anniversary WhatsApp wish button has no real write-hook
   // yet (and no confirmed check of whether SUBH/WI already sends these
