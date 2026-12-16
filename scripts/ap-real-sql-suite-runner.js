@@ -56,6 +56,18 @@ const SUITES = [
   'check-attendance-payroll-sql-views.js'
 ];
 
+// Per-suite timeout (2026-12-15, direct instruction, real-run finding):
+// real MySQL round-trips (~30-35ms over the office network) add up fast on
+// the largest suites (phase3 alone makes ~8800 SQL calls) - a single
+// across-the-board 300s cap was tripping on wall-clock alone, not a real
+// failure. DEFAULT_TIMEOUT_MS covers every suite not named here.
+const DEFAULT_TIMEOUT_MS = 600 * 1000;
+const SUITE_TIMEOUT_MS = {
+  'check-attendance-payroll-phase3.js': 900 * 1000,
+  'check-attendance-payroll-phase4.js': 900 * 1000,
+  'check-attendance-payroll-sface-verify.js': 900 * 1000
+};
+
 function fail(msg) {
   console.error('REFUSING: ' + msg);
   process.exit(1);
@@ -105,30 +117,37 @@ function main() {
     console.log('--- cleaning test_ap_* before ' + suite + ' ---');
     runCleanup(childEnv);
 
+    const suiteTimeoutMs = SUITE_TIMEOUT_MS[suite] || DEFAULT_TIMEOUT_MS;
     const startedAt = Date.now();
     const res = spawnSync(
       process.execPath,
       [path.join(__dirname, suite)],
-      { cwd: path.join(__dirname, '..'), env: childEnv, encoding: 'utf8', maxBuffer: 50 * 1024 * 1024, timeout: 5 * 60 * 1000 }
+      { cwd: path.join(__dirname, '..'), env: childEnv, encoding: 'utf8', maxBuffer: 50 * 1024 * 1024, timeout: suiteTimeoutMs }
     );
     const durationMs = Date.now() - startedAt;
     const out = (res.stdout || '') + (res.stderr || '');
     const latencies = [...out.matchAll(/\[ap-sql-latency\][^\n]*?(\d+(?:\.\d+)?)ms/g)].map((m) => Number(m[1]));
     const summaryLine = out.split('\n').reverse().find((l) => /passed|FAILED|CRASHED/i.test(l)) || '(no summary line found)';
-    // spawnSync sets res.error (e.g. ETIMEDOUT) and res.status=null on a
-    // real timeout/signal kill, instead of a normal exit code - treated
-    // as a hard failure, never silently skipped.
+    // spawnSync sets res.error.code==='ETIMEDOUT' and res.status=null when
+    // the suite is killed for running past suiteTimeoutMs - distinct from a
+    // real test failure (res.status!==0 with a clean exit): reported and
+    // tabulated separately so a slow-but-passing suite is never confused
+    // with one that actually failed its assertions.
+    const timedOut = Boolean(res.error && res.error.code === 'ETIMEDOUT');
     const ok = res.status === 0 && !res.error;
 
     results.push({
-      suite, ok, durationMs, queryCount: latencies.length,
+      suite, ok, timedOut, durationMs, suiteTimeoutMs, queryCount: latencies.length,
       avgMs: latencies.length ? latencies.reduce((a, b) => a + b, 0) / latencies.length : null,
       minMs: latencies.length ? Math.min(...latencies) : null,
       maxMs: latencies.length ? Math.max(...latencies) : null,
       summaryLine: summaryLine.trim()
     });
 
-    console.log((ok ? '[ok]  ' : '[FAIL]') + ' ' + suite + ' - ' + durationMs + 'ms wall, ' + latencies.length + ' SQL calls' + (res.error ? ' - PROCESS ERROR: ' + res.error.message : '') + ' - ' + summaryLine.trim());
+    const label = timedOut ? '[TIMEOUT]' : (ok ? '[ok]  ' : '[FAIL]');
+    console.log(label + ' ' + suite + ' - ' + durationMs + 'ms wall (cap ' + suiteTimeoutMs + 'ms), ' + latencies.length + ' SQL calls'
+      + (timedOut ? ' - TIMEOUT (not a test failure) - raise this suite\'s entry in SUITE_TIMEOUT_MS if it is genuinely still running real work, not stuck'
+        : (res.error ? ' - PROCESS ERROR: ' + res.error.message : '')) + ' - ' + summaryLine.trim());
     if (!ok) {
       console.log('  --- tail of output ---');
       console.log(out.split('\n').slice(-40).join('\n'));
@@ -143,14 +162,18 @@ function main() {
   console.log('SUMMARY - ' + results.length + ' of ' + SUITES.length + ' suite(s) ran');
   console.log('='.repeat(70));
   console.table(results.map((r) => ({
-    suite: r.suite, ok: r.ok, wallMs: r.durationMs, sqlCalls: r.queryCount,
+    suite: r.suite, result: r.timedOut ? 'TIMEOUT' : (r.ok ? 'ok' : 'FAIL'), wallMs: r.durationMs, capMs: r.suiteTimeoutMs, sqlCalls: r.queryCount,
     avgLatencyMs: r.avgMs != null ? r.avgMs.toFixed(1) : '-',
     minMs: r.minMs != null ? r.minMs.toFixed(1) : '-',
     maxMs: r.maxMs != null ? r.maxMs.toFixed(1) : '-'
   })));
 
-  const anyFail = results.some((r) => !r.ok);
-  console.log(anyFail ? 'RESULT: one or more suites FAILED against real SQL - see tails above.' : 'RESULT: all ' + results.length + ' suites passed against real SQL.');
+  const anyRealFail = results.some((r) => !r.ok && !r.timedOut);
+  const anyTimeout = results.some((r) => r.timedOut);
+  const anyFail = anyRealFail || anyTimeout;
+  if (anyRealFail) console.log('RESULT: one or more suites FAILED against real SQL - see tails above.');
+  else if (anyTimeout) console.log('RESULT: all suites that finished PASSED - but one or more hit their timeout cap (not a test failure) - see TIMEOUT lines above.');
+  else console.log('RESULT: all ' + results.length + ' suites passed against real SQL.');
   console.log('test_ap_* has already been cleaned after the last suite above - no separate cleanup step needed.');
   process.exit(anyFail ? 1 : 0);
 }

@@ -132,6 +132,19 @@ async function main() {
       const won = await apDeviceBindingsSqlService.claimDeviceOwner(DEVICE_IDS[1], EMP_B);
       return won === true;
     });
+    // Bug-fix (2026-12-15) - the listBindings test below asserts a real
+    // device_bindings ROW for EMP_B/DEVICE_IDS[1], but claimDeviceOwner only
+    // ever writes the reverse device_owners index, never device_bindings
+    // itself (that's saveBinding's own, separate job - see this file's own
+    // header). Without this call EMP_A's binding (the only one ever saved)
+    // is the sole device_bindings row, and it gets reset further down -
+    // leaving the table empty by the time listBindings runs, so the old
+    // assertion could never pass. Root cause was this missing fixture
+    // write, not a bug in listBindings/the SQL service itself.
+    await checkAsync('EMP_B also gets a real device_bindings row (the fixture listBindings below checks)', async () => {
+      const r = await apDeviceBindingsSqlService.saveBinding(EMP_B, DEVICE_IDS[1], 'auto-first-login', 'Mozilla/5.0 (iPhone)');
+      return r && r.empCode === EMP_B && r.deviceId === DEVICE_IDS[1];
+    });
     await checkAsync('a second claim attempt on the SAME deviceId by a DIFFERENT employee loses', async () => {
       const won = await apDeviceBindingsSqlService.claimDeviceOwner(DEVICE_IDS[1], EMP_A);
       return won === false;
