@@ -8,6 +8,18 @@ const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const employeeService = require('../employeeService');
 const outdoorAccessService = require('./outdoorAccessService');
+// SQL write-path wiring (2026-12, direct instruction - "MySQL commit
+// first, then respond; MySQL fail -> fail the whole write"). Safe as a
+// plain top-level require - attendanceEngine.js's own require chain
+// (ruleVersionEngine/punchService/apHolidaysService/payCycleService/
+// leaveRequestService) never requires this file back, so there is no
+// circular-require risk here the way there is in punchService.js/
+// leaveRequestService.js/ruleVersionEngine.js (which attendanceEngine.js
+// DOES require, and so must require apDailyAttendanceRecomputeService
+// lazily instead).
+const apSqlClient = require('./sql/apSqlClient');
+const apOutdoorRequestsSqlService = require('./sql/apOutdoorRequestsSqlService');
+const apDailyAttendanceRecomputeService = require('./sql/apDailyAttendanceRecomputeService');
 
 const PREFIX = 'ap-outdoor-request:';
 const IDS_KEY = 'ap-outdoor-request-ids';
@@ -58,6 +70,14 @@ async function createRequest({ empCode, from, to, duty, place, reason, by }) {
     status: 'Pending', reqOn: Date.now(), apFrom: null, apTo: null, by: null, on: null, remark: null, odaId: null
   };
   await saveRecord(record);
+  if (apSqlClient.isPilotModeEnabled()) {
+    try {
+      await apOutdoorRequestsSqlService.createRequest({ empCode, empName: emp.name, from, to, duty, place, reason, idOverride: record.id }, 'outdoor-request');
+    } catch (err) {
+      console.error('[attendance-payroll] SQL mirror write failed for outdoor request', record.id, err);
+      return { ok: false, error: "Couldn't save your request — please try again." };
+    }
+  }
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'requested', before: null, after: record, source: by || empCode });
   return { ok: true, record };
 }
@@ -81,6 +101,27 @@ async function decideRequest(id, decision, { approvedFrom, approvedTo, remark, b
   }
   const updated = Object.assign({}, record, { status: decision, apFrom, apTo, by: by || null, on: Date.now(), remark: remark || null, odaId });
   await saveRecord(updated);
+  // SQL write-path wiring (2026-12, pilot source-of-truth) - same
+  // convention as leaveRequestService.decideRequest. apDailyAttendanceRecomputeService's
+  // onLeaveOrOutdoorDecided reads record.approvedFrom/approvedTo first,
+  // falling back to from/to - this record's own fields are apFrom/apTo
+  // (NOT approvedFrom/approvedTo), so they're remapped here rather than
+  // changing the shared recompute service to know about this one caller's
+  // own field names.
+  if (apSqlClient.isPilotModeEnabled()) {
+    try {
+      await apOutdoorRequestsSqlService.decideRequest(id, decision, { approvedFrom: apFrom, approvedTo: apTo, remark, by, odaId });
+    } catch (err) {
+      console.error('[attendance-payroll] SQL mirror write failed for outdoor decide', id, err);
+      return { ok: false, error: "Couldn't save this decision — please try again." };
+    }
+    apDailyAttendanceRecomputeService.onLeaveOrOutdoorDecided(
+      Object.assign({}, updated, { approvedFrom: apFrom, approvedTo: apTo }),
+      'outdoor-decide'
+    ).catch((err) => {
+      console.error('[attendance-payroll] daily-attendance recompute failed after outdoor decide', id, err);
+    });
+  }
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'decided', before: record, after: updated, source: by || null });
   return { ok: true, record: updated };
 }

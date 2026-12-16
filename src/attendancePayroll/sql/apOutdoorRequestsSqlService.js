@@ -99,12 +99,19 @@ async function listForEmployee(empCode) {
 // itself documents) - that lookup/validation stays the CALLER's
 // responsibility, exactly as it will once this is wired into the real
 // outdoorRequestService.js.
-async function createRequest({ empCode, empName, from, to, duty, place, reason }, checkSource) {
+// idOverride (2026-12, write-path wiring round) - lets a caller mirroring
+// an already-created real KV record (outdoorRequestService.createRequest)
+// pass the SAME id instead of a second, unrelated one, so a later
+// decideRequest(id, ...) call (which UPDATEs by id, not an upsert) finds
+// the right row. Purely additive, backward-compatible parameter - the
+// standalone-suite callers below never pass it and keep generating their
+// own id exactly as before.
+async function createRequest({ empCode, empName, from, to, duty, place, reason, idOverride }, checkSource) {
   if (!from || !to || from > to) return { ok: false, error: 'Enter a valid date range.' };
   const pool = apSqlClient.getPool();
   const table = apSqlClient.tableName(TABLE);
   const record = {
-    id: newId(), empCode, empName: empName || null, from, to,
+    id: idOverride || newId(), empCode, empName: empName || null, from, to,
     duty: duty || '', place: place || '', reason: reason || '',
     status: 'Pending', reqOn: Date.now(), apFrom: null, apTo: null, by: null, on: null, remark: null, odaId: null
   };

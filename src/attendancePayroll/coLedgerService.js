@@ -21,6 +21,20 @@ const attendanceEngine = require('./attendanceEngine');
 const ruleVersionEngine = require('./ruleVersionEngine');
 const payCycleService = require('./payCycleService');
 const leaveRequestService = require('./leaveRequestService');
+// SQL write-path wiring (2026-12, direct instruction) - recompute trigger
+// only (safe eager top-level require: attendanceEngine.js's own require
+// chain never requires this file back, so no circular-require risk, same
+// reasoning as outdoorRequestService.js). NOTE: there is deliberately NO
+// SQL mirror-write of the comp-off decision itself here yet -
+// apCompOffSqlService.js's schema assumes the Late/Grace/OT Phase 4
+// "nightly-generate a Pending row, then decide it" workflow, which this
+// real service does not implement (decideCoCredit below has no
+// corresponding "generate" step - resolveCoApproval computes Pending/
+// Approved live instead). Wiring decideCoCredit to apCompOffSqlService.decideCredit
+// as-is would find no row to UPDATE on every real call. Flagged back to
+// the user as an open item rather than forcing a mismatched write.
+const apSqlClient = require('./sql/apSqlClient');
+const apDailyAttendanceRecomputeService = require('./sql/apDailyAttendanceRecomputeService');
 
 const CO_LEDGER_LOOKBACK_DAYS = 90;
 const APPROVAL_PREFIX = 'ap-co-approval:';
@@ -111,6 +125,15 @@ async function decideCoCredit(empCode, date, decision, by) {
   const before = await getCoApproval(empCode, date);
   const record = { st: decision, by: by || null, on: payCycleService.ymd(new Date()) };
   await saveCoApproval(empCode, date, record);
+  // SQL write-path wiring (2026-12) - recompute trigger only, see this
+  // file's own top-of-file comment for why there is no SQL data mirror
+  // here yet. Fire-and-forget, same convention as every other recompute
+  // trigger - never fails the decision response, only logged.
+  if (apSqlClient.isPilotModeEnabled()) {
+    apDailyAttendanceRecomputeService.onCompOffDecided(empCode, date, 'co-decide').catch((err) => {
+      console.error('[attendance-payroll] daily-attendance recompute failed after comp-off decision', empCode, date, err);
+    });
+  }
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'decided', before, after: Object.assign({ empCode, date }, record), source: by || null });
   return { ok: true, record };
 }

@@ -16,6 +16,8 @@ const workflowService = require('./aiAssistant/workflowService');
 const aiUsageLog = require('./aiAssistant/aiUsageLog');
 const fullStoreBackupService = require('./aiAssistant/fullStoreBackupService');
 const apPilotSqlBackupService = require('./attendancePayroll/apPilotSqlBackupService');
+const apSqlClient = require('./attendancePayroll/sql/apSqlClient');
+const apDailyAttendanceRecomputeService = require('./attendancePayroll/sql/apDailyAttendanceRecomputeService');
 const settingsHealthCheck = require('./aiAssistant/settingsHealthCheck');
 const togetherWeCanService = require('./aiAssistant/togetherWeCanService');
 const systemHealthMonitor = require('./aiAssistant/systemHealthMonitor');
@@ -793,6 +795,16 @@ function start({ setTimer = setTimeout, setInterval: setIntervalFn = setInterval
     // apPilotSqlBackupService.checkDailyBackup's own early-return), so
     // this is always safe to run even before pilot goes live.
     runMaintenanceJobBackground(log, 'pilot MySQL backup check', () => apPilotSqlBackupService.checkDailyBackup(), { timeoutMs: 5 * 60 * 1000 });
+    // ap_daily_attendance nightly full recompute (2026-12, SQL write-path
+    // wiring round, A7 item 4's own "trigger shape 4/4"/nightly sweep) -
+    // explicitly gated on AP_PILOT_MODE here (unlike the two checks above,
+    // apDailyAttendanceRecomputeService.checkNightlyRecompute's own
+    // internal guard only checks whether the Upstash daily-state store is
+    // configured, not pilot mode, so it would otherwise try to open a real
+    // MySQL pool every night even before pilot goes live).
+    if (apSqlClient.isPilotModeEnabled()) {
+      runMaintenanceJobBackground(log, 'daily-attendance nightly recompute', () => apDailyAttendanceRecomputeService.checkNightlyRecompute(), { timeoutMs: 5 * 60 * 1000 });
+    }
     // Settings health check, once a day (PART B item 4) - the startup
     // check above covers "after deploy"; this covers a process that
     // stays up for many days without restarting. Same cheap idempotent

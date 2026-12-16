@@ -16,6 +16,14 @@
 const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
 const employeeService = require('../employeeService');
+// apDailyAttendanceRecomputeService is required LAZILY, at each CRUD
+// function's own call site below, NOT here at module top - same
+// circular-require hazard as punchService.js/leaveRequestService.js:
+// attendanceEngine.js requires THIS file at its own top level, and
+// apDailyAttendanceRecomputeService requires attendanceEngine.js, so an
+// eager require here would hand attendanceEngine.js this file's own
+// still-incomplete module.exports mid-load.
+const apSqlClient = require('./sql/apSqlClient'); // leaf module, no cycle risk
 
 const PREFIX = 'ap-rule-version:';
 const IDS_KEY = 'ap-rule-version-ids';
@@ -192,6 +200,42 @@ async function deleteFromVersion(from, coll, code, by) {
   await applyRV(from, (v) => { delete v[coll][code]; }, by);
 }
 
+// SQL write-path wiring (2026-12) - every employee whose EFFECTIVE shift
+// resolves to `shiftCode` in `version`: a direct per-employee override
+// (shiftOf's own first-priority branch), OR assignment to a policy whose
+// 7-day roster includes this shift code (shiftOf's own fallback branch).
+// The assignment model confirmed by reading setAssignment/shiftOf/policyOf
+// above is per-employee only (version.assignments[empCode] =
+// {policyCode, shiftOverride}) - there is no separate group-level mapping
+// to also account for.
+function affectedEmpCodesForShiftCode(version, shiftCode) {
+  const affectedPolicies = new Set(Object.entries(version.policies || {}).filter(([, g]) => g.days.includes(shiftCode)).map(([k]) => k));
+  return Object.entries(version.assignments || {})
+    .filter(([, a]) => a.shiftOverride === shiftCode || (a.policyCode && affectedPolicies.has(a.policyCode)))
+    .map(([empCode]) => empCode);
+}
+
+// Every employee assigned to `policyCode` (direct policyCode match only -
+// a shiftOverride does not depend on any policy, per shiftOf's own
+// precedence: an override always wins regardless of policyCode).
+function affectedEmpCodesForPolicyCode(version, policyCode) {
+  return Object.entries(version.assignments || {})
+    .filter(([, a]) => a.policyCode === policyCode)
+    .map(([empCode]) => empCode);
+}
+
+// Fire-and-forget daily-attendance recompute for every employee a
+// shift/policy/assignment change affects, from `effectiveFrom` forward -
+// lazy-required (see this file's own top comment on the circular-require
+// hazard). Pilot-mode-gated like every other recompute trigger; never
+// fails the caller's own response, only logged.
+function triggerRuleVersionRecompute(effectiveFrom, empCodes, checkSource) {
+  if (!apSqlClient.isPilotModeEnabled() || !empCodes || !empCodes.length) return;
+  require('./sql/apDailyAttendanceRecomputeService').onRuleVersionChanged(effectiveFrom, empCodes, checkSource).catch((err) => {
+    console.error('[attendance-payroll] daily-attendance recompute failed after rule-version change', effectiveFrom, checkSource, err);
+  });
+}
+
 // ---------------- Shift CRUD (handover §6c shiftForm/saveShift) ----------------
 
 function validateShift({ code, name, off, s, e, req, half, maxIn, graceMin, graceDays, type, veryLateCutoff }) {
@@ -227,6 +271,7 @@ async function saveShift({ effectiveFrom, isNew, code, name, off, s, e, req, hal
     type: (type === 'FLEXI' || type === 'FIXED') ? type : 'FIXED', veryLateCutoff: veryLateCutoff || ''
   };
   await applyObj(effectiveFrom, 'shifts', upperCode, value, by);
+  triggerRuleVersionRecompute(effectiveFrom, affectedEmpCodesForShiftCode(version, upperCode), 'shift-saved');
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'shift-saved', before: version.shifts[upperCode] || null, after: value, source: by || null });
   return { ok: true, code: upperCode };
 }
@@ -281,6 +326,7 @@ async function savePolicy({ effectiveFrom, isNew, code, name, days, pxLop, lateP
     otRoundingMin: otRoundingMin != null ? Math.round(Number(otRoundingMin)) : 15
   };
   await applyObj(effectiveFrom, 'policies', upperCode, value, by);
+  triggerRuleVersionRecompute(effectiveFrom, affectedEmpCodesForPolicyCode(version, upperCode), 'policy-saved');
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'policy-saved', before: version.policies[upperCode] || null, after: value, source: by || null });
   return { ok: true, code: upperCode };
 }
@@ -312,6 +358,7 @@ async function setAssignment({ effectiveFrom, empCode, policyCode, shiftOverride
   if (shiftOverride && !version.shifts[shiftOverride]) return { ok: false, error: 'Unknown shift code.' };
   const value = { policyCode: policyCode || null, shiftOverride: shiftOverride || null };
   await applyObj(effectiveFrom, 'assignments', empCode, value, by);
+  triggerRuleVersionRecompute(effectiveFrom, [empCode], 'assignment-saved');
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'assignment-saved', before: version.assignments[empCode] || null, after: value, source: by || null });
   return { ok: true };
 }
