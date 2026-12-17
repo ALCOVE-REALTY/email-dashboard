@@ -1399,3 +1399,47 @@ Failed checks:
 Real API calls: 0 · cost $0.0000
 ======================================================================
 ```
+
+## check-attendance-payroll-reset-transactional.js
+Flaked on 2026-12-17T09:04:39.856Z - failed once, passed on a lone solo retry.
+```
+[ok] resetLocalStore(dryRun:false) still performed the real store reset even with no calibration file
+Refusing: AP_LOCAL_STORE=1 is not set. This script only ever resets the LOCAL dev file store - it must never run against production Redis. Set AP_LOCAL_STORE=1 in your .env first.
+[ok] CLI refuses (non-zero exit) without AP_LOCAL_STORE=1
+[ok] CLI refusal message explains why (AP_LOCAL_STORE)
+[ok] CLI refusal without AP_LOCAL_STORE=1 does not touch the store file
+Refusing: AP_KV_SQL_ENABLED=1 is set - the "local" store is routed through SQL test_ap_kv/test_ap_sets tables in that mode, not store.json, and this script only ever touches the JSON file. Use docs/attendance-payroll/sql/000_drop_test_ap_tables.sql for the SQL test tables instead (ROADMAP item 6).
+[ok] CLI refuses (non-zero exit) when AP_KV_SQL_ENABLED=1
+[ok] CLI refusal message explains why (AP_KV_SQL_ENABLED)
+[ok] CLI refusal with AP_KV_SQL_ENABLED=1 does not touch the store file
+[ok] CLI default (no --yes) exits 0
+[ok] CLI default (no --yes) output says DRY RUN
+[ok] CLI default (no --yes) lists the expected clear keys
+[ok] CLI default (no --yes) mentions the audit-trail limitation
+[ok] CLI default (no --yes) does not touch the throwaway store file
+[ok] CLI default (no --yes) does not touch the throwaway calibration file
+[ok] CLI --yes exits 0
+[ok] CLI --yes output confirms the backup + reset
+[ok] CLI --yes actually stripped CLEAR keys from the throwaway store file
+[ok] CLI --yes kept KEEP keys in the throwaway store file
+[ok] CLI --yes cleared the throwaway calibration file
+Attendance & Payroll: LOCAL TEST STORE in use
+[ok] route refuses (400) without AP_LOCAL_STORE=1
+[ok] route refuses (400) when AP_KV_SQL_ENABLED=1
+[ok] (setup) non-owner Full access test account created
+[ok] route refuses (403, Owner only) for a non-owner Full access account
+[ok] route defaults to a dry run (no ?confirm=yes) - ok:true, dryRun:true
+[ok] route dry run lists the real clear/keep keys from the plan
+[ok] route dry run never touches the store file
+[ok] route with ?confirm=yes performs a real reset - ok:true, dryRun:false, backupPath set
+[ok] route with ?confirm=yes actually stripped CLEAR keys from the store file
+[ok] route with ?confirm=yes kept KEEP keys in the store file
+[ok] route with ?confirm=yes cleared the calibration file
+[ok] route with ?confirm=yes reports calibrationCleared:true
+[FAIL] the real store.json is untouched by this entire suite run
+[ok] the real calibration.csv is untouched by this entire suite run
+
+54 passed, 1 failed
+Failures:
+ - the real store.json is untouched by this entire suite run
+```
