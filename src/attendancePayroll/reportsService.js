@@ -413,9 +413,157 @@ async function attendanceMusterXlsx(employeesOut, dateList, from, to) {
   return buildTableExcelBuffer({ title: 'Attendance Report - Monthly muster', subtitle: from + ' to ' + to, columns, rows });
 }
 
+// Late/Grace/OT Phase 5 (ROADMAP C23, 2026-12, direct instruction) - new
+// report tabs ("Late & Grace", "Overtime", "Working hours"), server-
+// route-backed exactly like the Attendance Report above (never client-
+// computed). Same department-based HOD scoping + N+1 prefetch
+// convention as attendanceReportData (one real engine call per employee
+// per date, one punches/leaveRequests/ruleVersions fetch for the whole
+// report, never per-employee re-fetches) - factored into one shared
+// helper so all three new reports (and attendanceReportData itself,
+// left untouched to avoid an unrelated behavior-risk refactor of
+// already-shipped code) never duplicate that scoping/prefetch logic.
+async function scopedEmployeeDaysForReport(filters, scope) {
+  const { empCodes, department, from, to } = filters || {};
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  let allowed = (employees || []).filter((e) => e.status === 'ACTIVE');
+  if (!scope || !scope.fullAccess) {
+    const dept = new Set(await resolveHodDeptEmpCodes(scope && scope.hrEmail));
+    allowed = allowed.filter((e) => dept.has(e.employeeId));
+  } else if (department && department !== 'All') {
+    const deptKey = employeeService.normalizeKey(department);
+    allowed = allowed.filter((e) => employeeService.normalizeKey(e.department) === deptKey);
+  }
+  if (Array.isArray(empCodes) && empCodes.length) {
+    const want = new Set(empCodes);
+    allowed = allowed.filter((e) => want.has(e.employeeId));
+  }
+  const allRuleVersions = await ruleVersionEngine.listVersions();
+  const allLeaveRequests = await leaveRequestService.listRecords();
+  const allPunches = (await punchService.listRecords()).filter((p) => p.shiftDate >= from && p.shiftDate <= to);
+  const prefetch = { punches: allPunches, leaveRequests: allLeaveRequests, ruleVersions: allRuleVersions };
+  const out = [];
+  for (const emp of allowed) {
+    const days = await attendanceEngine.evalRange(emp.employeeId, from, to, prefetch);
+    const policy = await ruleVersionEngine.policyOf(emp.employeeId, to, allRuleVersions);
+    const summary = attendanceEngine.summ(emp.employeeId, days, policy);
+    out.push({ empCode: emp.employeeId, empName: emp.name, department: emp.department || '', days, summary });
+  }
+  return out;
+}
+
+// Late & Grace report - one row per (employee, day) where a late-window
+// event actually happened (late, grace, or very-late) - an on-time day
+// never appears, same "only show what's actionable" shape as the demo's
+// own report tabs. `graceAttempts` is the LIVE cumulative cycle count
+// evalDay already tracks (Phase 1/2's own counter) - not re-derived here.
+async function lateGraceReportData(filters, scope) {
+  const { from, to } = filters || {};
+  const scoped = await scopedEmployeeDaysForReport(filters, scope);
+  const flatRows = [];
+  const employeesOut = scoped.map(({ empCode, empName, department, days, summary }) => {
+    days.forEach((d) => {
+      if (!d.late && !d.grace && !d.veryLate) return;
+      flatRows.push({
+        empCode, empName, department, date: d.date, shiftCode: d.shiftCode || '',
+        firstIn: fmtHHMM(d.inM), lateMin: d.lateMin || 0,
+        grace: Boolean(d.grace), graceAttempts: d.graceAttempts || 0,
+        veryLate: Boolean(d.veryLate), lateMark: Boolean(d.lateMark),
+        outcome: STATUS_LABELS[d.status] || d.status
+      });
+    });
+    return {
+      empCode, empName, department,
+      lateDays: summary.late, lateMarks: summary.lateMarks,
+      lateDed: summary.lateDed, graceUsed: summary.graceUsed
+    };
+  });
+  return { from, to, employees: employeesOut, dailyRows: flatRows };
+}
+function lateGraceReportCsv(dailyRows) {
+  const headers = ['Employee Code', 'Name', 'Department', 'Date', 'Shift', 'First IN', 'Late (min)', 'Grace used', 'Grace attempts (cycle)', 'Very late', 'Late mark', 'Outcome'];
+  const rows = dailyRows.map((r) => [r.empCode, r.empName, r.department, r.date, r.shiftCode, r.firstIn, r.lateMin, r.grace ? 'Yes' : 'No', r.graceAttempts, r.veryLate ? 'Yes' : 'No', r.lateMark ? 'Yes' : 'No', r.outcome]);
+  return toCsv(headers, rows);
+}
+
+// Overtime report - one row per day with OT > 0 (any shift type - HO/
+// Sales/Site all compute OT now, Phase 1's own decoupling of OT
+// computation from policy.otCO means a policy with otCO off still shows
+// OT here, just never converts it to Comp-off, matching evalDay's own
+// "report only" wording).
+async function overtimeReportData(filters, scope) {
+  const { from, to } = filters || {};
+  const scoped = await scopedEmployeeDaysForReport(filters, scope);
+  const flatRows = [];
+  const employeesOut = scoped.map(({ empCode, empName, department, days, summary }) => {
+    days.forEach((d) => {
+      if (!(d.ot > 0)) return;
+      flatRows.push({
+        empCode, empName, department, date: d.date, shiftCode: d.shiftCode || '',
+        lastOut: fmtHHMM(d.outM), otHrs: Math.round(d.ot * 100) / 100,
+        coEarned: d.co || 0, coWhy: d.coWhy || ''
+      });
+    });
+    return {
+      empCode, empName, department,
+      totalOtHrs: Math.round((summary.ot || 0) * 100) / 100,
+      totalCoEarned: summary.co || 0
+    };
+  });
+  return { from, to, employees: employeesOut, dailyRows: flatRows };
+}
+function overtimeReportCsv(dailyRows) {
+  const headers = ['Employee Code', 'Name', 'Department', 'Date', 'Shift', 'Last OUT', 'OT hours', 'Comp-off earned', 'Why'];
+  const rows = dailyRows.map((r) => [r.empCode, r.empName, r.department, r.date, r.shiftCode, r.lastOut, r.otHrs, r.coEarned, r.coWhy]);
+  return toCsv(headers, rows);
+}
+
+// Working hours report - one row per day with actual worked hours > 0
+// (present/half-day/MP-with-partial-work AND a worked off-day/holiday
+// alike - any day the employee actually punched in/out with hours).
+// `requiredOut` surfaces evalDay's own `reqOut` (never re-derived) -
+// "met required hours" is read directly off the day's own status ('P'),
+// never a second req-hours comparison against a separately-fetched
+// shift record.
+async function workingHoursReportData(filters, scope) {
+  const { from, to } = filters || {};
+  const scoped = await scopedEmployeeDaysForReport(filters, scope);
+  const flatRows = [];
+  const employeesOut = scoped.map(({ empCode, empName, department, days, summary }) => {
+    let totalWorkedHrs = 0;
+    days.forEach((d) => {
+      if (!(d.work > 0)) return;
+      totalWorkedHrs += d.work;
+      flatRows.push({
+        empCode, empName, department, date: d.date, shiftCode: d.shiftCode || '',
+        firstIn: fmtHHMM(d.inM), lastOut: fmtHHMM(d.outM),
+        workedHrs: Math.round(d.work * 100) / 100,
+        requiredOut: d.reqOut != null ? fmtHHMM(d.reqOut) : '',
+        status: STATUS_LABELS[d.status] || d.status,
+        metRequired: d.status === 'P'
+      });
+    });
+    totalWorkedHrs = Math.round(totalWorkedHrs * 100) / 100;
+    const presentDays = (summary.P || 0) + (summary.HD || 0);
+    return {
+      empCode, empName, department, totalWorkedHrs,
+      avgHrsPerPresentDay: presentDays ? Math.round((totalWorkedHrs / presentDays) * 100) / 100 : 0,
+      shortfallHalfDays: summary.HD || 0, absentDays: summary.A || 0
+    };
+  });
+  return { from, to, employees: employeesOut, dailyRows: flatRows };
+}
+function workingHoursReportCsv(dailyRows) {
+  const headers = ['Employee Code', 'Name', 'Department', 'Date', 'Shift', 'First IN', 'Last OUT', 'Worked hrs', 'Required OUT', 'Status', 'Met required hours'];
+  const rows = dailyRows.map((r) => [r.empCode, r.empName, r.department, r.date, r.shiftCode, r.firstIn, r.lastOut, r.workedHrs, r.requiredOut, r.status, r.metRequired ? 'Yes' : 'No']);
+  return toCsv(headers, rows);
+}
+
 module.exports = {
   employeeAttendanceReport, listRequestReport, requestReportCsv,
   reportableEmployees, resolveHodTeamEmpCodes, REQUEST_TYPE_LABELS,
   attendanceReportEmployees, attendanceReportSites, attendanceReportData, resolveHodDeptEmpCodes,
-  attendanceDailyDetailCsv, attendanceMusterCsv, attendanceDailyDetailXlsx, attendanceMusterXlsx
+  attendanceDailyDetailCsv, attendanceMusterCsv, attendanceDailyDetailXlsx, attendanceMusterXlsx,
+  lateGraceReportData, lateGraceReportCsv, overtimeReportData, overtimeReportCsv,
+  workingHoursReportData, workingHoursReportCsv
 };

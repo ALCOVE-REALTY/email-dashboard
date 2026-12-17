@@ -593,6 +593,12 @@ function summ(empCode, days, policy) {
   });
   const latePer = policy ? (policy.latePer || 0) : 0;
   const lateDed = latePer ? Math.floor(s.lateMarks / latePer) : 0;
+  // Additive only (Late/Grace/OT Phase 5, ROADMAP C23) - exposes the
+  // already-computed late-mark deduction (same demo-mirrored formula,
+  // `s.lateDed` in the demo's own summ()) so a caller (the new Late &
+  // Grace report) never has to re-derive it with a second copy of this
+  // formula - every existing use of `s.lop` below is unchanged.
+  s.lateDed = lateDed;
   const pxLop = policy && policy.pxLop != null ? policy.pxLop : 1;
   s.mpLop = s.MP * pxLop;
   s.lop = Math.max(0, s.A + s.mpLop - s.coAdj) + s.HD * 0.5 + lateDed;

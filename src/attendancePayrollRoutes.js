@@ -1041,6 +1041,72 @@ router.get('/reports/attendance-summary/export', async (req, res) => {
   res.send(csv);
 });
 
+// Reports - Late/Grace/OT Phase 5 (ROADMAP C23, direct instruction) -
+// new tabs (Late & Grace / Overtime / Working hours), server-route-
+// backed exactly like Attendance Report above (never client-computed).
+// Same filter shape + department-based HOD scoping (attendanceSummaryFilters/
+// reportScopeFor, reused as-is - these 3 new reports share that exact
+// filter plumbing with the Attendance Report, per direct instruction).
+router.get('/reports/late-grace', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const filters = attendanceSummaryFilters(req);
+  if (!filters.from || !filters.to) return res.status(400).json({ ok: false, error: 'from and to are required.' });
+  const data = await reportsService.lateGraceReportData(filters, reportScopeFor(access, req));
+  res.json({ ok: true, from: data.from, to: data.to, dailyRows: data.dailyRows, employees: data.employees });
+});
+router.get('/reports/late-grace/export', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const filters = attendanceSummaryFilters(req);
+  if (!filters.from || !filters.to) return res.status(400).json({ ok: false, error: 'from and to are required.' });
+  const data = await reportsService.lateGraceReportData(filters, reportScopeFor(access, req));
+  const csv = reportsService.lateGraceReportCsv(data.dailyRows);
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="late-grace-report.csv"');
+  res.send(csv);
+});
+
+router.get('/reports/overtime', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const filters = attendanceSummaryFilters(req);
+  if (!filters.from || !filters.to) return res.status(400).json({ ok: false, error: 'from and to are required.' });
+  const data = await reportsService.overtimeReportData(filters, reportScopeFor(access, req));
+  res.json({ ok: true, from: data.from, to: data.to, dailyRows: data.dailyRows, employees: data.employees });
+});
+router.get('/reports/overtime/export', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const filters = attendanceSummaryFilters(req);
+  if (!filters.from || !filters.to) return res.status(400).json({ ok: false, error: 'from and to are required.' });
+  const data = await reportsService.overtimeReportData(filters, reportScopeFor(access, req));
+  const csv = reportsService.overtimeReportCsv(data.dailyRows);
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="overtime-report.csv"');
+  res.send(csv);
+});
+
+router.get('/reports/working-hours', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const filters = attendanceSummaryFilters(req);
+  if (!filters.from || !filters.to) return res.status(400).json({ ok: false, error: 'from and to are required.' });
+  const data = await reportsService.workingHoursReportData(filters, reportScopeFor(access, req));
+  res.json({ ok: true, from: data.from, to: data.to, dailyRows: data.dailyRows, employees: data.employees });
+});
+router.get('/reports/working-hours/export', async (req, res) => {
+  const access = await gateView(req, res, 'apReports');
+  if (!access) return;
+  const filters = attendanceSummaryFilters(req);
+  if (!filters.from || !filters.to) return res.status(400).json({ ok: false, error: 'from and to are required.' });
+  const data = await reportsService.workingHoursReportData(filters, reportScopeFor(access, req));
+  const csv = reportsService.workingHoursReportCsv(data.dailyRows);
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="working-hours-report.csv"');
+  res.send(csv);
+});
+
 // ---------------- Audit Trail (apAudit) ----------------
 router.get('/audit', async (req, res) => {
   const access = await gateView(req, res, 'apAudit');
