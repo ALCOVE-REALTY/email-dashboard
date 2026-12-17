@@ -33,10 +33,16 @@ feature):
 - `KV_REST_API_URL`, `KV_REST_API_TOKEN` (the real production KV/"subh-store" — every `ap_*` data store below lives here too)
 
 New, added for this feature:
-- `AP_OWNER_EMAIL` — the one account with permanent "Owner" access to Attendance & Payroll, no stored grant row needed.
-- `AP_EMP_SESSION_SECRET` — signs AttendX's own employee session cookie (`ap_emp_session`), independent of `HR_SESSION_SECRET`.
-- `AP_FACE_ENCRYPTION_KEY` — encrypts stored face-match templates at rest (AES-256-GCM).
-- `AP_SALARY_ENCRYPTION_KEY` — encrypts Salary Master revision history at rest (AES-256-GCM), independent of the face key.
+- `AP_OWNER_EMAIL` — **optional** (live-incident fix, 2026-12). The one account with permanent "Owner" access to Attendance & Payroll, no stored grant row needed. If unset, falls back to WI's own existing owner identity (`hrAccountCommands.resolveAdminEmail()` — `HR_ADMIN_EMAIL` if set, else the hardcoded WI owner) via `sectionAccessService.getOwnerEmail()` — so the real WI owner always gets Owner access + sees the drawer menu item even with this unset. Set this only to grant Owner access to someone OTHER than the WI owner.
+- `AP_EMP_SESSION_SECRET` — **required**. Signs AttendX's own employee session cookie (`ap_emp_session`), independent of `HR_SESSION_SECRET`. If unset, `POST /auth/verify-otp` and `/auth/verify-one-time-code` now fail cleanly with a 500 JSON error (live-incident fix, 2026-12 — previously this was an unhandled crash/hang) instead of silently succeeding — this is still a hard requirement for anyone to ever log in. Any long random string; a 48-byte base64 value (as used in production as of 2026-12-17) is fine — no fixed format required (hashed down internally if not the 32-byte-hex form `AP_FACE_ENCRYPTION_KEY`/`AP_SALARY_ENCRYPTION_KEY` below use).
+- `AP_FACE_ENCRYPTION_KEY` — **required**. Encrypts stored face-match templates at rest (AES-256-GCM). Format: a 64-character lowercase hex string (32 random bytes) is used directly as the AES-256 key; any other non-empty string is still accepted (SHA-256-hashed down to 32 bytes internally, `cryptoUtil.js`'s `requireKey()`) but the 64-hex-char form is recommended as the unambiguous default. Generate one (PowerShell, run on your own machine — paste only the output into Alcove Deploy, never into chat):
+  ```powershell
+  $bytes = New-Object byte[] 32
+  (New-Object System.Security.Cryptography.RNGCryptoServiceProvider).GetBytes($bytes)
+  ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+  ```
+  (or, from a Linux/macOS shell: `openssl rand -hex 32`). **Missing in production as of 2026-12-17 — must be set before any face registration/punch-verify can work at all** (every encrypt/decrypt call throws `AP_FACE_ENCRYPTION_KEY is not configured` otherwise).
+- `AP_SALARY_ENCRYPTION_KEY` — **required**, same format/generation as `AP_FACE_ENCRYPTION_KEY` above (an independent key — generate a separate random value, never reuse the face key). Encrypts Salary Master revision history at rest (AES-256-GCM). Only Payroll-phase features fail without it; confirm it's also set in production (not yet confirmed as of 2026-12-17).
 - `AP_OTP_SMS_ENABLED` — optional, defaults off. Only set to `1` once a real SMS provider is actually wired in; WhatsApp OTP is the active channel today.
 
 **Pilot only (5-7 employee real pilot, SQL-backed — see "Database / migration" below):**

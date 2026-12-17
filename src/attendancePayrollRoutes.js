@@ -1170,10 +1170,21 @@ router.get('/payroll/cycles', async (req, res) => {
 // page source never even contains shift-rule/leave-ledger data they
 // can't navigate to) is a known, documented Phase 2 gap, not done here.
 const apConsoleBridgeService = require('./attendancePayroll/apConsoleBridgeService');
+const assetVersions = require('./assetVersions');
+const basePath = require('./basePath');
 router.get('/console-preview', async (req, res) => {
   const access = await gateOrReject(req, res);
   if (!access) return;
-  res.sendFile(require('path').join(__dirname, 'views', 'attendance-payroll-console.html'));
+  // Live-incident fix (2026-12): this page was served via a plain
+  // res.sendFile, bypassing assetVersions.js's auto content-hash
+  // versioning entirely - its own local static assets
+  // (console-wi-theme.css, console-phase2-guard.js) carried a
+  // hand-maintained "?v=1" that would never auto-update if either file
+  // changed, exactly the class of stale-cache bug assetVersions.js
+  // exists to prevent everywhere else. no-store so the document itself
+  // is always refetched, same as server.js's own sendNoStore().
+  res.set('Cache-Control', 'no-store, must-revalidate');
+  basePath.sendHtml(req, res, require('path').join(__dirname, 'views', 'attendance-payroll-console.html'), assetVersions.rewriteAssetVersions);
 });
 // Console WRITE bridge (direct instruction, 2026-12 - "console = demo
 // copy, apConsoleBridgeService + apConsoleBridgeWrite", superseding the
