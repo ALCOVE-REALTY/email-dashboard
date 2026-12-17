@@ -3,6 +3,8 @@
 // touch the network - getPool() (the only function that would ever open
 // a real MySQL connection) is never called here, so this suite makes
 // zero real DB calls, same as every other check-*.js script.
+// pingWithRetry()'s own tests (bottom of file, 2026-12-17) inject a fake
+// queryFn, so getPool() is never reached there either - same guarantee.
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
 
@@ -132,11 +134,59 @@ withLocalStoreEnabled(true, () => {
   });
 });
 
-console.log('='.repeat(70));
-console.log(pass + '/' + (pass + fail) + ' passed');
-if (fail > 0) {
-  console.log('FAILURES:');
-  failures.forEach((f) => console.log(' -', f));
-  process.exitCode = 1;
+// pingWithRetry() - real bug fix, 2026-12-17: ap-audit-schema-setup.js
+// got ETIMEDOUT twice over the office VPN tunnel while
+// ap-real-sql-suite-runner.js's 16 separate fresh connections (one per
+// spawned child process) all succeeded moments apart, using the exact
+// same getPool()/mysql2 path (confirmed, not a different connection
+// path) - a lone setup script only gets one attempt. queryFn injection
+// means getPool() itself is never reached here (see header comment).
+async function runPingRetryChecks() {
+  const apSqlClient2 = apSqlClient; // same module reference, just a short alias for readability below
+
+  let sleeps, calls;
+
+  sleeps = 0;
+  await apSqlClient2.pingWithRetry({
+    attempts: 3,
+    sleepFn: async () => { sleeps++; },
+    queryFn: async () => {}
+  });
+  check('pingWithRetry: resolves immediately when the first attempt succeeds (no sleep/retry)', sleeps === 0);
+
+  calls = 0; sleeps = 0;
+  await apSqlClient2.pingWithRetry({
+    attempts: 3,
+    sleepFn: async () => { sleeps++; },
+    queryFn: async () => { calls++; if (calls < 3) throw new Error('ETIMEDOUT (simulated)'); }
+  });
+  check('pingWithRetry: retries past 2 transient failures and succeeds on the 3rd attempt', calls === 3);
+  check('pingWithRetry: sleeps between attempts only, never after the final (successful) attempt', sleeps === 2);
+
+  calls = 0; sleeps = 0;
+  let threw = null;
+  try {
+    await apSqlClient2.pingWithRetry({
+      attempts: 3,
+      sleepFn: async () => { sleeps++; },
+      queryFn: async () => { calls++; throw new Error('ETIMEDOUT attempt ' + calls); }
+    });
+  } catch (err) { threw = err; }
+  check('pingWithRetry: throws the LAST error after exhausting every attempt', Boolean(threw) && /attempt 3/.test(threw.message));
+  check('pingWithRetry: made exactly `attempts` tries, no more', calls === 3);
+  check('pingWithRetry: sleeps attempts-1 times (never after the final failed attempt either)', sleeps === 2);
 }
-console.log('='.repeat(70));
+
+runPingRetryChecks().then(() => {
+  console.log('='.repeat(70));
+  console.log(pass + '/' + (pass + fail) + ' passed');
+  if (fail > 0) {
+    console.log('FAILURES:');
+    failures.forEach((f) => console.log(' -', f));
+    process.exitCode = 1;
+  }
+  console.log('='.repeat(70));
+}).catch((err) => {
+  console.error('Unexpected error in runPingRetryChecks:', err);
+  process.exitCode = 1;
+});

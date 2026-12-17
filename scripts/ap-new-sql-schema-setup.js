@@ -200,8 +200,10 @@ async function main() {
   if (!haveCreds) return fail('AP_SQL_HOST/AP_SQL_PORT/AP_SQL_USER/AP_SQL_PASSWORD/AP_SQL_DATABASE are not all set - fill these in .env.local (never on the command line) before running this from the office network.');
 
   let pool;
-  try { pool = apSqlClient.getPool(); }
-  catch (err) { return fail('could not open the pool: ' + err.message); }
+  try {
+    pool = apSqlClient.getPool();
+    await apSqlClient.pingWithRetry();
+  } catch (err) { return fail('could not open the pool: ' + err.message); }
 
   let okCount = 0;
   let failCount = 0;

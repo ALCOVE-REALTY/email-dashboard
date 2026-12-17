@@ -111,6 +111,16 @@ function getPool() {
       // never hold a connection across an async face-verify wait.
       connectionLimit: 20,
       namedPlaceholders: true,
+      // Explicit (2026-12-17, live bug: ap-audit-schema-setup.js got
+      // ETIMEDOUT twice over the office VPN tunnel while
+      // ap-real-sql-suite-runner.js's 16 separate child-process
+      // connections - same getPool()/mysql2 path, confirmed by reading
+      // both, not guessed - all succeeded moments apart). mysql2's own
+      // undocumented default varies by version; pinning it removes that
+      // ambiguity and gives one attempt more room on a slow/congested
+      // tunnel. Not a security control - purely how long a single TCP+
+      // handshake attempt waits before giving up.
+      connectTimeout: 20000,
       // Found live, 2026-12, strategy-pivot/generic-KV-adapter round, while
       // writing + empirically load-testing apKvSqlClient.js's set()'s own
       // nx-claim logic (see that file's own comment): mysql2 enables the
@@ -167,7 +177,37 @@ function resetForTests() {
   poolSingleton = null;
 }
 
+// Shared "prove the connection actually works" check for every one-off
+// setup script (ap-audit-schema-setup.js, ap-pilot-sql-setup.js,
+// ap-pilot-full-schema-setup.js, ap-new-sql-schema-setup.js) - all 4
+// already called getPool() directly (confirmed by reading each; there
+// was never a second/different connection path, despite how a single
+// transient ETIMEDOUT on an otherwise-working tunnel can look from the
+// outside). What was actually missing is retry: ap-real-sql-suite-runner.js
+// gets 16-17 independent fresh connection attempts (one per spawned
+// child process) and only needs ANY of them to land; a lone setup
+// script gets exactly one attempt, so a single bad moment on the office
+// VPN tunnel fails the whole run. sleepFn is injectable so tests never
+// actually wait real seconds.
+// queryFn is test-only injection (default calls the real pool) - keeps
+// this file's own dedicated test suite's documented "zero real DB
+// calls" guarantee intact, since getPool() is then never reached at all.
+async function pingWithRetry({ attempts = 3, delayMs = 3000, sleepFn = (ms) => new Promise((r) => setTimeout(r, ms)), queryFn } = {}) {
+  const runQuery = queryFn || (() => getPool().query('SELECT 1'));
+  let lastErr;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      await runQuery();
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts) await sleepFn(delayMs);
+    }
+  }
+  throw lastErr;
+}
+
 module.exports = {
-  resolveTablePrefix, tableName, getPool, resetForTests, isPilotModeEnabled, isSqlTestModeEnabled,
+  resolveTablePrefix, tableName, getPool, pingWithRetry, resetForTests, isPilotModeEnabled, isSqlTestModeEnabled,
   PRODUCTION_PREFIX, TEST_PREFIX, PILOT_PREFIX
 };

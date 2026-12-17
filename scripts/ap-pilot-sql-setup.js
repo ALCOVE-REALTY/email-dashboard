@@ -56,7 +56,10 @@ async function main() {
     // Real round-trip, proves the pool itself can actually open a
     // connection, before trying any DDL - a clearer failure message
     // than letting the first CREATE TABLE surface a raw mysql2 error.
-    await pool.query('SELECT 1');
+    // Retries (apSqlClient.pingWithRetry) so one transient blip on the
+    // office VPN tunnel doesn't fail the whole run - see apSqlClient.js's
+    // own comment, live finding 2026-12-17.
+    await apSqlClient.pingWithRetry();
     console.log('[ok] connected to ' + process.env.AP_SQL_HOST + ':' + (process.env.AP_SQL_PORT || 3306) + '/' + process.env.AP_SQL_DATABASE);
   } catch (err) {
     console.error('[FAIL] could not connect: ' + (err && err.message || err));

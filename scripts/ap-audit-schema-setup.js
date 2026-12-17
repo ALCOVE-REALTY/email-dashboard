@@ -60,7 +60,7 @@ async function main() {
   try {
     prefix = apSqlClient.resolveTablePrefix(); // same structural guard every other real SQL script in this app goes through - refuses a mismatched/unset prefix outright, never guesses
     pool = apSqlClient.getPool();
-    await pool.query('SELECT 1');
+    await apSqlClient.pingWithRetry();
     console.log('[ok] connected (prefix: ' + prefix + ') to ' + process.env.AP_SQL_HOST + ':' + (process.env.AP_SQL_PORT || 3306) + '/' + process.env.AP_SQL_DATABASE);
   } catch (err) {
     console.error('[FAIL] could not connect: ' + (err && err.message || err));

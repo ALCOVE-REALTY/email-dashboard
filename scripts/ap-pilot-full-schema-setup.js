@@ -83,7 +83,7 @@ async function main() {
     const resolved = apSqlClient.resolveTablePrefix(); // same structural guard every other real SQL script in this app goes through
     if (resolved !== 'pilot_ap_') return fail('resolveTablePrefix() returned "' + resolved + '", not "pilot_ap_" - aborting before any DDL.');
     pool = apSqlClient.getPool();
-    await pool.query('SELECT 1');
+    await apSqlClient.pingWithRetry();
     console.log('[ok] connected to ' + process.env.AP_SQL_HOST + ':' + (process.env.AP_SQL_PORT || 3306) + '/' + process.env.AP_SQL_DATABASE + ' (prefix: pilot_ap_)');
   } catch (err) {
     console.error('[FAIL] could not connect: ' + (err && err.message || err));
