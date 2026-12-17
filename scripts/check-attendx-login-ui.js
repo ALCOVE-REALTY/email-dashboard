@@ -65,7 +65,7 @@ async function main() {
   // opts.me: response for GET /me; opts.request/verify/code: handlers.
   async function openPage(opts) {
     const o = opts || {};
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, userAgent: MOBILE_UA, isMobile: true, hasTouch: true, reducedMotion: o.reducedMotion ? 'reduce' : 'no-preference' });
+    const context = await browser.newContext({ viewport: o.viewport || { width: 390, height: 844 }, userAgent: MOBILE_UA, isMobile: true, hasTouch: true, reducedMotion: o.reducedMotion ? 'reduce' : 'no-preference' });
     const page = await context.newPage();
     page.on('pageerror', (e) => pageErrors.push(e.message));
     const calls = { request: [], verify: [], code: [] };
@@ -286,6 +286,73 @@ async function main() {
       await page.keyboard.type('123456');
       await page.waitForURL('**/p/wi/api/attendx/app?embedded=1');
       check('under /p/wi/: success lands on the PREFIXED Home URL (not the host root)', new URL(page.url()).pathname === '/p/wi/api/attendx/app');
+      await context.close();
+    }
+
+    console.log('--- Live-incident fix (2026-12): never clipped, always scrollable, any viewport/font size ---');
+    // Simulates a real phone's OS/accessibility "larger text" setting, which
+    // inflates EVERY element's rendered font-size regardless of whether the
+    // CSS used px/em/rem (this stylesheet uses raw px throughout) - the
+    // worst case for this bug, since only text grows while every box's own
+    // padding/width stays exactly as authored.
+    async function inflateFontsBy30Percent(page) {
+      await page.evaluate(() => {
+        document.querySelectorAll('#axLoginView, #axLoginView *').forEach((el) => {
+          const fs = parseFloat(getComputedStyle(el).fontSize);
+          if (fs) el.style.fontSize = (fs * 1.3) + 'px';
+        });
+      });
+    }
+    // The bottom-most element of whichever step is active must be fully
+    // revealable by scrolling (top>=0 and bottom<=viewport height once
+    // scrolled as far as the page allows) - true regardless of whether
+    // scrolling was actually needed.
+    async function lastVisibleChildFullyReachable(page, stepId) {
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      return page.evaluate((id) => {
+        const step = document.getElementById(id);
+        const last = step.children[step.children.length - 1];
+        const r = last.getBoundingClientRect();
+        return r.top >= -0.5 && r.bottom <= window.innerHeight + 0.5 && r.height > 0;
+      }, stepId);
+    }
+    // The brand block (logo + h1 + p) must be fully CONTAINED within .top's
+    // own box - before the fix, .top had a fixed height and .brand was
+    // position:absolute, so bigger brand text (or a short viewport) spilled
+    // past .top's own overflow:hidden and was clipped (the "only REALTY
+    // visible" symptom). Now .top uses min-height and .brand is in normal
+    // flow, so .top always grows to contain it.
+    const brandFullyInsideTop = (page) => page.evaluate(() => {
+      const top = document.querySelector('#axLoginView .top').getBoundingClientRect();
+      const brand = document.querySelector('#axLoginView .brand').getBoundingClientRect();
+      return brand.top >= top.top - 0.5 && brand.bottom <= top.bottom + 0.5;
+    });
+
+    const VIEWPORTS = [{ width: 360, height: 640 }, { width: 390, height: 844 }, { width: 412, height: 915 }];
+    for (const viewport of VIEWPORTS) {
+      const tag = viewport.width + 'x' + viewport.height;
+      const { page, context } = await openPage({ viewport });
+      await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
+      await inflateFontsBy30Percent(page);
+      check(tag + ' @130% text: Screen 1 footer + "one-time code" link are fully reachable (never clipped), page can scroll to them', await lastVisibleChildFullyReachable(page, 'axlS1'));
+      check(tag + ' @130% text: brand (logo/title) is fully contained within the top banner, not clipped', await brandFullyInsideTop(page));
+
+      await page.fill('#axlMob', '9830001001');
+      await page.click('#axlSendBtn');
+      await page.waitForFunction(() => !document.getElementById('axlS2').classList.contains('out-right'));
+      await inflateFontsBy30Percent(page); // re-apply - Screen 2 rendered fresh content
+      check(tag + ' @130% text: Screen 2 (OTP) "Change number" / "Resend" row is fully reachable (never clipped)', await lastVisibleChildFullyReachable(page, 'axlS2'));
+
+      check(tag + ' @130% text: the page can actually scroll when content needs it (no ancestor still clips with overflow:hidden)', await page.evaluate(() => document.documentElement.scrollHeight >= document.querySelector('#axLoginView .phone').getBoundingClientRect().height - 1));
+      await context.close();
+    }
+    // Landscape on a short phone - the other classic "not enough vertical
+    // space" case named in the live incident, at normal (non-inflated) text.
+    {
+      const { page, context } = await openPage({ viewport: { width: 760, height: 360 } });
+      await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
+      check('760x360 landscape @normal text: Screen 1 footer + link still fully reachable', await lastVisibleChildFullyReachable(page, 'axlS1'));
+      check('760x360 landscape @normal text: brand still fully contained in the top banner', await brandFullyInsideTop(page));
       await context.close();
     }
 

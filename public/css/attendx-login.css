@@ -14,17 +14,45 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 /* Shown only once the session check says "not signed in" - a signed-in
    employee goes straight to Home without ever seeing this screen. */
 #axLoginView.axl-pending .phone{display:none}
-#axLoginView .phone{max-width:420px;height:860px;margin:10px auto 30px;position:relative;overflow:hidden;background:var(--bg);box-shadow:0 10px 40px rgba(15,39,71,.18)}
+/* Live-incident fix (2026-12) - .top/.card used to be absolute-positioned
+   at fixed pixel offsets inside a .phone with a fixed (not minimum)
+   height. That clips real content (the OTP screen's card, the footer
+   text) the moment it needs more vertical space than the reference
+   mockup assumed - a large system/accessibility font size, a short
+   viewport (landscape, a 360x640 phone), or just a longer rendered
+   string. Below, .top and .card are normal-flow siblings (negative
+   margin on .card recreates the exact same visual overlap the old
+   top:300px/top:200px offsets gave at the reference's own font size -
+   see the two margin-top values below) and min-height replaces height
+   throughout, so .phone's own box now auto-grows to fit them exactly -
+   anything taller than the reference pushes .phone taller (and the page
+   scrolls) instead of being cut off. .phone keeps its own overflow:hidden
+   (see the comment on that rule below) - it still correctly clips the
+   decorative orbs and the off-screen .home panel, but can never clip the
+   real content again, since nothing forces .phone shorter than it. */
+/* overflow:hidden is intentional and safe to keep here: .top/.card are now
+   normal-flow (not absolute), so .phone's own box always auto-grows to fit
+   them exactly - nothing real is ever clipped. What overflow:hidden DOES
+   still (correctly) clip: the decorative spinning orbs if they spill past
+   .top's edges, and - the reason it can't simply be removed - the .home
+   slide-up panel, which sits translateY(100%) below .phone's own box until
+   shown; without this clip, that off-screen panel adds a blank scrollable
+   area below the real content instead of staying invisible. */
+#axLoginView .phone{max-width:420px;min-height:860px;margin:10px auto 30px;position:relative;overflow:hidden;background:var(--bg);box-shadow:0 10px 40px rgba(15,39,71,.18)}
 /* top brand area */
-#axLoginView .top{position:absolute;inset:0 0 auto 0;height:360px;background:linear-gradient(160deg,#06294A 0%,#0A3E6E 55%,#0B5591 100%);overflow:hidden;transition:height .55s cubic-bezier(.2,.8,.2,1)}
-#axLoginView .top.small{height:250px}
+#axLoginView .top{position:relative;min-height:360px;background:linear-gradient(160deg,#06294A 0%,#0A3E6E 55%,#0B5591 100%);overflow:hidden;transition:min-height .55s cubic-bezier(.2,.8,.2,1)}
+#axLoginView .top.small{min-height:250px}
 #axLoginView .orb{position:absolute;border-radius:50%;border:1px solid rgba(255,255,255,.08)}
 #axLoginView .o1{width:420px;height:420px;right:-180px;top:-160px;animation:axl-spin 40s linear infinite}
 #axLoginView .o2{width:260px;height:260px;left:-120px;bottom:-140px;animation:axl-spin 30s linear infinite reverse}
 #axLoginView .o1::after,#axLoginView .o2::after{content:"";position:absolute;width:10px;height:10px;border-radius:50%;background:var(--gold);top:50%;left:-5px;box-shadow:0 0 14px var(--gold)}
 @keyframes axl-spin{to{transform:rotate(360deg)}}
-#axLoginView .brand{position:absolute;left:0;right:0;top:64px;text-align:center;color:#fff;transition:top .55s cubic-bezier(.2,.8,.2,1)}
-#axLoginView .top.small .brand{top:40px}
+/* In normal flow (not position:absolute) so .top's own min-height grows
+   to fit this text, instead of clipping it, when it needs more room
+   (large font, long string) than the reference assumed - padding-top
+   gives the exact same visual offset the old top:64px/40px did. */
+#axLoginView .brand{padding-top:64px;text-align:center;color:#fff;transition:padding-top .55s cubic-bezier(.2,.8,.2,1)}
+#axLoginView .top.small .brand{padding-top:40px}
 #axLoginView .logo{width:150px;height:80px;margin:0 auto;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 14px rgba(0,0,0,.35));animation:axl-pop .7s cubic-bezier(.2,1.4,.4,1) both}
 #axLoginView .logo img{width:100%;height:100%;object-fit:contain}
 #axLoginView .logo-ph{font-size:11px;color:#EFCC25;text-align:center;padding:6px}
@@ -36,8 +64,11 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 #axLoginView .brand p{margin:0;color:#B9C6DA;font-size:14px;animation:axl-up .6s .25s both}
 @keyframes axl-up{from{transform:translateY(14px);opacity:0}}
 /* card */
-#axLoginView .card{position:absolute;left:16px;right:16px;top:300px;background:#fff;border-radius:24px;padding:26px 22px 24px;box-shadow:0 16px 40px rgba(15,39,71,.12);transition:top .55s cubic-bezier(.2,.8,.2,1);animation:axl-up .6s .3s both;border:0}
-#axLoginView .top.small~.card{top:200px}
+/* margin-top:-60px recreates the old top:300px's 60px overlap with .top
+   (360 tall) - see the file-level comment above .phone for why this
+   replaced position:absolute. */
+#axLoginView .card{position:relative;margin:-60px 16px 0;background:#fff;border-radius:24px;padding:26px 22px 24px;box-shadow:0 16px 40px rgba(15,39,71,.12);transition:margin-top .55s cubic-bezier(.2,.8,.2,1);animation:axl-up .6s .3s both;border:0}
+#axLoginView .top.small~.card{margin-top:-50px}
 #axLoginView .step{transition:opacity .35s,transform .45s cubic-bezier(.2,.8,.2,1)}
 #axLoginView .step.out-left{opacity:0;transform:translateX(-40px);pointer-events:none;position:absolute;left:22px;right:22px}
 #axLoginView .step.out-right{opacity:0;transform:translateX(40px);pointer-events:none;position:absolute;left:22px;right:22px}
@@ -76,7 +107,7 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 #axLoginView .home.show{transform:none}
 @media (max-width:520px){
  body.axl-on{background:var(--bg,#EEF1F6);-webkit-tap-highlight-color:transparent}
- #axLoginView .phone{max-width:none;margin:0;height:100vh;height:100dvh;min-height:620px;box-shadow:none}
+ #axLoginView .phone{max-width:none;margin:0;min-height:100vh;min-height:100dvh;box-shadow:none}
  #axLoginView .top{padding-top:env(safe-area-inset-top)}
 }
 /* Addition: local-dev-only OTP line (never rendered in production - the
