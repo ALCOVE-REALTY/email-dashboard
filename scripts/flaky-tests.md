@@ -1372,3 +1372,30 @@ Bug-fix item D (2026-12, direct instruction) - onWriteFailure: a genuine server-
 Failures:
  - addHr() creates a brand-new real section-access record via the real route once its own built-in validation passes, and the original (now-wrapped) demo function still pushes it into the real browser's own local HRUSERS afterward
 ```
+
+## check-workflow-v2-phase4-ui.js
+Flaked on 2026-12-17T07:52:50.664Z - failed once, passed on a lone solo retry.
+```
+[ok] fresh create: "Sheet options" box exists, OFF/empty by default, matching the design reference's exact wording
+[ok] "Another sheet / tab" UI (wfSheet2Wrap/wfSheet2Btn) no longer exists on the page
+[ok] default "Who receives?" mode is "Person from the data" - "Outside emails" box is genuinely HIDDEN (not just empty)
+[ok] switching to "Selected people" reveals the "Outside emails" box, matching the design reference's exact wording
+[ok] "Send to the person in" dropdown (wfRecCol) lists the new "Each Company's Accounts Team (Company details)" option, text only
+[ok] the Outside-emails chip was actually added (reuses the REAL createMailChipField component)
+[FAIL] the Summary panel mentions the new Sheet options / outside-email settings when they're used -- got: "Summary⚠ Ask SUBH and confirm the plan first✉️ Mail → the person in \"the employee\"🔁 Follow up every 2 day(s), up to 2 time(s)🤖 1 reply rule(s)Once · next run 06 Dec 2026, 10:00Next run would send 1 first message(s)."
+[ok] setting every new Phase 4 control: no JS error was thrown
+[ok] Save (fresh create) POSTs plan.sheetOptions through (onlyWhere/afterSend, secondSheet stays null with no UI to set it) + plan.outsideEmails
+[ok] EDIT mode (wfPopulateForm): "Selected people" mode re-populates, and "Outside emails" is visible with its saved chip
+[ok] EDIT mode: "Sheet options" re-populates - Only-where/After-send columns+values all set (no UI for secondSheet any more - its round trip is proved via the save payload below instead)
+[ok] Opening EDIT mode with every Phase 4 field populated: no JS error was thrown
+[ok] EDIT mode: switching to "Person from the data" genuinely HIDES the "Outside emails" box (Playwright isVisible(), not just a text/emptiness check)
+[ok] Save (EDIT mode) POSTs an UPDATE to /workflows/:id with plan.outsideEmails and plan.sheetOptions still carried through
+[ok] Save (EDIT mode) also still carries SAVED_WORKFLOW's own pre-existing secondSheet through UNCHANGED, with no UI left to edit/clear it
+[ok] Save (EDIT mode, round trip): no JS error was thrown
+======================================================================
+15/16 passed, 1 FAILED
+Failed checks:
+ - the Summary panel mentions the new Sheet options / outside-email settings when they're used -- got: "Summary⚠ Ask SUBH and confirm the plan first✉️ Mail → the person in \"the employee\"🔁 Follow up every 2 day(s), up to 2 time(s)🤖 1 reply rule(s)Once · next run 06 Dec 2026, 10:00Next run would send 1 first message(s)."
+Real API calls: 0 · cost $0.0000
+======================================================================
+```
