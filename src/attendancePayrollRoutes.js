@@ -1045,6 +1045,13 @@ router.get('/reports/attendance-summary/export', async (req, res) => {
 router.get('/audit', async (req, res) => {
   const access = await gateView(req, res, 'apAudit');
   if (!access) return;
+  // audit-outbox failed-count (item, 2026-12, direct instruction: "3 bar
+  // fail hole HR console alert") - piggybacked onto this existing route
+  // (same view, same gate) rather than a brand-new one. Best-effort -
+  // apAuditOutboxService.countFailed() itself never throws (returns 0 if
+  // SQL isn't configured/reachable), so this can never break the Audit
+  // Trail view's own real data just because the outbox check had an issue.
+  const apAuditOutboxService = require('./attendancePayroll/sql/apAuditOutboxService');
   res.json({
     ok: true,
     items: await auditTrailService.listCombinedAudit({
@@ -1055,7 +1062,8 @@ router.get('/audit', async (req, res) => {
       action: req.query.action,
       empCode: req.query.empCode,
       limit: req.query.limit || 200
-    })
+    }),
+    outboxFailedCount: await apAuditOutboxService.countFailed().catch(() => 0)
   });
 });
 router.get('/audit-groups', async (req, res) => {

@@ -29,7 +29,8 @@ const KNOWN_SAFE = {
   'ap-pilot-sql-setup.js': 'requires AP_LOCAL_STORE to be OFF (refuses if it is "1") - the opposite of using it as an opt-in; pilot is a third, distinct context from local/test, per apSqlClient.js\'s own comments.',
   'ap-real-sql-suite-runner.js': 'orchestrator - sets AP_SQL_TEST_MODE for its spawned children and gates its OWN run on AP_KV_SQL_ENABLED, never consumes AP_LOCAL_STORE as an opt-in itself.',
   'ap-cleanup-test-sql.js': 'same orchestrator shape as ap-real-sql-suite-runner.js - gates on AP_KV_SQL_ENABLED, never AP_LOCAL_STORE.',
-  'ap-migrate-holidays-to-sql.js': 'SUPERSEDED/not on the real migration path (own header notice) - one-time reference script with its own AP_MIGRATE_PRODUCTION_CONFIRM safety convention, not the test-mode-gating convention this guard checks.'
+  'ap-migrate-holidays-to-sql.js': 'SUPERSEDED/not on the real migration path (own header notice) - one-time reference script with its own AP_MIGRATE_PRODUCTION_CONFIRM safety convention, not the test-mode-gating convention this guard checks.',
+  'ap-audit-schema-setup.js': 'deliberately prefix-generic (test_ap_/pilot_ap_/ap_ all safe) - same shape as ap-pilot-sql-setup.js above: relies on apSqlClient.resolveTablePrefix()\'s own structural guard (refuses any invalid/mismatched prefix) instead of a test-mode-only gate, because both tables it creates are brand new (never existed anywhere before), so a CREATE TABLE IF NOT EXISTS against them carries zero data-loss risk even in production - there is no existing table or row either statement could ever touch.'
 };
 
 let fail = 0;

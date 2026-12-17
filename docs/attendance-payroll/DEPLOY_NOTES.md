@@ -137,19 +137,27 @@ run — they do NOT gate this retag.
    note under "Required environment variables" above), with the pilot env
    vars below already set. Creates `pilot_ap_kv`/`pilot_ap_sets`
    automatically (schema: `docs/attendance-payroll/sql/003_kv_schema_pilot.sql`).
-2. **Env vars** (server only, never in chat/email/commit): `AP_KV_SQL_ENABLED=1`,
+2. **Audit-to-SQL tables** (2026-12-16): run `node scripts/ap-audit-schema-setup.js`
+   once too, same server, same env vars already set — creates `pilot_ap_audit`/
+   `pilot_ap_audit_outbox` (idempotent, safe to re-run). Without this step the
+   audit-to-SQL mirror (every attendance-payroll-* audit event, via
+   `apAuditMirrorHook.js`) fails with `ER_NO_SUCH_TABLE` on every write — safely
+   (durable-retry outbox, no audit data ever lost, Upstash stays authoritative
+   either way), but the SQL copy and the HR console's own "N audit entries
+   failed to sync" alert stay perpetually behind until this runs.
+3. **Env vars** (server only, never in chat/email/commit): `AP_KV_SQL_ENABLED=1`,
    `AP_PILOT_MODE=1`, `AP_DB_TABLE_PREFIX=pilot_ap_`, `AP_PILOT_EMPLOYEES`
    (comma-separated real employee codes — **required**, no soft default),
    `AP_TEST_WHATSAPP_ALLOWLIST` (recommended defense-in-depth), the 5
    `AP_SQL_*` connection vars. Full description of each above under
    "Required environment variables".
-3. **Merge + deploy**: merge the approved branch/tag into `main`
+4. **Merge + deploy**: merge the approved branch/tag into `main`
    (`git merge --ff-only <tag>` when the tag is a direct `main` ancestor —
    confirm with `git merge-base main <tag>` first), then Subhodeep runs
    `git push origin main` and clicks **"Deploy now"** in the Alcove Deploy
    dashboard (see `CLAUDE.md`'s "Deployment" section) — both are explicit,
    manual, user-only actions, never automated.
-4. **Post-deploy checks**: confirm `NODE_ENV=production`; confirm
+5. **Post-deploy checks**: confirm `NODE_ENV=production`; confirm
    `AP_LOCAL_STORE` and `AP_DEBUG_PUNCH` are **not** set anywhere in
    production (both must stay off structurally, per `FACE_SECURITY.md`/
    `punchService.debugPunchEnabled()`); confirm the deployed commit hash
@@ -157,7 +165,7 @@ run — they do NOT gate this retag.
    run the real-SQL verification commands above once against `pilot_ap_*`
    (swap `test_ap_` for `pilot_ap_` and drop `AP_PILOT_MODE=$null`) to
    confirm connectivity before the pilot group's first real punch.
-5. **Bulk face registration**: in the console, Faces section → bulk
+6. **Bulk face registration**: in the console, Faces section → bulk
    upload screen — register all pilot employees' photos (this also
    populates each employee's SFace template, since the real registration
    path always sends a photo — see `FACE_SECURITY.md`/`faceTemplateService.
@@ -171,11 +179,25 @@ run — they do NOT gate this retag.
   tested in isolation but is deliberately NOT wired into `coLedgerService.js` yet — see
   `ROADMAP.md`'s C24. **Accepted for the pilot on one condition**: every comp-off
   *decision* (who approved/rejected, when, for which employee/date) IS fully auditable
-  in SQL from day one of the pilot — `coLedgerService.js`'s `decideCoCredit` mirrors
-  every decision into `apAuditSqlService` (group `attendance-payroll-co-approval`),
-  queryable via `v_audit_readable` once `AP_PILOT_MODE=1`. This closes before the 5 Jan
-  parallel run (`ROADMAP.md` C24), built alongside Late/Grace/OT Phase 4's own
-  approval-workflow rebuild (C22) to avoid reworking the same code twice.
+  in SQL from day one of the pilot — this now happens generically for EVERY
+  attendance-payroll-* audit event (not comp-off specifically), via
+  `apAuditMirrorHook.js`'s own wrap of `settingsAuditLog.logSettingsAudit`, queryable
+  via `v_audit_readable`. This closes before the 5 Jan parallel run (`ROADMAP.md` C24),
+  built alongside Late/Grace/OT Phase 4's own approval-workflow rebuild (C22) to avoid
+  reworking the same code twice.
+- **Audit-to-SQL mirror (2026-12-16) requires its own one-time schema setup** —
+  `scripts/ap-audit-schema-setup.js` creates the `audit`/`audit_outbox` tables (prefix-
+  generic: test_ap_/pilot_ap_/ap_, idempotent, safe to re-run) — found live while
+  building this: `ap_audit` was DESIGNED in `001_schema.sql` but never actually
+  provisioned anywhere (test_ap_ included) by any prior runnable script, a real,
+  pre-existing gap not introduced by this round. Run this once per environment
+  (pilot and production each need their own run) BEFORE the pilot goes live, or every
+  audit mirror write will fail with `ER_NO_SUCH_TABLE` (safely, via the durable-retry
+  outbox - no audit data is ever lost either way, since Upstash stays the always-
+  authoritative write regardless - but the SQL copy and the HR console's own
+  "N audit entries failed to sync" alert will stay perpetually behind until this runs).
+  Not pilot-mode-gated or production-mode-gated at all - mirrors to whichever prefix
+  `AP_DB_TABLE_PREFIX` resolves to, pilot and production alike.
 - **Payslip/salary-impact figures are hidden in the real ESS app** — `POLICY.
   payrollReady` is hardcoded `false` in `apBridgeService.js` (not an env var) for
   every real employee session: the Home screen's Payslip quick-action, the "My

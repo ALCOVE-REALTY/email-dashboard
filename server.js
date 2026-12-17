@@ -16,6 +16,7 @@ const attendancePayrollRoutes = require('./src/attendancePayrollRoutes');
 const attendxRoutes = require('./src/attendxRoutes');
 const { registerDevLogin } = require('./src/attendancePayroll/devLogin');
 const faceRecognitionWorkerPool = require('./src/attendancePayroll/faceRecognitionWorkerPool');
+const apAuditMirrorHook = require('./src/attendancePayroll/apAuditMirrorHook');
 const hrAuth = require('./src/hrAuth');
 const hrUserStore = require('./src/hrUserStore');
 const emailService = require('./src/emailService');
@@ -462,6 +463,12 @@ app.use('/api/attendx', attendxRoutes);
 // instruction). Registers nothing at all unless AP_LOCAL_STORE=1 and
 // NODE_ENV isn't production - see devLogin.js for the full gating.
 registerDevLogin(app);
+// Audit-to-SQL mirror (item, 2026-12, direct instruction) - wraps
+// settingsAuditLog.logSettingsAudit for every attendance-payroll-* group
+// only; every other owner-settings store is completely unaffected. Cheap,
+// synchronous, no I/O - safe to install unconditionally at module load,
+// in both the always-on server and a Vercel serverless invocation.
+apAuditMirrorHook.install();
 // requireInterviewPanelAccess (not requireHrAuth) - an Interview-Panel-
 // scoped team member needs this, but nothing else above/below it.
 app.use('/api/interview-panel', hrAuth.requireInterviewPanelAccess, interviewPanelRoutes);
@@ -776,6 +783,12 @@ if (!process.env.VERCEL) {
   // warmSheetsClient()/employeeService.getEmployeeData() above - by the
   // time a real punch arrives, the pool is already warm.
   faceRecognitionWorkerPool.init().catch(() => {});
+  // Audit-to-SQL mirror's own durable-retry ticker (2026-12, direct
+  // instruction) - only in the always-on server (a Vercel serverless
+  // invocation has no persistent process for a setInterval to survive
+  // in). Retries whatever enqueueAndDeliver's own immediate attempt
+  // couldn't land, every 2 minutes, with an overlap guard.
+  apAuditMirrorHook.startRetryTicker();
 }
 
 module.exports = app;

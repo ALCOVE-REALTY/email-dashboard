@@ -53,7 +53,8 @@ const SUITES = [
   'check-attendance-payroll-sql-daily-attendance-recompute.js',
   'check-attendance-payroll-sql-device-bindings.js',
   'check-attendance-payroll-sql-face-registrations.js',
-  'check-attendance-payroll-sql-views.js'
+  'check-attendance-payroll-sql-views.js',
+  'check-attendance-payroll-sql-audit-outbox.js'
 ];
 
 // Per-suite timeout (2026-12-15, direct instruction, real-run finding):

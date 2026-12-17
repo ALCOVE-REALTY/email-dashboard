@@ -167,6 +167,10 @@ async function main() {
     });
     await checkAsync('GET /audit - View only (apAudit removed, 2026-12, Owner/Full only now) gets 403', async () => (await callRoute(attendancePayrollRoutes, 'get', '/audit', { email: 'viewonly-p5@test.local' })).status === 403);
     await checkAsync('GET /audit - Approvals only (no apAudit in its list) gets 403', async () => (await callRoute(attendancePayrollRoutes, 'get', '/audit', { email: 'approvals-p5@test.local' })).status === 403);
+    await checkAsync('GET /audit - Owner gets through and the response includes a real outboxFailedCount (item, 2026-12, HR console alert data source) - never missing, never a crash, even with no real SQL configured locally', async () => {
+      const res = await callRoute(attendancePayrollRoutes, 'get', '/audit', { email: process.env.AP_OWNER_EMAIL });
+      return res.status !== 403 && res.body.ok === true && Number.isInteger(res.body.outboxFailedCount);
+    });
 
     console.log('='.repeat(70));
     console.log('Reports - Request Report (2026-12): ODR type, multi-select, CSV export, HOD team-only scoping');

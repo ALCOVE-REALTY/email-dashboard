@@ -683,6 +683,14 @@ function wish(id,t){const k=wKey(id,t);if(WISHED[k])return;const e=emp(id);
  log(`WhatsApp ${t==='bday'?'birthday':'work-anniversary'} wish sent to ${e.name} (+${phoneOf(e)})`);toast('WhatsApp opened with the '+(t==='bday'?'birthday':'anniversary')+' message for '+e.name.split(' ')[0]);render()}
 function setWish(t,v){WISH[t]=v;log('Greeting template updated: '+(t==='bday'?'Birthday':'Work anniversary'));toast('Template saved');render()}
 let AUDIT=[];
+// AUDIT_OUTBOX_FAILED_COUNT (item, 2026-12, direct instruction: "3 bar
+// fail hole HR console alert") - how many attendance-payroll audit events
+// never made it to SQL after 3 retries (apAuditOutboxService.js, server-
+// side). Real-server-only, refreshed by apConsoleBridgeWrite.js's own
+// refreshAudit() alongside AUDIT itself (same GET /api/attendance/audit
+// response) - V.audit's own markup below shows an alert banner when this
+// is above 0. No demo seed - always 0 until a real fetch sets it.
+let AUDIT_OUTBOX_FAILED_COUNT=0;
 // DEVROWS/BLOCKED (C16 Device Management, 2026-12) - real server data only,
 // same posture as AUDIT above but deliberately NOT persisted/restored from
 // localStorage (no restore() entry) - there is no demo seed for these at
@@ -1966,6 +1974,7 @@ function toggleHr(i){HRUSERS[i].active=!HRUSERS[i].active;log(`Section access ${
 function addHr(){const n=$('#hn').value.trim(),e=$('#he').value.trim().toLowerCase();if(!n||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){toast('Valid name and email required');return}if(HRUSERS.some(u=>u.email===e)){toast('Already has access');return}HRUSERS.push({email:e,name:n,role:$('#hp').value,active:true});log(`Section access given to ${n} (${e}) · ${$('#hp').value}`);toast('Access given to '+n);render()}
 V.noaccess=()=>`<div class="card" style="max-width:520px;margin:40px auto;text-align:center"><div style="font-size:44px">🔒</div><h3>No access to Attendance & Payroll</h3><div class="sub">${(hrUser()||{email:S.hrEmail}).email} is not enabled for this section. Ask the section owner to give access from Section Access.</div></div>`;
 V.audit=()=>{const F=S.af;return `<div class="card"><div class="hd"><div><h3>Audit trail</h3><div class="sub">Real server log of punches, requests, approvals, policy & payroll actions (Owner/Full access only)</div></div><button class="btn sm" onclick="dl('Audit_Trail.csv',[['Time','By','Employee','Action'],...AUDIT.map(a=>[a.t,a.by,a.empName||'',a.a])])">Export CSV</button></div>
+ ${AUDIT_OUTBOX_FAILED_COUNT>0?`<div class="note mb" style="border-color:var(--red,#c0392b)"><b>${AUDIT_OUTBOX_FAILED_COUNT} audit ${AUDIT_OUTBOX_FAILED_COUNT>1?'entries':'entry'} failed to sync to SQL</b> after 3 retries — the real audit record is safe (still in the log above), but its SQL copy needs attention. Check the SQL connection, then it will be retried automatically.</div>`:''}
  <div class="row mt" style="flex-wrap:wrap;gap:6px">
   <div><label class="muted" style="font-size:12px">From</label><input type="date" class="inp" value="${F.from}" onchange="S.af.from=this.value"></div>
   <div><label class="muted" style="font-size:12px">To</label><input type="date" class="inp" value="${F.to}" onchange="S.af.to=this.value"></div>

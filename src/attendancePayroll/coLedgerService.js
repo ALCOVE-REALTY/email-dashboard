@@ -35,7 +35,6 @@ const leaveRequestService = require('./leaveRequestService');
 // the user as an open item rather than forcing a mismatched write.
 const apSqlClient = require('./sql/apSqlClient');
 const apDailyAttendanceRecomputeService = require('./sql/apDailyAttendanceRecomputeService');
-const apAuditSqlService = require('./sql/apAuditSqlService');
 
 const CO_LEDGER_LOOKBACK_DAYS = 90;
 const APPROVAL_PREFIX = 'ap-co-approval:';
@@ -137,18 +136,19 @@ async function decideCoCredit(empCode, date, decision, by) {
     });
   }
   const auditEntry = { action: 'decided', before, after: Object.assign({ empCode, date }, record), source: by || null };
-  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, auditEntry);
   // Every comp-off DECISION (who decided what, when, approved vs rejected)
   // is auditable in SQL even while the credit DATA itself still lives only
   // in Upstash (above) - this is the one condition that makes deferring
   // the full ap_comp_off data mirror to Phase 4 safe: an HR/owner can
   // always answer "who approved/rejected this comp-off and when" via
-  // v_audit_readable, in pilot, before that larger mirror lands. Mirrors
-  // settingsAuditLog's own call exactly; best-effort, never fails the
-  // decision response (apAuditSqlService.logSettingsAudit never throws).
-  if (apSqlClient.isPilotModeEnabled()) {
-    apAuditSqlService.logSettingsAudit(AUDIT_GROUP, auditEntry).catch(() => {});
-  }
+  // v_audit_readable, in pilot AND production, before that larger mirror
+  // lands. The SQL mirror itself (apAuditSqlService.logSettingsAudit, with
+  // durable retry) now happens generically for EVERY attendance-payroll-*
+  // audit event via apAuditMirrorHook.js's own wrap of
+  // settingsAuditLog.logSettingsAudit (2026-12) - no per-call-site mirror
+  // needed here any more (an earlier version of this line duplicated that
+  // call directly, which is now redundant and was removed).
+  await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, auditEntry);
   return { ok: true, record };
 }
 

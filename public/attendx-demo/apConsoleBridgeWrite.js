@@ -1010,6 +1010,15 @@
     return fetch('/api/attendance/audit' + qs).then(parseJsonOrThrow).then(function (data) {
       AUDIT.length = 0;
       (data.items || []).forEach(function (it) { AUDIT.push(it); });
+      // audit-outbox failed-count (item, 2026-12, direct instruction) -
+      // AUDIT_OUTBOX_FAILED_COUNT is a `let` top-level binding declared in
+      // demo-engine.js (default 0), V.audit's own markup reads it to show
+      // an alert banner when a real audit event never made it to SQL
+      // after 3 tries. A BARE reassignment (no var/let/const - it's
+      // already declared in that earlier <script> tag) - `window.` would
+      // silently write an unrelated property instead and never touch the
+      // real binding, same documented gotcha as LEAVES/ME above.
+      AUDIT_OUTBOX_FAILED_COUNT = data.outboxFailedCount || 0;
     });
   }
   function applyAuditFilter() {
