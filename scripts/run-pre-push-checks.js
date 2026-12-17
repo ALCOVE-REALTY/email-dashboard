@@ -211,6 +211,37 @@ function runOne(scriptName) {
     // what .env/.env.local/the invoking shell happen to have set.
     delete env.AP_SQL_TEST_MODE;
     delete env.AP_KV_SQL_ENABLED;
+    // 2026-12-18, direct instruction, after the followUpExample check's
+    // live-Google-fetch bug (scripts/check-workflow-v2-phase3.js, fixed
+    // same day) - a suite that's supposed to be fully offline/deterministic
+    // can silently pass on a warm cache and only fail the day that cache is
+    // cold. Every child gets a preloaded guard (scripts/lib/testNetworkGuard.js)
+    // that default-denies any outbound connection except loopback, so a
+    // hidden real network dependency fails loudly and immediately instead
+    // of flaking. No allowlisted extra host by default - this is never the
+    // real-SQL runner, which sets its own NETWORK_GUARD_ALLOWED_HOSTS if it
+    // opts into this same guard.
+    delete env.NETWORK_GUARD_ALLOWED_HOSTS;
+    // check-whatsapp-engine.js is a deliberate, pre-existing exception, not
+    // an accidental gap (confirmed 2026-12-18, direct instruction, after the
+    // guard above first caught it): ~40 of its own checks intentionally read
+    // the real Employee Data Google Sheet to validate name-disambiguation
+    // logic against the actual, current roster (real people's names appear
+    // directly in its own check descriptions) - a deliberate real-roster
+    // test, not the flaky-cache bug class the guard targets. This suite
+    // never exercises a real WhatsApp send (whatsapp.sendWhatsAppMessage is
+    // monkey-patched/fetch-mocked throughout) or a real Drive upload
+    // (deliberately avoided - see its own "never attempting a real network
+    // download or a real Google Drive upload" comment), so only the 2 hosts
+    // Sheets reads actually need are allowlisted here, nothing broader.
+    // NOTE: www.googleapis.com is also Drive's own host (no distinct
+    // hostname to separate them) - safe here only because this one script
+    // has no reachable real-Drive-write code path, not because the guard
+    // can tell the two apart.
+    if (scriptName === 'check-whatsapp-engine.js') {
+      env.NETWORK_GUARD_ALLOWED_HOSTS = 'sheets.googleapis.com,www.googleapis.com,oauth2.googleapis.com';
+    }
+    env.NODE_OPTIONS = ((env.NODE_OPTIONS || '') + ' --require ' + path.join(__dirname, 'lib', 'testNetworkGuard.js')).trim();
     const child = spawn(process.execPath, [scriptPath], { env });
     let output = '';
     child.stdout.on('data', (d) => { output += d; });
