@@ -27,7 +27,9 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 #axLoginView .top.small .brand{top:40px}
 #axLoginView .logo{width:150px;height:80px;margin:0 auto;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 14px rgba(0,0,0,.35));animation:axl-pop .7s cubic-bezier(.2,1.4,.4,1) both}
 #axLoginView .logo img{width:100%;height:100%;object-fit:contain}
+#axLoginView .logo-ph{font-size:11px;color:#EFCC25;text-align:center;padding:6px}
 @keyframes axl-pop{from{transform:scale(.6);opacity:0}}
+@keyframes axl-scan{50%{transform:scale(1.06)}}
 #axLoginView .brand h1{margin:16px 0 4px;font-size:28px;font-weight:800;letter-spacing:-.01em;animation:axl-up .6s .15s both;color:#fff}
 #axLoginView .brand h1 .a{color:#fff}
 #axLoginView .brand h1 span{color:var(--gold)}
@@ -46,7 +48,7 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 #axLoginView .field:focus-within{border-color:var(--navy2);box-shadow:0 0 0 4px rgba(27,59,107,.1)}
 #axLoginView .field.bad{border-color:var(--err);box-shadow:0 0 0 4px rgba(198,40,40,.08)}
 #axLoginView .cc{padding:0 12px 0 16px;font-weight:700;color:var(--navy);border-right:1px solid #E3E8F0;height:28px;display:flex;align-items:center}
-#axLoginView .field input{flex:1;min-width:0;border:0;outline:0;height:100%;padding:0 14px;font:inherit;font-size:18px;letter-spacing:.06em;background:transparent;border-radius:14px}
+#axLoginView .field input{flex:1;border:0;outline:0;height:100%;padding:0 14px;font:inherit;font-size:18px;letter-spacing:.06em;background:transparent;border-radius:14px}
 #axLoginView .err{color:var(--err);font-size:13px;margin-top:10px;display:flex;gap:8px;align-items:flex-start;line-height:1.45;max-height:0;opacity:0;overflow:hidden;transition:max-height .3s,opacity .3s}
 #axLoginView .err.show{max-height:80px;opacity:1}
 #axLoginView .btn{margin-top:22px;width:100%;height:54px;border:0;border-radius:14px;background:var(--navy);color:#fff;font:inherit;font-size:16px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .12s,background .2s,opacity .2s;position:relative}
@@ -59,7 +61,7 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 #axLoginView .foot{text-align:center;font-size:12px;color:var(--mut);margin-top:18px;line-height:1.5}
 /* otp */
 #axLoginView .otp{display:flex;gap:8px;justify-content:space-between}
-#axLoginView .otp input{width:100%;min-width:0;height:56px;border:1.5px solid #D5DCE6;border-radius:12px;text-align:center;font:inherit;font-size:22px;font-weight:700;color:var(--navy);outline:0;transition:border-color .15s,transform .15s,box-shadow .15s;background:#fff;padding:0}
+#axLoginView .otp input{width:100%;min-width:0;height:56px;border:1.5px solid #D5DCE6;border-radius:12px;text-align:center;font:inherit;font-size:22px;font-weight:700;color:var(--navy);outline:0;transition:border-color .15s,transform .15s,box-shadow .15s}
 #axLoginView .otp input:focus{border-color:var(--navy2);box-shadow:0 0 0 4px rgba(27,59,107,.1)}
 #axLoginView .otp input.fill{border-color:var(--navy2);background:#F5F8FC}
 #axLoginView .otp.bad input{border-color:var(--err)}
