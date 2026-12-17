@@ -28,6 +28,7 @@ const systemHealthMonitor = require('./aiAssistant/systemHealthMonitor');
 const companyDetailsService = require('./aiAssistant/companyDetailsService');
 const storeHealthDiag = require('./aiAssistant/storeHealthDiag');
 const fullStoreBackupService = require('./aiAssistant/fullStoreBackupService');
+const apPilotSqlBackupService = require('./attendancePayroll/apPilotSqlBackupService');
 const whatsappDocTestJob = require('./aiAssistant/whatsappDocTestJob');
 const settingsHealthCheck = require('./aiAssistant/settingsHealthCheck');
 const settingsHistoryService = require('./aiAssistant/settingsHistoryService');
@@ -4635,16 +4636,18 @@ router.get('/hr-assistant/letter-settings/employee-picker', async (req, res) => 
 router.get('/hr-assistant/action-needed', async (req, res) => {
   if (!memoryService.isOwner(req.hrUser.email)) return res.status(403).json({ error: 'Not authorized.' });
   try {
-    const [items, automations, workflowItems, aiUsageAlertUsd, backupAlertItem, settingsHealthItems, twcFailureItem] = await Promise.all([
+    const [items, automations, workflowItems, aiUsageAlertUsd, backupAlertItem, apPilotSqlBackupAlertItem, settingsHealthItems, twcFailureItem] = await Promise.all([
       whatsappAssistant.listActionNeededItems(),
       automationService.listRawAutomations().catch(() => []),
       workflowService.listWorkflowActionNeededItems().catch(() => []),
       aiUsageLog.getTodaysFiredAlert().catch(() => null),
       fullStoreBackupService.getBackupActionNeededItem().catch(() => null),
+      apPilotSqlBackupService.getBackupActionNeededItem().catch(() => null),
       settingsHealthCheck.getSettingsHealthActionNeededItems().catch(() => []),
       togetherWeCanService.getActionNeededItem().catch(() => null)
     ]);
     const backupItems = backupAlertItem ? [backupAlertItem] : [];
+    if (apPilotSqlBackupAlertItem) backupItems.push(apPilotSqlBackupAlertItem);
     const twcItems = twcFailureItem ? [twcFailureItem] : [];
     const aiUsageItems = [];
     if (typeof aiUsageAlertUsd === 'number') {
@@ -4688,6 +4691,17 @@ router.post('/hr-assistant/daily-backup/dismiss', async (req, res) => {
   if (!memoryService.isOwner(req.hrUser.email)) return res.status(403).json({ error: 'Not authorized.' });
   try {
     res.json(await fullStoreBackupService.dismissBackupActionNeeded());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+// Dismiss the pilot-SQL-backup-failed card - same convention as the
+// general backup's own dismiss route right above (only ever clears this
+// ONE card; tonight's 02:00 run still happens normally).
+router.post('/hr-assistant/pilot-sql-backup/dismiss', async (req, res) => {
+  if (!memoryService.isOwner(req.hrUser.email)) return res.status(403).json({ error: 'Not authorized.' });
+  try {
+    res.json(await apPilotSqlBackupService.dismissBackupActionNeeded());
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

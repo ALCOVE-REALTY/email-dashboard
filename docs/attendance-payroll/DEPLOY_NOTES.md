@@ -183,9 +183,24 @@ tag, not from `a8f1f01` above** — do not deploy before this merge + retag comp
    production (both must stay off structurally, per `FACE_SECURITY.md`/
    `punchService.debugPunchEnabled()`); confirm the deployed commit hash
    matches what was intended (`HEAD is now at <hash>` in the deploy log);
-   run the real-SQL verification commands above once against `pilot_ap_*`
-   (swap `test_ap_` for `pilot_ap_` and drop `AP_PILOT_MODE=$null`) to
-   confirm connectivity before the pilot group's first real punch.
+   confirm `pilot_ap_*` connectivity with
+   **`scripts/ap-pilot-sql-connectivity-check.js`** (read-only - `SELECT
+   1` + table/view existence + row counts, zero writes) before the pilot
+   group's first real punch.
+   **NEVER run the real-SQL verification commands (the `test_ap_*`
+   commands above) against `pilot_ap_*` or `ap_*`** - those suites
+   genuinely INSERT/UPDATE/DELETE real test data; pointed at the pilot's
+   real tables they would corrupt/destroy real pilot employee data.
+   `ap-real-sql-suite-runner.js` itself hard-refuses any prefix other
+   than `test_ap_` as the very first thing it does (confirmed, not just
+   documented), but the fix for "how do I confirm `pilot_ap_`
+   connectivity" was always meant to be this separate, genuinely
+   read-only script, never "swap the prefix and run the test suite" -
+   an earlier version of this exact section said the latter; that was
+   wrong and has been corrected here (2026-12-17).
+   ```powershell
+   $env:AP_PILOT_MODE='1'; $env:AP_DB_TABLE_PREFIX='pilot_ap_'; node scripts/ap-pilot-sql-connectivity-check.js
+   ```
 6. **Bulk face registration**: in the console, Faces section → bulk
    upload screen — register all pilot employees' photos (this also
    populates each employee's SFace template, since the real registration
@@ -234,6 +249,31 @@ tag, not from `a8f1f01` above** — do not deploy before this merge + retag comp
   wording for some of these was wrong and has been fixed there). The daily
   Upstash backup (`fullStoreBackupService.js`) still covers all of this
   Upstash-only data as it always has — restorable even with zero SQL wiring.
+- **Backup coverage, definitively (2026-12-17, resolving an earlier
+  "11/11 passed" vs "no pilot_ap_ backup" apparent contradiction)**: that
+  "11/11" was always the count of test ASSERTIONS in
+  `scripts/check-attendance-payroll-pilot-sql-backup.js` (a fully mocked,
+  deterministic suite), not 11 real tables with real pilot data actually
+  backed up — the underlying code was always correct, it simply had no
+  real `pilot_ap_*` tables to operate on until `ap-pilot-full-schema-
+  setup.js` runs. The real, already-existing (not newly built) mechanism:
+  `apPilotSqlBackupService.js` is already wired into the daily scheduler
+  (`whatsappPollScheduler.js`), runs 02:00–05:00 IST, exports all 6
+  `pilot_ap_*` normalized tables (the 11-table list is defensive — the
+  other 5 names are pre-2026-12-17 design remnants that report
+  "tableMissing" harmlessly) + `pilot_ap_kv`/`pilot_ap_sets` as JSON to
+  the same shared Google Drive "Backup" folder `fullStoreBackupService.js`
+  uses, with 30-day retention and up to 3 retries 30 min apart. **New
+  2026-12-17**: an HR console "Action Needed" alert
+  (`getBackupActionNeededItem`/`dismissBackupActionNeeded`, mirroring
+  `fullStoreBackupService.js`'s own card exactly, kind
+  `ap_pilot_sql_backup_failed`) now fires if all 3 nightly retries fail —
+  this did not exist before tonight; only the general Upstash backup had
+  one. All other Upstash-only AP data (device bindings, face registration
+  metadata, holidays, comp-off) is already covered by
+  `fullStoreBackupService.js`'s own full-keyspace Redis `SCAN` (confirmed
+  by reading `exportFullStore()` — zero per-feature filtering anywhere),
+  already scheduled daily, independent of any SQL wiring.
 - **Payslip/salary-impact figures are hidden in the real ESS app** — `POLICY.
   payrollReady` is hardcoded `false` in `apBridgeService.js` (not an env var) for
   every real employee session: the Home screen's Payslip quick-action, the "My

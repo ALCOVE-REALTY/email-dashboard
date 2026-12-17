@@ -299,8 +299,43 @@ async function pruneOldBackups() {
   return { deleted, errors };
 }
 
+// HR console "N audit entries failed to sync"-style alert for THIS
+// backup specifically (2026-12-17, direct instruction - the pilot SQL
+// backup's own failure has never had a visible alert; only
+// fullStoreBackupService's general Upstash backup does, via the exact
+// same shape this mirrors: getDailyBackupState -> getBackupActionNeededItem
+// -> workforceRoutes.js's merged /hr-assistant/action-needed list).
+// Deliberately a SEPARATE card/kind from fullStoreBackupService's own -
+// a MySQL-side failure must never be confused with (or silently hide)
+// a general Upstash backup failure, or vice versa; the two backups
+// already run under entirely separate state/lock keys for the same
+// reason.
+async function getBackupActionNeededItem() {
+  const state = await getDailyState();
+  if (!state || state.status !== 'failed_final' || state.cardDismissedAt) return null;
+  const lastAttempt = (state.attempts && state.attempts[state.attempts.length - 1]) || null;
+  const ts = new Date(lastAttempt ? lastAttempt.at : (state.date + 'T05:00:00+05:30')).getTime() || Date.now();
+  return {
+    kind: 'ap_pilot_sql_backup_failed',
+    category: 'automations',
+    chatId: null,
+    name: 'Nightly pilot SQL backup',
+    ts,
+    ageMs: Math.max(0, Date.now() - ts),
+    data: { date: state.date, attempts: state.attempts ? state.attempts.length : 0, lastError: lastAttempt ? lastAttempt.error : null }
+  };
+}
+async function dismissBackupActionNeeded() {
+  const state = await getDailyState();
+  if (!state) return { ok: false, error: 'No backup state found.' };
+  state.cardDismissedAt = new Date().toISOString();
+  await saveDailyState(state);
+  return { ok: true };
+}
+
 module.exports = {
   exportPilotTables, runBackupNow, checkDailyBackup, getDailyState, listManifest, pruneOldBackups,
+  getBackupActionNeededItem, dismissBackupActionNeeded,
   // Exposed for tests only, same convention as apSqlClient.js's own
   // resetForTests - never called from production code.
   assertPilotContext

@@ -223,6 +223,38 @@ async function main() {
         const state = await svc.getDailyState();
         return state && state.date === '2026-12-15' && state.status === 'failed_final' && state.attempts.length === 0;
       });
+
+      console.log('-'.repeat(70));
+      console.log('getBackupActionNeededItem/dismissBackupActionNeeded (2026-12-17) - HR console alert, mirrors fullStoreBackupService\'s own shape');
+      console.log('-'.repeat(70));
+      await checkAsync('failed_final with zero attempts (window missed entirely) still surfaces a card, own kind/category, correct data', async () => {
+        const card = await svc.getBackupActionNeededItem();
+        return Boolean(card) && card.kind === 'ap_pilot_sql_backup_failed' && card.category === 'automations' && card.data.date === '2026-12-15' && card.data.attempts === 0;
+      });
+      await checkAsync('card never crashes/throws when lastAttempt is null (zero attempts) - ts falls back to the window-end time', async () => {
+        const card = await svc.getBackupActionNeededItem();
+        return Boolean(card) && typeof card.ts === 'number' && !Number.isNaN(card.ts) && card.data.lastError === null;
+      });
+      await checkAsync('a healthy "done" day (Drive working, inside window) shows no card at all', async () => {
+        await svc.checkDailyBackup(new Date('2026-12-16T03:00:00+05:30')); // fresh day, Drive still mocked as working
+        const state = await svc.getDailyState();
+        const card = await svc.getBackupActionNeededItem();
+        return state.status === 'done' && card === null;
+      });
+      await checkAsync('re-create a failed_final day for the dismiss tests below', async () => {
+        subhDriveAuth.isAuthenticated = () => false; // make the next day's attempts fail
+        await svc.checkDailyBackup(new Date('2026-12-17T10:00:00+05:30')); // window already passed - failed_final, 0 attempts
+        const state = await svc.getDailyState();
+        return state.date === '2026-12-17' && state.status === 'failed_final';
+      });
+      await checkAsync('dismissBackupActionNeeded clears the card without touching the underlying state fields', async () => {
+        const before = await svc.getDailyState();
+        const result = await svc.dismissBackupActionNeeded();
+        const after = await svc.getDailyState();
+        const cardAfter = await svc.getBackupActionNeededItem();
+        return result.ok === true && cardAfter === null
+          && after.status === before.status && after.date === before.date && after.attempts.length === before.attempts.length;
+      });
     } finally {
       restoreRealPool();
       restoreRealDrive();
