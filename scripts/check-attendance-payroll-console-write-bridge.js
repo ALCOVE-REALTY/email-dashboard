@@ -51,6 +51,22 @@ async function pollUntil(fn, timeoutMs, intervalMs) {
 // This is a generous ceiling for those specific checks (via pollUntil,
 // which still returns the instant its condition is true - this is a
 // backstop, not an added delay on a normal-speed run).
+//
+// FLAKY-GATE FIX (2026-12-17) - the OTHER pollUntil calls in this file
+// (addHr, setPol group 6, Device Management, Flagged Punches) were given
+// a flat 5000ms ceiling instead, on the assumption the fake/local test
+// store's own near-instant round trip never needs more. Two different
+// specific checks in this file (the Approve-spinner one above, on
+// 2026-12-13, and addHr's own check below, on 2026-12-17) each flaked
+// once under the FULL GATE's real concurrent-suite CPU contention
+// (several Playwright-driven suites + their own Express test servers
+// all running at once on one machine) - not from real product bugs
+// (a lone solo retry always passed) - and each time it was a DIFFERENT
+// specific check, pointing at shared contention headroom, not one bug
+// in one check. Widened every pollUntil in this file to the same
+// REAL_SQL_TOLERANT_MS ceiling already proven not to flake elsewhere
+// here - still returns the instant its condition is true, so this adds
+// no delay to a normal passing run.
 const REAL_SQL_TOLERANT_MS = 20000;
 
 let PORT; // assigned from the OS-chosen ephemeral port once the server starts (below) - a hardcoded fixed port caused real EADDRINUSE flakes from Windows TCP TIME_WAIT on port reuse
@@ -1205,11 +1221,11 @@ async function main() {
       const record = await pollUntil(async () => {
         const r = await sectionAccessService.getAccessRecord('new.grantee@test.com');
         return r || null;
-      }, 5000, 150);
+      }, REAL_SQL_TOLERANT_MS, 150);
       const localCount = await pollUntil(async () => {
         const n = await page.evaluate(() => HRUSERS.filter((u) => u.email === 'new.grantee@test.com').length);
         return n > 0 ? n : null;
-      }, 5000, 150);
+      }, REAL_SQL_TOLERANT_MS, 150);
       return Boolean(record) && record.permission === 'View only' && record.name === 'New Grantee' && record.active === true && localCount === 1;
     });
 
@@ -1226,7 +1242,7 @@ async function main() {
       const policy = await pollUntil(async () => {
         const p = await policyService.getPolicy();
         return p.wfhMonthlyCap === 6 ? p : null;
-      }, 5000, 150) || await policyService.getPolicy();
+      }, REAL_SQL_TOLERANT_MS, 150) || await policyService.getPolicy();
       return policy.wfhMonthlyCap === 6 && policy.plAnnual === 15 && policy.pfRate === 0.12;
     });
     await checkAsync('setPol("pfRate",...) saves the real fraction (12.5% -> 0.125), the demo\'s own plain-percentage number is never sent as a fraction itself', async () => {
@@ -1234,7 +1250,7 @@ async function main() {
       const policy = await pollUntil(async () => {
         const p = await policyService.getPolicy();
         return p.pfRate === 0.125 ? p : null;
-      }, 5000, 150) || await policyService.getPolicy();
+      }, REAL_SQL_TOLERANT_MS, 150) || await policyService.getPolicy();
       return policy.pfRate === 0.125;
     });
     await checkAsync('setPol("esicEE",...) and setPol("esicER",...) each save their own real fraction independently', async () => {
@@ -1242,7 +1258,7 @@ async function main() {
       const policy = await pollUntil(async () => {
         const p = await policyService.getPolicy();
         return (p.esicEeRate === 0.01 && p.esicErRate === 0.04) ? p : null;
-      }, 5000, 150) || await policyService.getPolicy();
+      }, REAL_SQL_TOLERANT_MS, 150) || await policyService.getPolicy();
       return policy.esicEeRate === 0.01 && policy.esicErRate === 0.04;
     });
     await checkAsync('setPol("hrWa",...) saves the real digits-only string, type "text" so no Number() conversion is attempted', async () => {
@@ -1250,7 +1266,7 @@ async function main() {
       const policy = await pollUntil(async () => {
         const p = await policyService.getPolicy();
         return p.hrWhatsappNumber === '919812345678' ? p : null;
-      }, 5000, 150) || await policyService.getPolicy();
+      }, REAL_SQL_TOLERANT_MS, 150) || await policyService.getPolicy();
       return policy.hrWhatsappNumber === '919812345678';
     });
     await checkAsync('a server-side rejection (hrWa too short) never reaches the original demo setPol - POLICY.hrWa (local) stays at the last real, saved value, never the rejected one', async () => {
@@ -1265,7 +1281,7 @@ async function main() {
         localStorage.setItem('attendx_core4', JSON.stringify({ POLICY: { wfhCap: 99, plAnnual: 1, pfRate: 1, esicEE: 77, esicER: 1, hrWa: '000', demoMode: true } }));
         restore();
       });
-      return pollUntil(() => page.evaluate(() => POLICY.wfhCap === 6 && POLICY.pfRate === 12.5 && POLICY.esicEE === 1 && POLICY.esicER === 4 && POLICY.hrWa === '919812345678'), 5000, 150);
+      return pollUntil(() => page.evaluate(() => POLICY.wfhCap === 6 && POLICY.pfRate === 12.5 && POLICY.esicEE === 1 && POLICY.esicER === 4 && POLICY.hrWa === '919812345678'), REAL_SQL_TOLERANT_MS, 150);
     });
     await checkAsync('cleanup: restore misc policy defaults for any later suite run against this same store', async () => {
       await policyService.updatePolicy({ wfhMonthlyCap: 4, plAnnual: 15, pfCeiling: 15000, pfRate: 0.12, esicLimit: 21000, esicEeRate: 0.0075, esicErRate: 0.0325, otMultiplier: 0, hrWhatsappNumber: '919830000001' }, OWNER_EMAIL);
@@ -1329,7 +1345,7 @@ async function main() {
     await checkAsync('go(\'deviceMgmt\') refreshes real DEVROWS via GET /employee-access/devices - CW1 shows "Blocked attempt" (overrides Active - a recent block is more actionable to HR) and CW2 shows "Active"', async () => {
       await page.evaluate(() => { go('deviceMgmt'); });
       await page.waitForSelector('text=Device Management', { timeout: 5000 });
-      const rows = await pollUntil(() => page.evaluate(() => DEVROWS.length ? DEVROWS.slice() : null), 5000, 150) || [];
+      const rows = await pollUntil(() => page.evaluate(() => DEVROWS.length ? DEVROWS.slice() : null), REAL_SQL_TOLERANT_MS, 150) || [];
       const cw1 = rows.find((r) => r.empCode === 'CW1');
       const cw2 = rows.find((r) => r.empCode === 'CW2');
       return Boolean(cw1) && cw1.status === 'Blocked attempt' && Boolean(cw2) && cw2.status === 'Active';
@@ -1341,7 +1357,7 @@ async function main() {
     await checkAsync('dmSwitchTab(\'blocked\') shows the real blocked-attempt via GET /employee-access/blocked-attempts, with a resolved employee name and the "another-device" reason (never a raw audit action string)', async () => {
       await page.evaluate(() => { dmSwitchTab('blocked'); });
       await page.waitForTimeout(300);
-      const items = await pollUntil(() => page.evaluate(() => BLOCKED.length ? BLOCKED.slice() : null), 5000, 150) || [];
+      const items = await pollUntil(() => page.evaluate(() => BLOCKED.length ? BLOCKED.slice() : null), REAL_SQL_TOLERANT_MS, 150) || [];
       const entry = items.find((b) => b.empCode === 'CW1');
       const viewText = await page.evaluate(() => document.getElementById('view').innerText);
       return Boolean(entry) && entry.empName === 'Leave Tester' && entry.reason === 'another-device' && /Leave Tester/.test(viewText) && /another-device/.test(viewText);
@@ -1382,7 +1398,7 @@ async function main() {
       const binding = await pollUntil(async () => {
         const b = await deviceBindingService.getBinding('CW1');
         return b ? null : { cleared: true };
-      }, 5000, 150);
+      }, REAL_SQL_TOLERANT_MS, 150);
       // ROOT CAUSE of the real, recurring flake here (2026-12, properly
       // investigated, not assumed): this poll reads the REAL store
       // directly, Node-side, bypassing the browser/HTTP entirely - it can
@@ -1399,7 +1415,7 @@ async function main() {
       const modalHidden = await pollUntil(async () => {
         const hidden = await page.evaluate(() => document.getElementById('modal').classList.contains('hidden'));
         return hidden ? { hidden: true } : null;
-      }, 5000, 150);
+      }, REAL_SQL_TOLERANT_MS, 150);
       return Boolean(binding) && Boolean(modalHidden);
     });
     await checkAsync('bulk reset (10+) client gate: dmConfirmReset() with 11 codes and no typed count never sends a request - dmOpenResetModal itself never needs real DEVROWS rows to build its modal, so 11 synthetic codes exercise the pure client-side gate directly', async () => {
@@ -1437,7 +1453,7 @@ async function main() {
     await checkAsync('a genuine bulk reset (CW1 + CW2, both real employees) resets both via one combined request, each getting its own separate real audit entry (never one merged entry for the whole batch)', async () => {
       await deviceBindingService.checkDeviceAndMaybeBind('CW1', 'device-D', 'Mozilla/5.0 (Linux; Android 13) CW1-UA-3');
       await page.evaluate(() => { go('deviceMgmt'); });
-      await pollUntil(() => page.evaluate(() => DEVROWS.length > 0), 5000, 150);
+      await pollUntil(() => page.evaluate(() => DEVROWS.length > 0), REAL_SQL_TOLERANT_MS, 150);
       await page.evaluate(() => { dmToggleSel('CW1'); dmToggleSel('CW2'); dmOpenBulkReset(); });
       await page.waitForSelector('#dmReason', { timeout: 5000 });
       await page.evaluate(() => {
@@ -1449,7 +1465,7 @@ async function main() {
         const b1 = await deviceBindingService.getBinding('CW1');
         const b2 = await deviceBindingService.getBinding('CW2');
         return (!b1 && !b2) ? true : null;
-      }, 5000, 150);
+      }, REAL_SQL_TOLERANT_MS, 150);
       return Boolean(bothCleared);
     });
 
@@ -1464,7 +1480,7 @@ async function main() {
     await checkAsync('go(\'flaggedPunches\') refreshes real FLAGROWS via GET /flagged-punches - the real flaggedPunchSeed above shows up grouped under CW1, by real name, with its real reason', async () => {
       await page.evaluate(() => { go('flaggedPunches'); });
       await page.waitForSelector('text=Flagged Punches', { timeout: 5000 });
-      const rows = await pollUntil(() => page.evaluate(() => FLAGROWS.length ? FLAGROWS.slice() : null), 5000, 150) || [];
+      const rows = await pollUntil(() => page.evaluate(() => FLAGROWS.length ? FLAGROWS.slice() : null), REAL_SQL_TOLERANT_MS, 150) || [];
       const entry = rows.find((r) => r.kind === 'sface_under_review' && r.after && r.after.empCode === 'CW1');
       const viewText = await page.evaluate(() => document.getElementById('view').innerText);
       return Boolean(entry) && entry.after.reason === 'sface_mismatch' && /CW1/.test(viewText) && /SFace under review/.test(viewText) && /sface_mismatch/.test(viewText);
@@ -1482,11 +1498,11 @@ async function main() {
       const blocked = await pollUntil(async () => {
         const block = await punchFlagService.getBlock('CW1');
         return block || null;
-      }, 5000, 150);
+      }, REAL_SQL_TOLERANT_MS, 150);
       return Boolean(blocked);
     });
     await checkAsync('the refreshed Flagged Punches view now shows CW1 as "CURRENTLY BLOCKED"', async () => {
-      await pollUntil(() => page.evaluate(() => FLAGROWS.some((r) => r.kind === 'blocked' && r.after && r.after.empCode === 'CW1')), 5000, 150);
+      await pollUntil(() => page.evaluate(() => FLAGROWS.some((r) => r.kind === 'blocked' && r.after && r.after.empCode === 'CW1')), REAL_SQL_TOLERANT_MS, 150);
       const viewText = await page.evaluate(() => document.getElementById('view').innerText);
       return /CURRENTLY BLOCKED/.test(viewText);
     });
@@ -1495,7 +1511,7 @@ async function main() {
       const unblocked = await pollUntil(async () => {
         const block = await punchFlagService.getBlock('CW1');
         return block ? null : true;
-      }, 5000, 150);
+      }, REAL_SQL_TOLERANT_MS, 150);
       return Boolean(unblocked);
     });
 

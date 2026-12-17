@@ -1330,7 +1330,7 @@ Failed checks:
 ```
 
 ## check-attendance-payroll-console-write-bridge.js
-Flaked on 2026-12-17T10:07:20.853Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-17T13:17:10.266Z - failed once, passed on a lone solo retry.
 ```
 [ok] filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")
 [ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
