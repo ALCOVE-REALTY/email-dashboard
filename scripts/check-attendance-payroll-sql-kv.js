@@ -210,6 +210,12 @@ async function main() {
       const members = await kv.smembers(SET_PREFIX + '1');
       return removed === 1 && members.length === 2 && !members.includes('y');
     });
+    await checkAsync('del() also clears a set under the same key name (matches real Redis DEL, which removes a key regardless of type)', async () => {
+      await kv.sadd(SET_PREFIX + '2', 'a', 'b');
+      const r = await kv.del(SET_PREFIX + '2');
+      const after = await kv.smembers(SET_PREFIX + '2');
+      return r === 1 && after.length === 0;
+    });
   } finally {
     try {
       await cleanupTestRows();

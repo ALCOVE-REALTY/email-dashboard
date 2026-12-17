@@ -118,6 +118,12 @@ async function main() {
   await checkAsync('local store: incr() starts at 1 and increments', async () => { const a = await local.incr('counter'); const b = await local.incr('counter'); return a === 1 && b === 2; });
   await checkAsync('local store: srem() removes a member', async () => { await local.srem('ids', 'x'); const m = await local.smembers('ids'); return !m.includes('x') && m.includes('y'); });
   await checkAsync('local store: del() removes a key', async () => { await local.del('k:1'); return (await local.get('k:1')) === null; });
+  await checkAsync('local store: del() also clears a set under the same key name (matches real Redis DEL, which removes a key regardless of type)', async () => {
+    await local.sadd('del-set-test', 'a', 'b');
+    await local.del('del-set-test');
+    const members = await local.smembers('del-set-test');
+    return members.length === 0;
+  });
   await checkAsync('local store: set() with {ex} seconds expires the key', async () => {
     await local.set('short-lived', 'v', { ex: -1 }); // already-expired by the time we read it
     return (await local.get('short-lived')) === null;

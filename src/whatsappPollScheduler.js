@@ -19,6 +19,7 @@ const apPilotSqlBackupService = require('./attendancePayroll/apPilotSqlBackupSer
 const apSqlClient = require('./attendancePayroll/sql/apSqlClient');
 const apDailyAttendanceRecomputeService = require('./attendancePayroll/sql/apDailyAttendanceRecomputeService');
 const apCompOffNightlyGenerateService = require('./attendancePayroll/sql/apCompOffNightlyGenerateService');
+const punchTimingSummaryService = require('./attendancePayroll/punchTimingSummaryService');
 const settingsHealthCheck = require('./aiAssistant/settingsHealthCheck');
 const togetherWeCanService = require('./aiAssistant/togetherWeCanService');
 const systemHealthMonitor = require('./aiAssistant/systemHealthMonitor');
@@ -814,6 +815,12 @@ function start({ setTimer = setTimeout, setInterval: setIntervalFn = setInterval
     if (apSqlClient.isPilotModeEnabled()) {
       runMaintenanceJobBackground(log, 'comp-off nightly SQL generate', () => apCompOffNightlyGenerateService.checkNightlyGenerate(), { timeoutMs: 5 * 60 * 1000 });
     }
+    // Pilot daily punch-timing summary (ROADMAP C25, 2026-12) - same
+    // window-check mechanism as the checks above; no MySQL pool involved
+    // at all (pure apStore get/set/sadd), so unlike the two checks right
+    // above this one is NOT gated on pilot mode - safe to run in every
+    // environment, same reasoning as the daily backup check further up.
+    runMaintenanceJobBackground(log, 'punch-timing daily summary', () => punchTimingSummaryService.checkNightlyCompute(), { timeoutMs: 5 * 60 * 1000 });
     // Settings health check, once a day (PART B item 4) - the startup
     // check above covers "after deploy"; this covers a process that
     // stays up for many days without restarting. Same cheap idempotent

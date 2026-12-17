@@ -147,10 +147,16 @@ function makeLocalClient() {
       return 'OK';
     },
     async del(key) {
-      const existed = Object.prototype.hasOwnProperty.call(values, key);
+      // Real Redis DEL removes a key regardless of its type (string or
+      // set) - this must match that, or any sadd()+later-del() pattern
+      // (e.g. punchTimingSummaryService's per-day sample set) silently
+      // leaves the set behind forever under the local-file store.
+      const existedValue = Object.prototype.hasOwnProperty.call(values, key);
+      const existedSet = Object.prototype.hasOwnProperty.call(sets, key);
       delete values[key];
+      delete sets[key];
       persist();
-      return existed ? 1 : 0;
+      return (existedValue || existedSet) ? 1 : 0;
     },
     async mget(...keys) {
       return keys.map((k) => {

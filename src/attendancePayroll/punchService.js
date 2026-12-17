@@ -23,6 +23,7 @@ const sfaceVerifyQueueService = require('./sfaceVerifyQueueService');
 const faceRejectAuditService = require('./faceRejectAuditService');
 const apSqlClient = require('./sql/apSqlClient');
 const apPunchesSqlService = require('./sql/apPunchesSqlService');
+const punchTimingSummaryService = require('./punchTimingSummaryService');
 // apDailyAttendanceRecomputeService is required LAZILY (inside recordPunch,
 // at the actual call site below), NOT here at module top - it requires
 // attendanceEngine.js, which itself requires THIS file (punchService.js),
@@ -931,6 +932,11 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
   const evalToday = await attendanceEngine.evalToday(empCode, shiftDate).catch(() => null);
   timing.tDone = Date.now();
   logPunchTimingLocal(empCode, timing);
+  // ROADMAP C25 - production-safe counterpart of the non-prod breakdown
+  // above: just the total tap->verified ms, aggregated into a daily
+  // p50/p90/max summary (see punchTimingSummaryService.js). Fire-and-
+  // forget - telemetry must never delay or fail a real punch.
+  if (timing.t0 != null) punchTimingSummaryService.recordSample(timing.tDone - timing.t0).catch(() => {});
   return { ok: true, record, evalToday, debug: buildDebugPayload({ faceResult, liveness }) };
 }
 

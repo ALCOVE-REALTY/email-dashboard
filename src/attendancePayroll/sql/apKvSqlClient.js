@@ -26,11 +26,10 @@
 // some undocumented edge case neither this round nor the original
 // feature ever had reason to pin down.
 //
-// NOT wired into apStore.js yet - only reachable today via this file's
-// own require() and scripts/check-attendance-payroll-sql-kv.js /
-// scripts/check-attendance-payroll-kv-holidays-parity.js. Opens no
-// connection and has zero effect until one of those (or a later,
-// explicitly-approved apStore.js change) requires it.
+// Wired into apStore.js's getClient() via isKvSqlEnabled() (AP_KV_SQL_ENABLED
+// = '1') - this is the live client whenever that env var is set, including
+// in the pilot environment. Opens no connection and has zero effect
+// otherwise.
 const apSqlClient = require('./apSqlClient');
 
 const KV_TABLE = 'kv';     // -> apSqlClient.tableName('kv') = 'ap_kv' / 'test_ap_kv'
@@ -175,13 +174,16 @@ async function set(key, value, opts) {
 // gated on expiry - an expired-but-not-yet-swept row still counts as
 // "existed", same as the local client's own
 // `Object.prototype.hasOwnProperty.call(values, key)` check, which never
-// consults isExpired() either).
+// consults isExpired() either). Also matches the local client in removing
+// a same-named row from BOTH tables (kv and sets) - real Redis DEL removes
+// a key regardless of its type, so a key that was ever sadd()-ed under
+// this name must be cleared too, not just a string value under it.
 // ---------------------------------------------------------------------
 async function del(key) {
   const pool = apSqlClient.getPool();
-  const table = kvTable();
-  const [result] = await pool.query('DELETE FROM ' + table + ' WHERE `key` = :key', { key });
-  return result.affectedRows > 0 ? 1 : 0;
+  const [kvResult] = await pool.query('DELETE FROM ' + kvTable() + ' WHERE `key` = :key', { key });
+  const [setsResult] = await pool.query('DELETE FROM ' + setsTable() + ' WHERE set_key = :key', { key });
+  return (kvResult.affectedRows > 0 || setsResult.affectedRows > 0) ? 1 : 0;
 }
 
 // ---------------------------------------------------------------------
