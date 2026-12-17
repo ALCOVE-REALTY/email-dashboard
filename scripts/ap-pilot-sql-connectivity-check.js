@@ -51,7 +51,24 @@ function fail(msg) {
 // before go-live" section).
 const NORMALIZED_TABLES = ['punches', 'leave_requests', 'leave_request_trail', 'outdoor_requests', 'daily_attendance', 'audit', 'audit_outbox'];
 const KV_TABLES = ['kv', 'sets']; // -> pilot_ap_kv / pilot_ap_sets
-const VIEWS = ['v_daily_attendance', 'v_monthly_muster', 'v_leave_summary', 'v_audit_readable']; // already prefixed "pilot_" by ap-pilot-full-schema-setup.js's own V() helper, not apSqlClient.tableName()
+// BUG FIX (2026-12-17, direct instruction): this array used to hold the BARE
+// base names ('v_daily_attendance' etc.) and pass them straight through as
+// the real table name to query - but ap-pilot-full-schema-setup.js's own
+// V() helper actually creates 'pilot_v_daily_attendance' (its comment said
+// "already prefixed" while the literal strings here never were), so every
+// view always reported [missing] even once correctly created. Each entry is
+// now {label, real} - the bare label for the printed line, the real
+// pilot_v_-prefixed name (matching V()'s own output exactly, hardcoded here
+// for the same reason ap-pilot-full-schema-setup.js's V() and
+// ap-new-sql-schema-setup.js's 'test_v_*' literals are both hardcoded: this
+// script is hard-locked to pilot_ap_ only, so there is exactly one real
+// prefix to target, never derived from AP_DB_TABLE_PREFIX generically).
+const VIEWS = [
+  { label: 'v_daily_attendance', real: 'pilot_v_daily_attendance' },
+  { label: 'v_monthly_muster', real: 'pilot_v_monthly_muster' },
+  { label: 'v_leave_summary', real: 'pilot_v_leave_summary' },
+  { label: 'v_audit_readable', real: 'pilot_v_audit_readable' },
+];
 
 async function main() {
   console.log('='.repeat(70));
@@ -120,7 +137,7 @@ async function main() {
 
   console.log('-'.repeat(70));
   console.log('Reporting views (from ap-pilot-full-schema-setup.js):');
-  for (const base of VIEWS) await reportView(base, base);
+  for (const v of VIEWS) await reportView(v.label, v.real);
 
   console.log('='.repeat(70));
   console.log('Done - read-only, zero writes made. A "missing" line just means that table/view has not been created yet (run the relevant setup script); it is NOT a connectivity failure.');
