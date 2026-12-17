@@ -129,7 +129,7 @@ async function buildConsoleEmps(list, includeSalary) {
 // never a second enum.
 async function buildHrUsers(employees) {
   const records = await sectionAccessService.listAccessRecords().catch(() => []);
-  const ownerEmail = process.env.AP_OWNER_EMAIL || '';
+  const ownerEmail = sectionAccessService.getOwnerEmail() || '';
   const ownerEmp = ownerEmail ? await resolveOwnEmployee(ownerEmail, employees) : null;
   const owner = ownerEmail ? [{ email: ownerEmail, name: (ownerEmp && ownerEmp.name) || 'Owner', role: 'Owner', active: true }] : [];
   return owner.concat(records.map((r) => ({ email: r.email, name: r.name || r.email, role: r.permission, active: r.active !== false })));

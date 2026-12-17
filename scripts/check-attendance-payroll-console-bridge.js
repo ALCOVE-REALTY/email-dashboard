@@ -132,6 +132,18 @@ async function main() {
       const payroll = rows.find((r) => r.email === 'payroll@alcoverealty.in');
       return finance && finance.role === 'Approvals only' && payroll && payroll.role === 'Payroll only';
     });
+    await checkAsync('live-incident regression (2026-12): with AP_OWNER_EMAIL unset, buildHrUsers still synthesizes the owner row via sectionAccessService.getOwnerEmail()\'s WI-owner fallback (not blank)', async () => {
+      delete process.env.AP_OWNER_EMAIL;
+      const origHrAdmin = process.env.HR_ADMIN_EMAIL;
+      delete process.env.HR_ADMIN_EMAIL;
+      try {
+        const rows = await apConsoleBridgeService.buildHrUsers(FAKE_EMPLOYEES);
+        return rows.some((r) => r.email === 'subhodeep@alcoverealty.in' && r.role === 'Owner');
+      } finally {
+        process.env.AP_OWNER_EMAIL = 'owner@alcoverealty.in';
+        if (origHrAdmin === undefined) delete process.env.HR_ADMIN_EMAIL; else process.env.HR_ADMIN_EMAIL = origHrAdmin;
+      }
+    });
 
     console.log('='.repeat(70));
     console.log('buildTemplatedConsoleScript - full end-to-end substitution');
@@ -284,10 +296,14 @@ async function main() {
       const res = await callRoute('get', '/console-preview', 'nobody@alcoverealty.in');
       return res.statusCode === 403 && !res._sentFile;
     });
-    await checkAsync('/console-preview with active access -> 200-default, sends the console HTML shell file', async () => {
+    await checkAsync('/console-preview with active access -> 200-default, sends the real console HTML (live-incident fix 2026-12: through assetVersions.js, not a plain sendFile - so its own local static assets never go stale)', async () => {
       fakeAccess = { permission: 'Owner', active: true, isOwner: true, readOnly: false, allowedViews: [] };
       const res = await callRoute('get', '/console-preview', 'owner@alcoverealty.in');
-      return res.statusCode === 200 && typeof res._sentFile === 'string' && res._sentFile.endsWith('attendance-payroll-console.html');
+      const assetVersions = require('../src/assetVersions');
+      return res.statusCode === 200 && res._headers['Cache-Control'] === 'no-store, must-revalidate' &&
+        typeof res._sent === 'string' && res._sent.includes('<html') &&
+        res._sent.includes('/attendx-demo/console-wi-theme.css?v=' + assetVersions.versionFor('attendx-demo/console-wi-theme.css')) &&
+        res._sent.includes('console-phase2-guard.js?v=' + assetVersions.versionFor('attendx-demo/console-phase2-guard.js'));
     });
     await checkAsync('/console-engine.js with no access -> 403, a JS body (never a raw JSON error breaking the <script> tag)', async () => {
       fakeAccess = { permission: null, active: false, isOwner: false, readOnly: false, allowedViews: [] };

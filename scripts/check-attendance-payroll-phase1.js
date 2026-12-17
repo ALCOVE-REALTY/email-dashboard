@@ -69,6 +69,51 @@ async function main() {
   });
 
   console.log('='.repeat(70));
+  console.log('live-incident regression (2026-12): getOwnerEmail() falls back to WI\'s own');
+  console.log('owner (hrAccountCommands.resolveAdminEmail) when AP_OWNER_EMAIL is unset -');
+  console.log('AP_OWNER_EMAIL is NOT required for the WI owner to see Owner access/the menu.');
+  console.log('='.repeat(70));
+  await checkAsync('with AP_OWNER_EMAIL unset and HR_ADMIN_EMAIL unset, getOwnerEmail() falls back to the hardcoded WI owner (subhodeep@alcoverealty.in)', async () => {
+    delete process.env.AP_OWNER_EMAIL;
+    const origHrAdmin = process.env.HR_ADMIN_EMAIL;
+    delete process.env.HR_ADMIN_EMAIL;
+    try {
+      return sectionAccessService.getOwnerEmail() === 'subhodeep@alcoverealty.in';
+    } finally {
+      if (origHrAdmin === undefined) delete process.env.HR_ADMIN_EMAIL; else process.env.HR_ADMIN_EMAIL = origHrAdmin;
+    }
+  });
+  await checkAsync('with AP_OWNER_EMAIL unset, the WI owner email gets Owner access + every view (menu visible) with no section-access row stored', async () => {
+    delete process.env.AP_OWNER_EMAIL;
+    const origHrAdmin = process.env.HR_ADMIN_EMAIL;
+    delete process.env.HR_ADMIN_EMAIL;
+    try {
+      const access = await sectionAccessService.resolveAccess('subhodeep@alcoverealty.in');
+      return access.active === true && access.isOwner === true && access.permission === 'Owner' &&
+        sectionAccessService.ALL_VIEW_IDS.every((v) => access.allowedViews.includes(v)) &&
+        (await sectionAccessService.getAccessRecord('subhodeep@alcoverealty.in')) === null;
+    } finally {
+      if (origHrAdmin === undefined) delete process.env.HR_ADMIN_EMAIL; else process.env.HR_ADMIN_EMAIL = origHrAdmin;
+    }
+  });
+  await checkAsync('with AP_OWNER_EMAIL unset, a non-owner email with no section-access grant is STILL inactive/hidden (fallback does not grant everyone access)', async () => {
+    delete process.env.AP_OWNER_EMAIL;
+    const origHrAdmin = process.env.HR_ADMIN_EMAIL;
+    delete process.env.HR_ADMIN_EMAIL;
+    try {
+      const access = await sectionAccessService.resolveAccess(NO_ACCESS);
+      return access.active === false && access.isOwner === false && access.permission === null && access.allowedViews.length === 0;
+    } finally {
+      if (origHrAdmin === undefined) delete process.env.HR_ADMIN_EMAIL; else process.env.HR_ADMIN_EMAIL = origHrAdmin;
+    }
+  });
+  check('AP_OWNER_EMAIL, when set, still overrides the WI-owner fallback (explicit opt-in override)', (() => {
+    process.env.AP_OWNER_EMAIL = 'owner@ap-phase1-test.local';
+    const result = sectionAccessService.getOwnerEmail() === 'owner@ap-phase1-test.local';
+    return result;
+  })());
+
+  console.log('='.repeat(70));
   console.log('allowedViewsFor / isViewAllowed - the 5 permission levels per handover §2');
   console.log('='.repeat(70));
   check("Owner's allowed views include every ALL_VIEW_IDS entry, including apSectionAccess", sectionAccessService.isViewAllowed('Owner', 'apSectionAccess') === true);

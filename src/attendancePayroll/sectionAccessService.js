@@ -2,12 +2,23 @@
 // row per granted HR user, keyed by email (lookup is always "does THIS
 // email have access", never "list arbitrary ids" - same reasoning
 // companyDetailsService.js's per-company keys use for a small, named set
-// of records). The owner (AP_OWNER_EMAIL) always has full "Owner" access
-// with no stored row at all - a fixed identity, never revocable through
-// this store, same pattern memoryService.isOwner's own env-var-gated
-// owner check already uses elsewhere in this app.
+// of records). The owner always has full "Owner" access with no stored
+// row at all - a fixed identity, never revocable through this store.
+//
+// Live-incident fix (2026-12): this used to be its OWN separate
+// AP_OWNER_EMAIL env var with no fallback - unset in production, it made
+// isOwnerEmail() return false for EVERYONE, hiding the WI drawer menu
+// item entirely even for the real WI owner. getOwnerEmail() below now
+// defaults to WI's own existing single source of truth for "who is the
+// owner" (hrAccountCommands.resolveAdminEmail(), already used for owner-
+// only sign-up/account commands elsewhere in WI - it already has its own
+// HR_ADMIN_EMAIL-or-hardcoded-fallback, so this is never unset in
+// practice). AP_OWNER_EMAIL, if explicitly set, still wins as an optional
+// override - Attendance & Payroll is free to name a different owner than
+// WI's own if that's ever genuinely needed.
 const apStore = require('./apStore');
 const settingsAuditLog = require('../aiAssistant/settingsAuditLog');
+const { resolveAdminEmail } = require('../hrAccountCommands');
 
 const PREFIX = 'ap-section-access:';
 const EMAILS_KEY = 'ap-section-access-emails';
@@ -58,8 +69,12 @@ const PERMISSION_VIEWS = {
 };
 const READ_ONLY_PERMISSIONS = new Set(['View only']);
 
+function getOwnerEmail() {
+  return process.env.AP_OWNER_EMAIL || resolveAdminEmail();
+}
+
 function isOwnerEmail(email) {
-  const owner = process.env.AP_OWNER_EMAIL;
+  const owner = getOwnerEmail();
   return Boolean(owner) && normalizeEmail(email) === normalizeEmail(owner);
 }
 
@@ -162,7 +177,7 @@ async function deleteAccess(email, by) {
 
 module.exports = {
   PERMISSIONS, GRANTABLE_PERMISSIONS, ALL_VIEW_IDS,
-  isOwnerEmail, allowedViewsFor, isViewAllowed,
+  getOwnerEmail, isOwnerEmail, allowedViewsFor, isViewAllowed,
   getAccessRecord, listAccessRecords, resolveAccess,
   upsertAccess, deleteAccess
 };
