@@ -647,7 +647,8 @@ function odaBanner(){const rq=ODR.find(r=>r.emp===ME&&r.status==='Pending');cons
  if(rq&&!nx)return `<div class="note w mb">🧭 Outdoor access request for ${fd(rq.from)}${rq.to!==rq.from?' – '+fd(rq.to):''} sent to HR · awaiting approval. Until approved, punch only from a registered office location.</div>`;
  if(nx)return `<div class="note mb">🧭 Outdoor duty access approved · ${fd(nx.from)}${nx.to!==nx.from?' – '+fd(nx.to):''} · ${nx.duty}. Until then, punch only from a registered office location.</div>`;return ''}
 function tInfo(t){t=t||todayState();const sh=shiftOf(t.sd);const d=getDaysRaw(ME,cycleOf(t.sd)).find(x=>x.date===t.sd);let outLbl='CHECK-OUT';
- if(t.open&&d&&d.reqOut!=null)outLbl='CHECK-OUT · full day '+m2t(d.reqOut);
+ if(t.open&&d&&d.forcedHalfDay&&d.halfOut!=null)outLbl='CHECK-OUT · half day '+m2t(d.halfOut);
+ else if(t.open&&d&&d.reqOut!=null)outLbl='CHECK-OUT · full day '+m2t(d.reqOut);
  /* an OUT before the shift ends may be accidental: say clearly that the last OUT is what counts */
  let early=null;if(!t.open&&t.outM!=null&&sh.e&&!sh.off){const endM=t2m(sh.e)+(sh.overnight?1440:0),now=Math.floor((new Date()-pd(t.sd))/60000);if(t.outM<endM&&now<endM+240){outLbl='LAST CHECK-OUT';early=`Left early by mistake? Check out again when you actually leave — the last check-out is counted (shift ends ${m2t(t2m(sh.e))}).`}}
  return {sh,d,outLbl,early}}
@@ -754,13 +755,13 @@ function cycleOf(ds){const d=pd(ds);const c=CYCLES.find(c=>d>=c.start&&d<=c.end)
    multi (re-login allowed), otCO + otHalf/otFull (OT after shift end → Comp-off), offHalf/offFull (Sunday/holiday work → Comp-off),
    coValid: 'month' | 'cycle' | number of days */
 const SH0={
- HO1:{name:'General Shift',s:'09:00',e:'18:30',req:8.5,half:4.5,maxIn:'10:00',graceMin:10,graceDays:5,lateAct:'HD'},
- HO2:{name:'Saturday Shift',s:'09:00',e:'16:30',req:6.5,half:3.5,maxIn:'10:00',graceMin:10,graceDays:5,lateAct:'HD'},
+ HO1:{name:'General Shift',s:'09:00',e:'18:30',req:8.5,half:4.5,maxIn:'10:00',graceMin:10,graceDays:5,lateAct:'HD',type:'FLEXI',veryLateCutoff:''},
+ HO2:{name:'Saturday Shift',s:'09:00',e:'16:30',req:6.5,half:3.5,maxIn:'10:00',graceMin:10,graceDays:5,lateAct:'HD',type:'FLEXI',veryLateCutoff:''},
  HO3:{name:'Weekly Off / Comp Off Shift',off:true},
- SALES1:{name:'General Shift',s:'09:30',e:'19:00',req:8.5,half:4.5,maxIn:'10:30',graceMin:0,graceDays:0,lateAct:'HD'},
+ SALES1:{name:'General Shift',s:'09:30',e:'19:00',req:8.5,half:4.5,maxIn:'10:30',graceMin:0,graceDays:0,lateAct:'HD',type:'FLEXI',veryLateCutoff:''},
  SALES2:{name:'Weekly Off / Comp Off Shift',off:true},
- S1:{name:'General Day Shift',s:'08:00',e:'18:00',req:10,half:5,maxIn:'',graceMin:10,graceDays:0,lateAct:'MARK'},
- S2:{name:'Night Shift',s:'20:00',e:'06:00',req:10,half:5,maxIn:'',graceMin:0,graceDays:0,lateAct:'NONE'},
+ S1:{name:'General Day Shift',s:'08:00',e:'18:00',req:10,half:5,maxIn:'',graceMin:10,graceDays:0,lateAct:'MARK',type:'FIXED',veryLateCutoff:''},
+ S2:{name:'Night Shift',s:'20:00',e:'06:00',req:10,half:5,maxIn:'',graceMin:0,graceDays:0,lateAct:'NONE',type:'FIXED',veryLateCutoff:''},
  WO:{name:'Weekly Off',off:true}};
 const GRP0={
  HO:{name:'Head Office',days:['HO3','HO1','HO1','HO1','HO1','HO1','HO2'],pxLop:1,latePer:0,multi:false,otCO:false,otHalf:5,otFull:10,offHalf:4.5,offFull:8.5,coValid:'month',coAutoAdj:false},
@@ -798,7 +799,7 @@ function wkShift(id=ME,ds){const V=rv(ds),a=asgOf(id,ds),G=V.GRP[a.grp];const c=
 function shiftOf(d,id=ME){if(typeof d==='string')d=pd(d);const ds=ymd(d),V=rv(ds),a=asgOf(id,ds),G=V.GRP[a.grp],dw=d.getDay();
  let code=G.days[dw]||'WO';if(a.sh&&V.SH[code]&&!V.SH[code].off)code=a.sh;const x=V.SH[code]||{off:true,name:'Weekly Off'};const hol=HOL[ds];
  if(x.off||hol){return {code:hol&&!x.off?'HOL':code,off:true,hol:!!hol,wo:!!x.off,grp:a.grp,s:null,e:null}}
- return {code,off:false,grp:a.grp,s:x.s,e:x.e,req:+x.req,half:+x.half,maxIn:x.maxIn||null,graceMin:+x.graceMin||0,graceDays:+x.graceDays||0,lateAct:x.lateAct||'NONE',lateMark:x.lateAct==='MARK',overnight:isOvernight(x)}}
+ return {code,off:false,grp:a.grp,s:x.s,e:x.e,req:+x.req,half:+x.half,maxIn:x.maxIn||null,graceMin:+x.graceMin||0,graceDays:+x.graceDays||0,lateAct:x.lateAct||'NONE',lateMark:x.lateAct==='MARK',overnight:isOvernight(x),type:x.type||'FIXED',veryLateCutoff:x.veryLateCutoff||''}}
 const shiftTxt=sh=>sh.s?`${sh.code} (${sh.s}–${sh.e}${sh.overnight?' +1':''})`:sh.hol?'Holiday':sh.code;
 function lateRuleTxt(x){if(!x||x.off)return 'Weekly off';const b=x.maxIn||x.s,g=+x.graceMin||0;const ge=m2t(t2m(b)+g);
  if(x.lateAct==='NONE')return 'No late rule';
@@ -807,8 +808,8 @@ function lateRuleTxt(x){if(!x||x.off)return 'Weekly off';const b=x.maxIn||x.s,g=
 /* ---------- DAY EVALUATION — one function, used by every screen & payroll ----------
  ses = [{i,o}] minutes from 00:00 of the shift date (o can pass 1440 for overnight; o=null → OUT missing)
  ctx = {graceUsed} running counter of counted grace occasions in the pay cycle */
-function evalDay(id,ds,ses,ctx){ctx=ctx||{graceUsed:0};ses=fiLo(ses);const sh=shiftOf(ds,id),G=rv(ds).GRP[sh.grp];
- const r={status:'A',work:0,late:false,lateMin:0,grace:false,lateMark:false,ot:0,co:0,coWhy:'',reqOut:null,why:[]};
+function evalDay(id,ds,ses,ctx){ctx=ctx||{graceUsed:0,graceAttempts:0};ctx.graceAttempts=ctx.graceAttempts||0;ses=fiLo(ses);const sh=shiftOf(ds,id),G=rv(ds).GRP[sh.grp];
+ const r={status:'A',work:0,late:false,lateMin:0,grace:false,lateMark:false,ot:0,co:0,coWhy:'',reqOut:null,halfOut:null,graceAttempts:0,veryLate:false,impossibleFullDay:false,forcedHalfDay:false,why:[]};
  const done=(ses||[]).filter(x=>x.o!=null&&x.o>x.i),open=(ses||[]).filter(x=>x.o==null);
  if(sh.off){const w=done.reduce((a,x)=>a+(x.o-x.i),0)/60;r.work=w;r.status=sh.hol?'H':'WO';
   if(w>0){r.co=w>=G.offFull?1:w>=G.offHalf?0.5:0;r.coWhy=`Worked ${hm(w)} on ${sh.hol?'holiday':'weekly off'} (${sh.code==='HOL'?'holiday':sh.code})`;
@@ -819,7 +820,7 @@ function evalDay(id,ds,ses,ctx){ctx=ctx||{graceUsed:0};ses=fiLo(ses);const sh=sh
  if(!ses||!ses.length){r.status='A';r.why.push('No punch and no approved leave → Absent');return r}
  const firstIn=ses[0].i;
  if(!done.length){r.status='MP';r.why.push(`Only IN punch — OUT missing, working hours cannot be computed → counted as ${(G.pxLop??1)===0.5?'Half Day (0.5 LOP)':'Absent (1 LOP)'} as per policy (no regularization)`);return r}
- r.work=done.reduce((a,x)=>a+Math.max(0,x.o-Math.max(x.i,m.s)),0)/60;r.reqOut=Math.max(firstIn,m.s)+sh.req*60;
+ r.work=done.reduce((a,x)=>a+Math.max(0,x.o-Math.max(x.i,m.s)),0)/60;r.reqOut=Math.max(firstIn,m.s)+sh.req*60;r.halfOut=Math.max(firstIn,m.s)+sh.half*60;
  if(open.length)r.why.push('A later IN has no OUT — only completed IN→OUT pairs are counted');
  /* late / grace */
  const base=sh.maxIn?t2m(sh.maxIn):m.s,gEnd=base+sh.graceMin;let lateHD=false;
@@ -827,17 +828,25 @@ function evalDay(id,ds,ses,ctx){ctx=ctx||{graceUsed:0};ses=fiLo(ses);const sh=sh
  else if(firstIn<=base)r.why.push(`IN ${m2t(firstIn)} — on time (${sh.maxIn?'flexi IN '+sh.s+'–'+sh.maxIn:'by '+sh.s})${firstIn<m.s?' · hours counted from '+sh.s:''}`);
  else{let excused=false;
   if(sh.graceMin&&firstIn<=gEnd){
+   ctx.graceAttempts=(ctx.graceAttempts||0)+1;
    if(!sh.graceDays){excused=true;r.why.push(`IN ${m2t(firstIn)} within ${sh.graceMin}-min grace (till ${m2t(gEnd)})`)}
    else if(ctx.graceUsed<sh.graceDays){ctx.graceUsed++;r.grace=true;excused=true;r.why.push(`IN ${m2t(firstIn)} within ${sh.graceMin}-min grace (till ${m2t(gEnd)}) · grace occasion ${ctx.graceUsed} of ${sh.graceDays} this cycle`)}
    else r.why.push(`IN ${m2t(firstIn)} — all ${sh.graceDays} grace occasions of this cycle are used`)}
   if(!excused){r.late=true;r.lateMin=Math.round(firstIn-base);
    if(sh.lateAct==='MARK'){r.lateMark=true;r.why.push(`IN ${m2t(firstIn)} after ${m2t(sh.graceMin?gEnd:base)} → 1 late mark${G.latePer?' (every '+G.latePer+' late marks in the cycle = 1 day Absent)':''}`)}
    else{lateHD=true;r.why.push(`IN ${m2t(firstIn)} after ${m2t(base)}${sh.graceMin?' (+'+sh.graceMin+' min grace)':''} → Half Day`)}}}
+ /* optional second, even-later cutoff (default unset, zero behaviour change) — forces Half Day regardless of shift's own lateAct/grace */
+ if(sh.veryLateCutoff&&firstIn>t2m(sh.veryLateCutoff)){r.veryLate=true;lateHD=true;r.why.push(`IN ${m2t(firstIn)} after very-late cutoff ${sh.veryLateCutoff} → Half Day`)}
  /* status by hours */
  if(r.work<sh.half){r.status='A';r.why.push(`Worked ${hm(r.work)} < ${sh.half}h → Absent`)}
  else if(lateHD){r.status='HD'}
  else if(r.work<sh.req){r.status='HD';r.why.push(`Worked ${hm(r.work)} (≥ ${sh.half}h, < ${sh.req}h) → Half Day · full day needed OUT at ${m2t(r.reqOut)}`)}
  else{r.status='P';r.why.push(`Worked ${hm(r.work)} ≥ ${sh.req}h → Full Day`)}
+ /* live-display gating — mirrors attendanceEngine.js's evalToday() EXACTLY: forcedHalfDay only from
+    genuinely unexcused lateness (lateHD) or from an unexcused-but-grace-missed reqOut that itself runs
+    past shift end (impossibleFullDay). A grace-EXCUSED arrival is NEVER forced half day here, even if
+    its own reqOut math lands past shift end — same deliberate rule as the real engine, see its comment. */
+ r.graceAttempts=ctx.graceAttempts||0;r.impossibleFullDay=r.late&&r.reqOut>m.e;r.forcedHalfDay=lateHD||r.impossibleFullDay;
  /* OT → Comp-off */
  if(G.otCO){r.ot=done.reduce((a,x)=>a+Math.max(0,x.o-Math.max(x.i,m.e)),0)/60;
   if(r.ot>0){r.co=r.ot>=G.otFull?1:r.ot>=G.otHalf?0.5:0;r.coWhy=`OT ${hm(r.ot)} after shift end ${sh.e}`;
@@ -889,10 +898,10 @@ function wfhOn(empId,ds){return LEAVES.find(l=>l.emp===empId&&l.status==='Approv
    absent" from "attendance wasn't tracked yet" for a working day before the
    company's own pilot/go-live date - see the 'NR' status below. */
 function getDaysRaw(empId,ck){
- const c=cyc(ck),e=emp(empId),R=rngF(e.seed*1000+c.i),out=[];const ctx={graceUsed:0};
+ const c=cyc(ck),e=emp(empId),R=rngF(e.seed*1000+c.i),out=[];const ctx={graceUsed:0,graceAttempts:0};
  for(let d=new Date(c.start);d<=c.end;d=addD(d,1)){
   const ds=ymd(d),dw=d.getDay(),sh=shiftOf(d,empId);const re=R(),rs=R();
-  const o={date:ds,dow:dw,shift:sh.code,grp:sh.grp,status:'P',inM:null,outM:null,hrs:0,late:false,lateMin:0,early:false,earlyMin:0,ot:0,co:0,coWhy:'',grace:false,lateMark:false,ses:[],reqOut:null,why:[],note:'',lt:null,lses:null,src:'Face',geo:Math.round(10+re*90),coAdj:0};
+  const o={date:ds,dow:dw,shift:sh.code,grp:sh.grp,status:'P',inM:null,outM:null,hrs:0,late:false,lateMin:0,early:false,earlyMin:0,ot:0,co:0,coWhy:'',grace:false,lateMark:false,ses:[],reqOut:null,halfOut:null,graceAttempts:0,veryLate:false,impossibleFullDay:false,forcedHalfDay:false,why:[],note:'',lt:null,lses:null,src:'Face',geo:Math.round(10+re*90),coAdj:0};
   const lv=leaveOn(empId,ds),wf=wfhOn(empId,ds);
   const real=PUNCHES.some(p=>p.emp===empId&&sdOf(p)===ds);
   if(lv&&lv.ses==='full'&&!sh.off){o.status='L';o.lt=lv.type;o.note=LT[lv.type].name;o.why=[`Approved ${LT[lv.type].name} — On Leave (${lv.type}), excluded from LOP`];out.push(o);continue}
@@ -908,11 +917,11 @@ function getDaysRaw(empId,ck){
   const live=(+d===+TODAY||(sh.overnight&&+d===+addD(TODAY,-1)));
   if(live&&!sh.off){const nowM=Math.floor((new Date()-pd(ds))/60000);const openNow=ses.length&&ses[ses.length-1].o==null;const m=shMin(sh);
    if(!ses.length){o.status='F';o.note='Not punched yet';o.why=['No punch yet today'];if(lv&&lv.ses!=='full'){o.lt=lv.type;o.lses=lv.ses}out.push(o);continue}
-   if(openNow||(+d===+TODAY&&!real&&empId!==ME)){const ev=evalDay(empId,ds,ses.map(x=>({i:x.i,o:x.o==null?Math.max(x.i,nowM):x.o})),{graceUsed:ctx.graceUsed});
-    o.status='IN';o.note='Working now';o.late=ev.late;o.lateMin=ev.lateMin;o.grace=ev.grace;o.lateMark=ev.lateMark;o.reqOut=ev.reqOut;o.hrs=ev.work;o.why=['Shift in progress — status is finalised after OUT punch',...ev.why.filter(w=>/^IN /.test(w))];
-    if(ev.grace)ctx.graceUsed++;out.push(o);continue}}
+   if(openNow||(+d===+TODAY&&!real&&empId!==ME)){const ev=evalDay(empId,ds,ses.map(x=>({i:x.i,o:x.o==null?Math.max(x.i,nowM):x.o})),{graceUsed:ctx.graceUsed,graceAttempts:ctx.graceAttempts});
+    o.status='IN';o.note='Working now';o.late=ev.late;o.lateMin=ev.lateMin;o.grace=ev.grace;o.lateMark=ev.lateMark;o.reqOut=ev.reqOut;o.halfOut=ev.halfOut;o.graceAttempts=ev.graceAttempts;o.veryLate=ev.veryLate;o.impossibleFullDay=ev.impossibleFullDay;o.forcedHalfDay=ev.forcedHalfDay;o.hrs=ev.work;o.why=['Shift in progress — status is finalised after OUT punch',...ev.why.filter(w=>/^IN /.test(w))];
+    if(ev.grace)ctx.graceUsed++;ctx.graceAttempts=ev.graceAttempts;out.push(o);continue}}
   const ev=evalDay(empId,ds,ses,ctx);
-  Object.assign(o,{status:ev.status,hrs:ev.work,late:ev.late,lateMin:ev.lateMin,grace:ev.grace,lateMark:ev.lateMark,ot:ev.ot,co:ev.co,coWhy:ev.coWhy,reqOut:ev.reqOut,why:ev.why});
+  Object.assign(o,{status:ev.status,hrs:ev.work,late:ev.late,lateMin:ev.lateMin,grace:ev.grace,lateMark:ev.lateMark,ot:ev.ot,co:ev.co,coWhy:ev.coWhy,reqOut:ev.reqOut,halfOut:ev.halfOut,graceAttempts:ev.graceAttempts,veryLate:ev.veryLate,impossibleFullDay:ev.impossibleFullDay,forcedHalfDay:ev.forcedHalfDay,why:ev.why});
   if(POLICY.realData&&POLICY.attendanceStartDate&&!real&&!sh.off&&ds<POLICY.attendanceStartDate){o.status='NR';o.late=false;o.lateMark=false;o.grace=false;o.hrs=0;o.ot=0;o.co=0;o.note='No attendance records before '+fd(POLICY.attendanceStartDate);o.why=['No attendance records before '+fd(POLICY.attendanceStartDate)+' — tracking had not started yet.']}
   if(sh.off){o.note=sh.hol?HOL[ds]:'Weekly off'}
   if(lv&&lv.ses!=='full'&&!sh.off){o.lt=lv.type;o.lses=lv.ses;const hl=(lv.ses==='h1'?'1st':'2nd')+' half '+lv.type;
@@ -2184,7 +2193,7 @@ function render(){
  const nm=APP==='console'?(hrUser()||{name:'?'}).name:emp(ME).name;$('#uname').textContent=nm;$('#urole').textContent=APP==='console'?((hrUser()||{}).email||S.hrEmail):ME+' · '+emp(ME).dept;$('#uav').textContent=ini(nm);
  $('#view').innerHTML=noAcc?V.noaccess():(APP==='ess'&&['attendance','card','analytics','payslip','leave','reportees'].includes(S.view)?cycleBar():'')+V[S.view]();if(S.view==='leave')lvPrev();if(S.view==='access'&&$('#oprev'))odaPrev();
  const bn=APP==='console'?BN.hr.filter(x=>!x||x[0]==='more'||canSee(x[0])):BN[S.role];$('#bnav').innerHTML=noAcc?'':bn.map(x=>x?`<a data-v="${x[0]}" class="${S.view===x[0]||(x[0]==='more'&&!bn.some(y=>y&&y[0]===S.view))?'on':''}" onclick="${x[0]==='more'?'moreSheet()':`go('${x[0]}')`}"><i>${x[1]}</i>${x[2]}${x[0]==='team'&&pend?`<span class="bd">${pend}</span>`:''}${APP==='console'?(n=>n?`<span class="bd">${n}</span>`:'')(badgeN(x[0])):''}</a>`:`<div class="fabw"><button class="fab" onclick="${APP==='console'?'hrQuickSheet()':'applySheet()'}" aria-label="Actions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>`).join('')}
-const BN={emp:[['dashboard','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V21H3z"/></svg>','Home'],['attendance','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>','Attendance'],null,['leave','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>','Leave/WFH'],['more','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>','More']],
+const BN={emp:[['dashboard','<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V21H3z"/></svg>','Home'],['attendance','<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>','Attendance'],null,['leave','<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>','Leave/WFH'],['more','<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>','More']],
  mgr:[['team','☷','Approvals'],['reportees','☺','Team'],null,['reports','⎙','Reports'],['more','☰','More']],
  hr:[['hrdash','⌂','Home'],['hrleave','✈','Leave'],null,['access','🧭','Outdoor'],['more','☰','More']]};
 const badgeN=id=>id==='hrleave'?LEAVES.filter(l=>l.type!=='WFH'&&isPend(l.status)).length:id==='hrwfh'?LEAVES.filter(l=>l.type==='WFH'&&isPend(l.status)).length:id==='access'?ODR.filter(r=>r.status==='Pending').length:id==='flaggedPunches'?SFACE_UNDER_REVIEW_COUNT:0;
