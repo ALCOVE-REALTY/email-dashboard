@@ -265,9 +265,11 @@
   function goHome() {
     const home = $('axlHome');
     home.classList.add('show');
-    // The real Home is the AttendX app page; start loading it right away -
-    // the slide-up keeps playing until the browser swaps documents.
-    location.replace(HOME_URL);
+    // Slide-up first (the reference's .home transition: transform .6s), then
+    // load the real Home - navigating at once let a fast response swap the
+    // page mid-slide. No wait when the user asked for reduced motion.
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => location.replace(HOME_URL), reduce ? 0 : 600);
   }
 
   // ---------------- HR one-time code (existing fallback) ----------------
