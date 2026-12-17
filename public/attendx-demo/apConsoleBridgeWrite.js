@@ -945,6 +945,24 @@
   // demo UI at all (confirmed - the render only ever shows a role <select>
   // + an Enable/Disable toggle per row, never a delete button), so the
   // real DELETE /section-access/:email route has nothing to wrap here.
+  // Re-fetch the real current record for ONE email via the existing
+  // Owner-only list route (2026-12-17, live bug fix) - the role <select>
+  // and the Enable/Disable <button> are two SEPARATE DOM elements in the
+  // same row, so runButtonAction's own button-disable protection (which
+  // relies on window.event.target.closest('button')) never covers one
+  // while the other is mid-request. A real HR admin who changes the role
+  // then immediately clicks the toggle before the role write's own local-
+  // state update lands would otherwise have the toggle resend the STALE
+  // (pre-change) permission/active, silently reverting the just-made
+  // change. Fetching fresh here, right before resending, closes that
+  // race for real - no new route needed, this list route already exists.
+  function fetchCurrentAccess(email) {
+    return fetch('/api/attendance/section-access').then(parseJsonOrThrow).then(function (data) {
+      var items = (data && data.items) || [];
+      for (var i = 0; i < items.length; i++) { if (items[i].email === email) return items[i]; }
+      return null;
+    });
+  }
   function wrapSetHrRole() {
     if (typeof setHrRole !== 'function') return;
     var origSetHrRole = setHrRole;
@@ -952,20 +970,36 @@
       var u = HRUSERS[i];
       if (!u) return;
       runButtonAction(function () {
-        return postJson('/api/attendance/section-access', { email: u.email, name: u.name, permission: r, active: u.active });
+        return fetchCurrentAccess(u.email).then(function (current) {
+          var active = current ? current.active : u.active;
+          return postJson('/api/attendance/section-access', { email: u.email, name: u.name, permission: r, active: active });
+        });
       }).then(function () { origSetHrRole(i, r); }).catch(onWriteFailure);
     };
   }
   function wrapToggleHr() {
     if (typeof toggleHr !== 'function') return;
-    var origToggleHr = toggleHr;
     toggleHr = function (i) {
       var u = HRUSERS[i];
       if (!u) return;
-      var nextActive = !u.active;
       runButtonAction(function () {
-        return postJson('/api/attendance/section-access', { email: u.email, name: u.name, permission: u.role, active: nextActive });
-      }).then(function () { origToggleHr(i); }).catch(onWriteFailure);
+        return fetchCurrentAccess(u.email).then(function (current) {
+          var permission = current ? current.permission : u.role;
+          var nextActive = current ? !current.active : !u.active;
+          return postJson('/api/attendance/section-access', { email: u.email, name: u.name, permission: permission, active: nextActive })
+            .then(function () { return { permission: permission, nextActive: nextActive }; });
+        });
+      }).then(function (resolved) {
+        // Apply the REAL resolved values the server just accepted, never
+        // the original function's own blind "!HRUSERS[i].active" flip -
+        // that flip would be wrong here if fetchCurrentAccess above found
+        // the local cache was stale (see comment above).
+        u.active = resolved.nextActive;
+        u.role = resolved.permission;
+        if (typeof log === 'function') log('Section access ' + (u.active ? 'enabled' : 'disabled') + ' for ' + u.name);
+        if (typeof toast === 'function') toast('Access ' + (u.active ? 'enabled' : 'disabled'));
+        if (typeof render === 'function') render();
+      }).catch(onWriteFailure);
     };
   }
   function wrapAddHr() {
