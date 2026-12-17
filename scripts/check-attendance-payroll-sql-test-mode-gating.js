@@ -27,6 +27,7 @@ const SELF = path.basename(__filename);
 // reviewer can see why it's exempt rather than just trusting a bare list.
 const KNOWN_SAFE = {
   'ap-pilot-sql-setup.js': 'requires AP_LOCAL_STORE to be OFF (refuses if it is "1") - the opposite of using it as an opt-in; pilot is a third, distinct context from local/test, per apSqlClient.js\'s own comments.',
+  'ap-pilot-full-schema-setup.js': 'same shape as ap-pilot-sql-setup.js above - requires AP_PILOT_MODE=1 AND AP_LOCAL_STORE OFF, hard-locked to refuse any AP_DB_TABLE_PREFIX other than pilot_ap_ (never production ap_, per direct instruction) - idempotent CREATE TABLE IF NOT EXISTS / CREATE OR REPLACE VIEW only, never drops/truncates/overwrites existing data.',
   'ap-real-sql-suite-runner.js': 'orchestrator - sets AP_SQL_TEST_MODE for its spawned children and gates its OWN run on AP_KV_SQL_ENABLED, never consumes AP_LOCAL_STORE as an opt-in itself.',
   'ap-cleanup-test-sql.js': 'same orchestrator shape as ap-real-sql-suite-runner.js - gates on AP_KV_SQL_ENABLED, never AP_LOCAL_STORE.',
   'ap-migrate-holidays-to-sql.js': 'SUPERSEDED/not on the real migration path (own header notice) - one-time reference script with its own AP_MIGRATE_PRODUCTION_CONFIRM safety convention, not the test-mode-gating convention this guard checks.',

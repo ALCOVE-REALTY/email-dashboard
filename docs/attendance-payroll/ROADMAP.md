@@ -814,30 +814,55 @@ done.
 
 ### A. Pilot-blocking (must finish before the 5-7 person pilot starts)
 
+**Refreshed 2026-12-17** (direct instruction - this whole table had gone stale; every
+"DONE" row below is backed by an actual commit hash, not re-asserted from memory).
+
 | # | Item | Status | Owner | ETA |
 |---|---|---|---|---|
-| A1 | Worktree rebase (Agent 2/UI onto current `feature/attendance-payroll`) | IN PROGRESS (this session) | Main | <1 hr |
+| A1 | Worktree rebase (Agent 2/UI onto current `feature/attendance-payroll`) | STATUS NOT INDEPENDENTLY VERIFIED by Main this round - last known update predates this session's own work; check with whichever agent/session owns the UI worktree directly rather than trusting this row | Agent 2/UI | unknown |
 | A2 | SQL real connectivity test - IT's actual MySQL, from the real office network (not just remote/test creds) | DONE 2026-12-15 - confirmed from the office network, round-trip write/read/delete against `test_ap_kv`/`test_ap_sets` clean, ~33ms avg latency laptop->DB | Main (+ IT) | 0 - done |
-| A7 | MySQL source-of-truth (2026-12-15, direct instruction, now pilot-blocking per Subhodeep's own stated pilot minimum): normalized SQL tables for punches, leave/WFH/OD, comp-off ledger, audit, device bindings, face-registration meta; `ap_daily_attendance` recompute wiring (punch/approval/rule-version-change triggers + nightly full recompute); SQL views `v_daily_attendance`/`v_monthly_muster`/`v_leave_summary`/`v_audit_readable`; fail-closed write order (MySQL commit before response - a DB failure must fail the punch, never silently drop it); daily `pilot_ap_*` backup to Drive | IN PROGRESS - `ap_daily_attendance` table+service done (`3f1159f`), not yet wired to a trigger. Delegated to a dedicated SQL agent in its own worktree (normalized tables/views/backup); write-path wiring (fail-closed order) touches shared punch/leave/approval files and is being done by Main directly, off the agent's file list, to avoid two writers on the same files | SQL agent (tables/views/backup) + Main (write-order wiring in shared files) | 1-2 days |
-| A3 | Pilot deploy - set the 6 `AP_*`/`pilot_ap_` env vars in the Alcove Deploy dashboard (names only, never a secret value from this session), confirm container boots against `pilot_ap_*` tables | NOT STARTED (depends on A2) | Subhodeep (env vars) + Main (verify) | 2-3 hrs after A2 |
-| A4 | Pilot data backup - `pilot_ap_*` lives in MySQL now, NOT covered by the existing Redis/subh-store daily backup (checked - that backup only sweeps the KV/Upstash store). Needs at minimum a scheduled `mysqldump`/CSV export of `pilot_ap_*` before 5-7 real people's data exists there | NOT STARTED - genuine gap found this round | Main | 0.5 day |
-| A5 | SUBH/WI regression check (per the Go-live checklist item 7: SUBH WhatsApp reply+ID flow manual retest; WI's other sections click-tested; `git diff main...feature/attendance-payroll --stat` outside the AP path shown to Subhodeep) | RE-RUN 2026-12-14 - see item 7(a)/(b)/(c) status notes above. (a) ID-flow already automated (`check-whatsapp-own-id-live.js`), full reply-flow still manual-only; (b) new automated smoke suite `check-wi-regression-smoke-ui.js` added for Dashboard/Employee Data/Interview Panel (mediclaim + others still manual); (c) 34-file diff-stat reviewed, listed above - must be re-shown fresh right before actual merge | Main | 0.5 day |
+| A7 | MySQL source-of-truth: normalized SQL tables, `ap_daily_attendance` recompute wiring, SQL views, daily `pilot_ap_*` backup | **DONE for the 6 tables genuinely wired into live code** - `ap_daily_attendance` table+service (`3f1159f`), full normalized schema/4 views merged (`1ab4e71`), recompute-trigger wiring for punch (`a146134`)/leave+WFH (`bf1e341`)/outdoor+comp-off-decide+rule-version (`94d02f0`), audit-to-SQL mirror + durable retry (`a8f1f01`, 2026-12-16/17). Pilot schema for these 6 tables + 4 views: `scripts/ap-pilot-full-schema-setup.js` (2026-12-17, not yet run against real `pilot_ap_`). **comp_off/device_bindings/face_registrations/holidays SQL services exist (merged in `1ab4e71`) but are NOT wired into any real read/write path** - see the new "SQL wiring before go-live" section right below this table for the itemized, corrected status of each (an earlier report's "built and merged" phrasing for these was misleading - merged ≠ wired) | Main | done (6-table scope); see below for the rest |
+| A3 | Pilot deploy - set the 6 `AP_*`/`pilot_ap_` env vars in the Alcove Deploy dashboard (names only, never a secret value from this session), confirm container boots against `pilot_ap_*` tables | NOT STARTED (depends on A2, done) | Subhodeep (env vars) + Main (verify) | 2-3 hrs |
+| A4 | Pilot data backup - `pilot_ap_*` lives in MySQL now | **RESOLVED, contradiction cleared 2026-12-17**: `src/attendancePayroll/apPilotSqlBackupService.js` already exists, is already wired into the daily scheduler (`whatsappPollScheduler.js:797`), and already defensively attempts all 11 normalized table names - an earlier report's "11/11 passed" meant its OWN deterministic/mocked TEST SUITE passed 11 assertions (`check-attendance-payroll-pilot-sql-backup.js`), NOT that 11 real tables had real pilot data being backed up (they didn't exist under `pilot_ap_` at all until A7's schema-setup script, above). Once `ap-pilot-full-schema-setup.js` runs, this SAME existing backup code starts capturing the 6 wired tables' real rows automatically - no further code change needed. The OTHER Upstash-only data (device_bindings/face_registrations/holidays/comp_off - see the new section below) stays covered by the existing, already-scheduled, prefix-agnostic full-keyspace-SCAN backup (`src/aiAssistant/fullStoreBackupService.js`, confirmed by reading its own `exportFullStore()` - a true Redis SCAN, no per-feature filtering, so it backs up every AP key regardless of SQL wiring status) | Main | 0 - resolved, no code gap found |
+| A5 | SUBH/WI regression check (per the Go-live checklist item 7: SUBH WhatsApp reply+ID flow manual retest; WI's other sections click-tested; `git diff main...feature/attendance-payroll --stat` outside the AP path shown to Subhodeep) | Still needs a FRESH re-run right before the actual `main` merge (standing rule, not a one-time checkbox) - last confirmed pass predates this session's own many commits | Main | 0.5 day, right before merge |
 | A6 | Setup status card (office location count, face-registered %, shift-assign coverage) - recommended before trusting 5-7 real people's setup, not a hard blocker | NOT STARTED | Main | 0.5 day |
-| A11 | Punch speed fix - measure-first via `performance.mark`, parallel getUserMedia/GPS/nonce instead of sequential, model preload already existed pre-session; regression-guard UI test added (`check-attendance-payroll-punch-perf-ui.js`, 10/10) | NEARLY DONE - not yet gated/committed | Main | <1 hr |
-| A12 | Bug-fix (2026-12-15, direct instruction, pilot-blocking): SFace verify queue retry redesign (10-min-pending -> 1 retry -> "Verification timed out", `SWEEP_TIMEOUT_MS` currently 2 min with immediate finalize and an unused `attempts` field); employee never sees verify status/face score in ESS (HR Flagged Punches only); HR-reject -> ESS "Punch not accepted" + recompute; ESS-wide "Punch In/Out" -> "Check-in/Check-out" display-only label rename | NOT STARTED (investigation done - see 2026-12-15 AR000356 incident notes; restart-resume already implemented+tested, `check-attendance-payroll-sface-verify.js:322`, 28/28 passing) | Main | 2.5-3 hrs |
-| A13 | Full real ESS Manager-mode approval wiring (2026-12-15, direct instruction, now pilot-blocking - HODs approve from phone, not console): `effectiveApproverService.js` (override-aware, self-HOD-safe), 4 new authenticated ESS routes (team-requests + 3 decide routes), server-side self-approval block (403) + effective-approver enforcement (403), inactive-approver->HR-queue fallback, HR console "Reporting Head Override" screen, `demo-engine.js` Manager-mode rewired to call real routes | NOT STARTED | Main | 3-4 hrs |
+| A11 | Punch speed fix - parallel getUserMedia/GPS/nonce, model preload, regression-guard UI test | **DONE** - `3417834` (parallel punch flow), `cab9a3a` (item C3 follow-up: cut the 3s server-side SFace adaptive-wait + 2.2s success-screen hold) | Main | 0 - done |
+| A12 | Bug-fix: SFace verify queue retry redesign, employee never sees verify status/face score, HR-reject -> ESS message + recompute, Check-in/Check-out label rename | **DONE** - `dd83f04` (queue retry redesign), `2a35fc0` (privacy fix - no verify status/score in ESS), `17c47ae` (Check-in/Check-out label rename + shared time formatter), `202193f` (item C4 follow-up - remaining missed labels) | Main | 0 - done |
+| A13 | Full real ESS Manager-mode approval wiring | **DONE** - `a20901a` (effective-approver service + 4 real ESS routes + self-approval/effective-approver enforcement), `913a684` (override-aware bridged approver + real decide calls), `ff01270` (Reporting Head Override console screen), `0547822` (dynamic Reporting-line subtitle + override-inactive alert), `09de5c6` (fixed a silent write-failure swallow), `4a826d4` (Department HODs console redesign), `99cafd9` (HOD-inactive vs HOD-not-found distinction), `8b28bea` (end-to-end approval-rule tests) | Main | 0 - done |
 
-**`pilot-candidate-1` retag condition (2026-12-15, direct instruction - supersedes any
-earlier condition that included Phase 4-5 below)**: A11 + A12 + A13 + A7 all committed,
-each with its own clean full gate, THEN 3 consecutive clean full gates, THEN move the
-tag (local only). Late/Grace/OT Phase 4-5 (section C below) are explicitly AFTER pilot,
-before the 5 Jan parallel run - they do NOT gate this retag.
+### A7-followup. SQL wiring before go-live (25 Jan) - itemized, corrected status
+(2026-12-17, direct instruction: "ager report e 'built and merged' bola chhilo - sothik
+status lekho" - each row below reflects an actual grep of every real require() site,
+not a guess)
 
-**Pilot-ready ETA**: the Claude-side work above (A1, A4, A5, A11, A12, A13, optionally A6)
-is now ~1-1.5 days of engineering (A11/A12/A13 added 2026-12-15), but **A2 (IT/office-
-network SQL access) is already DONE** and **A7 (SQL agent)** is the current pacing item
-for the SQL side, running in parallel in its own worktree. If A7 and A11-A13 land within
-the next day, **pilot-ready by ~2026-12-16/17**, unchanged from the original estimate.
+| Table/feature | SQL service file | Real app wiring status |
+|---|---|---|
+| `comp_off` (the CREDIT itself - amount/expiry/FIFO) | `apCompOffSqlService.js` | Service exists, merged (`1ab4e71`), tested in isolation - **NOT wired** into `coLedgerService.js`'s real read/write path. Only the comp-off DECISION (who approved/rejected, when) reaches SQL today, via the generic audit mirror. Tracked as ROADMAP C24, due before 5 Jan |
+| `device_bindings` (+ `device_owners`) | `apDeviceBindingsSqlService.js` | Service exists, merged (`1ab4e71`), tested in isolation - **NOT wired** anywhere in real app code. Device bindings/resets stay Upstash-only |
+| `face_registrations` (metadata ONLY - never the face template/photo, by design) | `apFaceRegistrationsSqlService.js` | Service exists, merged (`1ab4e71`), tested in isolation - **NOT wired** anywhere in real app code. Face registration metadata stays Upstash-only (the actual template/descriptor is NEVER meant to reach SQL at all, per `FACE_SECURITY.md`) |
+| `holidays` | `apHolidaysSqlService.js` | Service exists, tested in isolation - **NOT wired** anywhere in real app code. Holiday master stays Upstash-only |
+| `section_access` | (no SQL service built yet) | Not started. HR console access tiers stay Upstash-only |
+| Shift/policy/rule-versions (`rule_versions`/`shifts`/`shift_policies`/`shift_assignments`) | (no SQL service built yet) | Not started. Shift Rules config stays Upstash-only |
+| Payroll (`payroll_runs`/`payroll_steps`/`payroll_approvals`/`payroll_exceptions`/`payroll_employee_results`/`payroll_variance`), `otp_codes`, `onetime_codes`, `emp_session_epochs`, `punch_blocks`, `punch_face_locks`, `salary_revisions`, `leave_types`, `leave_ledger`, `co_approvals`, `office_locations`, `department_overlays_legacy` | (no SQL service built for most; design-only in `001_schema.sql`) | Not started / design-only. All stay Upstash-only |
+
+None of the above is pilot-blocking by itself - `fullStoreBackupService.js`'s existing
+full-keyspace Upstash backup already covers every one of these (confirmed, not assumed -
+see A4 above), so none of this data is at risk of being lost even while unwired. Wiring
+each is its own, separately-scoped future task, done once (and only once) there's a real
+reason to query it from MySQL rather than Upstash - comp_off (C24) is the only one with
+an actual deadline (before 5 Jan) today.
+
+**`pilot-candidate-1` retag condition**: A11 + A12 + A13 + A7 (6-table scope) all
+committed, each with its own clean full gate, THEN 3 consecutive clean full gates, THEN
+move the tag (local only). **Done 2026-12-17** - tag points to `a8f1f01`. Late/Grace/OT
+Phase 4-5 (section C below) are explicitly AFTER pilot, before the 5 Jan parallel run -
+they do NOT gate this retag, and did not gate the actual retag above.
+
+**Remaining before pilot actually goes live**: A3 (env vars, Subhodeep), A5 (fresh
+regression check right before merge), A6 (optional), running
+`ap-pilot-full-schema-setup.js` + `ap-pilot-sql-setup.js` against real `pilot_ap_`,
+real-SQL suite run against `pilot_ap_`, bulk face registration, merge to `main` + deploy.
+See `DEPLOY_NOTES.md`'s "Pilot go-live checklist" for the full ordered list.
 
 ### B. Not pilot-blocking, but needed before FULL go-live
 

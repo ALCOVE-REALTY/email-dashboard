@@ -26,10 +26,18 @@
 // no existing table or row either statement could ever touch. Idempotent
 // and additive only (CREATE TABLE IF NOT EXISTS) - safe to re-run.
 //
+// PILOT NOTE (2026-12-17): scripts/ap-pilot-full-schema-setup.js (the
+// single pilot_ap_-only script covering every genuinely-wired table, per
+// direct instruction) ALSO creates these same 2 tables, byte-identical -
+// for the pilot specifically, run THAT script instead (it's the one real
+// command the pilot go-live checklist uses). This script remains the
+// right one for test_ap_ (already used this round) and, later, the real
+// production ap_ migration (ROADMAP B8) - running both against the same
+// prefix is harmless either way (idempotent, identical definitions).
+//
 // Run (fill in the 5 AP_SQL_* values first, in .env.local, never on the
 // command line / shell history):
 //   test:       $env:AP_SQL_TEST_MODE='1'; $env:AP_DB_TABLE_PREFIX='test_ap_'; node scripts/ap-audit-schema-setup.js
-//   pilot:      $env:AP_PILOT_MODE='1'; $env:AP_DB_TABLE_PREFIX='pilot_ap_'; node scripts/ap-audit-schema-setup.js
 //   production: $env:AP_DB_TABLE_PREFIX='ap_'; node scripts/ap-audit-schema-setup.js   (run with NODE_ENV=production, matching every other production SQL step in this app)
 require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();

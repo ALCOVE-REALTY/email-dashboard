@@ -130,21 +130,42 @@ are committed on `feature/attendance-payroll`, each with its own clean full gate
 3 consecutive clean full gates in a row, THEN move the tag (local only, never pushed
 without explicit instruction). Late/Grace/OT Phase 4 (comp-off approval workflow) and
 Phase 5 (new report tabs/routes) are explicitly AFTER pilot, before the 5 Jan parallel
-run — they do NOT gate this retag.
+run — they do NOT gate this retag. **Done 2026-12-17** — tag points to `a8f1f01`
+(includes items C1-C4, the fabricated-attendance fix, and the audit-to-SQL durable
+retry mirror, all added after the original condition above was written).
 
-1. **`pilot_ap_` tables**: run `node scripts/ap-pilot-sql-setup.js` once, from
+**FINAL retag, before actual pilot deploy (2026-12-17, direct instruction):**
+`feature/login-redesign` (a separate session's own branch) merges into
+`feature/attendance-payroll` once ITS OWN gate passes — not yet done as of this
+writing. After that merge: 3 consecutive clean full gates again, THEN move
+`pilot-candidate-1` to the new tip. **The pilot deploy must happen from THAT final
+tag, not from `a8f1f01` above** — do not deploy before this merge + retag completes.
+
+1. **`pilot_ap_` KV tables**: run `node scripts/ap-pilot-sql-setup.js` once, from
    the actual production server (not a laptop — see the credential-safety
    note under "Required environment variables" above), with the pilot env
    vars below already set. Creates `pilot_ap_kv`/`pilot_ap_sets`
    automatically (schema: `docs/attendance-payroll/sql/003_kv_schema_pilot.sql`).
-2. **Audit-to-SQL tables** (2026-12-16): run `node scripts/ap-audit-schema-setup.js`
-   once too, same server, same env vars already set — creates `pilot_ap_audit`/
-   `pilot_ap_audit_outbox` (idempotent, safe to re-run). Without this step the
-   audit-to-SQL mirror (every attendance-payroll-* audit event, via
-   `apAuditMirrorHook.js`) fails with `ER_NO_SUCH_TABLE` on every write — safely
-   (durable-retry outbox, no audit data ever lost, Upstash stays authoritative
-   either way), but the SQL copy and the HR console's own "N audit entries
-   failed to sync" alert stay perpetually behind until this runs.
+2. **`pilot_ap_` normalized tables + views + audit/outbox** (2026-12-17): run
+   `node scripts/ap-pilot-full-schema-setup.js` once too, same server, same env
+   vars — ONE command creates every table the real app actually writes to
+   today: `pilot_ap_punches`/`pilot_ap_leave_requests`/
+   `pilot_ap_leave_request_trail`/`pilot_ap_outdoor_requests`/
+   `pilot_ap_daily_attendance`/`pilot_ap_audit`/`pilot_ap_audit_outbox`, plus
+   the 4 reporting views (`pilot_v_daily_attendance`/`pilot_v_monthly_muster`/
+   `pilot_v_leave_summary`/`pilot_v_audit_readable`). Idempotent (`CREATE TABLE
+   IF NOT EXISTS`/`CREATE OR REPLACE VIEW`), hard-locked to `pilot_ap_` only
+   (refuses `ap_`/`test_ap_` outright), never drops/truncates/overwrites
+   existing data. Without this step: the audit-to-SQL mirror
+   (`apAuditMirrorHook.js`) fails with `ER_NO_SUCH_TABLE` on every write —
+   safely (durable-retry outbox, no audit data ever lost, Upstash stays
+   authoritative either way) — but the SQL copy and the HR console's own "N
+   audit entries failed to sync" alert stay perpetually behind, and the daily
+   `pilot_ap_*` backup (`apPilotSqlBackupService.js`) keeps reporting these
+   tables as missing instead of actually backing up real rows. See
+   `docs/attendance-payroll/ROADMAP.md`'s "SQL wiring before go-live" section
+   for exactly which tables are deliberately NOT created here yet (comp_off,
+   device_bindings, face_registrations, holidays, etc. — still Upstash-only).
 3. **Env vars** (server only, never in chat/email/commit): `AP_KV_SQL_ENABLED=1`,
    `AP_PILOT_MODE=1`, `AP_DB_TABLE_PREFIX=pilot_ap_`, `AP_PILOT_EMPLOYEES`
    (comma-separated real employee codes — **required**, no soft default),
@@ -186,18 +207,33 @@ run — they do NOT gate this retag.
   built alongside Late/Grace/OT Phase 4's own approval-workflow rebuild (C22) to avoid
   reworking the same code twice.
 - **Audit-to-SQL mirror (2026-12-16) requires its own one-time schema setup** —
-  `scripts/ap-audit-schema-setup.js` creates the `audit`/`audit_outbox` tables (prefix-
-  generic: test_ap_/pilot_ap_/ap_, idempotent, safe to re-run) — found live while
-  building this: `ap_audit` was DESIGNED in `001_schema.sql` but never actually
-  provisioned anywhere (test_ap_ included) by any prior runnable script, a real,
-  pre-existing gap not introduced by this round. Run this once per environment
-  (pilot and production each need their own run) BEFORE the pilot goes live, or every
-  audit mirror write will fail with `ER_NO_SUCH_TABLE` (safely, via the durable-retry
-  outbox - no audit data is ever lost either way, since Upstash stays the always-
-  authoritative write regardless - but the SQL copy and the HR console's own
-  "N audit entries failed to sync" alert will stay perpetually behind until this runs).
-  Not pilot-mode-gated or production-mode-gated at all - mirrors to whichever prefix
-  `AP_DB_TABLE_PREFIX` resolves to, pilot and production alike.
+  for the pilot, `scripts/ap-pilot-full-schema-setup.js` (the single pilot_ap_
+  script, go-live checklist step 2 above) creates the `audit`/`audit_outbox`
+  tables along with everything else; `scripts/ap-audit-schema-setup.js`
+  remains the prefix-generic version for test_ap_ (already used) and, later,
+  production `ap_` (ROADMAP B8) — found live while building this: `ap_audit`
+  was DESIGNED in `001_schema.sql` but never actually provisioned anywhere
+  (test_ap_ included) by any prior runnable script, a real, pre-existing gap
+  not introduced by this round. Run the relevant one once per environment
+  BEFORE that environment's audit writes can land in SQL, or every audit
+  mirror write will fail with `ER_NO_SUCH_TABLE` (safely, via the durable-
+  retry outbox - no audit data is ever lost either way, since Upstash stays
+  the always-authoritative write regardless - but the SQL copy and the HR
+  console's own "N audit entries failed to sync" alert will stay perpetually
+  behind until this runs). Not pilot-mode-gated or production-mode-gated at
+  all - mirrors to whichever prefix `AP_DB_TABLE_PREFIX` resolves to, pilot
+  and production alike.
+- **Only 6 of the ~34 designed SQL tables are wired into real pilot data** —
+  punches, leave_requests (+trail), outdoor_requests, daily_attendance, audit,
+  audit_outbox. comp_off, device_bindings, face_registrations, holidays,
+  section_access, shift/policy/rule_versions, and everything else stay
+  Upstash-only for now — each has a real SQL service file built and tested in
+  isolation, but genuinely NOT wired into any live read/write path yet. See
+  `ROADMAP.md`'s "SQL wiring before go-live (25 Jan)" section for the
+  itemized, corrected status of each (an earlier report's "built and merged"
+  wording for some of these was wrong and has been fixed there). The daily
+  Upstash backup (`fullStoreBackupService.js`) still covers all of this
+  Upstash-only data as it always has — restorable even with zero SQL wiring.
 - **Payslip/salary-impact figures are hidden in the real ESS app** — `POLICY.
   payrollReady` is hardcoded `false` in `apBridgeService.js` (not an env var) for
   every real employee session: the Home screen's Payslip quick-action, the "My
