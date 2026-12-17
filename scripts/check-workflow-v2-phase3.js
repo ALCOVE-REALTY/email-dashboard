@@ -368,7 +368,19 @@ async function main() {
             const res = await callRoute(workforceRoutes, 'post', '/hr-assistant/workflows/preview', {
               email: OWNER,
               body: {
-                plan: { source: 'none', rules: [{ when: 'X', replyText: 'Y', then: 'stop' }], followUp: { days: 1, max: 2, workingDaysOnly: true } },
+                // rec:'column' (any recCol) keeps buildWorkflowMessages out
+                // of its default "Selected people" branch, which calls the
+                // real employeeService.getEmployeeData() (a live Google
+                // Sheets fetch) regardless of plan.source - harmless here
+                // since source:'none' means matchedRows() returns [] before
+                // that branch's own per-row loop would ever run personContact,
+                // but without this the suite's own "zero Claude/Drive/Sheets
+                // calls" header guarantee silently depended on another
+                // check's cache already being warm (discovered 2026-12-17:
+                // a cold cache meant a real fetch under the fixed/mocked
+                // clock below, whose JWT iat Google's real server correctly
+                // rejected as 6+ months stale).
+                plan: { source: 'none', rec: 'column', recCol: 'self', rules: [{ when: 'X', replyText: 'Y', then: 'stop' }], followUp: { days: 1, max: 2, workingDaysOnly: true } },
                 excludedKeys: [],
                 schedule: { date: fixedSundayStr, time: '10:00', repeat: 'once', skipToNextWorkingDay: true }
               }
@@ -384,9 +396,9 @@ async function main() {
           return withFixedNow(FIXED_NOW_ISO, async () => {
             const res = await callRoute(workforceRoutes, 'post', '/hr-assistant/workflows/preview', {
               email: OWNER,
-              body: { plan: { source: 'none', rules: [{ when: 'X', replyText: 'Y', then: 'stop' }] }, excludedKeys: [], schedule: { date: fixedSundayStr, time: '10:00', repeat: 'once' } }
+              body: { plan: { source: 'none', rec: 'column', recCol: 'self', rules: [{ when: 'X', replyText: 'Y', then: 'stop' }] }, excludedKeys: [], schedule: { date: fixedSundayStr, time: '10:00', repeat: 'once' } }
             });
-            return res.body.rawNextRunAt === res.body.nextRunAt;
+            return res.status !== 403 && res.body.rawNextRunAt === res.body.nextRunAt;
           });
         });
 
