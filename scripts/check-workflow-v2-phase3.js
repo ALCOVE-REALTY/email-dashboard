@@ -317,42 +317,77 @@ async function main() {
     console.log('='.repeat(70));
     {
       // These routes build `now` from the REAL wall clock (`new Date()`),
-      // not a test-injected instant - unlike every check above, so the
-      // test schedule date must be a genuinely FUTURE real-world Sunday,
-      // computed relative to whenever this suite actually runs, never a
-      // hardcoded calendar date that could already be in the past.
+      // not a test-injected instant. The create/edit checks below work
+      // WITH that (a genuinely future Sunday, computed relative to
+      // whenever this suite actually runs) and are fine with it - they
+      // only compare rawNextRunAt/nextRunAt to each other, never to a
+      // real "today". The 2 PREVIEW checks right below are different:
+      // followUpExample is computed from `plan.followUp` relative to the
+      // route's own real `now` (src/workforceRoutes.js's `/preview`
+      // handler), so whether it comes back non-empty genuinely depended
+      // on which real-world weekday/holiday-proximity the suite happened
+      // to run on - a live, confirmed-intermittent failure (2026-12-17,
+      // direct instruction: "real clock er jonno date-dependent fail",
+      // reproduced failing even at a much older base commit, so this was
+      // never caused by any later change). Fixed here, TEST-SIDE ONLY,
+      // by temporarily overriding the global Date constructor/now() for
+      // just these 2 route calls - route code is untouched; `new Date()`
+      // inside it (same process, callRoute runs in-process) now resolves
+      // to a fixed, ordinary, holiday-far Monday instead of the real
+      // clock, so followUpExample's own working-day math stops depending
+      // on which real calendar day this suite runs on, permanently.
+      function withFixedNow(fixedIso, fn) {
+        const RealDate = global.Date;
+        const fixedMs = new RealDate(fixedIso).getTime();
+        class FixedDate extends RealDate {
+          constructor(...args) { if (args.length === 0) super(fixedMs); else super(...args); }
+          static now() { return fixedMs; }
+        }
+        global.Date = FixedDate;
+        return Promise.resolve().then(fn).finally(() => { global.Date = RealDate; });
+      }
+      // 2026-06-01T04:00:00Z is an ordinary Monday (verified), nowhere
+      // near any holiday cluster - 2026-06-07 (6 days later) is the next
+      // Sunday, used as this scenario's schedule date below.
+      const FIXED_NOW_ISO = '2026-06-01T04:00:00.000Z';
+      const fixedSundayStr = '2026-06-07';
+
       function futureSundayDateStr(minDaysAhead) {
         const d = new Date(Date.now() + minDaysAhead * 86400000);
         while (d.getUTCDay() !== 0) d.setUTCDate(d.getUTCDate() + 1);
         return d.toISOString().slice(0, 10);
       }
-      const sundayStr = futureSundayDateStr(10); // at least 10 days out - comfortably clear of the 2-minute "too soon" nudge
+      const sundayStr = futureSundayDateStr(10); // at least 10 days out - comfortably clear of the 2-minute "too soon" nudge, used by the create/edit checks further below, which are fine with the real clock (see comment above)
 
       const origOwnerEmail = process.env.SUBH_MEMORY_OWNER_EMAIL;
       process.env.SUBH_MEMORY_OWNER_EMAIL = 'owner@phase3-test.local';
       const OWNER = 'owner@phase3-test.local';
       try {
         await checkAsync('POST /hr-assistant/workflows/preview returns rawNextRunAt + nextRunAt + a real followUpExample', async () => {
-          const res = await callRoute(workforceRoutes, 'post', '/hr-assistant/workflows/preview', {
-            email: OWNER,
-            body: {
-              plan: { source: 'none', rules: [{ when: 'X', replyText: 'Y', then: 'stop' }], followUp: { days: 1, max: 2, workingDaysOnly: true } },
-              excludedKeys: [],
-              schedule: { date: sundayStr, time: '10:00', repeat: 'once', skipToNextWorkingDay: true }
-            }
+          return withFixedNow(FIXED_NOW_ISO, async () => {
+            const res = await callRoute(workforceRoutes, 'post', '/hr-assistant/workflows/preview', {
+              email: OWNER,
+              body: {
+                plan: { source: 'none', rules: [{ when: 'X', replyText: 'Y', then: 'stop' }], followUp: { days: 1, max: 2, workingDaysOnly: true } },
+                excludedKeys: [],
+                schedule: { date: fixedSundayStr, time: '10:00', repeat: 'once', skipToNextWorkingDay: true }
+              }
+            });
+            const rawDateStr = res.body.rawNextRunAt ? automationService.istParts(new Date(res.body.rawNextRunAt)) : null;
+            const movedDateStr = res.body.nextRunAt ? automationService.istParts(new Date(res.body.nextRunAt)) : null;
+            return res.status !== 403 && Boolean(rawDateStr) && Boolean(movedDateStr) &&
+              rawDateStr.day !== movedDateStr.day && // actually moved off the Sunday
+              Array.isArray(res.body.followUpExample) && res.body.followUpExample.length > 0;
           });
-          const rawDateStr = res.body.rawNextRunAt ? automationService.istParts(new Date(res.body.rawNextRunAt)) : null;
-          const movedDateStr = res.body.nextRunAt ? automationService.istParts(new Date(res.body.nextRunAt)) : null;
-          return res.status !== 403 && Boolean(rawDateStr) && Boolean(movedDateStr) &&
-            rawDateStr.day !== movedDateStr.day && // actually moved off the Sunday
-            Array.isArray(res.body.followUpExample) && res.body.followUpExample.length > 0;
         });
         await checkAsync('POST /hr-assistant/workflows/preview with the flag OFF: rawNextRunAt === nextRunAt (nothing moved)', async () => {
-          const res = await callRoute(workforceRoutes, 'post', '/hr-assistant/workflows/preview', {
-            email: OWNER,
-            body: { plan: { source: 'none', rules: [{ when: 'X', replyText: 'Y', then: 'stop' }] }, excludedKeys: [], schedule: { date: sundayStr, time: '10:00', repeat: 'once' } }
+          return withFixedNow(FIXED_NOW_ISO, async () => {
+            const res = await callRoute(workforceRoutes, 'post', '/hr-assistant/workflows/preview', {
+              email: OWNER,
+              body: { plan: { source: 'none', rules: [{ when: 'X', replyText: 'Y', then: 'stop' }] }, excludedKeys: [], schedule: { date: fixedSundayStr, time: '10:00', repeat: 'once' } }
+            });
+            return res.body.rawNextRunAt === res.body.nextRunAt;
           });
-          return res.body.rawNextRunAt === res.body.nextRunAt;
         });
 
         await checkAsync('POST /hr-assistant/workflows (create) with skipToNextWorkingDay: the SAVED record\'s nextRunAt is already moved off the Sunday, and scheduleAdjustedTo reports the move', async () => {
