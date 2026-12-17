@@ -4,29 +4,32 @@
 // This is NOT a mirror of coLedgerService.js's own live-recomputed
 // buildLedger() surface (that function stays exactly as it is - the
 // engine-driven, 90-day-lookback FIFO ledger computation is untouched,
-// out of this module's scope). This instead persists the pilot's own
-// comp-off-APPROVAL design as real rows, per direct instruction:
+// out of this module's scope, and remains the only surface the real app
+// reads from). This instead persists the pilot's own comp-off-APPROVAL
+// design as real, human-readable rows, per direct instruction:
 //   - A credit is GENERATED (one row per emp_code + earned date) as
-//     'Pending' - normally by a nightly job reading evalDay's own
-//     `co`/`coWhy` fields for days with co > 0 (see
-//     docs/attendance-payroll/ROADMAP.md item A7) - this module only
-//     offers the storage primitive (generateCredit), the nightly
-//     generation job itself is a separate, not-yet-built piece.
-//   - HOD/HR then DECIDE it: Approved carries a 30-day validity window
-//     FROM THE GENERATION DATE (fixed, the pilot's own simplified rule -
-//     see 001_schema.sql's own section 21 comment for why this
-//     deliberately does not consult ruleVersionEngine's per-policy
-//     coValid month/cycle/custom-days variants); Rejected credits
-//     nothing, ever (no usable days - a rejected row simply never counts
-//     toward any balance query).
-// `auto` mirrors coLedgerService's own 4-day-no-decision auto-approve
-// flag (CO_AUTO_APPROVE_DAYS); `co_wfh_request_id` mirrors a WFH-sourced
-// credit's own link back to a leave request (ap_leave_requests.id).
-//
-// NOT wired into coLedgerService.js or any route yet (that file is left
-// completely untouched, same isolation convention as every other store
-// this round) - only reachable today via
-// scripts/check-attendance-payroll-sql-comp-off.js.
+//     'Pending' by the nightly sweep in
+//     apCompOffNightlyGenerateService.js (reads the previous day's
+//     evalDay `co`/`coWhy` fields for every active employee) - wired
+//     into coLedgerService.decideCoCredit too, as an idempotent
+//     generate-then-decide safety net for a same-day decision made
+//     before that night's sweep has run.
+//   - HOD/HR then DECIDE it (coLedgerService.decideCoCredit, wired
+//     2026-12 - ROADMAP C22+C24): Approved carries a 30-day validity
+//     window FROM THE GENERATION DATE (fixed, the pilot's own
+//     simplified rule - see 001_schema.sql's own section 21 comment for
+//     why this deliberately does not consult ruleVersionEngine's
+//     per-policy coValid month/cycle/custom-days variants); Rejected
+//     credits nothing, ever (no usable days - a rejected row simply
+//     never counts toward any balance query).
+// `auto` stays unused by that wiring (the live 4-day-no-decision
+// auto-approve fallback it used to mirror was removed in Phase 4, see
+// coLedgerService.resolveCoApproval's own comment) - the column itself
+// stays in the schema (always 0 going forward) rather than a disruptive
+// migration for a pilot-stage table. `co_wfh_request_id` mirrors a
+// WFH-sourced credit's own link back to a leave request
+// (ap_leave_requests.id); that case is auto-decided 'Approved' by the
+// nightly sweep immediately after generation, never left Pending.
 const apSqlClient = require('./apSqlClient');
 
 const TABLE = 'comp_off'; // -> apSqlClient.tableName('comp_off') = 'ap_comp_off' or 'test_ap_comp_off'

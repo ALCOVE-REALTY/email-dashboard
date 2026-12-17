@@ -501,7 +501,7 @@ async function main() {
     // needs a controlled fake day list instead of real punches.
     const CO_WORK_PENDING = '2026-06-01';
     const CO_WORK_REJECTED = '2026-06-08';
-    const CO_WORK_AUTO = '2026-06-15';
+    const CO_WORK_NEVER_DECIDED = '2026-06-15';
     const origEvalRange = attendanceEngine.evalRange;
     function fakeDaysFor(ds) {
       return async () => [{ date: ds, co: 1, coWhy: 'Worked hours on a holiday', status: 'H' }];
@@ -522,7 +522,7 @@ async function main() {
       });
 
       attendanceEngine.evalRange = fakeDaysFor(CO_WORK_REJECTED);
-      await checkAsync('a DIFFERENT worked-hours credit, explicitly Rejected, stays unusable even long after the 4-day auto-approve window', async () => {
+      await checkAsync('a DIFFERENT worked-hours credit, explicitly Rejected, stays unusable indefinitely', async () => {
         const dec = await coLedgerService.decideCoCredit('WFH1E', CO_WORK_REJECTED, 'Rejected', 'hod-co@test.local');
         if (!dec.ok) return false;
         const farLater = new Date(CO_WORK_REJECTED + 'T00:00:00'); farLater.setDate(farLater.getDate() + 30);
@@ -531,19 +531,24 @@ async function main() {
         return Boolean(credit) && credit.st === 'Rejected' && credit.rem === 0;
       });
 
-      attendanceEngine.evalRange = fakeDaysFor(CO_WORK_AUTO);
-      await checkAsync('a worked-hours credit with NO explicit decision auto-approves after 4 days (approver = reporting manager)', async () => {
-        const soon = new Date(CO_WORK_AUTO + 'T00:00:00'); soon.setDate(soon.getDate() + 2);
+      attendanceEngine.evalRange = fakeDaysFor(CO_WORK_NEVER_DECIDED);
+      // Late/Grace/OT Phase 4 (ROADMAP C22, direct instruction, 2026-12):
+      // the demo-mirrored 4-day-no-decision auto-approve fallback is
+      // REMOVED - a worked-hours/OT credit with no explicit HOD/HR
+      // decision stays Pending/unusable no matter how long it waits,
+      // replacing the old "...auto-approves after 4 days" test below.
+      await checkAsync('a worked-hours credit with NO explicit decision stays Pending/unusable indefinitely (auto-approve fallback removed)', async () => {
+        const soon = new Date(CO_WORK_NEVER_DECIDED + 'T00:00:00'); soon.setDate(soon.getDate() + 2);
         const ledgerSoon = await coLedgerService.buildLedger('WFH1E', soon);
-        const creditSoon = ledgerSoon.credits.find((c) => c.date === CO_WORK_AUTO);
+        const creditSoon = ledgerSoon.credits.find((c) => c.date === CO_WORK_NEVER_DECIDED);
         if (!creditSoon || creditSoon.st !== 'Pending' || creditSoon.rem !== 0) return false;
-        const later = new Date(CO_WORK_AUTO + 'T00:00:00'); later.setDate(later.getDate() + 5);
-        const ledgerLater = await coLedgerService.buildLedger('WFH1E', later);
-        const creditLater = ledgerLater.credits.find((c) => c.date === CO_WORK_AUTO);
-        return Boolean(creditLater) && creditLater.st === 'Approved' && creditLater.rem === 1 && creditLater.by === 'Reema HOD';
+        const farLater = new Date(CO_WORK_NEVER_DECIDED + 'T00:00:00'); farLater.setDate(farLater.getDate() + 60);
+        const ledgerLater = await coLedgerService.buildLedger('WFH1E', farLater);
+        const creditLater = ledgerLater.credits.find((c) => c.date === CO_WORK_NEVER_DECIDED);
+        return Boolean(creditLater) && creditLater.st === 'Pending' && creditLater.rem === 0 && creditLater.by === null;
       });
       await checkAsync('ledger.pendApproval sums only still-Pending worked-hours credits', async () => {
-        const soon = new Date(CO_WORK_AUTO + 'T00:00:00'); soon.setDate(soon.getDate() + 2);
+        const soon = new Date(CO_WORK_NEVER_DECIDED + 'T00:00:00'); soon.setDate(soon.getDate() + 2);
         const ledger = await coLedgerService.buildLedger('WFH1E', soon);
         return ledger.pendApproval >= 1;
       });

@@ -18,6 +18,7 @@ const fullStoreBackupService = require('./aiAssistant/fullStoreBackupService');
 const apPilotSqlBackupService = require('./attendancePayroll/apPilotSqlBackupService');
 const apSqlClient = require('./attendancePayroll/sql/apSqlClient');
 const apDailyAttendanceRecomputeService = require('./attendancePayroll/sql/apDailyAttendanceRecomputeService');
+const apCompOffNightlyGenerateService = require('./attendancePayroll/sql/apCompOffNightlyGenerateService');
 const settingsHealthCheck = require('./aiAssistant/settingsHealthCheck');
 const togetherWeCanService = require('./aiAssistant/togetherWeCanService');
 const systemHealthMonitor = require('./aiAssistant/systemHealthMonitor');
@@ -804,6 +805,14 @@ function start({ setTimer = setTimeout, setInterval: setIntervalFn = setInterval
     // MySQL pool every night even before pilot goes live).
     if (apSqlClient.isPilotModeEnabled()) {
       runMaintenanceJobBackground(log, 'daily-attendance nightly recompute', () => apDailyAttendanceRecomputeService.checkNightlyRecompute(), { timeoutMs: 5 * 60 * 1000 });
+    }
+    // Comp-off SQL generation sweep (2026-12, ROADMAP C22+C24) - same
+    // explicit pilot-mode gate as the recompute check above (this job
+    // also opens a real MySQL pool); apCompOffNightlyGenerateService.
+    // checkNightlyGenerate's own internal guard re-checks pilot mode too
+    // (belt-and-suspenders, matching that function's own comment).
+    if (apSqlClient.isPilotModeEnabled()) {
+      runMaintenanceJobBackground(log, 'comp-off nightly SQL generate', () => apCompOffNightlyGenerateService.checkNightlyGenerate(), { timeoutMs: 5 * 60 * 1000 });
     }
     // Settings health check, once a day (PART B item 4) - the startup
     // check above covers "after deploy"; this covers a process that

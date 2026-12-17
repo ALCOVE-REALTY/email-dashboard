@@ -2,12 +2,11 @@
 // call sites from the retag's own handoff list (2026-12, pilot
 // source-of-truth round): outdoorRequestService.js's new mirror writes
 // (createRequest/decideRequest) + recompute trigger, coLedgerService's
-// decideCoCredit recompute trigger (deliberately NO SQL DATA mirror yet -
-// see coLedgerService.js's own top-of-file comment for why) PLUS its
-// separate SQL AUDIT mirror (added 2026-12, direct instruction - every
-// comp-off decision must be auditable via v_audit_readable even while the
-// credit data itself still lives only in Upstash, so deferring the full
-// ap_comp_off data mirror to Phase 4 stays safe), and ruleVersionEngine.js's
+// decideCoCredit recompute trigger PLUS (Late/Grace/OT Phase 4 + ROADMAP
+// C24, built together, 2026-12) its own comp-off SQL DATA mirror
+// (generateCredit-then-decideCredit safety net against
+// apCompOffSqlService.js) and its separate SQL AUDIT mirror (every
+// comp-off decision must be auditable via v_audit_readable), and ruleVersionEngine.js's
 // new recompute trigger on saveShift/savePolicy/setAssignment (bulkAssign
 // is covered for free - it only ever calls setAssignment in a loop). Fully
 // deterministic - every SQL/recompute function is stubbed here, same
@@ -48,17 +47,24 @@ async function main() {
   const coLedgerService = require('../src/attendancePayroll/coLedgerService');
   const apOutdoorRequestsSqlService = require('../src/attendancePayroll/sql/apOutdoorRequestsSqlService');
   const apDailyAttendanceRecomputeService = require('../src/attendancePayroll/sql/apDailyAttendanceRecomputeService');
+  const apCompOffSqlService = require('../src/attendancePayroll/sql/apCompOffSqlService');
+  const attendanceEngine = require('../src/attendancePayroll/attendanceEngine');
 
   const origOutdoorCreate = apOutdoorRequestsSqlService.createRequest;
   const origOutdoorDecide = apOutdoorRequestsSqlService.decideRequest;
   const origOnLeaveOrOutdoorDecided = apDailyAttendanceRecomputeService.onLeaveOrOutdoorDecided;
   const origOnCompOffDecided = apDailyAttendanceRecomputeService.onCompOffDecided;
   const origOnRuleVersionChanged = apDailyAttendanceRecomputeService.onRuleVersionChanged;
+  const origCoGenerateCredit = apCompOffSqlService.generateCredit;
+  const origCoDecideCredit = apCompOffSqlService.decideCredit;
+  const origEvalRange = attendanceEngine.evalRange;
 
   let outdoorCreateCalls = [];
   let outdoorDecideCalls = [];
   let outdoorRecomputeCalls = [];
   let coRecomputeCalls = [];
+  let coMirrorGenerateCalls = [];
+  let coMirrorDecideCalls = [];
   let ruleVersionRecomputeCalls = [];
   let outdoorCreateShouldThrow = false;
   let outdoorDecideShouldThrow = false;
@@ -85,11 +91,21 @@ async function main() {
     ruleVersionRecomputeCalls.push({ effectiveFrom, empCodes: empCodes.slice(), checkSource });
     return [];
   };
+  apCompOffSqlService.generateCredit = async (opts, checkSource) => {
+    coMirrorGenerateCalls.push({ opts, checkSource });
+    return { ok: true, record: null };
+  };
+  apCompOffSqlService.decideCredit = async (empCode, date, decision, by) => {
+    coMirrorDecideCalls.push({ empCode, date, decision, by });
+    return { ok: true, record: null };
+  };
   function resetCalls() {
     outdoorCreateCalls = []; outdoorDecideCalls = []; outdoorRecomputeCalls = [];
     coRecomputeCalls = []; ruleVersionRecomputeCalls = [];
+    coMirrorGenerateCalls = []; coMirrorDecideCalls = [];
     outdoorCreateShouldThrow = false; outdoorDecideShouldThrow = false;
   }
+  function wait(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
   try {
     function nextDateForWeekday(weekday, afterYmd) {
@@ -167,7 +183,7 @@ async function main() {
     });
 
     console.log('='.repeat(70));
-    console.log('SQL write-path wiring - comp-off decision (recompute trigger ONLY, no SQL data mirror this round)');
+    console.log('SQL write-path wiring - comp-off decision (recompute trigger)');
     console.log('='.repeat(70));
 
     await checkAsync('AP_PILOT_MODE unset (default) - decideCoCredit succeeds and NEVER calls the recompute trigger (zero behavior change)', async () => {
@@ -191,6 +207,96 @@ async function main() {
       const r = await coLedgerService.decideCoCredit('WR1', addDays(MON, 6), 'Rejected', 'hr@test.local');
       return r.ok === true && coRecomputeCalls.length === 1 && coRecomputeCalls[0].empCode === 'WR1';
     });
+
+    console.log('='.repeat(70));
+    console.log('SQL write-path wiring - comp-off decision (ROADMAP C24 data mirror: generateCredit-then-decideCredit safety net)');
+    console.log('='.repeat(70));
+
+    const CO_MIRROR_DAY = addDays(MON, 7);
+    const CO_MIRROR_NO_CREDIT_DAY = addDays(MON, 8);
+    const CO_MIRROR_WFH_DAY = addDays(MON, 9);
+    attendanceEngine.evalRange = async (empCode, from, to) => {
+      if (from === CO_MIRROR_DAY) return [{ date: from, co: 1, coWhy: 'Worked hours on a holiday' }];
+      if (from === CO_MIRROR_WFH_DAY) return [{ date: from, co: 0.5, coWhy: 'WFH on weekly off', coWfh: 'leave-req-999' }];
+      return [{ date: from, co: 0 }];
+    };
+
+    await checkAsync('AP_PILOT_MODE unset (default) - decideCoCredit NEVER touches the SQL comp-off mirror (zero behavior change)', async () => {
+      delete process.env.AP_PILOT_MODE;
+      resetCalls();
+      const r = await coLedgerService.decideCoCredit('WR1', CO_MIRROR_DAY, 'Approved', 'hr@test.local');
+      await wait(30);
+      return r.ok === true && coMirrorGenerateCalls.length === 0 && coMirrorDecideCalls.length === 0;
+    });
+
+    await checkAsync('AP_PILOT_MODE=1 - decideCoCredit(Approved) on a day WITH a comp-off credit generates then decides it in SQL (safety net for a same-day decision before the nightly sweep runs)', async () => {
+      process.env.AP_PILOT_MODE = '1';
+      resetCalls();
+      const r = await coLedgerService.decideCoCredit('WR1', CO_MIRROR_DAY, 'Approved', 'hr@test.local');
+      await wait(30);
+      return r.ok === true
+        && coMirrorGenerateCalls.length === 1 && coMirrorGenerateCalls[0].opts.empCode === 'WR1'
+        && coMirrorGenerateCalls[0].opts.date === CO_MIRROR_DAY && coMirrorGenerateCalls[0].opts.days === 1
+        && coMirrorGenerateCalls[0].checkSource === 'co-decide'
+        && coMirrorDecideCalls.length === 1 && coMirrorDecideCalls[0].empCode === 'WR1'
+        && coMirrorDecideCalls[0].date === CO_MIRROR_DAY && coMirrorDecideCalls[0].decision === 'Approved'
+        && coMirrorDecideCalls[0].by === 'hr@test.local';
+    });
+
+    await checkAsync('AP_PILOT_MODE=1 - decideCoCredit on a day with NO comp-off credit (d.co === 0) never calls the SQL mirror (nothing to generate)', async () => {
+      process.env.AP_PILOT_MODE = '1';
+      resetCalls();
+      const r = await coLedgerService.decideCoCredit('WR1', CO_MIRROR_NO_CREDIT_DAY, 'Rejected', 'hr@test.local');
+      await wait(30);
+      return r.ok === true && coMirrorGenerateCalls.length === 0 && coMirrorDecideCalls.length === 0;
+    });
+
+    attendanceEngine.evalRange = origEvalRange;
+
+    console.log('='.repeat(70));
+    console.log('SQL comp-off nightly generation sweep (ROADMAP C24) - apCompOffNightlyGenerateService.nightlyGenerateCredits');
+    console.log('='.repeat(70));
+
+    const apCompOffNightlyGenerateService = require('../src/attendancePayroll/sql/apCompOffNightlyGenerateService');
+    const leaveRequestService = require('../src/attendancePayroll/leaveRequestService');
+    const origGetRecord = leaveRequestService.getRecord;
+    attendanceEngine.evalRange = async (empCode, from, to) => {
+      if (empCode === 'WR1') return [{ date: from, co: 1, coWhy: 'Worked hours on a holiday' }];
+      if (empCode === 'WR2') return [{ date: from, co: 0.5, coWhy: 'WFH on weekly off', coWfh: 'leave-req-wfh-1' }];
+      return [{ date: from, co: 0 }];
+    };
+    leaveRequestService.getRecord = async (id) => {
+      if (id === 'leave-req-wfh-1') return { trail: [{ s: 'Approved', by: 'hod-wfh@test.local', at: Date.now() }] };
+      return null;
+    };
+
+    await checkAsync('nightlyGenerateCredits: scans every active employee, generates a Pending credit for a worked-hours/OT day, and auto-decides a WFH-sourced day Approved', async () => {
+      resetCalls();
+      const results = await apCompOffNightlyGenerateService.nightlyGenerateCredits(new Date());
+      const wr1Generate = coMirrorGenerateCalls.find((c) => c.opts.empCode === 'WR1');
+      const wr2Generate = coMirrorGenerateCalls.find((c) => c.opts.empCode === 'WR2');
+      const wr2Decide = coMirrorDecideCalls.find((c) => c.empCode === 'WR2');
+      return results.employeesProcessed === 3 && results.creditsGenerated === 2
+        && Boolean(wr1Generate) && wr1Generate.checkSource === 'co-nightly-sweep'
+        && Boolean(wr2Generate) && wr2Generate.opts.coWfhRequestId === 'leave-req-wfh-1'
+        && Boolean(wr2Decide) && wr2Decide.decision === 'Approved' && wr2Decide.by === 'hod-wfh@test.local'
+        && !coMirrorGenerateCalls.some((c) => c.opts.empCode === 'WR3');
+    });
+
+    await checkAsync('nightlyGenerateCredits: a per-employee error is collected, not thrown, and does not stop the sweep', async () => {
+      const origErrEvalRange = attendanceEngine.evalRange;
+      attendanceEngine.evalRange = async (empCode, from) => {
+        if (empCode === 'WR1') throw new Error('simulated engine failure');
+        return origErrEvalRange(empCode, from);
+      };
+      resetCalls();
+      const results = await apCompOffNightlyGenerateService.nightlyGenerateCredits(new Date());
+      attendanceEngine.evalRange = origErrEvalRange;
+      return results.employeesProcessed === 2 && results.errors.length === 1 && results.errors[0].empCode === 'WR1';
+    });
+
+    leaveRequestService.getRecord = origGetRecord;
+    attendanceEngine.evalRange = origEvalRange;
 
     console.log('='.repeat(70));
     console.log('SQL AUDIT mirror - MOVED (2026-12) to a generic, always-on hook (apAuditMirrorHook.js) covering every');
@@ -259,6 +365,9 @@ async function main() {
     apDailyAttendanceRecomputeService.onLeaveOrOutdoorDecided = origOnLeaveOrOutdoorDecided;
     apDailyAttendanceRecomputeService.onCompOffDecided = origOnCompOffDecided;
     apDailyAttendanceRecomputeService.onRuleVersionChanged = origOnRuleVersionChanged;
+    apCompOffSqlService.generateCredit = origCoGenerateCredit;
+    apCompOffSqlService.decideCredit = origCoDecideCredit;
+    attendanceEngine.evalRange = origEvalRange;
     if (origPilotMode === undefined) delete process.env.AP_PILOT_MODE; else process.env.AP_PILOT_MODE = origPilotMode;
   }
 

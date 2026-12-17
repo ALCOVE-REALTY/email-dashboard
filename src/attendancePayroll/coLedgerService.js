@@ -21,28 +21,21 @@ const attendanceEngine = require('./attendanceEngine');
 const ruleVersionEngine = require('./ruleVersionEngine');
 const payCycleService = require('./payCycleService');
 const leaveRequestService = require('./leaveRequestService');
-// SQL write-path wiring (2026-12, direct instruction) - recompute trigger
-// only (safe eager top-level require: attendanceEngine.js's own require
-// chain never requires this file back, so no circular-require risk, same
-// reasoning as outdoorRequestService.js). NOTE: there is deliberately NO
-// SQL mirror-write of the comp-off decision itself here yet -
-// apCompOffSqlService.js's schema assumes the Late/Grace/OT Phase 4
-// "nightly-generate a Pending row, then decide it" workflow, which this
-// real service does not implement (decideCoCredit below has no
-// corresponding "generate" step - resolveCoApproval computes Pending/
-// Approved live instead). Wiring decideCoCredit to apCompOffSqlService.decideCredit
-// as-is would find no row to UPDATE on every real call. Flagged back to
-// the user as an open item rather than forcing a mismatched write.
+// SQL write-path wiring (2026-12, direct instruction) - recompute
+// trigger (safe eager top-level require: attendanceEngine.js's own
+// require chain never requires this file back, so no circular-require
+// risk, same reasoning as outdoorRequestService.js).
 const apSqlClient = require('./sql/apSqlClient');
 const apDailyAttendanceRecomputeService = require('./sql/apDailyAttendanceRecomputeService');
+// Late/Grace/OT Phase 4 (ROADMAP C22) + comp-off SQL mirror (ROADMAP
+// C24), built together per that item's own stated reasoning. No
+// circular-require risk (apCompOffSqlService.js only requires
+// apSqlClient.js).
+const apCompOffSqlService = require('./sql/apCompOffSqlService');
 
 const CO_LEDGER_LOOKBACK_DAYS = 90;
 const APPROVAL_PREFIX = 'ap-co-approval:';
 const AUDIT_GROUP = 'attendance-payroll-co-approval';
-// Ported from the demo's own coLedger() - a worked-hours/OT credit with no
-// explicit HOD decision auto-approves after this many days (handover's own
-// auto-approval timeout, same as the demo's `(TODAY-pd(d.date))/864e5>=4`).
-const CO_AUTO_APPROVE_DAYS = 4;
 
 function addDays(ymd, n) {
   const d = new Date(ymd + 'T00:00:00');
@@ -77,27 +70,23 @@ async function saveCoApproval(empCode, date, record) {
   return record;
 }
 
-// This employee's own HR-column "Reporting Manager" name - the same data
-// every other HOD-name display in this app already reads (handover has no
-// separate "Comp-off approver" concept of its own) - used as the `by` name
-// on a 4-day auto-approval (GAP FIX, direct instruction, 2026-12), mirroring
-// the demo's own `l1Name(empId)`.
-async function reportingManagerNameFor(empCode) {
-  const { employees, reportingManagerNames } = await employeeService.getEmployeeData().catch(() => ({ employees: [], reportingManagerNames: new Map() }));
-  const emp = (employees || []).find((e) => e.employeeId === empCode);
-  if (!emp) return null;
-  return (reportingManagerNames && reportingManagerNames.get(emp.reportingManagerKey)) || emp.reportingManager || null;
-}
-
-// GAP FIX (direct instruction, 2026-12): a worked-hours/OT-based Comp-off
-// credit (holiday/weekly-off punch-work, Site OT) goes through HOD approval
-// exactly like the demo's own COAPP - 'Pending' until an explicit decision,
-// or auto-'Approved' after CO_AUTO_APPROVE_DAYS with no decision. Only an
+// Late/Grace/OT Phase 4 (ROADMAP C22, direct instruction, 2026-12): a
+// worked-hours/OT-based Comp-off credit (holiday/weekly-off punch-work,
+// Site OT) goes through HOD/HR approval exactly like the demo's own
+// COAPP - 'Pending' until an explicit decision, no fallback. Only an
 // Approved credit is ever usable (buildLedger's own `rem` gate below).
-// Precedence (matches the demo's own `coLedger()` exactly): an EXPLICIT
-// decision always wins, even over a WFH-sourced credit's own auto-approval
-// - then a WFH-sourced credit auto-approves from its own WFH's Approved
-// trail - then the 4-day timeout - otherwise Pending.
+// Precedence: an EXPLICIT decision always wins, even over a WFH-sourced
+// credit's own auto-approval - then a WFH-sourced credit auto-approves
+// from its own WFH's Approved trail - otherwise Pending, indefinitely,
+// until a real HOD/HR action via decideCoCredit below.
+//
+// REMOVED (2026-12, direct instruction - Phase 4's own explicit
+// requirement): the demo-mirrored 4-day-no-decision auto-approve
+// fallback (`CO_AUTO_APPROVE_DAYS`/`reportingManagerNameFor`) - a credit
+// is never credited without an explicit approval action any more,
+// except the WFH-sourced case immediately below (kept, unchanged, per
+// direct instruction: "Shudhu WFH-on-holiday/weekly-off comp-off ager
+// decision moto auto-approved thakbe").
 async function resolveCoApproval(empCode, d, now) {
   const explicit = await getCoApproval(empCode, d.date);
   if (explicit) return explicit;
@@ -105,10 +94,6 @@ async function resolveCoApproval(empCode, d, now) {
     const wf = await leaveRequestService.getRecord(d.coWfh);
     const approvedEntry = wf && (wf.trail || []).slice().reverse().find((t) => t.s === 'Approved');
     return { st: 'Approved', by: approvedEntry ? approvedEntry.by : null, on: approvedEntry ? approvedEntry.at : null, auto: true, coWfh: d.coWfh };
-  }
-  const daysSince = Math.round((now - new Date(d.date + 'T00:00:00')) / 86400000);
-  if (daysSince >= CO_AUTO_APPROVE_DAYS) {
-    return { st: 'Approved', by: await reportingManagerNameFor(empCode), on: addDays(d.date, 1), auto: true };
   }
   return { st: 'Pending', by: null, on: null };
 }
@@ -125,9 +110,7 @@ async function decideCoCredit(empCode, date, decision, by) {
   const before = await getCoApproval(empCode, date);
   const record = { st: decision, by: by || null, on: payCycleService.ymd(new Date()) };
   await saveCoApproval(empCode, date, record);
-  // SQL write-path wiring (2026-12) - recompute trigger only, see this
-  // file's own top-of-file comment for why there is no SQL DATA mirror
-  // (an `ap_comp_off` row for the credit itself) here yet. Fire-and-forget,
+  // SQL write-path wiring (2026-12) - recompute trigger, fire-and-forget,
   // same convention as every other recompute trigger - never fails the
   // decision response, only logged.
   if (apSqlClient.isPilotModeEnabled()) {
@@ -135,19 +118,35 @@ async function decideCoCredit(empCode, date, decision, by) {
       console.error('[attendance-payroll] daily-attendance recompute failed after comp-off decision', empCode, date, err);
     });
   }
+  // Comp-off SQL DATA mirror (ROADMAP C24, built with Phase 4/C22) - an
+  // explicit HOD/HR decision here (the nightly sweep's own generated row
+  // may not exist yet if this decision happens same-day, before that
+  // night's sweep runs) needs a row to decide, so generateCredit is
+  // called first as an idempotent safety net (never clobbers an
+  // already-decided row, see apCompOffSqlService.js's own comment), then
+  // decideCredit. Needs the day's own `co`/`coWhy` from the engine -
+  // decideCoCredit itself is never called for a day with no comp-off
+  // credit, so a missing/zero `d.co` here means nothing to mirror.
+  // Fire-and-forget, same posture as the recompute trigger above.
+  if (apSqlClient.isPilotModeEnabled()) {
+    (async () => {
+      const [d] = await attendanceEngine.evalRange(empCode, date, date);
+      if (!d || !(d.co > 0)) return;
+      await apCompOffSqlService.generateCredit({ empCode, date: d.date, days: d.co, why: d.coWhy, coWfhRequestId: d.coWfh }, 'co-decide');
+      await apCompOffSqlService.decideCredit(empCode, d.date, decision, by || null);
+    })().catch((err) => {
+      console.error('[attendance-payroll] comp-off SQL mirror failed after decision', empCode, date, err);
+    });
+  }
   const auditEntry = { action: 'decided', before, after: Object.assign({ empCode, date }, record), source: by || null };
   // Every comp-off DECISION (who decided what, when, approved vs rejected)
-  // is auditable in SQL even while the credit DATA itself still lives only
-  // in Upstash (above) - this is the one condition that makes deferring
-  // the full ap_comp_off data mirror to Phase 4 safe: an HR/owner can
-  // always answer "who approved/rejected this comp-off and when" via
-  // v_audit_readable, in pilot AND production, before that larger mirror
-  // lands. The SQL mirror itself (apAuditSqlService.logSettingsAudit, with
-  // durable retry) now happens generically for EVERY attendance-payroll-*
+  // is auditable in SQL - an HR/owner can always answer "who approved/
+  // rejected this comp-off and when" via v_audit_readable, in pilot AND
+  // production. The SQL mirror itself (apAuditSqlService.logSettingsAudit,
+  // with durable retry) happens generically for EVERY attendance-payroll-*
   // audit event via apAuditMirrorHook.js's own wrap of
   // settingsAuditLog.logSettingsAudit (2026-12) - no per-call-site mirror
-  // needed here any more (an earlier version of this line duplicated that
-  // call directly, which is now redundant and was removed).
+  // needed here.
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, auditEntry);
   return { ok: true, record };
 }
@@ -233,4 +232,4 @@ async function availableBalance(empCode, now) {
   return ledger.avail;
 }
 
-module.exports = { CO_LEDGER_LOOKBACK_DAYS, CO_AUTO_APPROVE_DAYS, coExpiryFor, buildLedger, availableBalance, decideCoCredit, getCoApproval };
+module.exports = { CO_LEDGER_LOOKBACK_DAYS, coExpiryFor, buildLedger, availableBalance, decideCoCredit, getCoApproval };
