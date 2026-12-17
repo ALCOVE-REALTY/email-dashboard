@@ -103,9 +103,19 @@ router.get('/bridge-write.js', employeeAuthService.requireEmployeeAuth, (req, re
   res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'apBridgeWrite.js'));
 });
 
+// LOGIN FLOW redesign (2026-12) - the client IP for the per-IP attempt
+// limit: server.js sets no 'trust proxy', so req.ip is Caddy's own address;
+// the first X-Forwarded-For hop (set by Caddy) is the real client. The
+// per-device limit (deviceId) backs it up if that header is ever missing.
+function clientIp(req) {
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return xff || req.ip || (req.socket && req.socket.remoteAddress) || null;
+}
+
 router.post('/auth/request-otp', async (req, res) => {
-  const result = await employeeAuthService.requestOtp((req.body || {}).phone);
-  if (!result.ok) return res.status(400).json(result);
+  const body = req.body || {};
+  const result = await employeeAuthService.requestOtp(body.phone, { ip: clientIp(req), deviceId: body.deviceId || null });
+  if (!result.ok) return res.status(result.status || 400).json(result);
   res.json(result);
 });
 
@@ -117,14 +127,14 @@ router.get('/auth/otp-send-status', async (req, res) => {
 router.post('/auth/verify-otp', async (req, res) => {
   const { phone, code, deviceId } = req.body || {};
   const result = await employeeAuthService.verifyOtp({ phone, code, deviceId });
-  if (!result.ok) return res.status(400).json(result);
+  if (!result.ok) return res.status(result.status || 400).json(result);
   // Part C device binding - a successful OTP is NOT enough on its own to
   // issue a session from a device this employee hasn't used before; see
   // deviceBindingService.js's own header for the full first-bind / change-
   // request flow.
   const deviceCheck = await deviceBindingService.checkDeviceAndMaybeBind(result.empCode, deviceId, req.headers['user-agent']);
   if (!deviceCheck.ok) return res.status(403).json({ ok: false, error: deviceCheck.error });
-  await employeeAuthService.issueSession(req, res, { empCode: result.empCode, deviceId });
+  await employeeAuthService.issueSession(req, res, { empCode: result.empCode, deviceId, phone: result.phone });
   res.json({ ok: true });
 });
 
