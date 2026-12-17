@@ -4,41 +4,64 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>AttendX</title>
-  <meta name="theme-color" content="#0f2747" />
+  <meta name="theme-color" content="#06294A" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="AttendX" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" /><link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="preload" href="/fonts/inter/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/img/alcove-logo-transparent.png" as="image" />
   <link rel="stylesheet" href="/css/attendx.css?v=2" />
+  <link rel="stylesheet" href="/css/attendx-login.css" />
 </head>
-<body>
+<body class="axl-on">
   <div id="axApp">
-    <section id="axLoginView">
-      <div class="ax-login-card">
-        <h1>Alcove <span style="color:var(--gold)">AttendX</span></h1>
-
-        <div id="axLoginPhoneStep">
-          <div class="ax-field"><span>Mobile number</span><input type="tel" id="axPhoneInput" autocomplete="tel" placeholder="10-digit mobile number" /></div>
-          <div class="ax-err hidden" id="axPhoneErr"></div>
-          <button type="button" class="ax-btn" id="axRequestOtpBtn">Send code</button>
-          <button type="button" class="ax-link-btn" id="axOneTimeCodeLinkBtn">Have a one-time code from HR instead?</button>
+    <section id="axLoginView" class="axl-pending">
+      <!-- LOGIN FLOW redesign (2026-12) - exact copy of
+           docs/attendance-payroll/design/attendx-login-demo.html's markup,
+           demo-only bits removed, real API wired in public/js/attendx-login.js. -->
+      <div class="phone">
+        <div class="top" id="axlTop">
+          <div class="orb o1"></div><div class="orb o2"></div>
+          <div class="brand">
+            <div class="logo"><img src="/img/alcove-logo-transparent.png" alt="Alcove Realty" width="520" height="268"></div>
+            <h1><b class="a">Alcove</b> <span>AttendX</span></h1>
+            <p>Attendance &amp; Leave</p>
+          </div>
         </div>
-
-        <div id="axLoginOtpStep" hidden>
-          <div class="ax-note" id="axOtpSentNote"></div>
-          <div class="ax-dev-otp hidden" id="axDevOtpBox"></div>
-          <div class="ax-field"><span>6-digit code</span><input type="text" inputmode="numeric" maxlength="6" id="axOtpInput" autocomplete="one-time-code" /></div>
-          <div class="ax-err hidden" id="axOtpErr"></div>
-          <button type="button" class="ax-btn" id="axVerifyOtpBtn">Verify</button>
-          <button type="button" class="ax-link-btn" id="axResendOtpBtn" disabled>Resend code</button>
+        <div class="card">
+          <!-- STEP 1 -->
+          <div class="step" id="axlS1">
+            <h2>Sign in</h2>
+            <div class="sub">Enter the mobile number registered with HR. We'll send you a one-time password.</div>
+            <label class="f" for="axlMob">Mobile number</label>
+            <div class="field" id="axlMf"><span class="cc">+91</span><input id="axlMob" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="98765 43210" aria-describedby="axlMErr"></div>
+            <div class="err" id="axlMErr" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true" style="flex:none;margin-top:1px"><circle cx="12" cy="12" r="10"/><path d="M12 7v6M12 17h.01"/></svg><span id="axlMErrT"></span></div>
+            <button type="button" class="btn dim" id="axlSendBtn"><span id="axlSendLbl">Send OTP</span></button>
+            <div class="foot">By signing in you agree to Alcove's attendance policy.<br>Need help? Contact HR.</div>
+            <button type="button" class="link alt" id="axlOneTimeLink">Have a one-time code from HR?</button>
+          </div>
+          <!-- STEP 2 -->
+          <div class="step out-right" id="axlS2" aria-hidden="true">
+            <h2>Verify OTP</h2>
+            <div class="sub">Enter the 6-digit code sent to <span class="num" id="axlMasked"></span></div>
+            <div class="otp" id="axlOtp"></div>
+            <div class="err" id="axlOErr" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true" style="flex:none;margin-top:1px"><circle cx="12" cy="12" r="10"/><path d="M12 7v6M12 17h.01"/></svg><span id="axlOErrT"></span></div>
+            <button type="button" class="btn dim" id="axlVerBtn"><span id="axlVerLbl">Verify</span></button>
+            <div class="mhint" id="axlDevCode" hidden></div>
+            <div class="row"><button type="button" class="link" id="axlBackBtn">Change number</button><button type="button" class="link" id="axlResendBtn" disabled>Resend in 30s</button></div>
+          </div>
+          <!-- STEP 3 (existing HR one-time-code fallback, same look as step 1) -->
+          <div class="step out-right" id="axlS3" aria-hidden="true">
+            <h2>One-time code</h2>
+            <div class="sub">Enter the one-time code HR gave you.</div>
+            <label class="f" for="axlCode">One-time code</label>
+            <div class="field" id="axlCf"><input id="axlCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="axlCErr"></div>
+            <div class="err" id="axlCErr" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true" style="flex:none;margin-top:1px"><circle cx="12" cy="12" r="10"/><path d="M12 7v6M12 17h.01"/></svg><span id="axlCErrT"></span></div>
+            <button type="button" class="btn dim" id="axlCodeBtn"><span id="axlCodeLbl">Sign in</span></button>
+            <div class="row"><button type="button" class="link" id="axlCodeBackBtn">Back</button><span></span></div>
+          </div>
         </div>
-
-        <div id="axLoginOneTimeCodeStep" hidden>
-          <div class="ax-field"><span>One-time code from HR</span><input type="text" id="axOneTimeCodeInput" autocomplete="off" /></div>
-          <div class="ax-err hidden" id="axOneTimeCodeErr"></div>
-          <button type="button" class="ax-btn" id="axVerifyOneTimeCodeBtn">Log in</button>
-          <button type="button" class="ax-link-btn" id="axBackToPhoneBtn">Back</button>
-        </div>
+        <div class="home" id="axlHome" aria-hidden="true"></div>
       </div>
     </section>
 
@@ -214,5 +237,6 @@
     </div>
   </div>
   <script src="/js/attendx.js?v=2"></script>
+  <script src="/js/attendx-login.js"></script>
 </body>
 </html>

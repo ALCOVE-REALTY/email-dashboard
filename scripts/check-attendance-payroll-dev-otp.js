@@ -105,41 +105,36 @@ async function main() {
   async function resetOtpRecord() {
     const client = apStore.getClient();
     await client.del('ap-otp:' + NORMALIZED_PHONE);
+    await client.del('ap-login-rate-num:' + NORMALIZED_PHONE);
   }
 
   try {
     // ---- devMode OFF (AP_LOCAL_STORE "unset") ----
+    // LOGIN FLOW redesign (2026-12, direct instruction): requestOtp now
+    // WAITS for the provider's own accepted/failed answer (bounded by a
+    // timeout) - Screen 2 only opens once the code really went out. This
+    // replaces the earlier "send in the background" design.
     simulateLocalStoreFlag = false;
     process.env.NODE_ENV = 'test';
     sendShouldFail = false;
     await resetOtpRecord();
-    let lines = await captureConsole(() => employeeAuthService.requestOtp(PHONE));
+    let result;
+    let lines = await captureConsole(async () => { result = await employeeAuthService.requestOtp(PHONE); });
     check('AP_LOCAL_STORE unset -> no "DEV OTP for" line printed on a successful send', !lines.some((l) => l.includes('DEV OTP for')));
+    check('AP_LOCAL_STORE unset + send accepted -> ok:true with the masked number "+91 98XXX XX099"', result.ok === true && result.maskedPhone === '+91 98XXX XX099');
+    check('AP_LOCAL_STORE unset + send accepted -> getOtpSendStatus reports "sent"', (await employeeAuthService.getOtpSendStatus(PHONE)).sendStatus === 'sent');
 
     sendShouldFail = true;
     await resetOtpRecord();
-    let result;
     lines = await captureConsole(async () => { result = await employeeAuthService.requestOtp(PHONE); });
-    // Speed fix (your own direct instruction): the real WhatsApp send now
-    // happens in the BACKGROUND, never awaited by requestOtp - so a send
-    // failure no longer turns requestOtp itself into ok:false. The OTP
-    // page still shows (code+record are already saved); the failure
-    // instead surfaces via getOtpSendStatus (tested below) so the OTP
-    // screen can show "Code could not be sent - tap Resend" without ever
-    // blocking on the real gateway call first.
-    check('AP_LOCAL_STORE unset + WhatsApp send fails -> requestOtp STILL reports ok:true (send is backgrounded, never blocks this response)', result.ok === true);
-    check('AP_LOCAL_STORE unset + WhatsApp send fails -> no devCode field present outside dev mode', result.devCode === undefined);
-    check('AP_LOCAL_STORE unset + WhatsApp send fails -> no "DEV OTP for" line printed', !lines.some((l) => l.includes('DEV OTP for')));
+    check('AP_LOCAL_STORE unset + provider FAILS -> ok:false with the exact "We couldn\'t send the OTP right now. Please try again." text', result.ok === false && result.error === "We couldn't send the OTP right now. Please try again." && result.code === 'send_failed');
+    check('AP_LOCAL_STORE unset + provider fails -> no devCode field present outside dev mode', result.devCode === undefined);
+    check('AP_LOCAL_STORE unset + provider fails -> no "DEV OTP for" line printed', !lines.some((l) => l.includes('DEV OTP for')));
     check('AP_LOCAL_STORE unset -> the real gateway error is logged server-side (for diagnosis) without ever logging the OTP code itself', lines.some((l) => l.includes('simulated gateway rejection')) && !lines.some((l) => /DEV OTP/.test(l)));
-    check('AP_LOCAL_STORE unset + WhatsApp send fails -> getOtpSendStatus reports "failed" once the background send has settled', (await employeeAuthService.getOtpSendStatus(PHONE)).sendStatus === 'failed');
-
-    sendShouldFail = false;
-    await resetOtpRecord();
-    await captureConsole(() => employeeAuthService.requestOtp(PHONE));
-    check('AP_LOCAL_STORE unset + WhatsApp send succeeds -> getOtpSendStatus reports "sent" once the background send has settled', (await employeeAuthService.getOtpSendStatus(PHONE)).sendStatus === 'sent');
+    check('AP_LOCAL_STORE unset + provider fails -> the OTP record is removed (a code nobody received can never be verified)', (await employeeAuthService.getOtpSendStatus(PHONE)).sendStatus === null);
 
     const unknownResult = await employeeAuthService.requestOtp('9999999999');
-    check('AP_LOCAL_STORE unset -> unknown number gets the GENERIC message (never reveals a match/no-match)', unknownResult.ok === false && !/not found in Employee Data/i.test(unknownResult.error));
+    check('AP_LOCAL_STORE unset -> unknown number gets the exact "not registered" message', unknownResult.ok === false && unknownResult.error === 'This mobile number is not registered in our HR records. Please contact HR.');
 
     // ---- devMode should stay OFF in production even with AP_LOCAL_STORE=1 ----
     simulateLocalStoreFlag = true;
@@ -150,8 +145,10 @@ async function main() {
     lines = await captureConsole(async () => { prodResult = await employeeAuthService.requestOtp(PHONE); });
     check('NODE_ENV=production + AP_LOCAL_STORE=1 -> dev mode still OFF, no "DEV OTP for" line (defense in depth)', !lines.some((l) => l.includes('DEV OTP for')));
     check('NODE_ENV=production + AP_LOCAL_STORE=1 -> no devCode field present either (defense in depth matches the console-log guard)', prodResult.devCode === undefined);
-    const prodUnknownResult = await employeeAuthService.requestOtp('9999999999');
-    check('NODE_ENV=production -> unknown number still gets the generic message, even with AP_LOCAL_STORE=1', !/not found in Employee Data/i.test(prodUnknownResult.error));
+    sendShouldFail = true;
+    await resetOtpRecord();
+    prodResult = await employeeAuthService.requestOtp(PHONE);
+    check('NODE_ENV=production + AP_LOCAL_STORE=1 + provider fails -> a real error (the dev fallback never applies in production)', prodResult.ok === false && prodResult.code === 'send_failed');
 
     // ---- devMode ON (AP_LOCAL_STORE=1, non-production) ----
     simulateLocalStoreFlag = true;
@@ -160,40 +157,38 @@ async function main() {
     await resetOtpRecord();
     let devResult;
     lines = await captureConsole(async () => { devResult = await employeeAuthService.requestOtp(PHONE); });
-    check('dev mode + WhatsApp send succeeds -> "DEV OTP for 919830000099: <6 digits>" is printed', lines.some((l) => devOtpLinePattern.test(l)));
-    check('dev mode + WhatsApp send succeeds -> requestOtp still reports ok:true', devResult.ok === true);
-    check('dev mode -> response carries a devCode (so the OTP screen can show it in a dev-only box) matching the printed console line', /^\d{6}$/.test(devResult.devCode) && devOtpLinePattern.test('DEV OTP for ' + NORMALIZED_PHONE + ': ' + devResult.devCode));
+    check('dev mode + send succeeds -> "DEV OTP for 919830000099: <6 digits>" is printed', lines.some((l) => devOtpLinePattern.test(l)));
+    check('dev mode + send succeeds -> requestOtp still reports ok:true', devResult.ok === true);
+    check('dev mode -> response carries a devCode matching the printed console line', /^\d{6}$/.test(devResult.devCode) && devOtpLinePattern.test('DEV OTP for ' + NORMALIZED_PHONE + ': ' + devResult.devCode));
 
     sendShouldFail = true;
     await resetOtpRecord();
     lines = await captureConsole(async () => { devResult = await employeeAuthService.requestOtp(PHONE); });
-    check('dev mode + WhatsApp send FAILS -> "DEV OTP for ..." is still printed (your own instruction: regardless of WhatsApp outcome)', lines.some((l) => devOtpLinePattern.test(l)));
-    check('dev mode + WhatsApp send FAILS -> requestOtp still reports ok:true (console OTP is the fallback)', devResult.ok === true);
-    check('dev mode + WhatsApp send FAILS -> devCode is still present (the dev box must show it regardless of delivery outcome)', /^\d{6}$/.test(devResult.devCode));
-    check('dev mode + WhatsApp send FAILS -> the real gateway error is still logged for diagnosis', lines.some((l) => l.includes('simulated gateway rejection')));
-    check('dev mode + WhatsApp send FAILS -> getOtpSendStatus reports "failed" here too (the dev console fallback never hides a real delivery failure from otp-send-status)', (await employeeAuthService.getOtpSendStatus(PHONE)).sendStatus === 'failed');
+    check('dev mode + send FAILS -> "DEV OTP for ..." is still printed (local testing never depends on WhatsApp delivering)', lines.some((l) => devOtpLinePattern.test(l)));
+    check('dev mode + send FAILS -> requestOtp still reports ok:true with a devCode (dev-only fallback)', devResult.ok === true && /^\d{6}$/.test(devResult.devCode));
+    check('dev mode + send FAILS -> the real gateway error is still logged for diagnosis', lines.some((l) => l.includes('simulated gateway rejection')));
+    check('dev mode + send FAILS -> getOtpSendStatus reports "failed" (the dev fallback never hides a real delivery failure)', (await employeeAuthService.getOtpSendStatus(PHONE)).sendStatus === 'failed');
 
-    // The core speed fix itself (your own instruction - "button hang,
-    // kichukkhon por hotath porer page khule"): requestOtp must resolve
-    // promptly even if the real WhatsApp send never settles at all -
-    // proven directly, not inferred, by making the mock hang forever and
-    // racing requestOtp against a short timeout.
+    // A provider that never answers is cut off by the policy timeout
+    // (default 10s - set to the 3s minimum here to keep the suite quick).
+    simulateLocalStoreFlag = false;
     sendShouldFail = false;
     await resetOtpRecord();
+    await employeeAuthService.saveLoginPolicy({ providerTimeoutSec: 3 }, 'test');
     const origSendForHangTest = whatsappGatewayFacade.sendWhatsAppMessage;
     whatsappGatewayFacade.sendWhatsAppMessage = () => new Promise(() => {}); // never resolves/rejects
     try {
-      const fastResult = await Promise.race([
-        employeeAuthService.requestOtp(PHONE),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('requestOtp did not resolve within 200ms - it is still blocking on the WhatsApp send')), 200))
-      ]);
-      check('requestOtp resolves promptly even when the real WhatsApp send hangs forever (the exact live bug this fixes)', fastResult.ok === true);
-    } finally { whatsappGatewayFacade.sendWhatsAppMessage = origSendForHangTest; }
+      const hangResult = await employeeAuthService.requestOtp(PHONE);
+      check('provider that never answers -> requestOtp returns the "couldn\'t send" error after the timeout (never hangs forever)', hangResult.ok === false && hangResult.code === 'send_failed');
+    } finally {
+      whatsappGatewayFacade.sendWhatsAppMessage = origSendForHangTest;
+      await employeeAuthService.saveLoginPolicy({ providerTimeoutSec: 10 }, 'test');
+    }
 
+    simulateLocalStoreFlag = true;
     lines = await captureConsole(() => employeeAuthService.requestOtp('9999999999'));
-    const devUnknownResult = await employeeAuthService.requestOtp('9999999999');
-    check('dev mode -> unknown number gets the specific dev message ("Number not found in Employee Data — contact HR")', /Number not found in Employee Data/.test(devUnknownResult.error));
-    check('dev mode -> an unmatched-number lookup also logs the employees-loaded count (diagnostic for "is Sheets even connected")', lines.some((l) => /no employee matched .* among \d+ employees loaded/.test(l)));
+    check('dev mode -> an unmatched-number lookup logs a dev diagnostic line', lines.some((l) => /no ACTIVE employee matched/.test(l)));
+    simulateLocalStoreFlag = false;
 
     // ---- PILOT EMPLOYEE GATE (2026-12, direct instruction) ----
     // AP_PILOT_MODE=1 restricts login to ONLY the named AP_PILOT_EMPLOYEES,
@@ -211,13 +206,9 @@ async function main() {
       await resetOtpRecord();
       simulateLocalStoreFlag = false;
       const notPilotResult = await employeeAuthService.requestOtp(PHONE);
-      check('AP_PILOT_MODE=1 + employee NOT in AP_PILOT_EMPLOYEES -> refused with the SAME generic message as an unmatched number (never reveals they exist but are not yet in pilot)', notPilotResult.ok === false && !/not found in Employee Data/i.test(notPilotResult.error));
-
-      simulateLocalStoreFlag = true;
-      await resetOtpRecord();
-      const devNotPilotResult = await employeeAuthService.requestOtp(PHONE);
-      check('AP_PILOT_MODE=1 + dev mode + employee NOT in AP_PILOT_EMPLOYEES -> dev mode gets the SAME "Number not found" message as a genuinely unmatched number (not a different, pilot-specific one) - still never reveals the real/pilot distinction', /Number not found in Employee Data/.test(devNotPilotResult.error));
-      simulateLocalStoreFlag = false;
+      // LOGIN FLOW redesign (2026-12, direct instruction): a non-pilot
+      // ACTIVE employee IS registered, so they get their own message.
+      check('AP_PILOT_MODE=1 + ACTIVE employee NOT in AP_PILOT_EMPLOYEES -> the exact "selected employees only" message', notPilotResult.ok === false && notPilotResult.error === 'AttendX is currently available to selected employees only. Please continue with your current attendance method.' && notPilotResult.code === 'not_in_pilot');
 
       process.env.AP_PILOT_EMPLOYEES = 'E1,AR888888';
       await resetOtpRecord();

@@ -193,7 +193,10 @@ async function main() {
       delete process.env.AP_TEST_WHATSAPP_ALLOWLIST;
       return result.ok === true && !result.skipped && sentMessages.some((m) => m.phone === '9830000099' && m.text.includes('333333'));
     });
-    await checkAsync('requestOtp still succeeds (and dev mode still logs the code) for a real employee skipped by the allowlist', async () => {
+    // LOGIN FLOW redesign (2026-12, direct instruction): outside local dev,
+    // a number off the pilot allowlist gets an immediate, clear error -
+    // never a Screen 2 for a code nobody received, never a provider call.
+    await checkAsync('requestOtp for a real employee OFF the allowlist -> immediate "OTP could not be sent to this number. Please contact HR." and no provider call', async () => {
       // A dedicated fake employee (E4, 9830000004), never reused by any
       // other test in this file - requestOtp's own 60s resend cooldown/
       // lockout state is per-phone, so reusing E1/E2's number here would
@@ -202,7 +205,7 @@ async function main() {
       sentMessages.length = 0;
       const result = await employeeAuthService.requestOtp('9830000004');
       delete process.env.AP_TEST_WHATSAPP_ALLOWLIST;
-      return result.ok === true && sentMessages.length === 0;
+      return result.ok === false && result.code === 'allowlist_blocked' && result.error === 'OTP could not be sent to this number. Please contact HR.' && sentMessages.length === 0;
     });
 
     console.log('='.repeat(70));
@@ -236,14 +239,21 @@ async function main() {
       const r = await employeeAuthService.verifyOtp({ phone: '9830000001', code: '000000' });
       return r.ok === false && /attempt/i.test(r.error);
     });
-    await checkAsync('3 wrong attempts locks out for 10 minutes', async () => {
-      await employeeAuthService.verifyOtp({ phone: '9830000001', code: '000000' });
-      const r = await employeeAuthService.verifyOtp({ phone: '9830000001', code: '000000' });
-      return r.ok === false && /too many/i.test(r.error);
+    // LOGIN FLOW redesign (2026-12, direct instruction): 5 wrong attempts
+    // (was 3 + a 10-minute lockout) cancels the OTP outright.
+    await checkAsync('wrong attempts 2-4 report the exact "Incorrect OTP. X attempts left." count', async () => {
+      const r2 = await employeeAuthService.verifyOtp({ phone: '9830000001', code: '000000' });
+      const r3 = await employeeAuthService.verifyOtp({ phone: '9830000001', code: '000000' });
+      const r4 = await employeeAuthService.verifyOtp({ phone: '9830000001', code: '000000' });
+      return r2.error === 'Incorrect OTP. 3 attempts left.' && r3.error === 'Incorrect OTP. 2 attempts left.' && r4.error === 'Incorrect OTP. 1 attempt left.';
     });
-    await checkAsync('the RIGHT code is also rejected once locked out (not just wrong ones)', async () => {
+    await checkAsync('the 5th wrong attempt cancels the OTP ("Too many wrong attempts. Please request a new OTP.")', async () => {
+      const r = await employeeAuthService.verifyOtp({ phone: '9830000001', code: '000000' });
+      return r.ok === false && r.error === 'Too many wrong attempts. Please request a new OTP.';
+    });
+    await checkAsync('the RIGHT code is also rejected once the OTP was cancelled (not just wrong ones)', async () => {
       const r = await employeeAuthService.verifyOtp({ phone: '9830000001', code: realCode });
-      return r.ok === false && /too many/i.test(r.error);
+      return r.ok === false;
     });
     await checkAsync('a fresh OTP request + correct verify succeeds and issues a working session', async () => {
       // A fresh number (not the one just locked out above) - E1's own

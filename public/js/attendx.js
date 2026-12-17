@@ -93,164 +93,16 @@
     document.getElementById('axBnav').classList.remove('hidden');
   }
 
-  // "Copy, don't rebuild" (your own direct instruction, 2026-12) - this
-  // file's own home/attendance/analytics/etc. screens below are now
-  // unused dead code once a session exists (see PROGRESS_REPORT.md's own
-  // parity table) - the demo's own HTML/CSS/JS is served instead, at
-  // /api/attendx/app, with only its data globals bridged server-side
-  // (apBridgeService.js). This file's LOGIN screen is still the real,
-  // active entry point - the demo itself never had a login flow to copy.
-  async function checkSession() {
-    try {
-      const res = await fetch('/api/attendx/me');
-      if (!res.ok) { showLogin(); return; }
-      // FACE PUNCH BUG FIX (2026-12) - this page is ALWAYS reached via an
-      // ?embedded=1 request (a real phone's own UA already bypasses the
-      // desktop shell at every hop, so this redirect never needed the
-      // param for a real employee) - but on a DESKTOP TEST, dropping it
-      // here sent this same desktop UA through attendxRoutes.js's /app
-      // route a second time with neither embedded=1 nor a mobile UA,
-      // which re-wrapped the real app in ANOTHER attendx-shell.html
-      // iframe instead of loading it directly - a harmless-looking but
-      // pointless double-iframe nesting that was the actual reason a
-      // local debug-only UI change could look like it "wasn't showing".
-      window.location.href = '/api/attendx/app?embedded=1';
-    } catch (err) { console.error('[AttendX] checkSession failed', err); showLogin(); }
-  }
-
   function renderGreeting(name) {
     const d = new Date();
     document.getElementById('axDayLine').textContent = d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
     document.getElementById('axHiLine').innerHTML = 'Hi ' + escapeHtml((name || '').split(' ')[0] || '') + ' <span class="wave">👋</span>';
   }
 
-  // ---------------- Login ----------------
-  let lastOtpPhone = null;
-  let resendTimer = null;
-  function startResendCooldown() {
-    const btn = document.getElementById('axResendOtpBtn');
-    let secondsLeft = 60;
-    btn.disabled = true;
-    btn.textContent = 'Resend code (' + secondsLeft + 's)';
-    clearInterval(resendTimer);
-    resendTimer = setInterval(() => {
-      secondsLeft--;
-      if (secondsLeft <= 0) { clearInterval(resendTimer); btn.disabled = false; btn.textContent = 'Resend code'; return; }
-      btn.textContent = 'Resend code (' + secondsLeft + 's)';
-    }, 1000);
-  }
-  // Dev-mode-only (AP_LOCAL_STORE=1 + non-production) - requestOtp's own
-  // response carries `devCode` ONLY in that mode (see employeeAuthService.
-  // requestOtp's own production guard) - shown here so local testing never
-  // needs real WhatsApp delivery. Never shown/present otherwise.
-  function showDevOtpBox(code) {
-    const box = document.getElementById('axDevOtpBox');
-    if (!box) return;
-    // classList, not the native `.hidden` property - this element's own
-    // initial markup also carries the CSS class "hidden" (display:none
-    // !important), which a property toggle alone can never remove (see
-    // the sibling fix on axPhoneErr/axOtpErr/axOneTimeCodeErr/axPunchErr
-    // below - same bug, same fix, found while building this).
-    if (code) { box.textContent = 'DEV MODE — test code: ' + code; box.classList.remove('hidden'); }
-    else { box.classList.add('hidden'); box.textContent = ''; }
-  }
-  // Polls the background WhatsApp send's own outcome (fire-and-forget on
-  // the server - see requestOtp/sendOtpInBackground) so a genuine send
-  // failure still reaches the OTP screen, without ever blocking it from
-  // showing in the first place.
-  let otpStatusPollTimer = null;
-  function pollOtpSendStatus(phone) {
-    clearInterval(otpStatusPollTimer);
-    let tries = 0;
-    otpStatusPollTimer = setInterval(async () => {
-      tries++;
-      if (tries > 10 || lastOtpPhone !== phone) { clearInterval(otpStatusPollTimer); return; }
-      try {
-        const res = await fetch('/api/attendx/auth/otp-send-status?phone=' + encodeURIComponent(phone));
-        const data = await res.json();
-        if (data.sendStatus === 'failed') {
-          clearInterval(otpStatusPollTimer);
-          const errEl = document.getElementById('axOtpErr');
-          errEl.textContent = 'Code could not be sent — tap Resend.';
-          errEl.classList.remove('hidden');
-        } else if (data.sendStatus === 'sent') {
-          clearInterval(otpStatusPollTimer);
-        }
-      } catch (err) { /* best-effort only - never blocks the OTP screen */ }
-    }, 1000);
-  }
-  // NOTE on every errEl.classList.(add|remove)('hidden') below: a plain
-  // errEl.hidden = true/false (the native property) was tried first, but
-  // axPhoneErr/axOtpErr/axOneTimeCodeErr/axPunchErr ALL also carry the CSS
-  // class "hidden" (display:none !important) in their own initial markup -
-  // a property toggle never removes that class, so the message silently
-  // never appeared, a real pre-existing bug found while building this
-  // (confirmed live: computed display stayed "none" even with the native
-  // attribute correctly removed). classList is the fix, matching the
-  // already-correct convention this same file already uses for axBnav/
-  // axPunchModal/axApplySheet/axApplyErr.
-  async function requestOtp(phone) {
-    const errEl = document.getElementById('axPhoneErr');
-    errEl.classList.add('hidden');
-    const btn = document.getElementById('axRequestOtpBtn');
-    const { ok, res, timedOut } = await fetchBusy(btn, 'Sending…', '/api/attendx/auth/request-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone }) });
-    if (timedOut) { errEl.textContent = 'Network is slow — please try again.'; errEl.classList.remove('hidden'); return; }
-    if (!ok) { errEl.textContent = 'Could not send code.'; errEl.classList.remove('hidden'); return; }
-    try {
-      const data = await res.json();
-      if (!data.ok) { errEl.textContent = data.error || 'Could not send code.'; errEl.classList.remove('hidden'); return; }
-      lastOtpPhone = phone;
-      document.getElementById('axOtpSentNote').textContent = 'Code sent to ' + data.maskedPhone;
-      document.getElementById('axLoginPhoneStep').hidden = true;
-      document.getElementById('axLoginOtpStep').hidden = false;
-      document.getElementById('axOtpErr').classList.add('hidden');
-      showDevOtpBox(data.devCode);
-      startResendCooldown();
-      pollOtpSendStatus(phone);
-    } catch (err) { console.error('[AttendX] requestOtp failed', err); errEl.textContent = 'Could not send code.'; errEl.classList.remove('hidden'); }
-  }
-  document.getElementById('axRequestOtpBtn').addEventListener('click', () => {
-    const phone = document.getElementById('axPhoneInput').value.trim();
-    if (!phone) { const e = document.getElementById('axPhoneErr'); e.textContent = 'Enter your mobile number.'; e.classList.remove('hidden'); return; }
-    requestOtp(phone);
-  });
-  document.getElementById('axResendOtpBtn').addEventListener('click', () => { if (lastOtpPhone) requestOtp(lastOtpPhone); });
-  document.getElementById('axVerifyOtpBtn').addEventListener('click', async () => {
-    const errEl = document.getElementById('axOtpErr');
-    errEl.classList.add('hidden');
-    const code = document.getElementById('axOtpInput').value.trim();
-    const btn = document.getElementById('axVerifyOtpBtn');
-    const { ok, res, timedOut } = await fetchBusy(btn, 'Verifying…', '/api/attendx/auth/verify-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: lastOtpPhone, code, deviceId }) });
-    if (timedOut) { errEl.textContent = 'Network is slow — please try again.'; errEl.classList.remove('hidden'); return; }
-    if (!ok) { errEl.textContent = 'Could not verify.'; errEl.classList.remove('hidden'); return; }
-    try {
-      const data = await res.json();
-      if (!data.ok) { errEl.textContent = data.error || 'Could not verify.'; errEl.classList.remove('hidden'); return; }
-      await checkSession();
-    } catch (err) { console.error('[AttendX] verifyOtp failed', err); errEl.textContent = 'Could not verify.'; errEl.classList.remove('hidden'); }
-  });
-  document.getElementById('axOneTimeCodeLinkBtn').addEventListener('click', () => {
-    document.getElementById('axLoginPhoneStep').hidden = true;
-    document.getElementById('axLoginOneTimeCodeStep').hidden = false;
-  });
-  document.getElementById('axBackToPhoneBtn').addEventListener('click', () => {
-    document.getElementById('axLoginOneTimeCodeStep').hidden = true;
-    document.getElementById('axLoginPhoneStep').hidden = false;
-  });
-  document.getElementById('axVerifyOneTimeCodeBtn').addEventListener('click', async () => {
-    const errEl = document.getElementById('axOneTimeCodeErr');
-    errEl.classList.add('hidden');
-    const code = document.getElementById('axOneTimeCodeInput').value.trim();
-    const btn = document.getElementById('axVerifyOneTimeCodeBtn');
-    const { ok, res, timedOut } = await fetchBusy(btn, 'Verifying…', '/api/attendx/auth/verify-one-time-code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, deviceId }) });
-    if (timedOut) { errEl.textContent = 'Network is slow — please try again.'; errEl.classList.remove('hidden'); return; }
-    if (!ok) { errEl.textContent = 'Invalid code.'; errEl.classList.remove('hidden'); return; }
-    try {
-      const data = await res.json();
-      if (!data.ok) { errEl.textContent = data.error || 'Invalid code.'; errEl.classList.remove('hidden'); return; }
-      await checkSession();
-    } catch (err) { console.error('[AttendX] verifyOneTimeCode failed', err); errEl.textContent = 'Invalid code.'; errEl.classList.remove('hidden'); }
-  });
+  // LOGIN FLOW redesign (2026-12): the sign-in screen, its session check and
+  // its logout-reason banner now live in public/js/attendx-login.js. This
+  // file keeps only the (unused-once-signed-in) legacy main view + the
+  // punch/face helpers its UI tests exercise.
   async function doLogout() {
     try { await fetch('/api/attendx/auth/logout', { method: 'POST' }); } finally { location.reload(); }
   }
@@ -921,23 +773,6 @@
   document.getElementById('axNavMoreBtn').addEventListener('click', () => { openSheet('axMoreSheet'); loadMoreProfile(); });
   document.getElementById('axMoreCloseBtn').addEventListener('click', () => closeSheet('axMoreSheet'));
   document.getElementById('axMoreLogoutBtn').addEventListener('click', doLogout);
-
-  // FINAL DEVICE RULE (2026-12, direct instruction) - a device HR just
-  // reset (or any other revoked session) bounces here via attendx-demo.html's
-  // s.onerror / demo-engine.js's own 401 redirect, both appending
-  // ?reason=device-reset - shown in the SAME red error box the OTP flow
-  // already uses (demo-style look, no new CSS).
-  (function showDeviceResetMessageIfAny() {
-    try {
-      if (new URLSearchParams(location.search).get('reason') !== 'device-reset') return;
-      const errEl = document.getElementById('axPhoneErr');
-      if (!errEl) return;
-      errEl.textContent = 'Your device was reset by HR. Please log in again.';
-      errEl.classList.remove('hidden');
-    } catch (err) { /* best-effort only */ }
-  })();
-
-  checkSession();
 
   // Test-only hook (same convention as attendance-payroll.js's own
   // window.__exposeDetectBestForTest / window.__detectBestFaceForTest) -

@@ -156,7 +156,9 @@ async function resetBinding(empCode, by, reason, note) {
     if (before && before.deviceId) await redis.del(DEVICE_OWNER_PREFIX + before.deviceId);
   }
   const employeeAuthService = require('./employeeAuthService');
-  await employeeAuthService.revokeEmployeeSessions(empCode, by);
+  // 'device-reset' reason (LOGIN FLOW redesign, 2026-12) - lets the OLD
+  // phone's next request show "This device has been signed out by HR."
+  await employeeAuthService.revokeEmployeeSessions(empCode, by, 'device-reset');
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'reset', before, after: null, source: by || null, reason: reason || null, note: note || null });
   return { ok: true };
 }

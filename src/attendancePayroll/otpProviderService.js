@@ -31,6 +31,17 @@ function allowlistedPhones() {
   return set;
 }
 
+// LOGIN FLOW redesign (2026-12) - employeeAuthService asks this BEFORE
+// sending, so a number off the allowlist never leaves the spinner waiting
+// (outside local dev it gets an immediate "could not be sent" error).
+// Only meaningful for the WhatsApp provider - the allowlist is WhatsApp-only.
+function isBlockedByAllowlist(phone) {
+  if (activeProviderName() !== 'whatsapp') return false;
+  const allowlist = allowlistedPhones();
+  if (!allowlist) return false;
+  return !allowlist.has(whatsappGatewayFacade.normalizePhone(phone));
+}
+
 async function sendViaWhatsApp(phone, code) {
   const allowlist = allowlistedPhones();
   if (allowlist) {
@@ -52,7 +63,10 @@ async function sendViaSms(phone, code) {
   const url = process.env.AP_SMS_PROVIDER_URL;
   const apiKey = process.env.AP_SMS_PROVIDER_API_KEY;
   if (!url || !apiKey) throw new Error('SMS OTP provider is enabled but AP_SMS_PROVIDER_URL/AP_SMS_PROVIDER_API_KEY are not configured.');
-  const text = 'Your AttendX login code is ' + code + '. Valid for 5 minutes.';
+  // Android WebOTP auto-read (LOGIN FLOW redesign) - only when the domain
+  // is configured: the last line must be "@<domain> #<code>" exactly.
+  const webOtpDomain = String(process.env.AP_OTP_WEBOTP_DOMAIN || '').trim();
+  const text = 'Your AttendX login code is ' + code + '. Valid for 5 minutes.' + (webOtpDomain ? '\n\n@' + webOtpDomain + ' #' + code : '');
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
@@ -72,4 +86,4 @@ async function sendOtp(phone, code) {
   return sendViaWhatsApp(phone, code);
 }
 
-module.exports = { sendOtp, activeProviderName, sendViaWhatsApp, sendViaSms };
+module.exports = { sendOtp, activeProviderName, sendViaWhatsApp, sendViaSms, isBlockedByAllowlist };
