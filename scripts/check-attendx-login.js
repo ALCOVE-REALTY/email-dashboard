@@ -74,7 +74,8 @@ async function main() {
     { employeeId: 'L6', name: 'Session Tester', status: 'ACTIVE', contactNumber: '9830001006' },
     { employeeId: 'L7', name: 'Rate Tester', status: 'ACTIVE', contactNumber: '9830001007' },
     { employeeId: 'L8', name: 'Wrong Otp Tester', status: 'ACTIVE', contactNumber: '9830001008' },
-    { employeeId: 'L9', name: 'Device Tester', status: 'ACTIVE', contactNumber: '9830001009' }
+    { employeeId: 'L9', name: 'Device Tester', status: 'ACTIVE', contactNumber: '9830001009' },
+    { employeeId: 'L10', name: 'Secret Missing Tester', status: 'ACTIVE', contactNumber: '9830001010' }
   ];
   // A fresh array per edit (exactly what employeeService does on refresh),
   // never in-place mutation.
@@ -254,6 +255,24 @@ async function main() {
       await client.set('ap-otp:919830001008', JSON.stringify({ code: '123123', empCode: 'L8', expiresAt: Date.now() - 1000, attempts: 0, lastSentAt: Date.now() - 400000 }));
       const r = await callRoute('post', '/auth/verify-otp', wrongPhone, { phone: '9830001008', code: '123123', deviceId: wrongPhone.deviceId });
       return r.body.error === 'This OTP has expired. Please request a new OTP.';
+    });
+    await checkAsync('live-incident regression (2026-12): a CORRECT OTP, with AP_EMP_SESSION_SECRET missing (issueSession throws), returns a clean 500 JSON error instead of the route throwing/hanging', async () => {
+      const savedSecret = process.env.AP_EMP_SESSION_SECRET;
+      delete process.env.AP_EMP_SESSION_SECRET;
+      try {
+        // L10 is dedicated to this one test and used nowhere else in the
+        // suite - checkDeviceAndMaybeBind still runs (and binds the
+        // device) before issueSession's own throw, so reusing any other
+        // employee here would leave a stray device-binding behind that
+        // could break a LATER test expecting a sign-in from a different
+        // device for that same employee.
+        const crashPhone = freshPhone('secretMissing');
+        await callRoute('post', '/auth/request-otp', crashPhone, { phone: '9830001010', deviceId: crashPhone.deviceId });
+        const r = await callRoute('post', '/auth/verify-otp', crashPhone, { phone: '9830001010', code: lastCode(), deviceId: crashPhone.deviceId });
+        return r.status === 500 && r.body.ok === false && r.body.error === "We couldn't verify the OTP right now. Please try again.";
+      } finally {
+        process.env.AP_EMP_SESSION_SECRET = savedSecret;
+      }
     });
 
     console.log('--- Session (lifetime + auto-logout rules) ---');

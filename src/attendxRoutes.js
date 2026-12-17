@@ -130,28 +130,50 @@ router.get('/auth/otp-send-status', async (req, res) => {
   res.json(result);
 });
 
+// Both routes below are wrapped in try/catch (2026-12, live-incident fix) -
+// without it, any throw past this point (requireSecret() in issueSession
+// if AP_EMP_SESSION_SECRET is unset, or any device-binding/SQL error) was
+// an UNHANDLED PROMISE REJECTION (Express 4 does not auto-catch an async
+// handler's rejection) with no response ever sent - the client's fetch
+// eventually aborts on its own 15s timeout and falls back to its generic
+// "couldn't verify" text, while in Node 15+ the default unhandledRejection
+// behavior is to crash the whole process, not just fail this one request.
+// The user-facing text is unchanged either way; what changes is that it
+// now arrives as a fast, clean response instead of a hang/crash, and the
+// real cause is logged server-side (message only, never a value) so it is
+// not a silent, unverified guess.
 router.post('/auth/verify-otp', async (req, res) => {
   const { phone, code, deviceId } = req.body || {};
-  const result = await employeeAuthService.verifyOtp({ phone, code, deviceId });
-  if (!result.ok) return res.status(result.status || 400).json(result);
-  // Part C device binding - a successful OTP is NOT enough on its own to
-  // issue a session from a device this employee hasn't used before; see
-  // deviceBindingService.js's own header for the full first-bind / change-
-  // request flow.
-  const deviceCheck = await deviceBindingService.checkDeviceAndMaybeBind(result.empCode, deviceId, req.headers['user-agent']);
-  if (!deviceCheck.ok) return res.status(403).json({ ok: false, error: deviceCheck.error });
-  await employeeAuthService.issueSession(req, res, { empCode: result.empCode, deviceId, phone: result.phone });
-  res.json({ ok: true });
+  try {
+    const result = await employeeAuthService.verifyOtp({ phone, code, deviceId });
+    if (!result.ok) return res.status(result.status || 400).json(result);
+    // Part C device binding - a successful OTP is NOT enough on its own to
+    // issue a session from a device this employee hasn't used before; see
+    // deviceBindingService.js's own header for the full first-bind / change-
+    // request flow.
+    const deviceCheck = await deviceBindingService.checkDeviceAndMaybeBind(result.empCode, deviceId, req.headers['user-agent']);
+    if (!deviceCheck.ok) return res.status(403).json({ ok: false, error: deviceCheck.error });
+    await employeeAuthService.issueSession(req, res, { empCode: result.empCode, deviceId, phone: result.phone });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[attendx verify-otp] failed:', err.message);
+    res.status(500).json({ ok: false, error: "We couldn't verify the OTP right now. Please try again." });
+  }
 });
 
 router.post('/auth/verify-one-time-code', async (req, res) => {
   const { code, deviceId } = req.body || {};
-  const result = await employeeAuthService.verifyOneTimeCode({ code, deviceId });
-  if (!result.ok) return res.status(400).json(result);
-  const deviceCheck = await deviceBindingService.checkDeviceAndMaybeBind(result.empCode, deviceId, req.headers['user-agent']);
-  if (!deviceCheck.ok) return res.status(403).json({ ok: false, error: deviceCheck.error });
-  await employeeAuthService.issueSession(req, res, { empCode: result.empCode, deviceId });
-  res.json({ ok: true });
+  try {
+    const result = await employeeAuthService.verifyOneTimeCode({ code, deviceId });
+    if (!result.ok) return res.status(400).json(result);
+    const deviceCheck = await deviceBindingService.checkDeviceAndMaybeBind(result.empCode, deviceId, req.headers['user-agent']);
+    if (!deviceCheck.ok) return res.status(403).json({ ok: false, error: deviceCheck.error });
+    await employeeAuthService.issueSession(req, res, { empCode: result.empCode, deviceId });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[attendx verify-one-time-code] failed:', err.message);
+    res.status(500).json({ ok: false, error: "We couldn't sign you in right now. Please try again." });
+  }
 });
 
 router.post('/auth/logout', employeeAuthService.requireEmployeeAuth, async (req, res) => {
