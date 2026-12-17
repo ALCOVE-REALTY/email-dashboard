@@ -1172,7 +1172,7 @@ Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c, li
 ```
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-16T08:12:32.852Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-17T05:16:08.784Z - failed once, passed on a lone solo retry.
 ```
 [ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
@@ -1212,7 +1212,7 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
 319/320 passed, 1 FAILED
 Failed checks:
- - Data & backups: "Backup now" shows the loading state while the job is still running
+ - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
 ```
 
 ## check-whatsapp-poll-scheduler.js
@@ -1291,4 +1291,84 @@ Failed checks:
  - Ask SUBH renders the "SUBH understood" summary with a Yes/Change-it confirmation row, not yet marked confirmed -- got: {"subject":"","body":"","ruleCount":0,"understandText":"","yesBtnPresent":false}
 Real API calls: 0 · cost $0.0000
 ======================================================================
+```
+
+## check-duplicate-send-incident.js
+Flaked on 2026-12-17T05:25:36.891Z - failed once, passed on a lone solo retry.
+```
+Using a local in-memory fake Upstash store (http://127.0.0.1:58294) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+======================================================================
+LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
+======================================================================
+[redis] read failed (1 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (2 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (3 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (4 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (5 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (6 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (7 in a row): Unable to parse response body: simulated KV outage
+[ok] a message is processed exactly once across 3 poll ticks while KV writes are failing throughout (the local fallback keeps the dedup guarantee working)
+[FAIL] on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved 
+[redis] read failed (8 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (9 in a row): Unable to parse response body: simulated KV outage
+[redis] read failed (10 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (11 in a row): Unable to parse response body: simulated KV outage
+[redis] write failed (12 in a row): Unable to parse response body: simulated KV outage
+[redis] recovered after 12 failure(s)
+[ok] once KV recovers mid-incident, the message stays correctly marked (no re-send on recovery either)
+======================================================================
+localDedupeStore - the fallback module itself
+======================================================================
+[ok] markHandled/isHandled round-trip purely in-process
+[ok] wasContentSentRecently/recordContentSent: a 6h window correctly reports a recent match and never a different hash
+[ok] recentSendCount/recordSend: counts sends within the window, excludes a different phone
+======================================================================
+5/6 passed, 1 FAILED
+Failed checks:
+ - on-disk persistence survives a simulated RESTART - a fresh require of the module (a real restart's own effect on in-process state) re-loads a mark made just before it, from disk alone, no KV involved
+======================================================================
+```
+
+## check-attendance-payroll-console-write-bridge.js
+Flaked on 2026-12-17T07:27:00.316Z - failed once, passed on a lone solo retry.
+```
+[ok] filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")
+[ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
+[ok] clearAuditFilter() resets every filter field and restores the full unfiltered feed
+======================================================================
+Device Management (C16, 2026-12) - dmConfirmReset single/bulk, client-side gates, real GET /employee-access/devices + /blocked-attempts, real reset write
+======================================================================
+[ok] go('deviceMgmt') refreshes real DEVROWS via GET /employee-access/devices - CW1 shows "Blocked attempt" (overrides Active - a recent block is more actionable to HR) and CW2 shows "Active"
+[ok] the Devices tab table actually renders both real employees by name/department, never a demo name
+[ok] dmSwitchTab('blocked') shows the real blocked-attempt via GET /employee-access/blocked-attempts, with a resolved employee name and the "another-device" reason (never a raw audit action string)
+[ok] dmConfirmReset() refuses with no reason selected - no request is ever sent, the real binding is untouched
+[ok] dmConfirmReset() refuses reason "Other" with no note - no request is ever sent
+[ok] dmConfirmReset() with a real reason genuinely resets the device via the real route, revoking the binding, then closes the modal and refreshes the real list
+[ok] bulk reset (10+) client gate: dmConfirmReset() with 11 codes and no typed count never sends a request - dmOpenResetModal itself never needs real DEVROWS rows to build its modal, so 11 synthetic codes exercise the pure client-side gate directly
+[ok] bulk reset (10+) with the correct typed count sends exactly one real POST /bulk-reset-device request
+[ok] a genuine bulk reset (CW1 + CW2, both real employees) resets both via one combined request, each getting its own separate real audit entry (never one merged entry for the whole batch)
+======================================================================
+Flagged Punches (Face B, 2026-12) - flagAction() clear/block/unblock, real GET /flagged-punches, real write routes
+======================================================================
+[ok] go('flaggedPunches') refreshes real FLAGROWS via GET /flagged-punches - the real flaggedPunchSeed above shows up grouped under CW1, by real name, with its real reason
+[ok] flagAction('CW1','clear') sends a real POST to clear-punch-flag and refreshes FLAGROWS without throwing
+[ok] flagAction('CW1','block') accepts the confirm() dialog and sends a real POST to block-punch - CW1 is genuinely blocked afterward
+[ok] the refreshed Flagged Punches view now shows CW1 as "CURRENTLY BLOCKED"
+[ok] flagAction('CW1','unblock') sends a real POST to unblock-punch - CW1 is genuinely unblocked afterward
+======================================================================
+coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own NAV_C today (same structural gap - these views only exist in NAV_E, the employee/manager self-service nav, not the HR console's own NAV_C)
+======================================================================
+[ok] coAct is defensively wrapped anyway (same convention as apBridgeWrite.js wrapping saveOda/saveSites before they were reachable) - flagged in PROGRESS_REPORT.md for a real reachability decision, not a behavioral test this round
+[ok] cancelReq/resubmit/photoM id-quoting fix is present in the shared engine (even though unreachable from the console's own nav)
+======================================================================
+Bug-fix item D (2026-12, direct instruction) - onWriteFailure: a genuine server-write failure is never silently swallowed, always a visible "Couldn't save" toast + console.error, never the misleading-success case where HR believes an unsaved change went through
+======================================================================
+[ok] addHol() on a real server failure shows the onWriteFailure toast, never silently swallows it, and never mutates local HOL (the original WIP half of item D)
+[ok] flagAction('CW1','clear') on a real server failure shows the onWriteFailure toast (item D remainder - Flagged Punches was previously a silent swallow)
+[ok] every item-D-remainder write-wrapping catch site (pinHere/fregSave/faceDel/setPol matching+misc/setHrRole/toggleHr/addHr/dmConfirmReset) now calls onWriteFailure, and the exact expected total count of onWriteFailure call sites in the file has not silently regressed
+[ok] the deliberately-untouched READ-ONLY refresh catches (refreshRv/refreshHol/refreshSites/refreshMatchingPolicy/refreshMiscPolicy/refreshAudit, the wrapGo nav-refreshes incl. deviceMgmt/flaggedPunches/hodOverride/hods, wrapRestore, applyAuditFilter) are still bare no-ops - a failed refresh after an already-successful write must never show the misleading "Couldn't save" toast
+
+106 passed, 1 failed
+Failures:
+ - addHr() creates a brand-new real section-access record via the real route once its own built-in validation passes, and the original (now-wrapped) demo function still pushes it into the real browser's own local HRUSERS afterward
 ```
