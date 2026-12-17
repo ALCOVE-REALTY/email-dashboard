@@ -71,6 +71,12 @@ router.get('/demo-engine.js', employeeAuthService.requireEmployeeAuth, async (re
 router.get('/demo.css', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'demo.css'));
 });
+// ESS UI THEME (direct instruction, 2026-12-17) - a colors/icons-only layer
+// loaded after demo.css, ESS shell only (src/views/attendx-demo.html). Same
+// posture as /demo.css above: a static, non-sensitive asset, no auth needed.
+router.get('/ess-theme.css', (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'ess-theme.css'));
+});
 // FACE_SECURITY.md #3 (2026-12-13, direct instruction) - public/js/attendx.js
 // is a plain static asset (no server-side templating bridge like
 // demo-engine.js's own POLICY.debugPunch) - this tiny public route is its

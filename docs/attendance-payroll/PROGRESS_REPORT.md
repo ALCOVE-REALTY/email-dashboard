@@ -2323,3 +2323,52 @@ its scope stayed focused.
 against `pilot_ap_` or `ap_` yet (only ever exercised against `test_ap_`, in CI) - the durable-retry
 outbox means no audit data is ever lost either way, but the SQL mirror and its HR alert stay
 perpetually behind until that one-time setup step runs.
+
+## ESS UI theme layer, 2026-12-17 (direct instruction)
+
+Colors/gradients/animations/icons only, copied byte-for-byte from the owner's own approved
+`docs/attendance-payroll/design/attendx-full-demo.html` - no size/position/layout/spacing/logic
+change anywhere, per direct instruction.
+
+**Scope**: ESS only (`APP==='ess'`, employee + Manager mode). The HR console
+(`APP==='console'`) uses a completely separate HTML shell
+(`src/views/attendance-payroll-console.html` + `console-wi-theme.css`) and is structurally
+untouched - `render()` already early-returns to `renderWI()` for `APP==='console'` before
+reaching any of this round's edited lines, so every change below only ever executes in ESS mode.
+
+**New file** `public/attendx-demo/ess-theme.css` - the navy/gold gradient + spinning `.ax-orb`
+decorative rings + `.punch::before` breathing-ring animation + card/chip/quick-action color
+rules, loaded by `src/views/attendx-demo.html` right after `demo.css` (never edits `demo.css`
+itself). Includes a pure-CSS `body:has(#modal:not(.hidden))` rule that pauses the orb/punch
+animations while the camera sheet (or any modal) is open, so the punch-speed budget is never
+spent on decorative motion - no JS change needed.
+
+**New route** `GET /api/attendx/ess-theme.css` in `src/attendxRoutes.js`, same no-auth static-asset
+posture as the existing `/demo.css` route.
+
+**`src/views/attendx-demo.html`**: added the new stylesheet `<link>`, and a static
+`<div class="ax-orb ax-oh"></div>` inside `<header class="top">` (matches the reference file's own
+static markup - not a `demo-engine.js` change).
+
+**`public/attendx-demo/demo-engine.js`** (6 patches, ESS-only in practice):
+1. `mDash()`'s `.mhero` hero card gains 3 orb divs (`ax-o3`,`ax-o1`,`ax-o2`, exact reference order).
+2. Quick-action icons: Leave ✈ → plane line SVG (`#0A3E6E`), WFH 🏠 → house line SVG (`#0072BC`),
+   Holidays 🎉 → star line SVG (`#D7262E`) - Attendance/Att. Card/Analytics/Payslip icons were
+   already byte-identical to the reference, untouched.
+3. Mobile dashboard title: `$('#title')` now shows `Alcove <span class="g">AttendX</span>` only
+   when `isM()&&S.view==='dashboard'`, otherwise unchanged (`cur.l`) - every other view/role is
+   unaffected.
+4. Bottom nav (`BN.emp` only - `BN.mgr`/`BN.hr` stay exactly as the reference itself leaves them,
+   plain emoji): ⌂▦✈☰ replaced with 22px `stroke="currentColor"` line SVGs.
+5/6. The `pchip` face-match "✓" (both the today-card and mDash-hero occurrences) wrapped in
+   `<span class="ok">✓</span>` for the theme's gold checkmark color.
+
+**Tests**: `scripts/check-attendance-payroll-demo-sync.js` - 6 new approved-patch entries
+(188/188, byte-for-byte identical). Full gate clean.
+
+**Note on this commit's scope**: Late/Grace/OT Phase 5 (ROADMAP C23, the new report tabs) was
+mid-flight in `demo-engine.js`/`reportsService.js`/`attendancePayrollRoutes.js`/
+`attendanceEngine.js` when this theme work was prioritized ahead of it per direct instruction -
+those files' C23 changes were deliberately kept out of this commit (temporarily removed from the
+working copy via a hunk-level patch split while gating/committing the theme, then restored
+uncommitted afterward) and remain paused, to resume separately.
