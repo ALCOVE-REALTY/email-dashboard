@@ -224,7 +224,12 @@ async function main() {
 
   console.log('='.repeat(70));
   console.log(pass + ' passed, ' + fail + ' failed');
-  if (fail) { console.log('Failures:'); failures.forEach((f) => console.log(' -', f)); process.exit(1); }
+  if (fail) { console.log('Failures:'); failures.forEach((f) => console.log(' -', f)); }
+  // Unconditional exit - without this, a fail===0 run never calls process.exit()
+  // and the process can hang indefinitely on a lingering open handle (e.g. an
+  // HTTP keep-alive connection) even after browser.close()/server.close() -
+  // same bug class just found and fixed in check-attendance-payroll-base-path.js.
+  process.exit(fail > 0 ? 1 : 0);
 }
 
 main().catch((err) => { console.error(err); process.exit(1); });
