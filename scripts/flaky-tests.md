@@ -1260,7 +1260,7 @@ Failed checks:
 ```
 
 ## check-workflow-v2-lock-ui.js
-Flaked on 2026-12-16T09:08:18.145Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-18T11:08:41.523Z - failed once, passed on a lone solo retry.
 ```
 [ok] Create Workflow opens fresh: #wfSubject/#wfAsk start empty, #wfEditingId has no saved workflow yet (Send test is gated on it)
 [FAIL] Ask SUBH (mocked /workflows/ask) fills the Subject/Body fields and renders the drafted rule(s) from the real response -- got: {"subject":"","body":"","ruleCount":0,"understandText":"","yesBtnPresent":false}
@@ -1330,9 +1330,8 @@ Failed checks:
 ```
 
 ## check-attendance-payroll-console-write-bridge.js
-Flaked on 2026-12-17T13:17:10.266Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-18T11:15:20.785Z - failed once, passed on a lone solo retry.
 ```
-[ok] filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")
 [ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
 [ok] clearAuditFilter() resets every filter field and restores the full unfiltered feed
 ======================================================================
@@ -1368,9 +1367,10 @@ Bug-fix item D (2026-12, direct instruction) - onWriteFailure: a genuine server-
 [ok] every item-D-remainder write-wrapping catch site (pinHere/fregSave/faceDel/setPol matching+misc/setHrRole/toggleHr/addHr/dmConfirmReset) now calls onWriteFailure, and the exact expected total count of onWriteFailure call sites in the file has not silently regressed
 [ok] the deliberately-untouched READ-ONLY refresh catches (refreshRv/refreshHol/refreshSites/refreshMatchingPolicy/refreshMiscPolicy/refreshAudit, the wrapGo nav-refreshes incl. deviceMgmt/flaggedPunches/hodOverride/hods, wrapRestore, applyAuditFilter) are still bare no-ops - a failed refresh after an already-successful write must never show the misleading "Couldn't save" toast
 
-106 passed, 1 failed
+111 passed, 2 failed
 Failures:
- - addHr() creates a brand-new real section-access record via the real route once its own built-in validation passes, and the original (now-wrapped) demo function still pushes it into the real browser's own local HRUSERS afterward
+ - setHrRole() saves the real, pre-seeded non-owner HRUSERS[1] (cw.access@test.com) via the real route, resending its unchanged name/active alongside the new permission (full-triple convention)
+ - toggleHr() disables the same real record via the real route, resending its just-changed permission unchanged rather than resetting it back to the seeded default
 ```
 
 ## check-workflow-v2-phase4-ui.js
