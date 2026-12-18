@@ -496,7 +496,11 @@ wfDrawer.addEventListener('click', (e) => {
   // this is gated twice over, unchanged from before.
   if (btn.dataset.view === 'attendancePayroll') {
     closeDrawer();
-    window.location.href = '/api/attendance/console-preview';
+    // Live base-path incident (2026-12) - basePath.js's runtime shim
+    // patches fetch/XHR/window.open, but never a plain location.href
+    // assignment; same explicit (window.__APP_BASE__||'') pattern as the
+    // interview-panel links above and attendx-login.js's own HOME_URL.
+    window.location.href = (window.__APP_BASE__ || '') + '/api/attendance/console-preview';
     return;
   }
   // A drawer pick is always a fresh top-level entry point - its own back

@@ -1184,7 +1184,13 @@ router.get('/console-preview', async (req, res) => {
   // exists to prevent everywhere else. no-store so the document itself
   // is always refetched, same as server.js's own sendNoStore().
   res.set('Cache-Control', 'no-store, must-revalidate');
-  basePath.sendHtml(req, res, require('path').join(__dirname, 'views', 'attendance-payroll-console.html'), assetVersions.rewriteAssetVersions);
+  // console-phase2-guard.js's own version is loaded via a JS `.src =`
+  // property write (inline <script>), not an HTML attribute - invisible to
+  // rewriteAssetVersions' attribute regex, same gap as the base-path fix
+  // right above. Template the real content hash in before that regex runs.
+  basePath.sendHtml(req, res, require('path').join(__dirname, 'views', 'attendance-payroll-console.html'), (html) => assetVersions.rewriteAssetVersions(
+    html.replace('__CONSOLE_PHASE2_GUARD_V__', assetVersions.versionFor('attendx-demo/console-phase2-guard.js'))
+  ));
 });
 // Console WRITE bridge (direct instruction, 2026-12 - "console = demo
 // copy, apConsoleBridgeService + apConsoleBridgeWrite", superseding the

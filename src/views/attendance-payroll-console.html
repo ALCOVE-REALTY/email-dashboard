@@ -61,9 +61,18 @@
        touches an engine function body). -->
   <script>
     (function () {
+      // Live base-path incident (2026-12): a plain `.src = '/...'`
+      // assignment here is a JS property write inside an inline <script>,
+      // not an HTML attribute in the markup and not a fetch/XHR/
+      // window.open call - basePath.js's withBasePath() attribute-rewriter
+      // and runtime shim can touch neither, so this always requested the
+      // domain root instead of the platform's /p/<slug>/ prefix. Same
+      // explicit (window.__APP_BASE__||'') pattern as attendx-login.js's
+      // own HOME_URL.
+      var BASE = window.__APP_BASE__ || '';
       var s = document.createElement('script');
-      s.src = '/api/attendance/console-engine.js';
-      s.onerror = function () { document.body.innerHTML = '<div style="padding:24px;font-family:sans-serif">Could not load the Attendance & Payroll console - check your WI login/section access.</div>'; };
+      s.src = BASE + '/api/attendance/console-engine.js';
+      s.onerror = function () { document.body.innerHTML = '<div style="padding:24px;font-family:sans-serif">Could not load the Attendance & Payroll console - check your WI login/section access.<br><small>(failed to load ' + s.src + ')</small></div>'; };
       s.onload = function () {
         // Phase 2 guard (hides Payroll Run - no write-bridge for it yet,
         // see console-phase2-guard.js's own header) must run before the
@@ -74,11 +83,11 @@
         // the SAME chain onload would have, instead of leaving it stuck.
         var w = function () {
           var wr = document.createElement('script');
-          wr.src = '/api/attendance/console-bridge-write.js';
+          wr.src = BASE + '/api/attendance/console-bridge-write.js';
           document.body.appendChild(wr);
         };
         var g = document.createElement('script');
-        g.src = '/attendx-demo/console-phase2-guard.js?v=1';
+        g.src = BASE + '/attendx-demo/console-phase2-guard.js?v=__CONSOLE_PHASE2_GUARD_V__';
         g.onload = w;
         g.onerror = w;
         document.body.appendChild(g);

@@ -329,7 +329,7 @@ function demoBtn(){return POLICY.demoMode&&FACES[ME]?`<button class="btn sm" sty
 // server-side (same endpoint/shape as public/js/attendx.js's own doLogout)
 // and returns to the login shell - never just a client-side state reset.
 function essProfileAuthBtn(){return POLICY.demoMode?`<button class="btn sm" onclick="signInSheet()">Demo sign-in</button>`:`<button class="btn sm" onclick="essLogout()">Logout</button>`}
-function essLogout(){fetch('/api/attendx/auth/logout',{method:'POST'}).catch(()=>{}).then(()=>{location.href='/attendx'})}
+function essLogout(){fetch('/api/attendx/auth/logout',{method:'POST'}).catch(()=>{}).then(()=>{location.href=(window.__APP_BASE__||'')+'/attendx'})}
 function demoFace(){if(!CAM.pos){const s0=SITES[0];CAM.pos={lat:s0.lat,lng:s0.lng,acc:10,dist:0,inside:true,wfh:false,mode:'OFFICE',allowed:true,odaId:null,duty:null,site:s0.n+' (demo location)'};fStep('fs3','ok')}CAM.match={d:.32,score:fScore(.32),ms:640,demo:true};CAM.live.ok=true;fStep('fs1','ok');fStep('fs2','ok');tryAutoPunch()}
 function camFail(m){const st=$('#camst');if(st){st.textContent=m;st.className='camst bad'}}
 async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst');if(!CAM.loop||!v){return}
@@ -490,7 +490,7 @@ async function confirmPunch(){if(!CAM.match||!CAM.pos)return;const m=CAM.match;
   nonce};
  CAM.tries=(CAM.tries||0)+1;
  let result;
- try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(res.status===401){location.href='/attendx?reason=device-reset';return}result=await res.json()}
+ try{const res=await fetch('/api/attendx/punch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(res.status===401){location.href=(window.__APP_BASE__||'')+'/attendx?reason=device-reset';return}result=await res.json()}
  catch(e){result={ok:false,error:'Could not reach the server — check connection and retry.'}}
  pMark('serverResponse');pReport();
  debugServerNote(result);
@@ -1387,7 +1387,7 @@ async function arFetchInner(){const res=await fetch('/api/attendance/reports/att
 function arFetch(){S.ar.loading=true;S.ar.error=null;render();arFetchInner().catch(e=>{S.ar.loading=false;S.ar.error=(e&&e.message)||'Could not load the attendance report';render()})}
 function arSetView(v){S.ar.view=v;render()}
 function arExport(format,filetype){const p=arQueryParams();p.set('format',format);p.set('filetype',filetype);
- const a=document.createElement('a');a.href='/api/attendance/reports/attendance-summary/export?'+p.toString();a.download='';document.body.appendChild(a);a.click();a.remove();toast('Export started')}
+ const a=document.createElement('a');a.href=(window.__APP_BASE__||'')+'/api/attendance/reports/attendance-summary/export?'+p.toString();a.download='';document.body.appendChild(a);a.click();a.remove();toast('Export started')}
 function arEmpPick(){S.arpTmp=S.ar.emps.slice();S.arpQ='';S.arpD='All';openM(`<div class="hd" style="margin-bottom:6px"><h3 style="margin:0;color:var(--navy)">Select employees</h3><span class="c teal" id="arpCnt"></span></div>
  <div class="row" style="gap:8px;flex-wrap:nowrap">${empSearchBar('arpQ',S.arpQ,'Search name or ID…','S.arpQ=this.value;arEmpList()')}<select class="inp" style="width:auto" onchange="S.arpD=this.value;arEmpList()"><option value="All">All depts</option>${[...new Set(AR_EMPLOYEES.map(e=>e.department).filter(Boolean))].sort().map(d=>`<option>${d}</option>`).join('')}</select></div>
  <div class="row" style="justify-content:space-between;margin:8px 2px"><label style="font-size:13px;cursor:pointer"><input type="checkbox" id="arpAll" onchange="arEmpAll(this.checked)"> Select all shown</label><a class="muted" style="cursor:pointer;font-size:12.5px" onclick="S.arpTmp=[];arEmpList()">Clear</a></div>

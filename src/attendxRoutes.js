@@ -23,6 +23,8 @@ const hodService = require('./attendancePayroll/hodService');
 const attemptNonceService = require('./attendancePayroll/attemptNonceService');
 const fs = require('fs');
 const path = require('path');
+const basePath = require('./basePath');
+const assetVersions = require('./assetVersions');
 
 // ---------------- "Copy, don't rebuild" bridge (your own direct
 // instruction) - the demo's own HTML/CSS/JS, served unchanged, with only
@@ -53,10 +55,18 @@ router.get('/app', async (req, res) => {
   // (version-stamped script src below) actually reaches the page.
   res.set('Cache-Control', 'no-store');
   const isMobileDevice = MOBILE_USER_AGENT.test(req.headers['user-agent'] || '');
+  // Live base-path incident (2026-12): both pages were served via a plain
+  // res.sendFile, which never runs basePath.js's withBasePath() - so
+  // window.__APP_BASE__ was never set on the real employee app page and
+  // its <script src="/..."> / <link href="/..."> markup never got the
+  // platform's /p/<slug>/ prefix, only the raw root path. Same class of
+  // bug as the console-preview fix (2be2b93) - route through
+  // basePath.sendHtml instead, same as every other HTML page this app
+  // serves.
   if (req.query.embedded === '1' || isMobileDevice) {
-    return res.sendFile(path.join(__dirname, 'views', 'attendx-demo.html'));
+    return basePath.sendHtml(req, res, path.join(__dirname, 'views', 'attendx-demo.html'), assetVersions.rewriteAssetVersions);
   }
-  res.sendFile(path.join(__dirname, 'views', 'attendx-shell.html'));
+  basePath.sendHtml(req, res, path.join(__dirname, 'views', 'attendx-shell.html'), assetVersions.rewriteAssetVersions);
 });
 router.get('/demo-engine.js', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   try {

@@ -53,20 +53,26 @@
        itself never had a real login flow at all). -->
   <script>
     (function () {
+      // Live base-path incident (2026-12) - a `.src =`/`location.href =`
+      // JS property write inside an inline <script> is invisible to both
+      // basePath.js's HTML-attribute rewriter and its fetch/XHR/
+      // window.open shim; explicit (window.__APP_BASE__||'') prefix here,
+      // same pattern as attendx-login.js's own HOME_URL.
+      var BASE = window.__APP_BASE__ || '';
       var s = document.createElement('script');
       // FACE PUNCH BUG FIX (2026-12) - the route itself already sends
       // Cache-Control: no-store, but a per-load version query guarantees
       // a fresh network fetch regardless of any intermediate cache
       // (iframe/proxy/older browser) that ignores that header.
-      s.src = '/api/attendx/demo-engine.js?v=' + Date.now();
-      s.onerror = function () { window.location.href = '/attendx?reason=device-reset'; };
+      s.src = BASE + '/api/attendx/demo-engine.js?v=' + Date.now();
+      s.onerror = function () { window.location.href = BASE + '/attendx?reason=device-reset'; };
       s.onload = function () {
         // WRITE direction (rule C.6) - loaded only after the engine
         // script above has already run once, so every global it wraps
         // already exists. Never touches a single engine function body -
         // see apBridgeWrite.js's own header.
         var w = document.createElement('script');
-        w.src = '/api/attendx/bridge-write.js';
+        w.src = BASE + '/api/attendx/bridge-write.js';
         document.body.appendChild(w);
       };
       document.body.appendChild(s);
