@@ -261,15 +261,114 @@
     if (webOtpAbort) { try { webOtpAbort.abort(); } catch (err) { /* ignore */ } webOtpAbort = null; }
   }
 
-  // ---------------- Success -> real Home (slide-up, then load) ----------------
+  // ---------------- Success -> real Home (slide-up, then load - NO full
+  // reload) ----------------
+  // ESS LIVE POLISH item 2 (2026-12, root cause + fix - see final report for
+  // the full writeup). Root cause of the old "12-15s blank screen showing
+  // Dashboard/Arindam Saha" complaint: `location.replace(HOME_URL)` was a
+  // full top-level navigation - the browser tears down this whole page/JS
+  // context and starts a brand-new document from scratch (new HTML parse,
+  // new CSS/font fetches, a fresh GET of the per-employee templated
+  // /api/attendx/demo-engine.js, which used to run ~10 independent Sheets/
+  // SQL/KV calls one after another - see apBridgeService.js's own PERF FIX
+  // comment, that part is fixed there) - and attendx-demo.html's own static
+  // body shell (src/views/attendx-demo.html) hardcodes literal "Dashboard"/
+  // "AS"/"Arindam Saha" placeholder markup that sits on screen for the
+  // ENTIRE duration of that reload, until demo-engine.js finishes loading
+  // and overwrites it.
+  //
+  // Fix: Home's own page (/api/attendx/app) is loaded in a same-origin
+  // iframe INSIDE this already-existing slide-up panel instead of a
+  // top-level navigation - demo-engine.js/apBridgeService.js are completely
+  // unchanged (a direct link/bookmark to /api/attendx/app still works
+  // exactly as before, full page and all, as a safety-net fallback path
+  // below). A themed skeleton (real "Alcove AttendX" header + the real
+  // signed-in user's own initials once known via a fast /api/attendx/me
+  // call - never a demo name, never the word "Dashboard") fills the panel
+  // first; the iframe only fades in once Home's own page confirms (via the
+  // browser's own `load` event on the iframe - fires once that whole
+  // document, including its inline bootstrap script's synchronous
+  // demo-engine.js fetch+exec, is done) that it has actually rendered -
+  // never before. A generous timeout falls back to the OLD, always-correct
+  // full navigation so a genuine failure can never leave anyone stuck.
+  const HOME_READY_TIMEOUT_MS = 8000;
+  let homeFrame = null, homeReadyTimer = null;
+  function markHomeReady() {
+    const home = $('axlHome');
+    if (!home || home.classList.contains('ready')) return;
+    clearTimeout(homeReadyTimer);
+    home.classList.add('ready');
+  }
+  // Home's own iframe navigating itself BACK to the sign-in route (its
+  // existing essLogout()/401-device-reset handlers already do a plain
+  // `location.href='/attendx...'` from inside that iframe, completely
+  // unchanged) - caught here from the parent so the return trip gets the
+  // SAME smooth transition too, never a parent-level reload. Every other
+  // `load` event (the initial real Home load) is a no-op here - its own
+  // path never ends in "/attendx".
+  function onHomeFrameLoad() {
+    if (!homeFrame) return;
+    markHomeReady(); // the very first load already means Home rendered
+    let path = null;
+    try { path = homeFrame.contentWindow.location.pathname; } catch (err) { return; }
+    if (path && path.endsWith('/attendx')) returnToSignIn();
+  }
+  function returnToSignIn() {
+    const home = $('axlHome');
+    if (!home) return;
+    clearTimeout(homeReadyTimer);
+    home.classList.remove('show', 'ready');
+    home.innerHTML = '';
+    homeFrame = null;
+    // Re-runs the exact same "why was I signed out" check the page already
+    // does on a fresh load (checkSession() below) - same message, same
+    // showErr('m', ...) - just triggered from this new return path instead.
+    fetch('/api/attendx/me', { credentials: 'same-origin' }).then(async (res) => {
+      if (res.ok) { goHome(); return; } // still actually signed in - a race, just re-show Home
+      let data = {};
+      try { data = await res.json(); } catch (err) { data = {}; }
+      if (data.message) showErr('m', data.message);
+    }).catch(() => {});
+  }
+  const HOME_SKELETON_HTML = '<div class="ax-home-skel"><div class="ax-skel-head">Alcove <span>AttendX</span></div>'
+    + '<div class="ax-skel-row"><div class="ax-skel-av" id="axSkelAv"></div><div class="ax-skel-lines"><i class="w1"></i><i class="w2"></i></div></div>'
+    + '<div class="ax-skel-card"></div><div class="ax-skel-card"></div></div>';
   function goHome() {
     const home = $('axlHome');
+    home.classList.remove('ready');
+    home.innerHTML = HOME_SKELETON_HTML;
     home.classList.add('show');
-    // Slide-up first (the reference's .home transition: transform .6s), then
-    // load the real Home - navigating at once let a fast response swap the
-    // page mid-slide. No wait when the user asked for reduced motion.
+    // Fast, lightweight real-identity lookup (findEmployeeByCode only -
+    // never the heavy templated bridge) purely so the skeleton can show the
+    // REAL signed-in user's own initials/name while Home's own iframe is
+    // still loading - never a demo fixture name.
+    fetch('/api/attendx/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((me) => {
+      if (!me || !me.name) return;
+      const av = $('axSkelAv');
+      if (av) av.textContent = String(me.name).trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();
+    }).catch(() => {});
+    // PERF (2026-12) - Home's own load starts IMMEDIATELY, never delayed
+    // for the slide-up animation: unlike the old full-page navigation (
+    // where starting early could visibly swap the WHOLE screen mid-slide,
+    // the reason the original version of this function waited), the iframe
+    // is invisible (opacity:0) until `.ready` - starting its fetch while
+    // the slide is still animating costs nothing visually and saves the
+    // animation's own ~600ms off the real-Home-visible timing budget.
+    homeFrame = document.createElement('iframe');
+    homeFrame.title = 'AttendX';
+    homeFrame.setAttribute('allow', 'camera; geolocation');
+    homeFrame.addEventListener('load', onHomeFrameLoad);
+    home.appendChild(homeFrame);
+    clearTimeout(homeReadyTimer);
+    homeReadyTimer = setTimeout(() => location.replace(HOME_URL), HOME_READY_TIMEOUT_MS);
+    homeFrame.src = HOME_URL;
+    // The slide-up reveal itself (the reference's .home transition:
+    // transform .6s) still plays on its own clock - purely visual, no
+    // longer gating when Home's own data starts loading. No wait when the
+    // user asked for reduced motion.
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    setTimeout(() => location.replace(HOME_URL), reduce ? 0 : 600);
+    if (reduce) home.classList.add('show');
+    else setTimeout(() => home.classList.add('show'), 0);
   }
 
   // ---------------- HR one-time code (existing fallback) ----------------
@@ -308,7 +407,17 @@
   (async function checkSession() {
     try {
       const res = await fetch('/api/attendx/me', { credentials: 'same-origin' });
-      if (res.ok) { location.replace(HOME_URL); return; }
+      if (res.ok) {
+        // Already signed in (e.g. reopening the app) - same SPA path as a
+        // fresh OTP verify (direct instruction, 2026-12): straight into
+        // Home's skeleton+iframe, never the old full top-level reload -
+        // this re-open path hit the exact same 12-15s/demo-placeholder bug
+        // just as often as a fresh sign-in did, since most app opens find
+        // an existing session rather than needing a fresh OTP.
+        root.classList.remove('axl-pending');
+        goHome();
+        return;
+      }
       let data = {};
       try { data = await res.json(); } catch (err) { data = {}; }
       reveal(data.message || null);

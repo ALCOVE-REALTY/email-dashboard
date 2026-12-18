@@ -29,7 +29,14 @@ function dl(name,rows){const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g
 /* ================= MASTER DATA ================= */
 const REALNOW=new Date();const TODAY=(()=>{const d=new Date(REALNOW.getFullYear(),REALNOW.getMonth(),REALNOW.getDate());return d>=new Date(2026,9,25)?d:new Date(2026,11,2)})();
 const APP='ess';let ME=(()=>{try{return localStorage.getItem('attendx_me')||'ALC1042'}catch(_){return 'ALC1042'}})();const MGR='ALC1001';
-let POLICY={faceTh:0.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true};
+// ESS LIVE POLISH item 4 (2026-12, Owner decision #2) - photoEnabled: a
+// real feature flag (AP_ESS_PROFILE_PHOTO_ENABLED, bridged server-side,
+// off by default like this raw literal's own value) gating the WHOLE
+// profile-photo feature - the localStorage stand-in below AND the real
+// storage - out of the live build until the Owner explicitly turns it on.
+// Read only by avatarInnerHTML()/essMore()/the header avatar's own
+// onclick+title below - never by any face-verification code.
+let POLICY={faceTh:0.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true,photoEnabled:false};
 /* pay cycles 25th → 24th, generated up to the cycle that contains today (rolls over automatically on the 25th) */
 const CYCLES=(()=>{const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];const fixed={'2026-09':3,'2026-10':4,'2026-11':1,'2026-12':2};const out=[];let n=5;
  const last=TODAY>new Date(2026,10,25)?TODAY:new Date(2026,10,25);for(let c=new Date(2026,7,25);c<=last;c=new Date(c.getFullYear(),c.getMonth()+1,25)){const e=new Date(c.getFullYear(),c.getMonth()+1,24);const key=e.getFullYear()+'-'+String(e.getMonth()+1).padStart(2,'0');
@@ -93,9 +100,22 @@ let LEAVES=[
  {id:16,emp:'ALC1057',type:'WFH',ses:'h1',from:'2026-12-09',to:'2026-12-09',days:0.5,reason:'Child\'s school PTM in the morning',plan:'Customer follow-up calls (12 leads)',status:'Pending',applied:'2026-12-03',trail:[tr('Applied','Priyanka Das','03 Dec')]},
  {id:12,emp:'ALC1113',type:'BL',ses:'full',from:'2026-11-04',to:'2026-11-05',days:2,reason:'Father passed away',status:'Approved',applied:'2026-11-06',trail:[tr('Applied','Rakesh Shaw','06 Nov'),tr('Approved','Rajarshi Basu','06 Nov')]}];
 let REGS=[];
-let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'owner@yourcompany.example'}catch(_){return 'owner@yourcompany.example'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24',site:'All'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}},hov:{q:''},hodDeptQ:'',sa:{dept:'All',pol:'All',sel:{}},la:{dept:'All',sel:{}},laMode:'add',oda:{dept:'All',sel:{},formOpen:false},ar:{dept:'All',site:'All',emps:[],view:'daily',loading:false,error:null},lgr:{dept:'All',emps:[],loading:false,error:null}};
+let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'owner@yourcompany.example'}catch(_){return 'owner@yourcompany.example'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',
+ // ESS LIVE POLISH item 6 (2026-12) - the default cycle must be the one that
+ // genuinely CONTAINS today's real date (cycleOf matches TODAY against each
+ // cycle's own [start,end] range), never a fixed "second-to-last" array
+ // index (CYCLES[CYCLES.length-2] was off by one - always the cycle BEFORE
+ // the real current one, found live: "Nov 2026" shown while the real
+ // current cycle was already "Dec 2026").
+ cycle:cycleOf(ymd(TODAY)),payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24',site:'All'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}},hov:{q:''},hodDeptQ:'',sa:{dept:'All',pol:'All',sel:{}},la:{dept:'All',sel:{}},laMode:'add',oda:{dept:'All',sel:{},formOpen:false},ar:{dept:'All',site:'All',emps:[],view:'daily',loading:false,error:null},lgr:{dept:'All',emps:[],loading:false,error:null}};
 const nowT=()=>{const d=new Date();return '02 Dec 2026 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
-const UNAME={emp:'Arindam Saha',mgr:'Rajarshi Basu',hr:'HR Admin'};
+// ESS LIVE POLISH item 2 static guard (2026-12) - removed: a `const
+// UNAME={emp:...}` object was dead code (zero reads anywhere in this
+// file) left over from the demo fixture, carrying ME's own seed name.
+// Found by this item's own static guard test: it was the one place that
+// name survived apBridgeService's real-data substitution, since nothing
+// ever substitutes an unused constant. Deleting it removes that residual
+// risk for free - no behaviour change, since nothing read it.
 /* ---------- LIVE PUNCH ENGINE (tamper-proof) ---------- */
 let SITES=[{n:'The Curve (54 Chowringhee)',lat:22.5517,lng:88.3516,r:150},{n:'Duets (Ballygunge)',lat:22.5270,lng:88.3650,r:150},{n:'SRM (Serampore)',lat:22.7520,lng:88.3420,r:200},{n:'Triveni Mall (Plot A)',lat:22.7445,lng:88.3290,r:250},{n:'Sangam B (Plot B)',lat:22.7460,lng:88.3310,r:250}];
 try{const sv=JSON.parse(localStorage.getItem('attendx_sites')||'null');if(Array.isArray(sv)&&sv.length)SITES=sv}catch(_){}
@@ -1187,25 +1207,105 @@ function dayRow(d,actions){const col=SC[d.status];const dt=pd(d.date);
  ${actions&&actionsFor(d).length?`<div class="row" style="margin-top:6px" onclick="event.stopPropagation()">${actBtns(d)}</div>`:''}</div><div class="code" style="color:${col}">${CODE(d)}</div></div>`}
 function applySheet(){const nx=todayState().next;const it=[...(nx?[['🙂',(nx==='IN'?'Check-in':'Check-out')+' (face match + GPS)',`punchSheet('${nx}')`,'Current time & location auto-captured']]:[]),['✈','Leave Application',"reqGo('leave')",'Normal / Special · full or half day'],['🏠','Work From Home',"reqGo('wfh')",'Full / half day · live-photo punch still required'],['🧭','Outdoor Access',"odrForm()",'Request HR to enable outdoor-duty attendance']];
  openM(`<h3 style="margin:0 0 6px;color:var(--navy)">Punch / Apply</h3><div class="sheetlist">${it.map(x=>`<a onclick="closeM();${x[2]}"><i>${x[0]}</i><div>${x[1]}<small>${x[3]}</small></div></a>`).join('')}</div>`)}
+// ESS LIVE POLISH item 4 (2026-12, direct instruction) - profile photo.
+// STORAGE IS NOT YET DECIDED (see the final report's storage plan) - no
+// server endpoint exists yet, so this is a CLIENT-SIDE-ONLY, TEMPORARY
+// stand-in wired to localStorage purely so the UI can be demoed/reviewed
+// before that decision is made. Completely separate from FACES/face-match
+// data: a different store/key, read only by avatarInnerHTML() below for
+// plain display - never passed to, or read by, any face-verification code.
+const ESS_PHOTO_KEY=id=>'attendx_photo_v1_'+id;
+function essPhotoGet(id){try{return localStorage.getItem(ESS_PHOTO_KEY(id))||null}catch(_){return null}}
+function essPhotoSet(id,dataUrl){try{if(dataUrl)localStorage.setItem(ESS_PHOTO_KEY(id),dataUrl);else localStorage.removeItem(ESS_PHOTO_KEY(id))}catch(_){/* ignore (private mode / quota) */}}
+// Drop-in replacement for the inner content of any `<div class="av ...">`
+// avatar circle - shows the real photo (once one exists for that id)
+// instead of the initials, everywhere an employee's avatar is shown.
+// ESS LIVE POLISH item 4 (2026-12, Owner decision #2) - gated on
+// POLICY.photoEnabled FIRST: when the feature flag is off, this always
+// returns plain initials regardless of any stored photo (localStorage
+// stand-in OR, once wired, a real fetched one) - a single choke point so
+// every call site (header, essMore, V.reportees) collapses back to the
+// exact original initials-only markup with zero other changes needed.
+function avatarInnerHTML(id,name){if(!POLICY.photoEnabled)return ini(name);const p=essPhotoGet(id);return p?`<img src="${p}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block">`:ini(name)}
+let _essPhotoPending=null;
+function essPhotoSheet(){const e=emp(ME);const has=!!essPhotoGet(e.id);
+ openM(`<h3 style="margin:0 0 10px;color:var(--navy)">Profile photo</h3>
+ <div class="sheetlist"><a onclick="essPhotoPick()"><i>🖼️</i><div>Choose from gallery</div></a>${has?`<a onclick="essPhotoRemove()"><i>🗑️</i><div>Remove photo</div></a>`:''}</div>
+ <div class="muted" style="font-size:11.5px;margin-top:10px">Temporary: stored on this device only for now, pending a storage decision - never used for face verification.</div>`)}
+function essPhotoRemove(){essPhotoSet(ME,null);closeM();render();toast('Photo removed')}
+function essPhotoPick(){const inp=document.createElement('input');inp.type='file';inp.accept='image/*';
+ inp.onchange=()=>{const f=inp.files&&inp.files[0];if(f)essPhotoCropSheet(f)};
+ inp.click()}
+// Circular crop/preview: center-crops to a square (cover-fit), draws it
+// down to a 256x256 canvas, then re-encodes as JPEG, stepping quality down
+// until the result is <=60KB (or a sensible quality floor) - client-side
+// compression per spec, no server round-trip.
+function essPhotoCropSheet(file){
+ const reader=new FileReader();
+ reader.onload=()=>{const img=new Image();
+  img.onload=()=>{const SIZE=256;const canvas=document.createElement('canvas');canvas.width=SIZE;canvas.height=SIZE;
+   const ctx=canvas.getContext('2d');const side=Math.min(img.naturalWidth,img.naturalHeight);
+   const sx=(img.naturalWidth-side)/2,sy=(img.naturalHeight-side)/2;
+   ctx.drawImage(img,sx,sy,side,side,0,0,SIZE,SIZE);
+   let q=0.85,dataUrl=canvas.toDataURL('image/jpeg',q);
+   while(dataUrl.length*0.75>60*1024&&q>0.3){q-=0.1;dataUrl=canvas.toDataURL('image/jpeg',q)}
+   _essPhotoPending=dataUrl;
+   openM(`<h3 style="margin:0 0 10px;color:var(--navy)">Preview</h3>
+    <div style="display:flex;justify-content:center;margin:12px 0"><img src="${dataUrl}" style="width:160px;height:160px;border-radius:50%;object-fit:cover;border:3px solid var(--card);box-shadow:var(--sh)"></div>
+    <div class="muted" style="font-size:11.5px;text-align:center;margin-bottom:12px">~${Math.round(dataUrl.length*0.75/1024)}KB · 256×256 JPEG</div>
+    <div class="row" style="justify-content:center;gap:10px"><button class="btn sm no" onclick="essPhotoSheet()">Cancel</button><button class="btn sm" onclick="essPhotoSave()">Save</button></div>`)};
+  img.src=reader.result};
+ reader.readAsDataURL(file)}
+function essPhotoSave(){if(_essPhotoPending){essPhotoSet(ME,_essPhotoPending);_essPhotoPending=null}closeM();render();toast('Photo updated')}
 function moreSheet(){if(APP==='ess')return essMore();const items=NAV.filter(navOK);const nm=APP==='console'?(hrUser()||{name:'?'}).name:emp(ME).name;
  openM(`<div class="row" style="flex-wrap:nowrap;margin-bottom:10px"><div class="av lg">${ini(nm)}</div><div style="flex:1"><b>${nm}</b><div class="muted" style="font-size:12px">${roleLine()}</div></div><button class="btn sm" onclick="signInSheet()">Demo sign-in</button></div>
  <label class="muted" style="font-size:12px;font-weight:600">Payroll cycle</label><select class="inp" style="margin:4px 0 8px" onchange="S.cycle=this.value;render()">${CYCLES.map(c=>`<option value="${c.key}" ${c.key===S.cycle?'selected':''}>${c.label}</option>`).join('')}</select>
  <div class="sheetlist">${items.map(n=>`<a onclick="closeM();go('${n.id}')"><i>${n.i}</i><div>${n.l}<small>${n.sub}</small></div></a>`).join('')}</div>`)}
+// ESS LIVE POLISH item 4 (2026-12, Owner decision #2) - the tappable
+// avatar + edit-pencil overlay only render when POLICY.photoEnabled is
+// true; otherwise this collapses back to the exact original (pre-item 4)
+// plain, non-interactive avatar markup.
 function essMore(){const e=emp(ME),a=asgOf(ME),w=wkShift(ME);const kv=(k,v)=>`<span>${k}</span><b>${v}</b>`;
- openM(`<div class="row" style="flex-wrap:nowrap;margin-bottom:12px"><div class="av lg">${ini(e.name)}</div><div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:12px">${e.desig}</div><div class="muted" style="font-size:11.5px">${roleLine()}</div></div></div>
+ const avB=POLICY.photoEnabled?`<div class="av lg" style="cursor:pointer;position:relative" onclick="essPhotoSheet()">${avatarInnerHTML(e.id,e.name)}<span style="position:absolute;right:-2px;bottom:-2px;background:var(--gold);color:var(--navy);border-radius:50%;width:18px;height:18px;display:grid;place-items:center;font-size:10px;border:2px solid var(--card)">✎</span></div>`:`<div class="av lg">${ini(e.name)}</div>`;
+ openM(`<div class="row" style="flex-wrap:nowrap;margin-bottom:12px">${avB}<div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:12px">${e.desig}</div><div class="muted" style="font-size:11.5px">${roleLine()}</div></div></div>
  <div class="kv">${kv('Employee ID',e.id)}${kv('Department',e.dept)}${kv('Company',e.co)}${kv('Work location',e.site)}${kv('Shift',GRP[a.grp].name+' · '+w.code+' ('+w.s+'–'+w.e+')')}${kv('Approver',approverOf(ME))}${kv('Face attendance',FACES[ME]&&!FACES[ME].demo?'Registered · '+fdy(FACES[ME].on):FACES[ME]?'Demo sample — ask HR to register':'Not registered — ask HR')}${kv('Date of joining',fdy(e.doj))}</div>
  <div class="row mt" style="justify-content:space-between"><button class="btn sm" onclick="closeM();go('org')">Reporting line</button>${essProfileAuthBtn()}</div>`)}
 function mList(arr){return arr.map(r=>`<div class="rqc"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-size:13px">${r.label}</b>${reqChip(r.status)}</div><div class="muted" style="font-size:12px">${fd(r.date)}${r.to&&r.to!==r.date?' – '+fd(r.to):''} · ${r.days} day(s) · ${r.reason}</div>${trailH(r.trail)}${r.status==='Pending'?`<div class="row mt" style="margin-top:8px"><button class="btn sm no" onclick="cancelReq('${r.k}','${r.id}')">Cancel</button></div>`:r.status==='Review'?`<div class="row" style="margin-top:8px"><button class="btn sm" onclick="resubmit('${r.k}','${r.id}')">Resubmit</button></div>`:''}</div>`).join('')||'<div class="muted">No requests yet</div>'}
-function insights(days,s,e){const out=[];const I=(ic,bg,col,t,d)=>`<div class="ins"><div class="ic" style="background:${bg};color:${col}">${ic}</div><div><b>${t}</b><div class="muted" style="font-size:12px">${d}</div></div></div>`;
+// ESS LIVE POLISH item 7 (2026-12) - I() grew an optional trailing onclick
+// (every existing call site keeps calling it with just 5 args, so this is
+// 100% backward compatible - no behaviour change for them). When present,
+// the whole card becomes tappable (cursor+onclick+a trailing chevron).
+function insights(days,s,e){const out=[];const I=(ic,bg,col,t,d,onclick)=>`<div class="ins"${onclick?` style="cursor:pointer" onclick="${onclick}"`:''}><div class="ic" style="background:${bg};color:${col}">${ic}</div><div style="flex:1"><b>${t}</b><div class="muted" style="font-size:12px">${d}</div></div>${onclick?'<div class="muted" style="align-self:center;font-size:17px">›</div>':''}</div>`;
  const w=wkShift(e.id);const base=w.maxIn||w.s;const wl=[0,0,0,0,0,0,0];days.forEach(d=>{if(d.late||d.grace)wl[d.dow]++});const wd=wl.indexOf(Math.max(...wl));const most=wl[wd]?' Most late days: <b>'+DOWF[wd]+'</b>.':'';
- if(w.lateAct==='HD'&&w.graceDays){const left=w.graceDays-s.graceUsed;out.push(I('⏰',left?'var(--warnl)':'var(--badl)',left?'#a86a00':'var(--bad)',`Grace used ${s.graceUsed} of ${w.graceDays} this cycle`,left?`${left} grace occasion(s) left (IN up to ${m2t(t2m(base)+w.graceMin)}). After that, IN after ${base} = Half Day.`:`No grace left — any IN after ${base} is a Half Day till the cycle ends.`))}
- else if(w.lateAct==='HD'&&s.late)out.push(I('⏰','var(--badl)','var(--bad)',`${s.late} Half Day(s) for late IN`,`IN after ${m2t(t2m(base)+(w.graceMin||0))} is a Half Day.${most}`));
+ // "Grace used X of Y" - only for a shift that genuinely HAS a grace window
+ // (w.graceDays>0, read from the real assigned shift's own policy via
+ // wkShift() - never a hardcoded "if HO" check). Now clickable -> a sheet
+ // of which dates grace was used (date, check-in time, minutes of grace).
+ if(w.lateAct==='HD'&&w.graceDays){const left=w.graceDays-s.graceUsed;out.push(I('⏰',left?'var(--warnl)':'var(--badl)',left?'#a86a00':'var(--bad)',`Grace used ${s.graceUsed} of ${w.graceDays} this cycle`,(left?`${left} grace occasion(s) left (IN up to ${m2t(t2m(base)+w.graceMin)}). After that, IN after ${base} = Half Day.`:`No grace left — any IN after ${base} is a Half Day till the cycle ends.`)+' Tap for dates.','graceUsedSheet()'))}
+ // "Late X this cycle" - shown for ANY HD-type late day this cycle,
+ // independent of the grace card above (not an else-if any more): a
+ // no-grace shift (e.g. Site) shows ONLY this; a shift WITH grace (e.g. HO)
+ // gets this TOO whenever it actually went late beyond its own grace
+ // window, not just the grace-used count. Clickable -> a sheet of which
+ // dates were late (date, check-in time, minutes late).
+ if(w.lateAct==='HD'&&s.late)out.push(I('⏰','var(--badl)','var(--bad)',`Late ${s.late} this cycle`,`IN after ${m2t(t2m(base)+(w.graceMin||0))} is a Half Day.${most} Tap for dates.`,'lateDaysSheet()'));
  if(w.lateAct==='MARK'){const n=s.latePer||w.G.latePer;out.push(I('⏰','var(--badl)','var(--bad)',`${s.lateMarks} late mark(s)${n?' → '+s.lateDed+' day(s) Absent':''}`,`${n?(n-s.lateMarks%n)+' more late mark(s) adds 1 more Absent day. ':''}IN by ${m2t(w.lateAfter)} to avoid a mark.${most}`))}
  if(s.avgIn!=null&&w.maxIn){const buf=w.lateAfter-s.avgIn;out.push(I('🕘','var(--infol)','var(--info)',`Average in-time ${m2t(s.avgIn)}`,buf>0?`Flexi IN window closes at ${m2t(w.lateAfter)} — your average leaves ~${Math.round(buf)} min buffer. Remember OUT = IN + ${w.req}h.`:`Average is after ${m2t(w.lateAfter)} — those days become Half Day.`))}
- if(s.lop)out.push(I('₹','var(--warnl)','#a86a00',`LOP ${r1(s.lop)} day(s)${POLICY.payrollReady?' ≈ '+inr(e.gross/s.total*s.lop):''}`,`${s.A} absent · ${s.MP} single punch · ${s.HD} half day${s.lateDed?' · '+s.lateDed+' late-mark deduction':''}${s.coAdj?' · '+s.coAdj+' adjusted with Comp-off':''}.`));
+ // LOP card removed entirely (direct instruction, 2026-12).
  const b=balances(e.id);if(b.CO.avail||b.CO.pendAp){const soon=b.CO.L.cr.filter(c=>c.st==='Approved'&&c.rem>0&&c.exp>=ymd(TODAY)).sort((a,c)=>a.exp.localeCompare(c.exp))[0];out.push(I('🔁','var(--purl)','var(--pur)',`Comp-off: ${b.CO.avail} available${b.CO.pendAp?' · '+b.CO.pendAp+' awaiting HOD':''}`,soon?`Earliest expiry ${fdy(soon.exp)} — use it before then, it lapses after.`:'Credits are added automatically after HOD approval.'))}
- out.push(I('⌛','var(--teal-l)','var(--teal)',`Avg work hours ${hm(s.avgH)}`,`${w.code} needs ${w.req}h for a full day${w.G.days.filter((c,ix)=>c!==w.code&&SH[c]&&!SH[c].off).length?' (other roster days may differ — see Shift)':''}.`));
+ // "Avg working hours X · shift needs Y" - compares against THIS employee's
+ // own assigned shift's real required hours (w.req, from the shift's own
+ // policy via wkShift() - never a hardcoded "HO needs 8h30m" literal).
+ out.push(I('⌛','var(--teal-l)','var(--teal)',`Avg working hours ${hm(s.avgH)} · shift needs ${w.req}h`,`${w.code} needs ${w.req}h for a full day${w.G.days.filter((c,ix)=>c!==w.code&&SH[c]&&!SH[c].off).length?' (other roster days may differ — see Shift)':''}.`));
  return out}
+// ESS LIVE POLISH item 7 (2026-12) - grace/late detail sheets. Re-reads the
+// SAME current-cycle days + shift insights() itself reads from (getDays/
+// wkShift - never a second, drifting copy of the attendance/shift data),
+// so a tap always matches exactly what the card above just said.
+function graceLateSheetRows(filterFn){const w=wkShift(ME),base=t2m(w.maxIn||w.s);return getDays(ME).filter(filterFn).map(d=>({date:d.date,inM:d.inM,mins:Math.max(0,Math.round((d.inM||0)-base))}))}
+function graceLateSheetHtml(title,rows,unit){return `<h3 style="margin:0 0 4px;color:var(--navy)">${title}</h3><div class="sub">Date, check-in time and ${unit} minutes</div>${rows.length?rows.map(r=>`<div class="dayc"><div class="mid"><b>${fdy(r.date)}</b><div class="muted" style="font-size:12px">IN ${m2t(r.inM)} · ${r.mins} min ${unit}</div></div></div>`).join(''):`<div class="muted">No ${unit} days this cycle</div>`}`}
+function graceUsedSheet(){openM(graceLateSheetHtml('Grace used this cycle',graceLateSheetRows(d=>d.grace),'grace'))}
+function lateDaysSheet(){openM(graceLateSheetHtml('Late this cycle',graceLateSheetRows(d=>d.late&&!d.lateMark),'late'))}
 
 V.attendance=()=>{const days=getDays(ME),s=summ(days);const rows=days.filter(d=>S.attF==='all'||(S.attF==='late'&&(d.late||d.grace))||(S.attF==='exc'&&['MP','A','HD'].includes(d.status))||(S.attF==='ot'&&(d.ot||d.co)));
  const segF=`<div class="seg">${[['all','All'],['late','Late'],['exc','Exceptions'],['ot','OT / CO']].map(f=>`<button class="${S.attF===f[0]?'on':''}" onclick="S.attF='${f[0]}';render()">${f[1]}</button>`).join('')}</div>`;
@@ -1333,7 +1433,7 @@ V.team=()=>{const team=S.role==='hr'?EMPS:myTeam();const R=allReq();
 
 V.reportees=()=>{const team=S.role==='hr'?EMPS:myTeam();
  return `<div class="note mb">Reportee Attendance Report — ${cyc().label}. Tap a card for that person's periodic attendance card.</div><div class="grid g3">${team.map(e=>{const dd=getDays(e.id),s=summ(dd);const last=dd.filter(d=>d.date<=ymd(TODAY)).slice(-2).reverse();
-  return `<div class="card" style="cursor:pointer" onclick="S.cardEmp='${e.id}';go('card')"><div class="row" style="flex-wrap:nowrap"><div class="av lg">${ini(e.name)}</div><div style="min-width:0"><b>${e.name}</b><div class="muted" style="font-size:12px">${e.id} · ${e.desig}</div><div class="muted" style="font-size:11.5px">${e.dept} · OU ${e.ou}</div></div></div>
+  return `<div class="card" style="cursor:pointer" onclick="S.cardEmp='${e.id}';go('card')"><div class="row" style="flex-wrap:nowrap"><div class="av lg">${avatarInnerHTML(e.id,e.name)}</div><div style="min-width:0"><b>${e.name}</b><div class="muted" style="font-size:12px">${e.id} · ${e.desig}</div><div class="muted" style="font-size:11.5px">${e.dept} · OU ${e.ou}</div></div></div>
   <div class="grid g4 mt" style="gap:6px">${[['Present',s.P+s.IN,'var(--ok)'],['Absent',s.A,'var(--bad)'],['Week off',s.WO,'#7b8696'],["Holiday's",s.H,'#9a7a00'],['Leave',s.L,'var(--info)'],[s.lateMarks?'Late mk':'Late',s.lateMarks||s.late,'var(--bad)'],['Comp-off',s.co,'var(--pur)'],['Work hrs',Math.round(s.hSum),'var(--navy)']].map(k=>`<div style="text-align:center;background:#f7f9fc;border-radius:8px;padding:6px 2px"><b style="font-size:16px;color:${k[2]}">${k[1]}</b><div class="muted" style="font-size:10.5px">${k[0]}</div></div>`).join('')}</div>
   <div class="mt" style="font-size:12px">${last.map(d=>`<div class="row" style="justify-content:space-between;border-top:1px dashed var(--line);padding-top:5px;margin-top:5px"><span>${DOW[d.dow]}, ${fd(d.date)}</span><span class="muted">${m2t(d.inM)} – ${d.outM!=null?m2t(d.outM):'--:--'}</span><b style="color:${SC[d.status]}">${CODE(d)}</b></div>`).join('')}</div></div>`}).join('')}</div>`};
 
@@ -2321,16 +2421,40 @@ function render(){
  $('#nav').innerHTML=h;const cur=noAcc?{l:'Attendance & Payroll',sub:''}:NAV.find(n=>n.id===S.view);
  $('#title').innerHTML=`${(isM()&&(S.view==='dashboard'))?'Alcove <span class="g">AttendX</span>':cur.l}<small>${roleLine()}</small>`;
  $('#cycleSel').style.display=APP==='ess'?'none':'';$('#cycleSel').innerHTML=CYCLES.map(c=>`<option value="${c.key}" ${c.key===S.cycle?'selected':''}>${c.label}</option>`).join('');
- const nm=APP==='console'?(hrUser()||{name:'?'}).name:emp(ME).name;$('#uname').textContent=nm;$('#urole').textContent=APP==='console'?((hrUser()||{}).email||S.hrEmail):ME+' · '+emp(ME).dept;$('#uav').textContent=ini(nm);
+ const nm=APP==='console'?(hrUser()||{name:'?'}).name:emp(ME).name;$('#uname').textContent=nm;$('#urole').textContent=APP==='console'?((hrUser()||{}).email||S.hrEmail):ME+' · '+emp(ME).dept;
+ // ESS LIVE POLISH item 4 (2026-12) - header avatar shows the real photo
+ // (once one is set) instead of initials, ESS only; console is unchanged.
+ $('#uav').innerHTML=APP==='ess'?avatarInnerHTML(ME,nm):ini(nm);
  $('#view').innerHTML=noAcc?V.noaccess():(APP==='ess'&&['attendance','card','analytics','payslip','leave','reportees'].includes(S.view)?cycleBar():'')+V[S.view]();if(S.view==='leave')lvPrev();if(S.view==='access'&&$('#oprev'))odaPrev();
  const bn=APP==='console'?BN.hr.filter(x=>!x||x[0]==='more'||canSee(x[0])):BN[S.role];$('#bnav').innerHTML=noAcc?'':bn.map(x=>x?`<a data-v="${x[0]}" class="${S.view===x[0]||(x[0]==='more'&&!bn.some(y=>y&&y[0]===S.view))?'on':''}" onclick="${x[0]==='more'?'moreSheet()':`go('${x[0]}')`}"><i>${x[1]}</i>${x[2]}${x[0]==='team'&&pend?`<span class="bd">${pend}</span>`:''}${APP==='console'?(n=>n?`<span class="bd">${n}</span>`:'')(badgeN(x[0])):''}</a>`:`<div class="fabw"><button class="fab" onclick="${APP==='console'?'hrQuickSheet()':'applySheet()'}" aria-label="Actions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>`).join('')}
-const BN={emp:[['dashboard','<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V21H3z"/></svg>','Home'],['attendance','<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>','Attendance'],null,['leave','<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>','Leave/WFH'],['more','<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>','More']],
+/* ESS LIVE POLISH item 5 (2026-12) - bottom-nav icon size reverted to the
+   ORIGINAL 22x22 (all four, including Home - its own separate smaller size
+   is removed too) from before commit 68a2a54 shrank them to 19/20/20/20,
+   per direct instruction + git history (`git show 68a2a54`). No other
+   change on this line. */
+/* ESS LIVE POLISH item 8 (2026-12, direct instruction) - Home icon SHAPE
+   only, to match the manager panel's own Home icon (a simple house
+   outline). Only the <path> d-attribute below changed (M3 10.5 12 3l9
+   7.5V21H3z -> M3 11l9-8 9 8M5 10v10h14V10) - viewBox/width/height/fill/
+   stroke/stroke-width/stroke-linecap/stroke-linejoin/label ("Home") and
+   every other bottom-nav icon (Attendance/Leave-WFH/More) + the center
+   "+" FAB are all untouched. */
+const BN={emp:[['dashboard','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg>','Home'],['attendance','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>','Attendance'],null,['leave','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>','Leave/WFH'],['more','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>','More']],
  mgr:[['team','☷','Approvals'],['reportees','☺','Team'],null,['reports','⎙','Reports'],['more','☰','More']],
  hr:[['hrdash','⌂','Home'],['hrleave','✈','Leave'],null,['access','🧭','Outdoor'],['more','☰','More']]};
 const badgeN=id=>id==='hrleave'?LEAVES.filter(l=>l.type!=='WFH'&&isPend(l.status)).length:id==='hrwfh'?LEAVES.filter(l=>l.type==='WFH'&&isPend(l.status)).length:id==='access'?ODR.filter(r=>r.status==='Pending').length:id==='flaggedPunches'?SFACE_UNDER_REVIEW_COUNT:0;
 const badgeFor=id=>{const n=badgeN(id);return n?`<span class="badge">${n}</span>`:''};
 function setRole(r){if(r==='mgr'&&!hasMgr(ME)){toast('Manager access is not enabled for you');return}S.role=r;S.view={emp:'dashboard',mgr:'team'}[r];closeM();render();window.scrollTo(0,0);toast('Switched to '+{emp:'Employee',mgr:'Manager'}[r]+' view')}
-$('#uav').onclick=()=>{if(isM())moreSheet();else signInSheet()};document.querySelector('.chipu').style.cursor='pointer';document.querySelector('.chipu').title='Demo: sign in as another user';$('.chipu .nm').onclick=()=>signInSheet();
+// ESS LIVE POLISH item 4 (2026-12) - header avatar tap opens the profile-
+// photo sheet directly (ESS only); the full profile/more sheet (essMore)
+// stays reachable exactly as before via the bottom-nav "More" tab, so no
+// existing navigation path is removed. Console (HR demo) is unchanged.
+// ESS LIVE POLISH item 4 (2026-12, Owner decision #2) - added
+// &&POLICY.photoEnabled to both conditions below: with the flag off, ESS
+// collapses back to the exact original (pre-item 4) avatar-tap behaviour
+// (moreSheet() on mobile - isM() - exactly like every other role/APP, the
+// demo "sign in as another user" title on desktop).
+$('#uav').onclick=()=>{if(APP==='ess'&&POLICY.photoEnabled)essPhotoSheet();else if(isM())moreSheet();else signInSheet()};document.querySelector('.chipu').style.cursor='pointer';document.querySelector('.chipu').title=(APP==='ess'&&POLICY.photoEnabled)?'Change profile photo':'Demo: sign in as another user';$('.chipu .nm').onclick=()=>signInSheet();
 restore();if(!emp(ME))ME='ALC1042';
 if(APP==='console'){document.title='Workforce Intelligence · Attendance & Payroll';document.querySelector('.brand').innerHTML='<b>Workforce <span>Intelligence</span></b><small>Attendance & Payroll · HR control</small>';S.view='hub';S.role='hr'}
 else{document.title='AttendX · Alcove Employee App'}

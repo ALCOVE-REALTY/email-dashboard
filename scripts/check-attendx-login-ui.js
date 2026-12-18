@@ -94,6 +94,17 @@ async function main() {
     const el = document.getElementById(id);
     return !el.classList.contains('out-left') && !el.classList.contains('out-right');
   }).join(','));
+  // ESS LIVE POLISH item 2 (2026-12): success no longer does a full
+  // top-level navigation to Home - it loads Home in a same-origin iframe
+  // inside #axlHome and waits for that iframe's own `load` event (`.ready`
+  // class) instead of a URL change. Verifies the SPA fix directly: the
+  // page itself never navigates away from /attendx, AND the real Home
+  // content (mocked #realHome) actually rendered inside the iframe.
+  const waitForHomeReady = (page) => page.waitForSelector('#axlHome.ready', { state: 'attached' });
+  const homeFrameHasRealHome = (page) => {
+    const frame = page.frames().find((f) => /\/api\/attendx\/app/.test(f.url()));
+    return Boolean(frame) && frame.locator('#realHome').count().then((n) => n === 1);
+  };
 
   try {
     console.log('--- Screen 1 ---');
@@ -201,9 +212,10 @@ async function main() {
         const dt = new DataTransfer(); dt.setData('text', '12 34 56');
         first.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
       });
-      await page.waitForURL('**/api/attendx/app?embedded=1');
+      await waitForHomeReady(page);
       check('pasting "12 34 56" fills all 6 boxes and auto-submits "123456"', calls.verify.length === 2 && calls.verify[1].code === '123456');
-      check('verify OK -> the real Home page is loaded (/api/attendx/app?embedded=1)', await page.locator('#realHome').count() === 1);
+      check('verify OK -> Home loads in-page (same-origin iframe), the top-level URL never leaves /attendx (SPA, no full reload)', new URL(page.url()).pathname.endsWith('/attendx'));
+      check('verify OK -> the real Home content actually rendered inside that iframe', await homeFrameHasRealHome(page));
       await context.close();
     }
 
@@ -250,8 +262,9 @@ async function main() {
     }
     {
       const { page, context } = await openPage({ me: json(200, { ok: true, empCode: 'E1' }) });
-      await page.waitForURL('**/api/attendx/app?embedded=1');
-      check('already signed in -> straight to Home, no OTP', await page.locator('#realHome').count() === 1);
+      await waitForHomeReady(page);
+      check('already signed in -> straight to Home, no OTP, no full reload (stays on /attendx)', new URL(page.url()).pathname.endsWith('/attendx'));
+      check('already signed in -> the real Home content actually rendered inside the iframe', await homeFrameHasRealHome(page));
       await context.close();
     }
 
@@ -265,8 +278,9 @@ async function main() {
       await page.waitForFunction(() => !document.getElementById('axlS3').classList.contains('out-right'));
       await page.fill('#axlCode', 'ab12cd34');
       await page.click('#axlCodeBtn');
-      await page.waitForURL('**/api/attendx/app?embedded=1');
+      await waitForHomeReady(page);
       check('HR one-time code (existing fallback) still signs in and lands on Home', calls.code.length === 1 && calls.code[0].code === 'ab12cd34');
+      check('HR one-time code -> the real Home content rendered inside the iframe, no full reload', await homeFrameHasRealHome(page));
       await context.close();
     }
 
@@ -284,8 +298,9 @@ async function main() {
       await page.waitForFunction(() => !document.getElementById('axlS2').classList.contains('out-right'));
       await page.locator('#axlOtp input').nth(0).click();
       await page.keyboard.type('123456');
-      await page.waitForURL('**/p/wi/api/attendx/app?embedded=1');
-      check('under /p/wi/: success lands on the PREFIXED Home URL (not the host root)', new URL(page.url()).pathname === '/p/wi/api/attendx/app');
+      await waitForHomeReady(page);
+      check('under /p/wi/: the top-level page never navigates (stays on /p/wi/attendx), Home loads in-page', new URL(page.url()).pathname === '/p/wi/attendx');
+      check('under /p/wi/: Home\'s iframe itself uses the PREFIXED Home URL (not the host root)', await page.evaluate(() => { const f = document.querySelector('#axlHome iframe'); return f ? new URL(f.src).pathname : null; }) === '/p/wi/api/attendx/app');
       await context.close();
     }
 

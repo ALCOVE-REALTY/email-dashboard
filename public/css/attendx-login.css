@@ -80,6 +80,34 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 #axLoginView .field.bad{border-color:var(--err);box-shadow:0 0 0 4px rgba(198,40,40,.08)}
 #axLoginView .cc{padding:0 12px 0 16px;font-weight:700;color:var(--navy);border-right:1px solid #E3E8F0;height:28px;display:flex;align-items:center}
 #axLoginView .field input{flex:1;border:0;outline:0;height:100%;padding:0 14px;font:inherit;font-size:18px;letter-spacing:.06em;background:transparent;border-radius:14px}
+/* ESS LIVE POLISH item 1 (2026-12, addition, live bug) - selecting a number
+   from the keyboard's own autofill/suggestion strip got its right side
+   clipped out of this field on a real phone. A flex item's default
+   min-width is `auto` (its own content width), not 0 - so an autofilled
+   value (or a large OS font-scale) could force the input wider than the
+   flex row, pushing digits past this field's own rounded right edge
+   instead of letting the input actually shrink. min-width:0 fixes that on
+   both the row and the input; overflow:hidden keeps anything that still
+   doesn't fit clipped INSIDE the already-rounded box rather than visibly
+   spilling past it; .cc (+91) is pinned to its own size so it's never the
+   one squeezed as the number grows - the prefix and the number stay in
+   the one box at 360/390/412 CSS px and at a large font scale. */
+#axLoginView .field{min-width:0;overflow:hidden}
+#axLoginView .cc{flex:none}
+#axLoginView .field input{min-width:0}
+/* Chrome autofill paints its own yellow background (and can visually
+   imply extra internal padding) on an autofilled field - overridden here
+   so an autofilled number still matches this field's own white background
+   instead of fighting it (direct instruction). */
+#axLoginView .field input:-webkit-autofill,
+#axLoginView .field input:-webkit-autofill:hover,
+#axLoginView .field input:-webkit-autofill:focus{
+  -webkit-text-fill-color:var(--navy);
+  -webkit-box-shadow:0 0 0 1000px #fff inset;
+  box-shadow:0 0 0 1000px #fff inset;
+  caret-color:var(--navy);
+  transition:background-color 9999s ease-in-out 0s;
+}
 #axLoginView .err{color:var(--err);font-size:13px;margin-top:10px;display:flex;gap:8px;align-items:flex-start;line-height:1.45;max-height:0;opacity:0;overflow:hidden;transition:max-height .3s,opacity .3s}
 #axLoginView .err.show{max-height:80px;opacity:1}
 #axLoginView .btn{margin-top:22px;width:100%;height:54px;border:0;border-radius:14px;background:var(--navy);color:#fff;font:inherit;font-size:16px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .12s,background .2s,opacity .2s;position:relative}
@@ -105,6 +133,30 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 /* home - the slide-up panel shown while the real Home (demo-engine app) loads */
 #axLoginView .home{position:absolute;inset:0;background:var(--bg);transform:translateY(100%);transition:transform .6s cubic-bezier(.2,.8,.2,1);z-index:5}
 #axLoginView .home.show{transform:none}
+/* ESS LIVE POLISH item 2 (2026-12) - Home now actually loads INSIDE this
+   slide-up panel (a same-origin iframe pointed at Home's own unchanged
+   page, see attendx-login.js's goHome()) instead of the old full-page
+   `location.replace`. A themed skeleton (real "Alcove AttendX" header,
+   real user initials once known - NEVER a demo name/"Dashboard") fills
+   this panel first; the iframe fades in (and the skeleton is hidden) only
+   once Home's own page says it has actually finished rendering - never
+   before, so no blank/placeholder gap is ever shown. */
+#axLoginView .home iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--bg);opacity:0;transition:opacity .25s}
+#axLoginView .home.ready iframe{opacity:1}
+#axLoginView .home.ready .ax-home-skel{display:none}
+#axLoginView .ax-home-skel{position:absolute;inset:0;background:var(--bg);padding:28px 20px;display:flex;flex-direction:column;gap:16px}
+#axLoginView .ax-home-skel .ax-skel-head{font-size:19px;font-weight:800;color:var(--navy)}
+#axLoginView .ax-home-skel .ax-skel-head span{color:var(--gold)}
+#axLoginView .ax-skel-row{display:flex;align-items:center;gap:12px}
+#axLoginView .ax-skel-av{width:44px;height:44px;border-radius:50%;background:var(--navy);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;flex:none}
+#axLoginView .ax-skel-lines{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+#axLoginView .ax-skel-lines i,#axLoginView .ax-skel-card{display:block;border-radius:10px;background:linear-gradient(90deg,#E4E8EF 25%,#eef1f6 37%,#E4E8EF 63%);background-size:400% 100%;animation:axl-shimmer 1.4s ease infinite}
+#axLoginView .ax-skel-lines i{height:12px}
+#axLoginView .ax-skel-lines i.w1{width:55%}
+#axLoginView .ax-skel-lines i.w2{width:35%}
+#axLoginView .ax-skel-card{height:110px}
+@keyframes axl-shimmer{0%{background-position:100% 0}100%{background-position:0 0}}
+@media (prefers-reduced-motion:reduce){#axLoginView .ax-skel-lines i,#axLoginView .ax-skel-card{animation:none}}
 @media (max-width:520px){
  body.axl-on{background:var(--bg,#EEF1F6);-webkit-tap-highlight-color:transparent}
  #axLoginView .phone{max-width:none;margin:0;min-height:100vh;min-height:100dvh;box-shadow:none}

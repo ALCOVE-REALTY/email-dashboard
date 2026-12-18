@@ -430,17 +430,78 @@ function neutralizeLocalStorageOverrides(src) {
 // function's own inline comments for which fields of each, and
 // PROGRESS_REPORT.md's own parity table for the full history.
 async function buildTemplatedEngineScript(empCode) {
+  // ESS LIVE POLISH item 2 (2026-12, Owner decision #3) - Server-Timing
+  // instrumentation. Real wall-clock durations (process.hrtime.bigint(),
+  // monotonic, never Date.now()) around the SAME three phases the perf-fix
+  // comment below already documents - never a NEW sequential await, just
+  // timestamps bracketing work that already happens. "sheets"/"sql" can't
+  // be honestly split further: the Promise.all batch below is a genuine
+  // mix of Sheets/SQL/KV-backed calls that all run CONCURRENTLY (that's
+  // the whole point of the fix) - timing each sub-call separately while
+  // they overlap would double-count wall-clock time, not add real
+  // information. So this reports the real phases instead: empsMap (the one
+  // sequential Sheets-backed directory/manager-chain fetch before the
+  // batch), parallel (the concurrent Sheets+SQL+KV batch itself - this is
+  // what the item 2 fix changed from sequential to Promise.all), substitute
+  // (pure in-process string templating, no I/O), and total.
+  const t0 = process.hrtime.bigint();
+  const msSince = (from) => Number(process.hrtime.bigint() - from) / 1e6;
+
   let src = fs.readFileSync(ENGINE_TEMPLATE_PATH, 'utf8');
 
   const { emps, me, myHod, myReports } = await buildEmpsAndMgrMap(empCode);
+  const tEmpsMap = process.hrtime.bigint();
   const empCodes = emps.map((e) => e.id);
-  const punches = await buildPunchesFor(empCodes, { forEss: true });
-  // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round): ONE
-  // listRecords() fetch instead of one listForEmployee() call PER
-  // employee - see buildPunchesFor's own comment above for the same
-  // pattern applied to punches.
+  // PERF FIX (2026-12, ESS live polish item 2 - root cause of the reported
+  // "12-15s blank screen after OTP verify") - every one of these used to be
+  // its own sequential `await` (buildPunchesFor, leaveRequestService.
+  // listRecords, buildHolidays, buildRv, buildSites, buildOutdoor,
+  // buildFaces, buildDepts, buildLadj, policyService.getPolicy - ~10 real
+  // Sheets/SQL/KV round-trips back to back), even though NONE of them
+  // depends on another's result here - only on empCodes/me/myHod/myReports,
+  // already resolved above. Measured directly (scripts/check-attendx-
+  // bridge-perf.js, against the local test store): the old sequential form
+  // takes roughly as long as the SUM of every call; this parallel form
+  // takes roughly as long as the SLOWEST single call. Same "parallel-start,
+  // never a further sequential await" rule FACE_SECURITY.md's own punch-
+  // performance-budget section already states for the punch flow - applied
+  // here to the login->Home bridge instead. Same data, same per-call
+  // fallbacks, same values substituted into src below - a pure concurrency
+  // change, zero behavior change.
   const wantLeaveCodesAx = new Set(empCodes);
-  const allLeaveRowsAx = await leaveRequestService.listRecords().catch(() => []);
+  const policyService = require('./policyService');
+  const [
+    punches,
+    allLeaveRowsAx,
+    { hol, holt },
+    rv,
+    sites,
+    { oda, odr },
+    faces,
+    depts,
+    ladj,
+    realPolicy
+  ] = await Promise.all([
+    buildPunchesFor(empCodes, { forEss: true }),
+    // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round): ONE
+    // listRecords() fetch instead of one listForEmployee() call PER
+    // employee - see buildPunchesFor's own comment above for the same
+    // pattern applied to punches.
+    leaveRequestService.listRecords().catch(() => []),
+    buildHolidays(),
+    // Both fall back to the demo's own fixture (never inject an empty/null
+    // array - RV=[]/SITES=[] would make the demo's own rv()/nearestSite()
+    // throw or behave nonsensically) when there's genuinely nothing real
+    // configured yet, or the fetch itself fails.
+    buildRv().catch(() => []),
+    buildSites().catch(() => []),
+    buildOutdoor(empCodes).catch(() => ({ oda: [], odr: [] })),
+    buildFaces(empCodes).catch(() => ({})),
+    buildDepts(me, myHod, myReports).catch(() => []),
+    buildLadj(empCodes).catch(() => []),
+    policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY)
+  ]);
+  const tParallel = process.hrtime.bigint();
   const leaveRows = allLeaveRowsAx.filter((l) => wantLeaveCodesAx.has(l.empCode));
   const leaves = leaveRows.map((l) => ({
     id: l.id, emp: l.empCode, type: l.type, ses: l.session, from: l.from, to: l.to, days: l.days,
@@ -448,17 +509,6 @@ async function buildTemplatedEngineScript(empCode) {
     status: l.status, applied: payCycleService.ymd(new Date(l.appliedAt)),
     trail: (l.trail || []).map((t) => ({ s: t.s, by: t.by, at: new Date(t.at).toLocaleString('en-IN') }))
   }));
-  const { hol, holt } = await buildHolidays();
-  // Both fall back to the demo's own fixture (never inject an empty/null
-  // array - RV=[]/SITES=[] would make the demo's own rv()/nearestSite()
-  // throw or behave nonsensically) when there's genuinely nothing real
-  // configured yet, or the fetch itself fails.
-  const rv = await buildRv().catch(() => []);
-  const sites = await buildSites().catch(() => []);
-  const { oda, odr } = await buildOutdoor(empCodes).catch(() => ({ oda: [], odr: [] }));
-  const faces = await buildFaces(empCodes).catch(() => ({}));
-  const depts = await buildDepts(me, myHod, myReports).catch(() => []);
-  const ladj = await buildLadj(empCodes).catch(() => []);
   const prior = buildPrior(empCodes);
 
   // ME - the one real employee this whole page is for. Never read from
@@ -575,7 +625,9 @@ async function buildTemplatedEngineScript(empCode) {
   // punchService.js check stays the sole AUTHORITY regardless (a bypassed/
   // stale client value can never let a bad fix through server-side).
   const apStore = require('./apStore');
-  const policyService = require('./policyService');
+  // policyService already required above (realPolicy is now fetched as
+  // part of the parallel Promise.all batch, PERF FIX 2026-12) - reused here
+  // only for its DEFAULT_POLICY constant, not re-required.
   // CRITICAL SECURITY FIX (2026-12 - see PROGRESS_REPORT.md "Round 12"):
   // this used to be ONLY `apStore.isLocalStoreEnabled()`, so if
   // AP_LOCAL_STORE ever got set to '1' in a real deployment (a leftover env
@@ -612,7 +664,8 @@ async function buildTemplatedEngineScript(empCode) {
   // just above (and for the exact same reason, per that fix's own
   // comment) - AP_LOCAL_STORE alone must never be trusted on its own.
   const localTestAllowed = apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
-  const realPolicy = await policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY);
+  // realPolicy - fetched above as part of the parallel Promise.all batch
+  // (PERF FIX 2026-12), no longer a separate sequential await here.
   // NO-FAKE-ATTENDANCE FIX (item C2, 2026-12, direct instruction, live
   // incident AR000356) - realData:true is injected for EVERY real,
   // authenticated employee session, unconditionally (never gated on local/
@@ -635,24 +688,48 @@ async function buildTemplatedEngineScript(empCode) {
   // salary wiring this codebase doesn't have yet, is hidden). A hardcoded
   // literal, not an env var - flip to true once Payroll Phase 2 ships.
   const payrollReady = false;
+  // ESS LIVE POLISH item 4 (2026-12, Owner decision #2) - photoEnabled:
+  // the ONE flag gating the whole profile-photo feature (old localStorage
+  // stand-in AND the new real SQL-backed wiring) out of the live build,
+  // off by default. Deliberately NOT forced off by NODE_ENV (unlike
+  // demoModeAllowed/debugPunchAllowed above) - this is a real feature,
+  // meant to eventually go live in production too, once the Owner
+  // explicitly sets AP_ESS_PROFILE_PHOTO_ENABLED=1 there. The ONE place
+  // this env var is read - apProfilePhotoSqlService.isProfilePhotoFeatureEnabled()
+  // is the single source of truth every other caller (the route handlers
+  // in attendxRoutes.js/attendancePayrollRoutes.js) goes through too.
+  const apProfilePhotoSqlService = require('./sql/apProfilePhotoSqlService');
+  const photoEnabled = apProfilePhotoSqlService.isProfilePhotoFeatureEnabled();
   src = src.replace(
-    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true\};/,
+    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true,photoEnabled:false\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
       ',demoMode:' + demoModeAllowed + ',debugPunch:' + debugPunchAllowed + ',localTest:' + localTestAllowed + ',spoofMode:' + jsLiteral(realPolicy.spoofMode) + ',plAnnual:' + jsLiteral(realPolicy.plAnnual) + ',mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
       ',esicEE:' + jsLiteral(realPolicy.esicEeRate * 100) + ',esicER:' + jsLiteral(realPolicy.esicErRate * 100) +
       ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:' + jsLiteral(realPolicy.hrWhatsappNumber) + ',otMult:' + jsLiteral(realPolicy.otMultiplier) +
       ',gpsMaxAccuracyM:' + jsLiteral(realPolicy.gpsMaxAccuracyM) +
-      ',realData:true,attendanceStartDate:' + jsLiteral(attendanceStartDate) + ',payrollReady:' + payrollReady + '};'
+      ',realData:true,attendanceStartDate:' + jsLiteral(attendanceStartDate) + ',payrollReady:' + payrollReady + ',photoEnabled:' + photoEnabled + '};'
   );
 
   src = neutralizeLocalStorageOverrides(src);
+
+  // ESS LIVE POLISH item 2 (2026-12, Owner decision #3) - see the timing
+  // comment at the top of this function for what each phase means and why
+  // "sheets"/"sql" aren't split further. All durations in ms, measured with
+  // process.hrtime.bigint() (monotonic - immune to system clock adjustment).
+  const timing = {
+    empsMap: msSince(t0),
+    parallel: Number(tParallel - tEmpsMap) / 1e6,
+    substitute: msSince(tParallel),
+    total: msSince(t0)
+  };
 
   return {
     script: src, me, emps, demoModeAllowed,
     rvBridged: rv.length > 0, sitesBridged: sites.length > 0,
     odaCount: oda.length, odrCount: odr.length, facesCount: Object.keys(faces).length,
-    deptsCount: depts.length, ladjCount: ladj.length
+    deptsCount: depts.length, ladjCount: ladj.length,
+    timing
   };
 }
 

@@ -23,6 +23,16 @@ body,button,input,select,textarea{font-family:Inter,"Segoe UI",system-ui,sans-se
 .punch{box-shadow:0 0 0 8px rgba(255,255,255,.07),0 12px 28px rgba(0,0,0,.25)!important;animation:none!important}
 .punch::before{content:"";position:absolute;inset:-8px;border-radius:50%;border:2px solid rgba(201,162,39,.6);animation:axbreathe 2.6s ease-in-out infinite;pointer-events:none}
 .punch.done::before{display:none}
+/* ESS LIVE POLISH item 3 (2026-12) - demo.css's own "LIVE PUNCH" section
+   gives `.punch.pin` (the Check-in state, t.next==='IN') a teal/green
+   gradient, found live to make the Check-in button render green/teal
+   instead of matching the bottom-nav "+" FAB's golden #c9a227 - same color
+   as the base `.punch` (Check-out state) and the breathing ring above,
+   which were already correctly golden. Colour-only override, same gold
+   gradient demo.css's own base `.punch` already uses, so Check-in and
+   Check-out now match exactly (`.punch.done` - the "Day done" completed
+   state - is intentionally left alone; it was never reported broken). */
+.punch.pin{background:radial-gradient(circle at 30% 30%,#e8c552,var(--gold))!important;color:var(--navy)!important}
 @keyframes axbreathe{0%,100%{transform:scale(1);opacity:.75}50%{transform:scale(1.1);opacity:0}}
 .mstat div{border:1px solid rgba(255,255,255,.18);border-radius:14px}
 .pchip{border:1px solid rgba(255,255,255,.18)}.pchip .ok{color:var(--ax-gold)}
