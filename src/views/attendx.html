@@ -12,6 +12,15 @@
   <link rel="preload" href="/img/alcove-logo-transparent.png" as="image" />
   <link rel="stylesheet" href="/css/attendx.css?v=2" />
   <link rel="stylesheet" href="/css/attendx-login.css" />
+  <!-- ESS LIVE POLISH item 2 (2026-12) - Home's own CSS (public, no-auth
+       routes) is prefetched here while the employee is still on THIS
+       sign-in page, so it's already cache-warm the moment OTP verifies.
+       Home's actual data-carrying engine script can't be prefetched the
+       same way (GET /api/attendx/demo-engine.js requires a signed-in
+       session, which doesn't exist yet on this page) - see
+       attendx-login.js's goHome() for the rest of this fix. -->
+  <link rel="prefetch" href="/api/attendx/demo.css" as="style" />
+  <link rel="prefetch" href="/api/attendx/ess-theme.css" as="style" />
 </head>
 <body class="axl-on">
   <div id="axApp">
