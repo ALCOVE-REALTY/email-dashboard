@@ -16,8 +16,8 @@ function t2m(t){const[h,m]=t.split(':').map(Number);return h*60+m}
 const inr=n=>'₹'+Math.round(n).toLocaleString('en-IN');
 const r1=n=>Math.round(n*10)/10;
 const hm=h=>{const m=Math.round(h*60);return Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m'};
-function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),2800)}
-function openM(h){$('#mc').innerHTML=h;$('#modal').classList.remove('hidden')}
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),2800);apPositionToast()}
+function openM(h){$('#mc').innerHTML=h;$('#modal').classList.remove('hidden');apPositionModal();apPostHeight()}
 function closeM(){if(typeof stopCam==='function')stopCam();if(typeof fregStop==='function')fregStop();$('#modal').classList.add('hidden');$('#mc').classList.remove('mfv')}
 function toggleSb(o){$('#sb').classList.toggle('open',o);$('#ov').classList.toggle('show',o)}
 function words(n){n=Math.round(n);const a=['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'],b=['','','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
@@ -2273,8 +2273,43 @@ function renderWI(){document.body.classList.add('wi');$('.main').classList.add('
  if(EMBEDDED)document.body.classList.add('embedded');
  const cyc_=['payroll','reports'].includes(S.view)?`<div style="margin:-6px 0 14px"><select class="inp" style="width:100%;max-width:340px" onchange="S.cycle=this.value;render()">${CYCLES.map(c=>`<option value="${c.key}" ${c.key===S.cycle?'selected':''}>${c.label.replace(' cycle','')}</option>`).join('')}</select></div>`:'';
  $('#view').innerHTML=`<section class="wf-view" id="attendancePayrollView"><div class="wf-page-head"><button class="wf-icon-btn" data-back aria-label="Back" onclick="wiBack()">${WI_SVG.back}</button><h2>${ok?cur.l:'Attendance & Payroll'}</h2></div>${ok?cyc_:''}`+(!ok?V.noaccess():S.view==='hub'?hubHTML():V[S.view]())+'</section>';
- if(S.view==='access'&&$('#oprev'))odaPrev()}
+ if(S.view==='access'&&$('#oprev'))odaPrev();
+ // WI embed bridge (see the block near EMBEDDED above) - every render
+ // reports the current title/hub-state and content height; the FIRST
+ // successful render also tells the parent it's safe to reveal the
+ // iframe (parent was showing its own loading skeleton until then).
+ apPostEmbed({type:'ap-embed-nav',atHub:S.view==='hub',title:ok?cur.l:'Attendance & Payroll'});
+ apPostHeight();
+ if(!EMBED_READY_SENT){EMBED_READY_SENT=true;apPostEmbed({type:'ap-embed-ready'})}}
 const EMBEDDED=(()=>{try{return new URLSearchParams(location.search).get('embedded')==='1'}catch(_){return false}})();
+// WI native embed bridge (2026-12, live-bug fix - A&P must behave as a
+// real WI section inside WI's own shell, not a separate page) - same-
+// origin postMessage only, active only when APP==='console'&&EMBEDDED
+// (the standalone console-preview page and the ESS employee app are both
+// completely untouched - EMBEDDED there is either false or unused).
+// Height is relayed so the PARENT (workforce.js) can size the iframe to
+// exactly this document's content, so the page has ONE scrollbar (WI's
+// own) - never a nested one in here. The parent's own scroll position is
+// relayed back because .modal/.toast are position:fixed, which inside a
+// content-height-sized iframe would pin to the wrong place (the iframe's
+// own huge box, not wherever the user is actually scrolled to in WI) -
+// apPositionModal/apPositionToast below reposition them to track it.
+let EMBED_VIEWPORT={scrollY:0,innerHeight:(typeof window!=='undefined'?window.innerHeight:800)};
+let EMBED_READY_SENT=false;
+function apPostEmbed(msg){if(!(APP==='console'&&EMBEDDED))return;if(window.parent===window)return;try{window.parent.postMessage(Object.assign({source:'ap-embed'},msg),location.origin)}catch(_){}}
+function apPostHeight(){apPostEmbed({type:'ap-embed-resize',height:document.documentElement.scrollHeight})}
+function apPositionModal(){if(!(APP==='console'&&EMBEDDED))return;const m=$('#modal');if(!m)return;m.style.top=EMBED_VIEWPORT.scrollY+'px';m.style.height=EMBED_VIEWPORT.innerHeight+'px'}
+function apPositionToast(){if(!(APP==='console'&&EMBEDDED))return;const t=$('#toast');if(!t)return;t.style.top=(EMBED_VIEWPORT.scrollY+EMBED_VIEWPORT.innerHeight-70)+'px';t.style.bottom='auto'}
+if(APP==='console'&&EMBEDDED){
+ window.addEventListener('message',e=>{
+  if(e.origin!==location.origin||!e.data||e.data.source!=='wi-ap-embed')return;
+  if(e.data.type==='viewport'){EMBED_VIEWPORT={scrollY:e.data.scrollY||0,innerHeight:e.data.innerHeight||window.innerHeight};
+   if(!$('#modal').classList.contains('hidden'))apPositionModal();
+   apPositionToast()}
+  else if(e.data.type==='go-hub'){go('hub')}
+ });
+ if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>apPostHeight()).observe(document.body);
+}
 function render(){
  if(APP==='console'){renderWI();return}
  if(APP==='ess'&&S.role==='mgr'&&!hasMgr(ME))S.role='emp';

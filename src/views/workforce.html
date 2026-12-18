@@ -84,8 +84,14 @@
            user's own /api/attendance/my-access call confirms an active
            section-access grant (or the fixed Owner identity) - a user
            with no grant never sees this item at all, never a flash of it
-           before the check resolves. -->
-      <button class="wf-drawer-item" data-view="attendancePayroll" id="apDrawerItem" aria-pressed="false" hidden>
+           before the check resolves. data-view target is "apConsole"
+           (2026-12, live-bug fix) - the real WI-native embed below, NOT
+           "attendancePayroll" (that id/view still exists, untouched,
+           further down - the original hand-built Phase 1 hub, on hold
+           per the 2026-12-14 console decision, left in place but no
+           longer reachable from here, exactly as it already was before
+           this fix - see that section's own header comment). -->
+      <button class="wf-drawer-item" data-view="apConsole" id="apDrawerItem" aria-pressed="false" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg>Attendance &amp; Payroll
         <span class="wi-count-badge danger" id="apDrawerPendingBadge" hidden style="margin-left:auto"></span>
       </button>
@@ -3151,13 +3157,70 @@
          Settings regardless of entry point. Holidays stays inside the
          panel, untouched - it was never part of this move. -->
 
+    <!-- Attendance & Payroll - WI-native embed (2026-12, live-bug fix).
+         This is what #apDrawerItem actually opens now - a real top-level
+         WI view, same convention as every other one (Health Insurance,
+         Letter Generator, etc.): its own .wf-page-head lives right here,
+         toggled via the same [hidden] mechanism as every other .wf-view.
+         The back button is NOT the generic [data-back] handler - like
+         Integrations' own back button above (#integrationsBackBtn),
+         "back" means something different at each level: the embedded
+         console's own hub vs. a sub-page inside it (own logic in
+         workforce.js, apConsoleBack()). The title text is live - the
+         embedded console's current page name, kept in sync over
+         postMessage (same mechanism as the height sync below), since this
+         one WI view slot hosts everything the console itself navigates
+         between internally.
+         Content is the SAME demo-copy console used by the standalone
+         /console-preview page (apConsoleBridgeService - real HR data,
+         nothing re-fetched or re-implemented here), loaded with
+         ?embedded=1 into a same-origin iframe with NO border/own
+         header/drawer/user-card (demo-engine.js's own EMBEDDED gate
+         already suppresses all of that - see console-wi-theme.css's
+         body.wi.embedded rules). The iframe has no fixed height - it's
+         resized to match its own content exactly (apConsoleResize in
+         workforce.js), so the WHOLE PAGE scrolls once, like every other
+         WI view - never a nested scrollbar. It's created fresh every time
+         this view is entered and destroyed the moment the user navigates
+         to any OTHER view (apConsoleTeardown) - nothing from it keeps
+         running in the background behind another section, same
+         expectation as any other WI view (none of which have any
+         background work to begin with - this is the one exception, so
+         it gets an explicit teardown instead of relying on that
+         coincidence). A loading placeholder (same .loading/.spinner
+         convention as every other async WI view) is shown until the
+         embedded console's first real render reports itself ready - never
+         a flash of its own old dark top bar (that only ever existed in
+         the un-embedded /console-preview page; EMBEDDED mode never builds
+         it in the first place) and never a blank white gap either.
+         Reload resets to the WI Dashboard, same as reloading while on
+         any other existing WI view does today (WI itself has never had
+         real per-view deep-linking/URL restore - this doesn't add any,
+         deliberately, so it does not silently diverge from how every
+         other section already behaves). -->
+    <section id="apConsoleView" class="wf-view" hidden>
+      <div class="wf-page-head" data-wi-enter="block">
+        <button class="wf-icon-btn" id="apConsoleBackBtn" aria-label="Back">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+        </button>
+        <h2 id="apConsoleTitle">Attendance &amp; Payroll</h2>
+      </div>
+      <div class="loading" id="apConsoleLoading"><div class="spinner"></div></div>
+      <iframe id="apConsoleFrame" title="Attendance &amp; Payroll" style="display:none;width:100%;border:0" scrolling="no"></iframe>
+    </section>
+
     <!-- Attendance & Payroll (handover §1/§4) - Phase 1: hub + empty
          sub-views + the real Section Access admin page. Every sub-view
          below is its own top-level .wf-view (same convention the 7 SUBH
          Settings sub-pages already use), reached only via the hub's own
          tiles (data-ap-view, wired in public/js/attendance-payroll.js),
          with a back button fixed to the hub (data-back-to-ap-hub, wired
-         in workforce.js) regardless of entry point. New CSS for this
+         in workforce.js) regardless of entry point. This whole section is
+         the ORIGINAL hand-built Phase 1 console - on hold since
+         2026-12-14 (demo-copy console above is the real go-live target),
+         left in place untouched and still unreachable from the drawer
+         (same as before this fix - #apDrawerItem's data-view no longer
+         points here, see that button's own comment). New CSS for this
          section lives in css/attendance-payroll.css; new client logic in
          js/attendance-payroll.js - workforce.js itself only gets the 4
          minimal hooks (VIEWS entries, loadView dispatch, the

@@ -32,10 +32,17 @@ const VIEWS = [
   'overview', 'directory', 'joining', 'exit', 'attrition', 'tenure', 'movement', 'insights', 'quality',
   'departmentFull', 'locationFull', 'movementDetail', 'doerManagement', 'orgChart', 'healthInsurance', 'coveredEmployees', 'hiAdditions', 'hiExits', 'hiTotalExits', 'hiFamilyMembers', 'hiTotalLives', 'hiPolicyInfo', 'hiFamilyPremium', 'hiAnnualPremium', 'ageDistribution', 'genderDistribution', 'collarDistribution', 'companyDistribution', 'subhSettings', 'integrations', 'profile', 'letterForm', 'letterSuccess', 'letterGenerator', 'interviewPanel',
   'siteAliases', 'deptAliases', 'companyLocAliases', 'companyDetails', 'letterSettings', 'aiUsage', 'dataBackups', 'settingsHistory', 'holidays', 'dataAccess', 'whatsappDocuments', 'subhRunbook',
-  // Attendance & Payroll (handover §1) - the hub + its sub-views, every
-  // one its own top-level view per the same convention the 7 SUBH
-  // Settings sub-pages already use. See public/js/attendance-payroll.js.
-  'attendancePayroll', 'apOverview', 'apLeave', 'apWfh', 'apOutdoor', 'apHods', 'apShifts', 'apFaces', 'apLeaveAssign', 'apLocations', 'apHolidays', 'apPolicy', 'apSalary', 'apPayroll', 'apReports', 'apOrg', 'apAudit', 'apSectionAccess'
+  // Attendance & Payroll (handover §1) - the ORIGINAL hand-built hub +
+  // its sub-views. On hold since 2026-12-14, unreachable from the drawer
+  // (see wfDrawer's click handler below) - left registered here only so
+  // its markup/loaders keep working if something internal still
+  // references them; no new code should add a way to reach these.
+  'attendancePayroll', 'apOverview', 'apLeave', 'apWfh', 'apOutdoor', 'apHods', 'apShifts', 'apFaces', 'apLeaveAssign', 'apLocations', 'apHolidays', 'apPolicy', 'apSalary', 'apPayroll', 'apReports', 'apOrg', 'apAudit', 'apSectionAccess',
+  // Attendance & Payroll - WI-native embed (2026-12, live-bug fix). This
+  // is what the drawer actually opens now: a single real WI view hosting
+  // the demo-copy console in a same-origin iframe (see loadView's
+  // 'apConsole' branch and the postMessage bridge near wfDrawer below).
+  'apConsole'
 ];
 const viewEls = Object.fromEntries(VIEWS.map((v) => [v, document.getElementById(v + 'View')]));
 
@@ -484,25 +491,15 @@ wfDrawer.addEventListener('click', (e) => {
   if (window.__hrAssistantPanelIsOpen && window.__hrAssistantPanelIsOpen() && window.__hrAssistantClosePanel) {
     window.__hrAssistantClosePanel();
   }
-  // Attendance & Payroll (2026-12, pilot minimal fix - C21 minimal
-  // version) - opens the real demo-copy console directly instead of the
-  // old hand-built #attendancePayrollView section. That section's own
-  // markup is left untouched in workforce.html (not deleted) but is no
-  // longer reachable from the drawer - nothing else here calls
-  // setView('attendancePayroll', ...) anymore. The console route itself
-  // (attendancePayrollRoutes.js's own gateView + sectionAccessService
-  // check) already 403s anyone without an active grant; the drawer item
-  // itself also stays `hidden` unless __apInitDrawerAccess found one, so
-  // this is gated twice over, unchanged from before.
-  if (btn.dataset.view === 'attendancePayroll') {
-    closeDrawer();
-    // Live base-path incident (2026-12) - basePath.js's runtime shim
-    // patches fetch/XHR/window.open, but never a plain location.href
-    // assignment; same explicit (window.__APP_BASE__||'') pattern as the
-    // interview-panel links above and attendx-login.js's own HOME_URL.
-    window.location.href = (window.__APP_BASE__ || '') + '/api/attendance/console-preview';
-    return;
-  }
+  // Attendance & Payroll (2026-12, WI-native-embed live-bug fix) - the
+  // drawer item's data-view is now 'apConsole' (see workforce.html), so
+  // this falls straight through to the normal setView() path below like
+  // every other section; no special-case redirect here anymore. The
+  // console route itself (attendancePayrollRoutes.js's own gateView +
+  // sectionAccessService check) already 403s anyone without an active
+  // grant; the drawer item itself also stays `hidden` unless
+  // __apInitDrawerAccess found one, so this is gated twice over,
+  // unchanged from before.
   // A drawer pick is always a fresh top-level entry point - its own back
   // button should go straight to the Dashboard, not resume some unrelated
   // drill-down chain left over from before the drawer was opened.
@@ -675,6 +672,12 @@ document.getElementById('profileLogoutBtn').addEventListener('click', logout);
 
 function setView(view, opts = {}) {
   if (!VIEWS.includes(view)) return;
+  // WI-native A&P embed (2026-12) - "Drawer theke onno section e gele
+  // iframe unload hobe (pichhone kichhu chalbe na)": navigating away from
+  // apConsole to ANY other view tears the iframe down (src='about:blank')
+  // instead of just hiding it, so nothing of the console keeps running
+  // behind the newly-shown section.
+  if (activeView === 'apConsole' && view !== 'apConsole') teardownApConsoleFrame();
   if (opts.resetHistory) {
     viewHistory = [];
   } else if (!opts.isBack && activeView !== view) {
@@ -803,6 +806,9 @@ function loadView(view, forceRefresh) {
   if (view === 'apAudit') return window.__apLoadAudit ? window.__apLoadAudit(forceRefresh) : Promise.resolve();
   if (view === 'apSalary') return window.__apLoadSalary ? window.__apLoadSalary(forceRefresh) : Promise.resolve();
   if (view === 'apPayroll') return window.__apLoadPayroll ? window.__apLoadPayroll(forceRefresh) : Promise.resolve();
+  // Attendance & Payroll - WI-native embed (see the dedicated section
+  // below, near showIntegrationsList/showIntegrationsDetail).
+  if (view === 'apConsole') return loadApConsoleView(forceRefresh);
   // exit / attrition are static "not available" panels — nothing to fetch.
   return Promise.resolve();
 }
@@ -1245,6 +1251,109 @@ async function loadIntegrationsListStatus() {
     lineEl.textContent = 'Last synced ' + when + ' · ' + (last.ok ? 'OK' : 'Failed');
   } catch (err) { /* leave whatever was last shown */ }
 }
+
+// ---------- Attendance & Payroll: WI-native embed (2026-12, live-bug fix) ----------
+// The drawer's "Attendance & Payroll" item (data-view="apConsole") now opens a
+// REAL WI view (#apConsoleView in workforce.html) using WI's own real
+// header/drawer/back-button - not a separate page with its own fake copy of
+// them. The actual A&P content (console-preview, ?embedded=1) renders inside
+// a same-origin iframe sized to its own content height so the page has ONE
+// scroll (WI's), never a nested one - see apPostApConsoleViewport/the
+// 'ap-embed-resize' handler below. Mirrors demo-engine.js's own side of this
+// bridge (apPostEmbed/apPositionModal/apPositionToast, EMBED_VIEWPORT).
+let apConsoleAtHub = true;
+let apConsoleLoaded = false;
+
+function loadApConsoleView(forceRefresh) {
+  const frame = document.getElementById('apConsoleFrame');
+  const loading = document.getElementById('apConsoleLoading');
+  const titleEl = document.getElementById('apConsoleTitle');
+  if (!frame) return Promise.resolve();
+  if (forceRefresh) apConsoleLoaded = false;
+  if (apConsoleLoaded) return Promise.resolve();
+  apConsoleLoaded = true;
+  apConsoleAtHub = true;
+  if (titleEl) titleEl.textContent = 'Attendance & Payroll';
+  frame.style.display = 'none';
+  if (loading) loading.style.display = '';
+  frame.src = (window.__APP_BASE__ || '') + '/api/attendance/console-preview?embedded=1';
+  return Promise.resolve();
+}
+
+function teardownApConsoleFrame() {
+  const frame = document.getElementById('apConsoleFrame');
+  const loading = document.getElementById('apConsoleLoading');
+  if (frame) {
+    // Tearing the iframe down (not just hiding it) so nothing of the
+    // console - timers, in-flight requests, its own message listener -
+    // keeps running behind whatever section the drawer just opened.
+    frame.src = 'about:blank';
+    frame.style.display = 'none';
+    frame.style.height = '';
+  }
+  if (loading) loading.style.display = '';
+  apConsoleLoaded = false;
+  apConsoleAtHub = true;
+  loadedViews.delete('apConsole');
+}
+
+const apConsoleBackBtn = document.getElementById('apConsoleBackBtn');
+if (apConsoleBackBtn) {
+  apConsoleBackBtn.addEventListener('click', () => {
+    // Same two-level pattern as Integrations' own custom back button
+    // above: at the console's own hub, this behaves like every other
+    // top-level view's back (-> Dashboard); below the hub, it tells the
+    // iframe to go to ITS hub first, without changing the outer WI view -
+    // exactly matching "A&P sub-page -> A&P menu -> WI Dashboard".
+    if (!apConsoleAtHub) {
+      const frame = document.getElementById('apConsoleFrame');
+      if (frame && frame.contentWindow) {
+        try { frame.contentWindow.postMessage({ source: 'wi-ap-embed', type: 'go-hub' }, location.origin); } catch (_) { /* ignore */ }
+      }
+      return;
+    }
+    const prev = viewHistory.pop();
+    setView(prev || 'overview', { isBack: true });
+  });
+}
+
+function apPostApConsoleViewport() {
+  if (activeView !== 'apConsole') return;
+  const frame = document.getElementById('apConsoleFrame');
+  if (!frame || !frame.contentWindow) return;
+  try {
+    frame.contentWindow.postMessage(
+      { source: 'wi-ap-embed', type: 'viewport', scrollY: window.scrollY, innerHeight: window.innerHeight },
+      location.origin
+    );
+  } catch (_) { /* ignore */ }
+}
+window.addEventListener('scroll', apPostApConsoleViewport, { passive: true });
+window.addEventListener('resize', apPostApConsoleViewport);
+
+window.addEventListener('message', (e) => {
+  // Same-origin only, and only messages from the live A&P iframe itself -
+  // no sensitive data ever travels in these (title text, booleans, pixel
+  // numbers only - see demo-engine.js's apPostEmbed).
+  if (e.origin !== location.origin || !e.data || e.data.source !== 'ap-embed') return;
+  const frame = document.getElementById('apConsoleFrame');
+  if (!frame || e.source !== frame.contentWindow) return;
+  const loading = document.getElementById('apConsoleLoading');
+  if (e.data.type === 'ap-embed-ready') {
+    // First successful render inside the iframe - safe to swap the
+    // loading skeleton for the real content now (no dark-flash/blank-white
+    // gap, matching every other WI section's loading state).
+    if (loading) loading.style.display = 'none';
+    frame.style.display = '';
+    apPostApConsoleViewport();
+  } else if (e.data.type === 'ap-embed-nav') {
+    apConsoleAtHub = !!e.data.atHub;
+    const titleEl = document.getElementById('apConsoleTitle');
+    if (titleEl && e.data.title) titleEl.textContent = e.data.title;
+  } else if (e.data.type === 'ap-embed-resize') {
+    if (typeof e.data.height === 'number' && e.data.height > 0) frame.style.height = e.data.height + 'px';
+  }
+});
 
 // LIVE BUG FIX (2026-11, direct instruction) - these 4 calls used to run
 // strictly one after another, so a slow/stuck one (field-mapping's own

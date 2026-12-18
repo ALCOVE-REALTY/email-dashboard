@@ -36,3 +36,24 @@ body.wi{
   --grey:var(--wi-faint);--greyl:var(--wi-border);
   --gold:var(--wi-primary);
 }
+
+/* WI native embed (2026-12, live-bug fix) - this console now also renders
+   inside a same-document iframe hosted by workforce.html's own real
+   header/drawer/back-button, instead of only ever being its own separate
+   top-level page. #attendancePayrollView's own inner page-head (back
+   arrow + title) is WI's real header's job now (synced over postMessage -
+   see demo-engine.js's apPostEmbed) - showing both would be a confusing
+   double header. Scoped to body.wi.embedded only (renderWI()'s own
+   EMBEDDED gate) - the standalone /console-preview page (no WI host) is
+   completely unaffected, still shows this page-head itself. */
+body.wi.embedded #attendancePayrollView > .wf-page-head{display:none}
+/* .modal/.toast are position:fixed, which inside an iframe resized to its
+   own full content height (so the OUTER page has one scrollbar, not a
+   nested one - see apPostHeight) would pin to the iframe's own huge box
+   instead of wherever the user is actually scrolled to. demo-engine.js's
+   apPositionModal/apPositionToast compute real top/height from the
+   parent's relayed scroll position and set them inline - position:
+   absolute here is what makes those inline values track the page's real
+   scroll instead of the (irrelevant, for an auto-growing iframe) fixed
+   viewport. */
+body.wi.embedded .modal,body.wi.embedded .toast{position:absolute}
