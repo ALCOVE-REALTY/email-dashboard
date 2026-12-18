@@ -20,6 +20,9 @@ const apSqlClient = require('./attendancePayroll/sql/apSqlClient');
 const apDailyAttendanceRecomputeService = require('./attendancePayroll/sql/apDailyAttendanceRecomputeService');
 const apCompOffNightlyGenerateService = require('./attendancePayroll/sql/apCompOffNightlyGenerateService');
 const punchTimingSummaryService = require('./attendancePayroll/punchTimingSummaryService');
+// AttendX Web Push PWA (2026-12, feature/push-notifications) - daily
+// 10:30 AM IST team-summary scheduler, own separate module.
+const apPushService = require('./attendancePayroll/pushService');
 const settingsHealthCheck = require('./aiAssistant/settingsHealthCheck');
 const togetherWeCanService = require('./aiAssistant/togetherWeCanService');
 const systemHealthMonitor = require('./aiAssistant/systemHealthMonitor');
@@ -821,6 +824,13 @@ function start({ setTimer = setTimeout, setInterval: setIntervalFn = setInterval
     // above this one is NOT gated on pilot mode - safe to run in every
     // environment, same reasoning as the daily backup check further up.
     runMaintenanceJobBackground(log, 'punch-timing daily summary', () => punchTimingSummaryService.checkNightlyCompute(), { timeoutMs: 5 * 60 * 1000 });
+    // AttendX push daily team-summary (2026-12, feature/push-notifications) -
+    // same window-check mechanism as the checks above; pushService's own
+    // checkDailyTeamSummary() already no-ops unless BOTH AP_PILOT_MODE=1
+    // (this job reads real SQL subscription rows) AND the VAPID env vars
+    // are configured (isPushFeatureEnabled()) - always safe to call even
+    // before either is set up.
+    runMaintenanceJobBackground(log, 'push daily team summary', () => apPushService.checkDailyTeamSummary(), { timeoutMs: 5 * 60 * 1000 });
     // Settings health check, once a day (PART B item 4) - the startup
     // check above covers "after deploy"; this covers a process that
     // stays up for many days without restarting. Same cheap idempotent
