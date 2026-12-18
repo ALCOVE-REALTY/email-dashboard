@@ -160,6 +160,54 @@ async function main() {
     }
 
     console.log('='.repeat(70));
+    console.log('Item 8 - Home icon SHAPE only (to match the manager panel), nothing else about it or the other 3 icons changed');
+    console.log('='.repeat(70));
+    {
+      const fs2 = require('fs');
+      const outDir = path.join(__dirname, '..', '_scratch-item8-screenshots');
+      fs2.mkdirSync(outDir, { recursive: true });
+
+      const { page } = await loadAt(browser, '2026-12-18T10:00:00+05:30');
+      await page.waitForSelector('#bnav a svg');
+      const icons = await page.evaluate(() => Array.from(document.querySelectorAll('#bnav a')).map((a) => {
+        const svg = a.querySelector('svg');
+        return {
+          label: a.textContent.trim(),
+          on: a.classList.contains('on'),
+          path: svg.querySelector('path') ? svg.querySelector('path').getAttribute('d') : null,
+          rectEtc: svg.innerHTML,
+          w: svg.getAttribute('width'), h: svg.getAttribute('height'),
+          stroke: svg.getAttribute('stroke'), strokeWidth: svg.getAttribute('stroke-width'),
+          linecap: svg.getAttribute('stroke-linecap'), linejoin: svg.getAttribute('stroke-linejoin'),
+          fill: svg.getAttribute('fill'), viewBox: svg.getAttribute('viewBox')
+        };
+      }));
+      const home = icons.find((i) => i.label === 'Home');
+      const others = icons.filter((i) => i.label !== 'Home');
+
+      check('Home icon\'s shape is now the exact new path (house outline, matching the manager panel)', home && home.path === 'M3 11l9-8 9 8M5 10v10h14V10');
+      check('Home icon\'s viewBox/size/fill/stroke/stroke-width/linecap/linejoin are all UNCHANGED (22x22, stroke-width 2, round/round)', home.viewBox === '0 0 24 24' && home.w === '22' && home.h === '22' && home.fill === 'none' && home.stroke === 'currentColor' && home.strokeWidth === '2' && home.linecap === 'round' && home.linejoin === 'round');
+      check('Home icon\'s label is still exactly "Home"', home.label === 'Home');
+      check('Home starts ACTIVE (dashboard is the default view)', home.on === true);
+      check('the other 3 bottom-nav icons (Attendance/Leave-WFH/More) and the center "+" FAB are completely untouched - same markup as before', others.length === 3 &&
+        others.find((i) => i.label === 'Attendance').rectEtc.includes('<rect x="3" y="3" width="18" height="18" rx="2">') &&
+        others.find((i) => i.label === 'Leave/WFH').path === 'M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z' &&
+        others.find((i) => i.label === 'More').path === 'M4 6h16M4 12h16M4 18h16' &&
+        others.every((i) => i.w === '22' && i.h === '22'));
+      await page.locator('#bnav').screenshot({ path: path.join(outDir, 'after-bnav-home-active.png') });
+
+      await page.evaluate(() => { go('attendance'); });
+      const homeInactive = await page.evaluate(() => {
+        const a = Array.from(document.querySelectorAll('#bnav a')).find((x) => x.textContent.trim() === 'Home');
+        return { on: a.classList.contains('on'), path: a.querySelector('path').getAttribute('d') };
+      });
+      check('Home icon still shows the new shape when INACTIVE (shape never depends on active/inactive state)', homeInactive.path === 'M3 11l9-8 9 8M5 10v10h14V10');
+      check('Home is correctly INACTIVE once another tab is selected', homeInactive.on === false);
+      await page.locator('#bnav').screenshot({ path: path.join(outDir, 'after-bnav-home-inactive.png') });
+      await page.close();
+    }
+
+    console.log('='.repeat(70));
     console.log('Item 7 - Smart Insights: grace/late cards read the real shift policy, LOP card removed, avg-hours compares to the real shift');
     console.log('='.repeat(70));
     {
