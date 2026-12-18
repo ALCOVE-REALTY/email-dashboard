@@ -657,6 +657,155 @@ router.post('/outdoor-requests', employeeAuthService.requireEmployeeAuth, async 
 // simply never appear in any Manager-mode inbox, and HR decides them
 // from the console queue instead (unchanged today).
 const effectiveApproverService = require('./attendancePayroll/effectiveApproverService');
+const managerPanelService = require('./attendancePayroll/managerPanelService');
+const attendanceEngine = require('./attendancePayroll/attendanceEngine');
+
+// ---------------- Manager panel (2026-12, direct instruction -
+// "Switch to Manager" live build; docs/attendance-payroll/design/
+// attendx-manager-panel-demo.html is a DESIGN reference only, never a
+// source of this server logic). One aggregated bootstrap payload per
+// request - see managerPanelService.js's own header for why this is a
+// deliberately lighter, separate fetch than the rest of AttendX's
+// "templated globals, zero extra fetch" bridge pattern. Server-Timing
+// header follows the exact same convention /demo-engine.js's own route
+// already established (see its own comment above) - never a new style.
+router.get('/manager/bootstrap', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  try {
+    const result = await managerPanelService.buildManagerBootstrap(req.apEmployee.empCode);
+    res.set('Cache-Control', 'no-store');
+    if (result.timing) {
+      res.set('Server-Timing', [
+        'team;dur=' + result.timing.team.toFixed(1),
+        'parallel;dur=' + result.timing.parallel.toFixed(1),
+        'compute;dur=' + result.timing.compute.toFixed(1),
+        'total;dur=' + result.timing.total.toFixed(1)
+      ].join(', '));
+    }
+    res.json({ ok: true, data: result });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not load your manager dashboard.' });
+  }
+});
+
+// Comp-off pending (lazy, NOT part of the bootstrap above - see
+// managerPanelService.buildPendingCompOff's own comment for why: its
+// 90-day-per-member ledger scan is too slow for the bootstrap's <=500ms
+// budget at 100+ team size, a pre-existing apHolidaysService.isHoliday
+// N+1, not something this build's other fixes could also close in scope).
+// The Approvals tab's Comp-off filter / the Home "+N more" preview call
+// this on demand, same lazy/paginated-separately principle the spec
+// itself asks for every heavier view.
+router.get('/manager/pending-comp-off', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  try {
+    const result = await managerPanelService.buildPendingCompOff(req.apEmployee.empCode);
+    res.set('Cache-Control', 'no-store');
+    res.json({ ok: true, data: result });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not load pending comp-off.' });
+  }
+});
+
+// Notification preferences (More tab, section J) - persisted server-side
+// per manager so the toggle state survives a reload/device change, same
+// "owner-settings-style get/set-by-key" convention as every other small
+// settings store in this app. The DELIVERY mechanism (push/in-app badge/
+// WhatsApp) is NOT built yet - see this build's own final report for the
+// sign-off question - so these routes only ever persist on/off state; the
+// client keeps the toggles' own UI hidden until a delivery mechanism is
+// approved and wired (never ships a toggle that silently does nothing).
+router.get('/manager/notification-prefs', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  try {
+    const redis = apStore.getClient();
+    const raw = redis ? await redis.get('ap-mgr-notif-prefs:' + req.apEmployee.empCode) : null;
+    const prefs = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : { newRequests: true, dailySummary: true };
+    res.json({ ok: true, prefs });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not load notification preferences.' });
+  }
+});
+router.post('/manager/notification-prefs', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  try {
+    const redis = apStore.getClient();
+    if (!redis) return res.status(400).json({ ok: false, error: 'Store unavailable.' });
+    const { newRequests, dailySummary } = req.body || {};
+    const prefs = { newRequests: Boolean(newRequests), dailySummary: Boolean(dailySummary) };
+    await redis.set('ap-mgr-notif-prefs:' + req.apEmployee.empCode, JSON.stringify(prefs));
+    res.json({ ok: true, prefs });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not save notification preferences.' });
+  }
+});
+
+// Team Reports (section H) - server-side computed, re-verifying the
+// effective-approver scope on EVERY call (never trusting a client-supplied
+// employee list) - same posture the brief's own export-scoping requirement
+// asks for, applied here to the on-screen run too, not just the download.
+async function scopedReportRows(me, body) {
+  const team = await effectiveApproverService.teamOf(me);
+  const teamCodes = new Set(team.map((e) => e.employeeId));
+  const nameOf = new Map(team.map((e) => [e.employeeId, e.name]));
+  const requestedEmps = Array.isArray(body.empCodes) ? body.empCodes.filter((id) => teamCodes.has(id)) : [];
+  const scope = requestedEmps.length ? requestedEmps : Array.from(teamCodes);
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(body.from || '') ? body.from : null;
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(body.to || '') ? body.to : null;
+  if (!from || !to || from > to) return { error: 'Enter a valid From/To date range.' };
+  const type = body.type;
+  const op = ['gt', 'eq', 'lt'].includes(body.op) ? body.op : 'gt';
+  const x = Number.isFinite(Number(body.x)) ? Number(body.x) : 0;
+  const CODE_OF_TYPE = { absentDays: 'A', halfDays: 'HD', lateMarks: null, outdoorDays: null, wfhDays: 'WFH', leaveTaken: 'L' };
+  const cmp = (n) => (op === 'gt' ? n > x : op === 'eq' ? n === x : n < x);
+  const rows = [];
+  for (const empCode of scope) {
+    const days = await attendanceEngine.evalRange(empCode, from, to);
+    if (type === 'attendanceSummary') {
+      const summary = attendanceEngine.summ(empCode, days, null);
+      rows.push({ empCode, name: nameOf.get(empCode) || empCode, present: summary.P, half: summary.HD, late: summary.late, leave: summary.L, wfh: summary.WFH, absent: summary.A });
+      continue;
+    }
+    if (type === 'punchLog') {
+      days.forEach((d) => {
+        if (d.status === 'X' || d.status === 'WO' || d.status === 'H') return;
+        rows.push({ empCode, name: nameOf.get(empCode) || empCode, date: d.date, status: d.status, inM: d.inM, outM: d.outM, work: d.work });
+      });
+      continue;
+    }
+    let n = 0;
+    if (type === 'absentDays') n = days.filter((d) => d.status === 'A').length;
+    else if (type === 'halfDays') n = days.filter((d) => d.status === 'HD').length;
+    else if (type === 'lateMarks') n = days.filter((d) => d.lateMark).length;
+    else if (type === 'wfhDays') n = days.filter((d) => d.status === 'WFH').length;
+    else if (type === 'leaveTaken') n = days.filter((d) => d.status === 'L').length;
+    else if (type === 'outdoorDays') n = 0; // outdoor duty isn't part of evalDay's own status set yet - flagged, see final report
+    if (cmp(n)) rows.push({ empCode, name: nameOf.get(empCode) || empCode, count: n });
+  }
+  return { rows, from, to, type };
+}
+router.post('/manager/reports/run', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const result = await scopedReportRows(req.apEmployee.empCode, req.body || {}).catch(() => ({ error: 'Could not run this report.' }));
+  if (result.error) return res.status(400).json({ ok: false, error: result.error });
+  res.json({ ok: true, rows: result.rows.slice(0, 200), total: result.rows.length, truncated: result.rows.length > 200 });
+});
+function csvEscape(v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }
+router.post('/manager/reports/export.csv', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const result = await scopedReportRows(req.apEmployee.empCode, req.body || {}).catch(() => ({ error: 'Could not run this report.' }));
+  if (result.error) return res.status(400).json({ ok: false, error: result.error });
+  const rows = result.rows;
+  const head = rows.length && rows[0].date != null ? ['Date', 'Employee ID', 'Name', 'Status', 'In', 'Out', 'Hours'] :
+    rows.length && rows[0].count != null ? ['Employee ID', 'Name', 'Count'] :
+      rows.length && rows[0].present != null ? ['Employee ID', 'Name', 'Present', 'Half day', 'Late', 'Leave', 'WFH', 'Absent'] : ['Employee ID', 'Name'];
+  const body = rows.map((r) => {
+    if (r.date != null) return [r.date, r.empCode, r.name, r.status, r.inM, r.outM, r.work != null ? r.work.toFixed(2) : ''];
+    if (r.count != null) return [r.empCode, r.name, r.count];
+    if (r.present != null) return [r.empCode, r.name, r.present, r.half, r.late, r.leave, r.wfh, r.absent];
+    return [r.empCode, r.name];
+  });
+  const csv = [head, ...body].map((r) => r.map(csvEscape).join(',')).join('\r\n');
+  const filename = 'Team_' + (result.type || 'report') + '_' + result.from + '_to_' + result.to + '.csv';
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', 'attachment; filename="' + filename + '"');
+  // UTF-8 BOM (section H) so Excel opens this correctly rather than mojibake'd.
+  res.send('﻿' + csv);
+});
 
 router.get('/manager/team-requests', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   try {
@@ -695,13 +844,13 @@ router.get('/manager/team-requests', employeeAuthService.requireEmployeeAuth, as
 
 router.post('/manager/leave-requests/:id/decide', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   const me = req.apEmployee.empCode;
-  const { decision } = req.body || {};
+  const { decision, remark } = req.body || {};
   const record = await leaveRequestService.getRecord(req.params.id);
   if (!record) return res.status(404).json({ ok: false, error: 'That request no longer exists.' });
   if (record.empCode === me) return res.status(403).json({ ok: false, error: 'You cannot approve your own request.' });
   const eff = await effectiveApproverService.effectiveApproverOf(record.empCode);
   if (eff.empCode !== me) return res.status(403).json({ ok: false, error: 'You are not the approver for this request.' });
-  const result = await leaveRequestService.decideRequest(req.params.id, decision, me);
+  const result = await leaveRequestService.decideRequest(req.params.id, decision, me, remark);
   if (!result.ok) return res.status(400).json(result);
   // Push notification hook (2026-12, feature/push-notifications) - `record`
   // above is the PRE-decision record (type/from/to), fetched before the
