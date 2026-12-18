@@ -434,13 +434,55 @@ async function buildTemplatedEngineScript(empCode) {
 
   const { emps, me, myHod, myReports } = await buildEmpsAndMgrMap(empCode);
   const empCodes = emps.map((e) => e.id);
-  const punches = await buildPunchesFor(empCodes, { forEss: true });
-  // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round): ONE
-  // listRecords() fetch instead of one listForEmployee() call PER
-  // employee - see buildPunchesFor's own comment above for the same
-  // pattern applied to punches.
+  // PERF FIX (2026-12, ESS live polish item 2 - root cause of the reported
+  // "12-15s blank screen after OTP verify") - every one of these used to be
+  // its own sequential `await` (buildPunchesFor, leaveRequestService.
+  // listRecords, buildHolidays, buildRv, buildSites, buildOutdoor,
+  // buildFaces, buildDepts, buildLadj, policyService.getPolicy - ~10 real
+  // Sheets/SQL/KV round-trips back to back), even though NONE of them
+  // depends on another's result here - only on empCodes/me/myHod/myReports,
+  // already resolved above. Measured directly (scripts/check-attendx-
+  // bridge-perf.js, against the local test store): the old sequential form
+  // takes roughly as long as the SUM of every call; this parallel form
+  // takes roughly as long as the SLOWEST single call. Same "parallel-start,
+  // never a further sequential await" rule FACE_SECURITY.md's own punch-
+  // performance-budget section already states for the punch flow - applied
+  // here to the login->Home bridge instead. Same data, same per-call
+  // fallbacks, same values substituted into src below - a pure concurrency
+  // change, zero behavior change.
   const wantLeaveCodesAx = new Set(empCodes);
-  const allLeaveRowsAx = await leaveRequestService.listRecords().catch(() => []);
+  const policyService = require('./policyService');
+  const [
+    punches,
+    allLeaveRowsAx,
+    { hol, holt },
+    rv,
+    sites,
+    { oda, odr },
+    faces,
+    depts,
+    ladj,
+    realPolicy
+  ] = await Promise.all([
+    buildPunchesFor(empCodes, { forEss: true }),
+    // N+1 FIX (2026-12, pilot-blocking - real-SQL latency round): ONE
+    // listRecords() fetch instead of one listForEmployee() call PER
+    // employee - see buildPunchesFor's own comment above for the same
+    // pattern applied to punches.
+    leaveRequestService.listRecords().catch(() => []),
+    buildHolidays(),
+    // Both fall back to the demo's own fixture (never inject an empty/null
+    // array - RV=[]/SITES=[] would make the demo's own rv()/nearestSite()
+    // throw or behave nonsensically) when there's genuinely nothing real
+    // configured yet, or the fetch itself fails.
+    buildRv().catch(() => []),
+    buildSites().catch(() => []),
+    buildOutdoor(empCodes).catch(() => ({ oda: [], odr: [] })),
+    buildFaces(empCodes).catch(() => ({})),
+    buildDepts(me, myHod, myReports).catch(() => []),
+    buildLadj(empCodes).catch(() => []),
+    policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY)
+  ]);
   const leaveRows = allLeaveRowsAx.filter((l) => wantLeaveCodesAx.has(l.empCode));
   const leaves = leaveRows.map((l) => ({
     id: l.id, emp: l.empCode, type: l.type, ses: l.session, from: l.from, to: l.to, days: l.days,
@@ -448,17 +490,6 @@ async function buildTemplatedEngineScript(empCode) {
     status: l.status, applied: payCycleService.ymd(new Date(l.appliedAt)),
     trail: (l.trail || []).map((t) => ({ s: t.s, by: t.by, at: new Date(t.at).toLocaleString('en-IN') }))
   }));
-  const { hol, holt } = await buildHolidays();
-  // Both fall back to the demo's own fixture (never inject an empty/null
-  // array - RV=[]/SITES=[] would make the demo's own rv()/nearestSite()
-  // throw or behave nonsensically) when there's genuinely nothing real
-  // configured yet, or the fetch itself fails.
-  const rv = await buildRv().catch(() => []);
-  const sites = await buildSites().catch(() => []);
-  const { oda, odr } = await buildOutdoor(empCodes).catch(() => ({ oda: [], odr: [] }));
-  const faces = await buildFaces(empCodes).catch(() => ({}));
-  const depts = await buildDepts(me, myHod, myReports).catch(() => []);
-  const ladj = await buildLadj(empCodes).catch(() => []);
   const prior = buildPrior(empCodes);
 
   // ME - the one real employee this whole page is for. Never read from
@@ -575,7 +606,9 @@ async function buildTemplatedEngineScript(empCode) {
   // punchService.js check stays the sole AUTHORITY regardless (a bypassed/
   // stale client value can never let a bad fix through server-side).
   const apStore = require('./apStore');
-  const policyService = require('./policyService');
+  // policyService already required above (realPolicy is now fetched as
+  // part of the parallel Promise.all batch, PERF FIX 2026-12) - reused here
+  // only for its DEFAULT_POLICY constant, not re-required.
   // CRITICAL SECURITY FIX (2026-12 - see PROGRESS_REPORT.md "Round 12"):
   // this used to be ONLY `apStore.isLocalStoreEnabled()`, so if
   // AP_LOCAL_STORE ever got set to '1' in a real deployment (a leftover env
@@ -612,7 +645,8 @@ async function buildTemplatedEngineScript(empCode) {
   // just above (and for the exact same reason, per that fix's own
   // comment) - AP_LOCAL_STORE alone must never be trusted on its own.
   const localTestAllowed = apStore.isLocalStoreEnabled() && process.env.NODE_ENV !== 'production';
-  const realPolicy = await policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY);
+  // realPolicy - fetched above as part of the parallel Promise.all batch
+  // (PERF FIX 2026-12), no longer a separate sequential await here.
   // NO-FAKE-ATTENDANCE FIX (item C2, 2026-12, direct instruction, live
   // incident AR000356) - realData:true is injected for EVERY real,
   // authenticated employee session, unconditionally (never gated on local/
