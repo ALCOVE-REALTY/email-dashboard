@@ -397,7 +397,10 @@ async function main() {
       const req = { headers: { cookie, 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }, query: {} };
       const res = fakeRes();
       await handler(req, res);
-      return typeof res._sentFile === 'string' && res._sentFile.endsWith('attendx-shell.html');
+      // basePath.sendHtml() (2026-12 base-path fix) reads+templates the file and
+      // calls res.send(html), never res.sendFile() - check the rendered body for
+      // the shell's own unique marker instead of the no-longer-set res._sentFile.
+      return typeof res._sent === 'string' && res._sent.includes('id="attendxFrame"') && !res._sent.includes('id="sb"');
     });
     await checkAsync('GET /app, authenticated, ?embedded=1 (the shell\'s own iframe request) -> serves the real app directly', async () => {
       const req1 = { headers: {} }; const res1 = fakeRes();
@@ -407,7 +410,7 @@ async function main() {
       const req = { headers: { cookie, 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }, query: { embedded: '1' } };
       const res = fakeRes();
       await handler(req, res);
-      return typeof res._sentFile === 'string' && res._sentFile.endsWith('attendx-demo.html');
+      return typeof res._sent === 'string' && res._sent.includes('id="sb"') && !res._sent.includes('id="attendxFrame"');
     });
     await checkAsync('GET /app, authenticated, a real phone User-Agent (no embedded) -> serves the real app directly, never the shell', async () => {
       const req1 = { headers: {} }; const res1 = fakeRes();
@@ -417,7 +420,7 @@ async function main() {
       const req = { headers: { cookie, 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' }, query: {} };
       const res = fakeRes();
       await handler(req, res);
-      return typeof res._sentFile === 'string' && res._sentFile.endsWith('attendx-demo.html');
+      return typeof res._sent === 'string' && res._sent.includes('id="sb"') && !res._sent.includes('id="attendxFrame"');
     });
     await checkAsync('GET /app with ?embedded=1 but NO session still redirects to /attendx - a query string can never bypass auth', async () => {
       const handler = findRouteHandler(attendxRoutes, 'get', '/app');
