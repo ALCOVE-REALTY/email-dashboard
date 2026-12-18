@@ -208,26 +208,50 @@ async function main() {
     }
 
     console.log('='.repeat(70));
-    console.log('Item 4 - profile photo (client-side/localStorage stand-in)');
+    console.log('Item 4 - profile photo (client-side/localStorage stand-in), feature-flag gated');
     console.log('='.repeat(70));
     {
+      // Owner decision #2 (2026-12) - the whole feature is now gated
+      // behind POLICY.photoEnabled, OFF by default (the raw file's own
+      // literal, matching production until AP_ESS_PROFILE_PHOTO_ENABLED=1
+      // is set server-side). This first block proves flag-OFF genuinely
+      // hides everything, even when a photo is already sitting in
+      // localStorage from a previous session (the stand-in must NOT ship
+      // live even if some old data happens to still be there).
       const { page } = await loadAt(browser, '2026-12-18T10:00:00+05:30');
+      const tinyPngDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAAAAAAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABmX/9k=';
+      check('POLICY.photoEnabled is false by default (raw file, matching the real server default)', await page.evaluate(() => POLICY.photoEnabled === false));
+      await page.evaluate((dataUrl) => { essPhotoSet(ME, dataUrl); render(); }, tinyPngDataUrl);
+      const flagOff = await page.evaluate(() => ({
+        headerHasImg: !!document.querySelector('#uav img'),
+        headerText: document.getElementById('uav').textContent.trim(),
+        clickOpensPhotoSheet: (() => { $('#uav').onclick(); const open = document.getElementById('modal') && !document.getElementById('modal').classList.contains('hidden') && /Profile photo/.test(document.getElementById('mc').innerHTML); closeM(); return open; })()
+      }));
+      check('flag OFF - header avatar stays plain initials even with a photo already in localStorage (the stand-in never ships live)', !flagOff.headerHasImg && flagOff.headerText.length > 0 && flagOff.headerText.length <= 3);
+      check('flag OFF - tapping the header avatar never opens the profile-photo sheet (falls back to the original pre-item-4 behaviour)', !flagOff.clickOpensPhotoSheet);
+      const moreHtmlOff = await page.evaluate(() => { essMore(); const h = document.getElementById('mc').innerHTML; closeM(); return h; });
+      check('flag OFF - the More/profile sheet\'s own avatar has no edit-pencil overlay / onclick (plain, non-interactive, exactly like before item 4)', !/essPhotoSheet\(\)/.test(moreHtmlOff) && !/✎/.test(moreHtmlOff));
+
+      // Now flip the flag on (simulating AP_ESS_PROFILE_PHOTO_ENABLED=1
+      // server-side -> POLICY.photoEnabled:true templated through) and
+      // re-prove the feature itself still works exactly as originally
+      // built - the flag only ever hides/shows it, never changes its logic.
+      await page.evaluate(() => { essPhotoSet(ME, null); POLICY.photoEnabled = true; render(); });
       const before = await page.evaluate(() => document.getElementById('uav').textContent.trim());
-      check('before any photo is set, the header avatar shows initials (not an <img>)', before.length > 0 && before.length <= 3);
-      await page.evaluate(() => {
+      check('flag ON, before any photo is set - the header avatar shows initials (not an <img>)', before.length > 0 && before.length <= 3);
+      await page.evaluate((dataUrl) => {
         // Simulate essPhotoSave() without a real <input type=file> (not
         // automatable headlessly) - exercises the exact same storage +
         // render path a real Save tap uses.
-        const tinyPngDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAAAAAAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABmX/9k=';
-        essPhotoSet(ME, tinyPngDataUrl);
+        essPhotoSet(ME, dataUrl);
         render();
-      });
+      }, tinyPngDataUrl);
       const after = await page.evaluate(() => ({
         headerHasImg: !!document.querySelector('#uav img'),
         stored: !!localStorage.getItem('attendx_photo_v1_' + ME)
       }));
-      check('after Save, the header avatar renders an <img> (photo replaces initials)', after.headerHasImg);
-      check('the photo is persisted under its own dedicated localStorage key (temporary client-side stand-in, never mixed with FACES)', after.stored);
+      check('flag ON - after Save, the header avatar renders an <img> (photo replaces initials)', after.headerHasImg);
+      check('flag ON - the photo is persisted under its own dedicated localStorage key (temporary client-side stand-in, never mixed with FACES)', after.stored);
       const faceUntouched = await page.evaluate(() => typeof FACES === 'object' && FACES !== null);
       check('FACES (face-match data) is a completely separate object, untouched by the photo feature', faceUntouched);
       await page.evaluate(() => { essPhotoSet(ME, null); });
