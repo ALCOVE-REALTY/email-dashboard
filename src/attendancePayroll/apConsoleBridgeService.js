@@ -327,7 +327,14 @@ async function buildTemplatedConsoleScript(hrEmail) {
     // the same reasons - kept duplicated here (not a shared helper) only
     // because this file already duplicates the rest of its own POLICY-
     // building logic inline, matching its established pattern.
-    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true\};/,
+    // photoEnabled (ESS LIVE POLISH item 4, 2026-12) - the shared
+    // demo-engine.js source's POLICY literal grew a trailing
+    // `,photoEnabled:false` field; this regex anchors on the FULL literal
+    // text so it must be kept in lockstep with every change to that line
+    // in BOTH bridge services (apBridgeService.js's own copy, and this
+    // one) - a stale regex here silently no-ops the whole substitution,
+    // exactly the bug class this file's own test already exists to catch.
+    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true,photoEnabled:false\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
       ',demoMode:false,spoofMode:' + jsLiteral(realPolicy.spoofMode) + ',plAnnual:' + jsLiteral(realPolicy.plAnnual) + ',mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
@@ -336,7 +343,7 @@ async function buildTemplatedConsoleScript(hrEmail) {
       ',gpsMaxAccuracyM:' + jsLiteral(realPolicy.gpsMaxAccuracyM) +
       ',realData:true,attendanceStartDate:' + jsLiteral(
         process.env.AP_ATTENDANCE_START_DATE && /^\d{4}-\d{2}-\d{2}$/.test(process.env.AP_ATTENDANCE_START_DATE) ? process.env.AP_ATTENDANCE_START_DATE : null
-      ) + ',payrollReady:false};'
+      ) + ',payrollReady:false,photoEnabled:' + require('./sql/apProfilePhotoSqlService').isProfilePhotoFeatureEnabled() + '};'
   );
 
   // SITES/ODA localStorage bug fix, widened to every real-backed variable
