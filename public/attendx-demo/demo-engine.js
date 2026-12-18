@@ -29,7 +29,14 @@ function dl(name,rows){const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g
 /* ================= MASTER DATA ================= */
 const REALNOW=new Date();const TODAY=(()=>{const d=new Date(REALNOW.getFullYear(),REALNOW.getMonth(),REALNOW.getDate());return d>=new Date(2026,9,25)?d:new Date(2026,11,2)})();
 const APP='ess';let ME=(()=>{try{return localStorage.getItem('attendx_me')||'ALC1042'}catch(_){return 'ALC1042'}})();const MGR='ALC1001';
-let POLICY={faceTh:0.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true};
+// ESS LIVE POLISH item 4 (2026-12, Owner decision #2) - photoEnabled: a
+// real feature flag (AP_ESS_PROFILE_PHOTO_ENABLED, bridged server-side,
+// off by default like this raw literal's own value) gating the WHOLE
+// profile-photo feature - the localStorage stand-in below AND the real
+// storage - out of the live build until the Owner explicitly turns it on.
+// Read only by avatarInnerHTML()/essMore()/the header avatar's own
+// onclick+title below - never by any face-verification code.
+let POLICY={faceTh:0.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0.75,esicER:3.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true,photoEnabled:false};
 /* pay cycles 25th → 24th, generated up to the cycle that contains today (rolls over automatically on the 25th) */
 const CYCLES=(()=>{const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];const fixed={'2026-09':3,'2026-10':4,'2026-11':1,'2026-12':2};const out=[];let n=5;
  const last=TODAY>new Date(2026,10,25)?TODAY:new Date(2026,10,25);for(let c=new Date(2026,7,25);c<=last;c=new Date(c.getFullYear(),c.getMonth()+1,25)){const e=new Date(c.getFullYear(),c.getMonth()+1,24);const key=e.getFullYear()+'-'+String(e.getMonth()+1).padStart(2,'0');
@@ -1213,7 +1220,13 @@ function essPhotoSet(id,dataUrl){try{if(dataUrl)localStorage.setItem(ESS_PHOTO_K
 // Drop-in replacement for the inner content of any `<div class="av ...">`
 // avatar circle - shows the real photo (once one exists for that id)
 // instead of the initials, everywhere an employee's avatar is shown.
-function avatarInnerHTML(id,name){const p=essPhotoGet(id);return p?`<img src="${p}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block">`:ini(name)}
+// ESS LIVE POLISH item 4 (2026-12, Owner decision #2) - gated on
+// POLICY.photoEnabled FIRST: when the feature flag is off, this always
+// returns plain initials regardless of any stored photo (localStorage
+// stand-in OR, once wired, a real fetched one) - a single choke point so
+// every call site (header, essMore, V.reportees) collapses back to the
+// exact original initials-only markup with zero other changes needed.
+function avatarInnerHTML(id,name){if(!POLICY.photoEnabled)return ini(name);const p=essPhotoGet(id);return p?`<img src="${p}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block">`:ini(name)}
 let _essPhotoPending=null;
 function essPhotoSheet(){const e=emp(ME);const has=!!essPhotoGet(e.id);
  openM(`<h3 style="margin:0 0 10px;color:var(--navy)">Profile photo</h3>
@@ -1248,8 +1261,13 @@ function moreSheet(){if(APP==='ess')return essMore();const items=NAV.filter(navO
  openM(`<div class="row" style="flex-wrap:nowrap;margin-bottom:10px"><div class="av lg">${ini(nm)}</div><div style="flex:1"><b>${nm}</b><div class="muted" style="font-size:12px">${roleLine()}</div></div><button class="btn sm" onclick="signInSheet()">Demo sign-in</button></div>
  <label class="muted" style="font-size:12px;font-weight:600">Payroll cycle</label><select class="inp" style="margin:4px 0 8px" onchange="S.cycle=this.value;render()">${CYCLES.map(c=>`<option value="${c.key}" ${c.key===S.cycle?'selected':''}>${c.label}</option>`).join('')}</select>
  <div class="sheetlist">${items.map(n=>`<a onclick="closeM();go('${n.id}')"><i>${n.i}</i><div>${n.l}<small>${n.sub}</small></div></a>`).join('')}</div>`)}
+// ESS LIVE POLISH item 4 (2026-12, Owner decision #2) - the tappable
+// avatar + edit-pencil overlay only render when POLICY.photoEnabled is
+// true; otherwise this collapses back to the exact original (pre-item 4)
+// plain, non-interactive avatar markup.
 function essMore(){const e=emp(ME),a=asgOf(ME),w=wkShift(ME);const kv=(k,v)=>`<span>${k}</span><b>${v}</b>`;
- openM(`<div class="row" style="flex-wrap:nowrap;margin-bottom:12px"><div class="av lg" style="cursor:pointer;position:relative" onclick="essPhotoSheet()">${avatarInnerHTML(e.id,e.name)}<span style="position:absolute;right:-2px;bottom:-2px;background:var(--gold);color:var(--navy);border-radius:50%;width:18px;height:18px;display:grid;place-items:center;font-size:10px;border:2px solid var(--card)">✎</span></div><div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:12px">${e.desig}</div><div class="muted" style="font-size:11.5px">${roleLine()}</div></div></div>
+ const avB=POLICY.photoEnabled?`<div class="av lg" style="cursor:pointer;position:relative" onclick="essPhotoSheet()">${avatarInnerHTML(e.id,e.name)}<span style="position:absolute;right:-2px;bottom:-2px;background:var(--gold);color:var(--navy);border-radius:50%;width:18px;height:18px;display:grid;place-items:center;font-size:10px;border:2px solid var(--card)">✎</span></div>`:`<div class="av lg">${ini(e.name)}</div>`;
+ openM(`<div class="row" style="flex-wrap:nowrap;margin-bottom:12px">${avB}<div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:12px">${e.desig}</div><div class="muted" style="font-size:11.5px">${roleLine()}</div></div></div>
  <div class="kv">${kv('Employee ID',e.id)}${kv('Department',e.dept)}${kv('Company',e.co)}${kv('Work location',e.site)}${kv('Shift',GRP[a.grp].name+' · '+w.code+' ('+w.s+'–'+w.e+')')}${kv('Approver',approverOf(ME))}${kv('Face attendance',FACES[ME]&&!FACES[ME].demo?'Registered · '+fdy(FACES[ME].on):FACES[ME]?'Demo sample — ask HR to register':'Not registered — ask HR')}${kv('Date of joining',fdy(e.doj))}</div>
  <div class="row mt" style="justify-content:space-between"><button class="btn sm" onclick="closeM();go('org')">Reporting line</button>${essProfileAuthBtn()}</div>`)}
 function mList(arr){return arr.map(r=>`<div class="rqc"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-size:13px">${r.label}</b>${reqChip(r.status)}</div><div class="muted" style="font-size:12px">${fd(r.date)}${r.to&&r.to!==r.date?' – '+fd(r.to):''} · ${r.days} day(s) · ${r.reason}</div>${trailH(r.trail)}${r.status==='Pending'?`<div class="row mt" style="margin-top:8px"><button class="btn sm no" onclick="cancelReq('${r.k}','${r.id}')">Cancel</button></div>`:r.status==='Review'?`<div class="row" style="margin-top:8px"><button class="btn sm" onclick="resubmit('${r.k}','${r.id}')">Resubmit</button></div>`:''}</div>`).join('')||'<div class="muted">No requests yet</div>'}
@@ -2293,7 +2311,12 @@ function setRole(r){if(r==='mgr'&&!hasMgr(ME)){toast('Manager access is not enab
 // photo sheet directly (ESS only); the full profile/more sheet (essMore)
 // stays reachable exactly as before via the bottom-nav "More" tab, so no
 // existing navigation path is removed. Console (HR demo) is unchanged.
-$('#uav').onclick=()=>{if(APP==='ess')essPhotoSheet();else if(isM())moreSheet();else signInSheet()};document.querySelector('.chipu').style.cursor='pointer';document.querySelector('.chipu').title=APP==='ess'?'Change profile photo':'Demo: sign in as another user';$('.chipu .nm').onclick=()=>signInSheet();
+// ESS LIVE POLISH item 4 (2026-12, Owner decision #2) - added
+// &&POLICY.photoEnabled to both conditions below: with the flag off, ESS
+// collapses back to the exact original (pre-item 4) avatar-tap behaviour
+// (moreSheet() on mobile - isM() - exactly like every other role/APP, the
+// demo "sign in as another user" title on desktop).
+$('#uav').onclick=()=>{if(APP==='ess'&&POLICY.photoEnabled)essPhotoSheet();else if(isM())moreSheet();else signInSheet()};document.querySelector('.chipu').style.cursor='pointer';document.querySelector('.chipu').title=(APP==='ess'&&POLICY.photoEnabled)?'Change profile photo':'Demo: sign in as another user';$('.chipu .nm').onclick=()=>signInSheet();
 restore();if(!emp(ME))ME='ALC1042';
 if(APP==='console'){document.title='Workforce Intelligence · Attendance & Payroll';document.querySelector('.brand').innerHTML='<b>Workforce <span>Intelligence</span></b><small>Attendance & Payroll · HR control</small>';S.view='hub';S.role='hr'}
 else{document.title='AttendX · Alcove Employee App'}

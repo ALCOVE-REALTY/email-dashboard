@@ -241,6 +241,83 @@ router.get('/profile', employeeAuthService.requireEmployeeAuth, async (req, res)
   });
 });
 
+// ---------------- ESS LIVE POLISH item 4 (2026-12, Owner decision #2) -
+// profile photo (real SQL storage, apProfilePhotoSqlService.js). Hidden
+// entirely behind AP_ESS_PROFILE_PHOTO_ENABLED (default off, same flag
+// the client's own POLICY.photoEnabled is bridged from) - every route
+// below 404s outright (not even a 403 - the route's own existence isn't
+// revealed) while the flag is off, same posture as the debug-punch route
+// in production. PUT/DELETE are own-emp_code-only BY CONSTRUCTION (no
+// :empCode param at all - always req.apEmployee.empCode, no exceptions,
+// not even for a HOD/manager). GET allows the caller's own code OR a
+// reportee's, reusing effectiveApproverService.teamOf() - the SAME
+// reporting-chain scoping /manager/team-requests above already uses -
+// never a second, separately-invented scoping mechanism. The HR-console
+// (Owner/Full access tier) equivalent GET lives in
+// attendancePayrollRoutes.js instead (that surface's own hrAuth/
+// sectionAccessService, not this one). ----------------
+const apProfilePhotoSqlService = require('./attendancePayroll/sql/apProfilePhotoSqlService');
+
+function requirePhotoFeatureEnabled(req, res, next) {
+  if (!apProfilePhotoSqlService.isProfilePhotoFeatureEnabled()) return res.status(404).json({ ok: false, error: 'Not found.' });
+  next();
+}
+
+// Accepts either a bare base64 string or a data: URL (data:image/jpeg;base64,...)
+// - the client's own essPhotoSave() sends a canvas.toDataURL() result
+// unchanged, so stripping an optional data: prefix here (rather than
+// requiring the client to do it) keeps that call site a one-line PUT.
+function decodeBase64Photo(raw) {
+  const str = String(raw || '');
+  const m = /^data:([^;]+);base64,(.+)$/s.exec(str);
+  if (m) return { mimeFromDataUrl: m[1], buffer: Buffer.from(m[2], 'base64') };
+  return { mimeFromDataUrl: null, buffer: Buffer.from(str, 'base64') };
+}
+
+router.put('/photo', requirePhotoFeatureEnabled, employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const empCode = req.apEmployee.empCode;
+  const { photo } = req.body || {};
+  if (!photo) return res.status(400).json({ ok: false, error: 'photo is required.' });
+  const { mimeFromDataUrl, buffer } = decodeBase64Photo(photo);
+  const mime = (req.body && req.body.mime) || mimeFromDataUrl;
+  try {
+    await apProfilePhotoSqlService.setPhoto(empCode, { mime, buffer, updatedBy: empCode });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+router.delete('/photo', requirePhotoFeatureEnabled, employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const empCode = req.apEmployee.empCode;
+  try {
+    const result = await apProfilePhotoSqlService.deletePhoto(empCode, empCode);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+router.get('/photo/:empCode', requirePhotoFeatureEnabled, employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const me = req.apEmployee.empCode;
+  const target = req.params.empCode;
+  try {
+    if (target !== me) {
+      const effectiveApproverService = require('./attendancePayroll/effectiveApproverService');
+      const team = await effectiveApproverService.teamOf(me).catch(() => []);
+      const isMyReportee = team.some((e) => e.employeeId === target);
+      if (!isMyReportee) return res.status(403).json({ ok: false, error: 'You can only view your own photo or your own reportees’ photos.' });
+    }
+    const photo = await apProfilePhotoSqlService.getPhoto(target);
+    if (!photo) return res.status(404).json({ ok: false, error: 'No photo set.' });
+    res.set('Content-Type', photo.mime);
+    res.set('Cache-Control', 'no-store'); // this employee's own personal data - never cached/shared
+    res.send(photo.photo);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not load photo.' });
+  }
+});
+
 router.get('/punch/status', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   const state = await punchService.todayState(req.apEmployee.empCode);
   res.json({ ok: true, state });

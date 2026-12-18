@@ -688,15 +688,27 @@ async function buildTemplatedEngineScript(empCode) {
   // salary wiring this codebase doesn't have yet, is hidden). A hardcoded
   // literal, not an env var - flip to true once Payroll Phase 2 ships.
   const payrollReady = false;
+  // ESS LIVE POLISH item 4 (2026-12, Owner decision #2) - photoEnabled:
+  // the ONE flag gating the whole profile-photo feature (old localStorage
+  // stand-in AND the new real SQL-backed wiring) out of the live build,
+  // off by default. Deliberately NOT forced off by NODE_ENV (unlike
+  // demoModeAllowed/debugPunchAllowed above) - this is a real feature,
+  // meant to eventually go live in production too, once the Owner
+  // explicitly sets AP_ESS_PROFILE_PHOTO_ENABLED=1 there. The ONE place
+  // this env var is read - apProfilePhotoSqlService.isProfilePhotoFeatureEnabled()
+  // is the single source of truth every other caller (the route handlers
+  // in attendxRoutes.js/attendancePayrollRoutes.js) goes through too.
+  const apProfilePhotoSqlService = require('./sql/apProfilePhotoSqlService');
+  const photoEnabled = apProfilePhotoSqlService.isProfilePhotoFeatureEnabled();
   src = src.replace(
-    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true\};/,
+    /let POLICY=\{faceTh:0\.5,faceLive:'ai',demoMode:true,debugPunch:false,localTest:false,spoofMode:'shadow',plAnnual:15,mpLop:1,pfCeiling:15000,pfRate:12,esicLimit:21000,esicEE:0\.75,esicER:3\.25,cutoff:24,geoRadius:150,wfhCap:4,hrWa:'919830000001',otMult:0,gpsMaxAccuracyM:100,realData:false,attendanceStartDate:null,payrollReady:true,photoEnabled:false\};/,
     'let POLICY={faceTh:' + jsLiteral(realPolicy.faceThreshold) + ',faceLive:' + jsLiteral(realPolicy.livenessMode) +
       ',demoMode:' + demoModeAllowed + ',debugPunch:' + debugPunchAllowed + ',localTest:' + localTestAllowed + ',spoofMode:' + jsLiteral(realPolicy.spoofMode) + ',plAnnual:' + jsLiteral(realPolicy.plAnnual) + ',mpLop:1,pfCeiling:' + jsLiteral(realPolicy.pfCeiling) +
       ',pfRate:' + jsLiteral(realPolicy.pfRate * 100) + ',esicLimit:' + jsLiteral(realPolicy.esicLimit) +
       ',esicEE:' + jsLiteral(realPolicy.esicEeRate * 100) + ',esicER:' + jsLiteral(realPolicy.esicErRate * 100) +
       ',cutoff:24,geoRadius:150,wfhCap:' + jsLiteral(realPolicy.wfhMonthlyCap) + ',hrWa:' + jsLiteral(realPolicy.hrWhatsappNumber) + ',otMult:' + jsLiteral(realPolicy.otMultiplier) +
       ',gpsMaxAccuracyM:' + jsLiteral(realPolicy.gpsMaxAccuracyM) +
-      ',realData:true,attendanceStartDate:' + jsLiteral(attendanceStartDate) + ',payrollReady:' + payrollReady + '};'
+      ',realData:true,attendanceStartDate:' + jsLiteral(attendanceStartDate) + ',payrollReady:' + payrollReady + ',photoEnabled:' + photoEnabled + '};'
   );
 
   src = neutralizeLocalStorageOverrides(src);

@@ -103,6 +103,33 @@ async function gateOwnerOrFullAccess(req, res) {
   return access;
 }
 
+// ESS LIVE POLISH item 4 (2026-12, Owner decision #2) - HR-console side of
+// profile photo GET: "the HR console (WI owner / full section-access
+// tier) can get anyone's" - reuses gateOwnerOrFullAccess exactly as-is
+// (the same Owner/Full-access-only gate Part C's device-binding
+// reset/approve above already uses), never a new/separate permission
+// check. The employee-facing own/reportee-scoped GET lives in
+// attendxRoutes.js instead (that surface's own requireEmployeeAuth, not
+// this hrAuth one) - this is deliberately the ONLY route for this
+// feature on this router. 404s outright while
+// AP_ESS_PROFILE_PHOTO_ENABLED is off, same posture as every other
+// flag-gated route in this app.
+router.get('/photo/:empCode', async (req, res) => {
+  const apProfilePhotoSqlService = require('./attendancePayroll/sql/apProfilePhotoSqlService');
+  if (!apProfilePhotoSqlService.isProfilePhotoFeatureEnabled()) return res.status(404).json({ error: 'Not found.' });
+  const access = await gateOwnerOrFullAccess(req, res);
+  if (!access) return;
+  try {
+    const photo = await apProfilePhotoSqlService.getPhoto(req.params.empCode);
+    if (!photo) return res.status(404).json({ ok: false, error: 'No photo set.' });
+    res.set('Content-Type', photo.mime);
+    res.set('Cache-Control', 'no-store');
+    res.send(photo.photo);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not load photo.' });
+  }
+});
+
 router.get('/my-access', async (req, res) => {
   const access = await gateOrReject(req, res);
   if (!access) return;
