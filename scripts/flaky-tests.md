@@ -1330,7 +1330,7 @@ Failed checks:
 ```
 
 ## check-attendance-payroll-console-write-bridge.js
-Flaked on 2026-12-18T11:15:20.785Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-18T12:32:56.689Z - failed once, passed on a lone solo retry.
 ```
 [ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
 [ok] clearAuditFilter() resets every filter field and restores the full unfiltered feed
