@@ -70,9 +70,23 @@ router.get('/app', async (req, res) => {
 });
 router.get('/demo-engine.js', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   try {
-    const { script } = await apBridgeService.buildTemplatedEngineScript(req.apEmployee.empCode);
+    const { script, timing } = await apBridgeService.buildTemplatedEngineScript(req.apEmployee.empCode);
     res.set('Content-Type', 'application/javascript; charset=utf-8');
     res.set('Cache-Control', 'no-store'); // this employee's own real data - never cached/shared
+    // ESS LIVE POLISH item 2 (2026-12, Owner decision #3) - standard
+    // Server-Timing response header so the real per-request latency
+    // breakdown is visible (browser devtools Network panel, curl -i, any
+    // APM that reads this header) without needing debug logging. Values
+    // come straight from apBridgeService's own hrtime measurements around
+    // the item 2 perf fix - never estimated/hardcoded here.
+    if (timing) {
+      res.set('Server-Timing', [
+        'empsMap;dur=' + timing.empsMap.toFixed(1),
+        'parallel;dur=' + timing.parallel.toFixed(1),
+        'substitute;dur=' + timing.substitute.toFixed(1),
+        'total;dur=' + timing.total.toFixed(1)
+      ].join(', '));
+    }
     res.send(script);
   } catch (err) {
     res.status(500).set('Content-Type', 'application/javascript').send('console.error(' + JSON.stringify('AttendX bridge failed to load: ' + err.message) + ');');

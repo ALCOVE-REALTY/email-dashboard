@@ -430,9 +430,27 @@ function neutralizeLocalStorageOverrides(src) {
 // function's own inline comments for which fields of each, and
 // PROGRESS_REPORT.md's own parity table for the full history.
 async function buildTemplatedEngineScript(empCode) {
+  // ESS LIVE POLISH item 2 (2026-12, Owner decision #3) - Server-Timing
+  // instrumentation. Real wall-clock durations (process.hrtime.bigint(),
+  // monotonic, never Date.now()) around the SAME three phases the perf-fix
+  // comment below already documents - never a NEW sequential await, just
+  // timestamps bracketing work that already happens. "sheets"/"sql" can't
+  // be honestly split further: the Promise.all batch below is a genuine
+  // mix of Sheets/SQL/KV-backed calls that all run CONCURRENTLY (that's
+  // the whole point of the fix) - timing each sub-call separately while
+  // they overlap would double-count wall-clock time, not add real
+  // information. So this reports the real phases instead: empsMap (the one
+  // sequential Sheets-backed directory/manager-chain fetch before the
+  // batch), parallel (the concurrent Sheets+SQL+KV batch itself - this is
+  // what the item 2 fix changed from sequential to Promise.all), substitute
+  // (pure in-process string templating, no I/O), and total.
+  const t0 = process.hrtime.bigint();
+  const msSince = (from) => Number(process.hrtime.bigint() - from) / 1e6;
+
   let src = fs.readFileSync(ENGINE_TEMPLATE_PATH, 'utf8');
 
   const { emps, me, myHod, myReports } = await buildEmpsAndMgrMap(empCode);
+  const tEmpsMap = process.hrtime.bigint();
   const empCodes = emps.map((e) => e.id);
   // PERF FIX (2026-12, ESS live polish item 2 - root cause of the reported
   // "12-15s blank screen after OTP verify") - every one of these used to be
@@ -483,6 +501,7 @@ async function buildTemplatedEngineScript(empCode) {
     buildLadj(empCodes).catch(() => []),
     policyService.getPolicy().catch(() => policyService.DEFAULT_POLICY)
   ]);
+  const tParallel = process.hrtime.bigint();
   const leaveRows = allLeaveRowsAx.filter((l) => wantLeaveCodesAx.has(l.empCode));
   const leaves = leaveRows.map((l) => ({
     id: l.id, emp: l.empCode, type: l.type, ses: l.session, from: l.from, to: l.to, days: l.days,
@@ -682,11 +701,23 @@ async function buildTemplatedEngineScript(empCode) {
 
   src = neutralizeLocalStorageOverrides(src);
 
+  // ESS LIVE POLISH item 2 (2026-12, Owner decision #3) - see the timing
+  // comment at the top of this function for what each phase means and why
+  // "sheets"/"sql" aren't split further. All durations in ms, measured with
+  // process.hrtime.bigint() (monotonic - immune to system clock adjustment).
+  const timing = {
+    empsMap: msSince(t0),
+    parallel: Number(tParallel - tEmpsMap) / 1e6,
+    substitute: msSince(tParallel),
+    total: msSince(t0)
+  };
+
   return {
     script: src, me, emps, demoModeAllowed,
     rvBridged: rv.length > 0, sitesBridged: sites.length > 0,
     odaCount: oda.length, odrCount: odr.length, facesCount: Object.keys(faces).length,
-    deptsCount: depts.length, ladjCount: ladj.length
+    deptsCount: depts.length, ladjCount: ladj.length,
+    timing
   };
 }
 
