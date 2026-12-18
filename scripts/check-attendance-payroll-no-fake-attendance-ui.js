@@ -25,8 +25,10 @@
 //      attendanceStartDate (the start date never hides REAL data).
 //   6. summ()'s attPct/base calculation correctly excludes NR days.
 //   7. POLICY.payrollReady=false hides the Payslip quick-action from the
-//      Home screen and the LOP "approx ₹" salary-impact text from
-//      insights(), while the LOP DAY COUNT itself stays visible.
+//      Home screen; insights() never shows an LOP "approx ₹" salary-impact
+//      line in EITHER payrollReady state - the LOP card itself was removed
+//      entirely from insights() (direct instruction, ESS live-polish item
+//      7, 2026-12), independent of payrollReady.
 // Run with `node scripts/check-attendance-payroll-no-fake-attendance-ui.js`.
 const { chromium } = require('playwright');
 const http = require('http');
@@ -183,13 +185,13 @@ async function main() {
     check('summ() never counts an NR day toward LOP/payable (it is not a real absence)', nrSumm.s.lop === 0);
 
     console.log('='.repeat(70));
-    console.log('POLICY.payrollReady hides Payslip + the LOP "approx Rs" salary estimate (Payroll Phase 2 not built yet)');
+    console.log('POLICY.payrollReady hides Payslip; insights() never shows an LOP "approx Rs" salary estimate (LOP card removed entirely, ESS item 7)');
     console.log('='.repeat(70));
     const payrollOff = await readHomeAndInsights(browser, NOW, { realData: true, attendanceStartDate: null, payrollReady: false });
     check('payrollReady:false - Home screen quick-actions never show "Payslip"', !/Payslip/.test(payrollOff.homeHtml));
     check('payrollReady:false - V.payslip() shows a "not ready" message instead of real salary figures', /isn't live/i.test(payrollOff.payslipHtml));
     if (payrollOff.lop > 0) {
-      check('payrollReady:false - insights() LOP line never shows a "approx Rs" salary estimate', !/≈\s*₹/.test(payrollOff.insightsHtml));
+      check('payrollReady:false - insights() never shows an "approx Rs" salary estimate (LOP card removed entirely)', !/≈\s*₹/.test(payrollOff.insightsHtml));
     } else {
       check('(setup) a real LOP day existed for the payrollReady:false insights check', false);
     }
@@ -197,7 +199,9 @@ async function main() {
     const payrollOn = await readHomeAndInsights(browser, NOW, { realData: true, attendanceStartDate: null, payrollReady: true });
     check('payrollReady:true (post-Phase-2) - Home screen quick-actions DO show "Payslip" again', /Payslip/.test(payrollOn.homeHtml));
     if (payrollOn.lop > 0) {
-      check('payrollReady:true - insights() LOP line DOES show the "approx Rs" salary estimate', /≈\s*₹/.test(payrollOn.insightsHtml));
+      check('payrollReady:true - insights() STILL never shows an "approx Rs" salary estimate (LOP card removed entirely, independent of payrollReady)', !/≈\s*₹/.test(payrollOn.insightsHtml));
+    } else {
+      check('(setup) a real LOP day existed for the payrollReady:true insights check', false);
     }
   } finally {
     await browser.close();
