@@ -325,7 +325,18 @@ async function main() {
 
   console.log('='.repeat(70));
   console.log(pass + ' passed, ' + fail + ' failed');
-  if (fail > 0) { console.log('Failures:'); failures.forEach((f) => console.log(' -', f)); process.exit(1); }
+  if (fail > 0) { console.log('Failures:'); failures.forEach((f) => console.log(' -', f)); }
+  // BUG FOUND (2026-12-18, direct instruction - a suite run hung well past
+  // its own passing summary): the all-pass path never called process.exit()
+  // at all, so the printed "N passed, 0 failed" summary wasn't the process
+  // actually finishing - whatever keeps Node's event loop alive after
+  // testBootstrap's fake-Upstash server / this file's own real `server`
+  // (already closed above, in the `finally` block) just left the process
+  // running forever. Every sibling *-ui.js suite in this repo exits
+  // unconditionally the same way (see check-attendance-payroll-ap-wi-embed-
+  // ui.js's own `process.exit(fail ? 1 : 0)`) - this file was the one
+  // outlier missing it.
+  process.exit(fail > 0 ? 1 : 0);
 }
 
 main().catch((err) => { console.error('FATAL', err); process.exit(1); });
