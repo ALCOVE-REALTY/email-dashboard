@@ -102,7 +102,13 @@ let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'owner@y
  // current cycle was already "Dec 2026").
  cycle:cycleOf(ymd(TODAY)),payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24',site:'All'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}},hov:{q:''},hodDeptQ:'',sa:{dept:'All',pol:'All',sel:{}},la:{dept:'All',sel:{}},laMode:'add',oda:{dept:'All',sel:{},formOpen:false},ar:{dept:'All',site:'All',emps:[],view:'daily',loading:false,error:null}};
 const nowT=()=>{const d=new Date();return '02 Dec 2026 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
-const UNAME={emp:'Arindam Saha',mgr:'Rajarshi Basu',hr:'HR Admin'};
+// ESS LIVE POLISH item 2 static guard (2026-12) - removed: a `const
+// UNAME={emp:...}` object was dead code (zero reads anywhere in this
+// file) left over from the demo fixture, carrying ME's own seed name.
+// Found by this item's own static guard test: it was the one place that
+// name survived apBridgeService's real-data substitution, since nothing
+// ever substitutes an unused constant. Deleting it removes that residual
+// risk for free - no behaviour change, since nothing read it.
 /* ---------- LIVE PUNCH ENGINE (tamper-proof) ---------- */
 let SITES=[{n:'The Curve (54 Chowringhee)',lat:22.5517,lng:88.3516,r:150},{n:'Duets (Ballygunge)',lat:22.5270,lng:88.3650,r:150},{n:'SRM (Serampore)',lat:22.7520,lng:88.3420,r:200},{n:'Triveni Mall (Plot A)',lat:22.7445,lng:88.3290,r:250},{n:'Sangam B (Plot B)',lat:22.7460,lng:88.3310,r:250}];
 try{const sv=JSON.parse(localStorage.getItem('attendx_sites')||'null');if(Array.isArray(sv)&&sv.length)SITES=sv}catch(_){}
