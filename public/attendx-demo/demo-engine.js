@@ -2160,7 +2160,49 @@ const ico=(d,sz)=>`<svg viewBox="0 0 24 24" width="${sz||20}" height="${sz||20}"
 /* WI drawer — existing menu items kept exactly; new item "Attendance & Payroll" (data-view="attendancePayroll") */
 const WI_MENU=[['overview','Dashboard',IC.hrdash],['directory','Employee Data',IC.hods],['joining','Joining',IC.leaveassign],['tenure','Tenure',IC.shifts],['movement','Workforce Movement',IC.reports],['demographics','Demographics',IC.org],['doerManagement','Doer Management',IC.hods],['attendancePayroll','Attendance & Payroll',IC.hrleave],['orgChart','Organization Chart',IC.org],['healthInsurance','Health Insurance',IC.sectionaccess],['interviewPanel','Interview Panel',IC.hods],['letterGenerator','Letter Generator',IC.reports],['insights','Insights',IC.hrdash],['quality','Data Quality',IC.audit],['integrations','Integrations',IC.policy],['subhSettings','SUBH Settings',IC.policy],['profile','Profile',IC.hods]];
 const HUB_DESC={faces:'Register each face once — punch matches it live in about a second',holidays:'Holiday master — no present marking, work earns Comp-off · SUBH reads it',hrdash:'Today across departments — in, late, leave, WFH, not punched',hrleave:'Approve, send back or reject leave applications',hrwfh:'Work-from-home requests with work plan & monthly cap',access:'Outdoor duty requests — approve, edit dates or reject',hods:'HOD per department and manager access in the app',shifts:'HO, Sales & Site shift rules, grace, late marks, OT Comp-off',leaveassign:'Credit Marriage / Bereavement, balances, Comp-off register',sites:'Office geo-fence pins and radius for normal punch',policy:'PX treatment, PL, WFH cap, statutory & templates',payroll:'8-step payroll from frozen attendance',reports:'Requests and live punch audit with photos',org:'Departments, HODs and members',audit:'Every punch, approval and setting change',sectionaccess:'Which HR team members can open this section',blueprint:'Modules, processes and ESS comparison'};
-function hubHTML(){let h='<div class="ap-hub">',g='',first=true;NAV_C.forEach(n=>{if(n.g)g=n.g;if(!canSee(n.id))return;if(n.g||first){h+=`<div class="wf-dash-section-label">${g.toUpperCase()}</div>`;first=false}const b=badgeN(n.id);
+// Setup status card (2026-12, ROADMAP.md A6) - Owner/Full access only, same
+// posture as the server's own GET /setup-status gate (gateView 'apSetup').
+// Lazy-loaded once per page load the first time the hub renders - this data
+// isn't part of the bridge's preloaded ME/EMPS/etc globals by design (kept
+// out of the normal page-load path since it's admin-only and low-frequency).
+let SETUP_STATUS=null,SETUP_STATUS_LOADING=false,SETUP_STATUS_ERROR=null;
+function setupStatusLoad(){SETUP_STATUS_LOADING=true;SETUP_STATUS_ERROR=null;
+  // No synchronous render() here - setupStatusCard() (below) is called FROM
+  // WITHIN hubHTML(), itself called from render()'s own view-dispatch while
+  // it's still mid-build; a reentrant render() here would re-enter and
+  // rewrite #view's innerHTML out from under the render() call still
+  // building it. The loading flag set above is picked up by setupStatusCard's
+  // very next check, in THIS SAME synchronous call - no render() needed to
+  // show the loading state. render() is only called from the completion
+  // handlers below, which always run as a later microtask/event-handler
+  // tick, safely outside any in-progress render() call stack.
+  // render() itself is called from .finally(), wrapped in its own try/catch -
+  // if render() (which does far more than just this card) ever throws for an
+  // unrelated reason, that must never retroactively turn an already-
+  // successful fetch into a reported error (a bare .then(success).catch(fail)
+  // chain would do exactly that, since a throw from inside the success
+  // handler is indistinguishable from a real fetch/data failure to the
+  // shared .catch() below it).
+  fetch('/api/attendance/setup-status').then(r=>r.json()).then(data=>{
+    if(!data||!data.ok)throw new Error('bad response');
+    SETUP_STATUS=data.status;SETUP_STATUS_LOADING=false
+  }).catch(e=>{SETUP_STATUS_LOADING=false;SETUP_STATUS_ERROR=(e&&e.message)||'Could not load setup status'})
+  .finally(()=>{try{render()}catch(_){}})}
+function setupStatusRow(label,ok,txt){return `<div class="row" style="justify-content:space-between;padding:4px 0"><span>${label}</span><span><span class="c ${ok?'ok':'warn'}">${txt}</span></span></div>`}
+function setupStatusCard(){
+  const u=hrUser();if(!u||!(u.role==='Owner'||u.role==='Full access'))return '';
+  if(!SETUP_STATUS&&!SETUP_STATUS_LOADING&&!SETUP_STATUS_ERROR)setupStatusLoad();
+  if(SETUP_STATUS_LOADING)return `<div class="card mb"><h3>Setup status</h3><div class="muted" style="font-size:12.5px">Loading…</div></div>`;
+  if(SETUP_STATUS_ERROR)return `<div class="card mb"><h3>Setup status</h3><div class="muted" style="font-size:12.5px">${SETUP_STATUS_ERROR} · <a onclick="setupStatusLoad()">Retry</a></div></div>`;
+  if(!SETUP_STATUS)return '';
+  const s=SETUP_STATUS;
+  return `<div class="card mb"><div class="hd"><div><h3>Setup status</h3><div class="sub">Before trusting real punches · as of ${fd(s.date)}</div></div></div>
+    ${setupStatusRow('Office locations',s.officeLocations.ok,s.officeLocations.count+' set')}
+    ${setupStatusRow('Face registration',s.faces.totalActive>0&&s.faces.registered===s.faces.totalActive,s.faces.registered+'/'+s.faces.totalActive+' active employees')}
+    ${setupStatusRow('Shift assignment',s.shiftAssignments.totalActive>0&&s.shiftAssignments.assigned===s.shiftAssignments.totalActive,s.shiftAssignments.assigned+'/'+s.shiftAssignments.totalActive+' active employees')}
+    ${setupStatusRow('Leave opening balance',s.leaveOpeningBalance.totalActive>0&&s.leaveOpeningBalance.set===s.leaveOpeningBalance.totalActive,s.leaveOpeningBalance.set+'/'+s.leaveOpeningBalance.totalActive+' active employees')}
+  </div>`}
+function hubHTML(){let h='<div class="ap-hub">'+setupStatusCard(),g='',first=true;NAV_C.forEach(n=>{if(n.g)g=n.g;if(!canSee(n.id))return;if(n.g||first){h+=`<div class="wf-dash-section-label">${g.toUpperCase()}</div>`;first=false}const b=badgeN(n.id);
   h+=`<button type="button" class="wf-hub-tile wf-hub-tile--compact" style="margin-top:10px" data-ap-page="${n.id}" onclick="go('${n.id}')"><span class="wf-hub-tile-icon comms">${ico(IC[n.id]||IC.hrdash)}</span><span class="wf-hub-tile-main"><span class="wf-hub-tile-title">${n.l}</span><span class="wf-hub-tile-sub">${HUB_DESC[n.id]||n.sub}</span></span><span class="wf-hub-tile-end">${b?`<span class="wf-hub-tile-badge wi-count-badge danger">${b}</span>`:''}${WI_SVG.chev}</span></button>`});return h+'</div>'}
 function wiBack(){if(S.view==='hub')toast('Back to Dashboard (WI)');else go('hub')}
 function wiDrawer(open){const bd=$('#wiBd'),dr=$('#wiDr');if(!bd)return;bd.hidden=!open;dr.hidden=!open;$('#menuBtnAP')&&$('#menuBtnAP').setAttribute('aria-expanded',open?'true':'false')}
