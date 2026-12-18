@@ -98,6 +98,44 @@ async function main() {
   await page.goto(base + '/workforce.html', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(500);
 
+  // 0. Non-owner HR user check (direct instruction, 2026-12) - the drawer
+  // rename (attendancePayroll -> apConsole data-view) must not have broken
+  // access for a real non-owner HR user who has A&P access granted (e.g.
+  // an "Approvals only" tier), not just the Owner. applyDrawerVisibility()
+  // in public/js/attendance-payroll.js gates #apDrawerItem purely on
+  // whether GET /api/attendance/my-access returned ANY access at all
+  // (`!apAccess`), never on isOwner - confirmed by reading that function -
+  // so a non-owner response with a non-empty allowedViews list must behave
+  // identically to the Owner case used by the rest of this sweep. Runs in
+  // its own browser context so it can't be polluted by the Owner-mocked
+  // routes used everywhere else in this file.
+  const nonOwnerCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const nonOwnerPage = await nonOwnerCtx.newPage();
+  await nonOwnerPage.route('**/api/**', (route) => {
+    const method = route.request().method();
+    if (method !== 'GET') { route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) }); return; }
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, items: [], employees: [], count: 0, unreadCount: 0, credits: [], avail: 0, lapsed: 0, pendApproval: 0 }) });
+  });
+  await nonOwnerPage.route('**/api/attendance/my-access', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, isOwner: false, active: true, permission: 'Approvals only', allowedViews: ['apLeave', 'apWfh'] }) });
+  });
+  await nonOwnerPage.route('**/api/attendance/console-preview*', (route) => {
+    route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>console-preview stub</body></html>' });
+  });
+  await nonOwnerPage.goto(base + '/workforce.html', { waitUntil: 'domcontentloaded' });
+  await nonOwnerPage.waitForTimeout(500);
+  const nonOwnerDrawerItemVisible = await nonOwnerPage.$eval('#apDrawerItem', (el) => !el.hidden).catch(() => false);
+  await nonOwnerPage.click('#menuBtn');
+  await nonOwnerPage.waitForTimeout(100);
+  await nonOwnerPage.click('#apDrawerItem');
+  await nonOwnerPage.waitForTimeout(300);
+  const nonOwnerStaysOnWorkforceHtml = nonOwnerPage.url().includes('/workforce.html');
+  const nonOwnerApConsoleViewVisible = await nonOwnerPage.$eval('#apConsoleView', (el) => !el.hidden).catch(() => false);
+  const nonOwnerIframeSrcIsConsole = await nonOwnerPage.$eval('#apConsoleFrame', (el) => (el.getAttribute('src') || '').includes('/api/attendance/console-preview')).catch(() => false);
+  const nonOwnerDrawerOpensApConsole = nonOwnerDrawerItemVisible && nonOwnerStaysOnWorkforceHtml && nonOwnerApConsoleViewVisible && nonOwnerIframeSrcIsConsole;
+  console.log('Non-owner HR user (A&P access, not Owner) sees the drawer item and it opens the real apConsole view:', nonOwnerDrawerOpensApConsole);
+  await nonOwnerCtx.close();
+
   // 1. Confirm the drawer item opens the real demo-copy console as a real
   // WI view (WI-native embed, 2026-12 live-bug fix - public/workforce.js's
   // apConsole view, superseding the earlier C21 full-page-redirect fix
@@ -247,9 +285,9 @@ async function main() {
   await browser.close();
   server.close();
 
-  const failed = errorCausingClicks.length > 0 || brokenTiles.length > 0 || !hubVisible || offScreenSheets.length > 0 || !drawerOpensApConsole;
+  const failed = errorCausingClicks.length > 0 || brokenTiles.length > 0 || !hubVisible || offScreenSheets.length > 0 || !drawerOpensApConsole || !nonOwnerDrawerOpensApConsole;
   if (failed) {
-    console.log('FAIL: sweep found a JS error, a broken tile, an unreachable hub, an off-screen sheet, or the drawer not navigating to the real console.');
+    console.log('FAIL: sweep found a JS error, a broken tile, an unreachable hub, an off-screen sheet, the drawer not navigating to the real console, or a non-owner HR user losing drawer access.');
     process.exitCode = 1;
   } else {
     console.log('PASS: no click in any Attendance & Payroll view threw a JS error, every tile opened its view.');
