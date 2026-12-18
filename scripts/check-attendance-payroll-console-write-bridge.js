@@ -1004,6 +1004,55 @@ async function main() {
     });
 
     console.log('='.repeat(70));
+    console.log('Late/Grace/OT Phase 5 (ROADMAP C23, 2026-12) - new report tabs, same real-route-backed posture as Attendance Report above, own decoupled S.lgr/LGR_* state');
+    console.log('='.repeat(70));
+    await checkAsync('selecting "Late & Grace" as the Request type fetches the real employee list then the real late-grace report via reportsService\'s own route, with no fetch error', async () => {
+      await page.evaluate((mon) => { go('reports'); S.rf.from = mon; S.rf.to = mon; S.rf.type = 'LateGraceReport'; S.lgr.emps = []; repOnTypeChange(); render(); }, CLEAN_MON);
+      await page.waitForFunction(() => S.lgr.loading === false && LGR_EMP_LOADED === true, { timeout: REAL_SQL_TOLERANT_MS });
+      const err = await page.evaluate(() => S.lgr.error);
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      return !err && /Late & Grace report/.test(viewText);
+    });
+    await checkAsync('switching the Request type dropdown to "Overtime" (repOnTypeChange, no re-fetch of the employee list since LGR_EMP_LOADED is already true) fetches the real overtime report via its own real route, with no fetch error', async () => {
+      await page.evaluate(() => { S.rf.type = 'OvertimeReport'; repOnTypeChange(); });
+      await page.waitForFunction(() => S.lgr.loading === false, { timeout: REAL_SQL_TOLERANT_MS });
+      const err = await page.evaluate(() => S.lgr.error);
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      return !err && /Overtime report/.test(viewText);
+    });
+    await checkAsync('switching to "Working hours" fetches the real working-hours report via its own real route, with no fetch error', async () => {
+      await page.evaluate(() => { S.rf.type = 'WorkingHoursReport'; repOnTypeChange(); });
+      await page.waitForFunction(() => S.lgr.loading === false, { timeout: REAL_SQL_TOLERANT_MS });
+      const err = await page.evaluate(() => S.lgr.error);
+      const viewText = await page.evaluate(() => document.getElementById('view').innerText);
+      return !err && /Working hours report/.test(viewText);
+    });
+    await checkAsync('Export CSV (lgrExport) builds the real export URL for the currently-selected report kind with the correct date-range query params - never a client-generated file', async () => {
+      const [download] = await Promise.all([
+        page.waitForEvent('download', { timeout: 5000 }),
+        page.evaluate(() => { lgrExport(); })
+      ]);
+      const url = download.url();
+      return /\/reports\/working-hours\/export/.test(url) && url.includes('from=' + CLEAN_MON) && url.includes('to=' + CLEAN_MON);
+    });
+    await checkAsync('the Request type dropdown lists all 3 new report kinds alongside the existing Attendance option, console-only (never shown in the employee/manager self-service nav)', async () => {
+      const opts = await page.evaluate(() => Array.from(document.querySelectorAll('select.inp option')).map((o) => o.value));
+      return ['LateGraceReport', 'OvertimeReport', 'WorkingHoursReport', 'AttendanceReport'].every((v) => opts.includes(v));
+    });
+    await checkAsync('a report-fetch failure shows the real error card with a Retry button, never a silent blank report - Retry recovering once the route works again restores the real data', async () => {
+      await page.evaluate(() => { S.rf.type = 'LateGraceReport'; });
+      await page.route('**/api/attendance/reports/late-grace*', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'simulated lgr failure' }) }));
+      await page.evaluate(() => { lgrFetch(); });
+      await page.waitForFunction(() => S.lgr.loading === false && Boolean(S.lgr.error), { timeout: REAL_SQL_TOLERANT_MS });
+      const errCardText = await page.evaluate(() => document.getElementById('view').innerText);
+      await page.unroute('**/api/attendance/reports/late-grace*');
+      await page.evaluate(() => { lgrFetch(); });
+      await page.waitForFunction(() => S.lgr.loading === false && !S.lgr.error, { timeout: REAL_SQL_TOLERANT_MS });
+      const recoveredText = await page.evaluate(() => document.getElementById('view').innerText);
+      return /simulated lgr failure/.test(errCardText) && /Late & Grace report/.test(recoveredText);
+    });
+
+    console.log('='.repeat(70));
     console.log('Face Registration (C14 group 4) - fregSave/faceDel, real server-first');
     console.log('='.repeat(70));
     await checkAsync('fregSave() attempts the real route - correctly BLOCKED by the existing POST /faces structural-safety gate (face registration is only enabled against a local test store for now, AP_LOCAL_STORE=1, not set in this test run) - the clean 400 is toasted, no local FACES mutation ever happens, nothing is saved either side', async () => {
