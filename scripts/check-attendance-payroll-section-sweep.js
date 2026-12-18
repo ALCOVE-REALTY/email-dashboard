@@ -98,20 +98,28 @@ async function main() {
   await page.goto(base + '/workforce.html', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(500);
 
-  // 1. Confirm the drawer item now opens the real demo-copy console
-  // directly (C21 minimal fix, 2026-12 - public/workforce.js's drawer
-  // click handler) instead of revealing the old hand-built hub - that
-  // hub's own markup stays in workforce.html (not deleted) but is no
-  // longer reachable from the drawer, by design.
-  await page.route('**/api/attendance/console-preview', (route) => {
-    route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>console-preview stub</h1>' });
+  // 1. Confirm the drawer item opens the real demo-copy console as a real
+  // WI view (WI-native embed, 2026-12 live-bug fix - public/workforce.js's
+  // apConsole view, superseding the earlier C21 full-page-redirect fix
+  // this diagnostic originally covered) - NOT a page navigation away from
+  // workforce.html, and NOT the old hand-built hub either; that hub's own
+  // markup stays in workforce.html (not deleted) but is no longer
+  // reachable from the drawer, by design. Dedicated, fuller coverage of
+  // this view (iframe mount/teardown, back button, postMessage bridge)
+  // lives in check-attendance-payroll-ap-wi-embed-ui.js - this is just a
+  // quick sanity check that the drawer item itself still points there.
+  await page.route('**/api/attendance/console-preview*', (route) => {
+    route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>console-preview stub</body></html>' });
   });
   await page.click('#menuBtn');
   await page.waitForTimeout(100);
   await page.click('#apDrawerItem');
   await page.waitForTimeout(300);
-  const drawerNavigatesToConsole = page.url().includes('/api/attendance/console-preview');
-  console.log('Drawer item navigates straight to /api/attendance/console-preview:', drawerNavigatesToConsole);
+  const drawerStaysOnWorkforceHtml = page.url().includes('/workforce.html');
+  const apConsoleViewVisible = await page.$eval('#apConsoleView', (el) => !el.hidden).catch(() => false);
+  const iframeSrcIsConsole = await page.$eval('#apConsoleFrame', (el) => (el.getAttribute('src') || '').includes('/api/attendance/console-preview')).catch(() => false);
+  const drawerOpensApConsole = drawerStaysOnWorkforceHtml && apConsoleViewVisible && iframeSrcIsConsole;
+  console.log('Drawer item opens the real WI apConsole view in-page (no navigation away):', drawerOpensApConsole);
 
   // Back to a fresh workforce.html load - the REST of this sweep exercises
   // the hand-built console's own internal tile navigation directly via
@@ -239,7 +247,7 @@ async function main() {
   await browser.close();
   server.close();
 
-  const failed = errorCausingClicks.length > 0 || brokenTiles.length > 0 || !hubVisible || offScreenSheets.length > 0 || !drawerNavigatesToConsole;
+  const failed = errorCausingClicks.length > 0 || brokenTiles.length > 0 || !hubVisible || offScreenSheets.length > 0 || !drawerOpensApConsole;
   if (failed) {
     console.log('FAIL: sweep found a JS error, a broken tile, an unreachable hub, an off-screen sheet, or the drawer not navigating to the real console.');
     process.exitCode = 1;
