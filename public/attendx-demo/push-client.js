@@ -249,19 +249,12 @@
       return;
     }
 
-    const prefs = sub._apPrefs || null;
-    // Prefs aren't carried on the raw PushSubscription object - fetched
-    // once from the server's own stored row the first time a toggle is
-    // rendered this session, cached on the subscription object itself so
-    // repeated renders (every render() tick) don't re-fetch every time.
-    if (!prefs) {
-      const result = await fetchJson('/api/attendx/push/prefs/' + encodeURIComponent(sub.endpoint)).catch(() => null);
-      // No GET-by-endpoint route exists (prefs are write-only from the
-      // client's own perspective - the toggle UI optimistically assumes
-      // the DEFAULT prefs on first render after a fresh subscribe, which
-      // matches apPushSqlService.DEFAULT_PREFS exactly); real persisted
-      // state always wins on the server for actual sends either way.
-    }
+    // There is no GET-by-endpoint route (prefs are write-only from the
+    // client's own perspective) - the toggle UI optimistically shows the
+    // DEFAULT prefs (matching apPushSqlService.DEFAULT_PREFS exactly) on
+    // every render; a toggle flip still POSTs the real change immediately
+    // (togglePref below), and the server's own stored row is always the
+    // real authority an actual send reads from either way.
     const isMgr = typeof S !== 'undefined' && S.role === 'mgr';
     const rows = isMgr
       ? [['newRequests', 'New requests'], ['dailyTeamSummary', 'Daily team summary']]
@@ -324,4 +317,17 @@
   // this file loads (not gated on the Home card ever showing) - so a tap
   // on "Turn on" (card or More) is never waiting on a cold registration.
   getServerInfo().then((info) => { if (info.enabled) ensureServiceWorker(); }).catch(() => {});
+
+  // IMPORTANT: this file is loaded by a SEPARATE <script src> tag, AFTER
+  // demo-engine.js's own bootstrap already called render() once (that
+  // first call ran before window.ApPush even existed yet, so the hook
+  // added to demo-engine.js's own render() was a guarded no-op for it -
+  // see that file's own comment at the hook site). Nothing else
+  // automatically calls render() again just because this file finished
+  // loading - so the Home card would otherwise never appear until some
+  // UNRELATED future render() happens to fire (a nav tap, a storage
+  // event, etc.), which is wrong: the card must show on the FIRST real
+  // Home view too. Running onRender() once, right here, covers exactly
+  // that "I loaded after the page already rendered once" case.
+  onRender();
 })();

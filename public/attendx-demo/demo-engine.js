@@ -2435,17 +2435,17 @@ function render(){
  // (once one is set) instead of initials, ESS only; console is unchanged.
  $('#uav').innerHTML=APP==='ess'?avatarInnerHTML(ME,nm):ini(nm);
  $('#view').innerHTML=noAcc?V.noaccess():(APP==='ess'&&['attendance','card','analytics','payslip','leave','reportees'].includes(S.view)?cycleBar():'')+V[S.view]();if(S.view==='leave')lvPrev();if(S.view==='access'&&$('#oprev'))odaPrev();
- const bn=APP==='console'?BN.hr.filter(x=>!x||x[0]==='more'||canSee(x[0])):BN[S.role];$('#bnav').innerHTML=noAcc?'':bn.map(x=>x?`<a data-v="${x[0]}" class="${S.view===x[0]||(x[0]==='more'&&!bn.some(y=>y&&y[0]===S.view))?'on':''}" onclick="${x[0]==='more'?'moreSheet()':`go('${x[0]}')`}"><i>${x[1]}</i>${x[2]}${x[0]==='team'&&pend?`<span class="bd">${pend}</span>`:''}${APP==='console'?(n=>n?`<span class="bd">${n}</span>`:'')(badgeN(x[0])):''}</a>`:`<div class="fabw"><button class="fab" onclick="${APP==='console'?'hrQuickSheet()':'applySheet()'}" aria-label="Actions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>`).join('')}
-// AttendX Web Push PWA (2026-12, feature/push-notifications) - a single,
-// tiny additive hook (never a function-body edit elsewhere) - push-client.js
-// (its own separate file, loaded after this engine script - see
-// attendx-demo.html's own bootstrap) owns everything about what happens
-// here; this line only gives it a chance to run once per render() call
-// (Home soft-prompt card / More-sheet notifications toggle, kept fresh on
-// every screen change). Guarded - a page that never loaded push-client.js
-// (or an older cached copy of this very file, pre-this-change) just skips
-// this silently, zero behavior change.
-if(window.ApPush&&window.ApPush.onRender)try{window.ApPush.onRender()}catch(_){}
+ const bn=APP==='console'?BN.hr.filter(x=>!x||x[0]==='more'||canSee(x[0])):BN[S.role];$('#bnav').innerHTML=noAcc?'':bn.map(x=>x?`<a data-v="${x[0]}" class="${S.view===x[0]||(x[0]==='more'&&!bn.some(y=>y&&y[0]===S.view))?'on':''}" onclick="${x[0]==='more'?'moreSheet()':`go('${x[0]}')`}"><i>${x[1]}</i>${x[2]}${x[0]==='team'&&pend?`<span class="bd">${pend}</span>`:''}${APP==='console'?(n=>n?`<span class="bd">${n}</span>`:'')(badgeN(x[0])):''}</a>`:`<div class="fabw"><button class="fab" onclick="${APP==='console'?'hrQuickSheet()':'applySheet()'}" aria-label="Actions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>`).join('');
+ // AttendX Web Push PWA (2026-12, feature/push-notifications) - a single,
+ // tiny additive hook INSIDE render() itself (never a change to any
+ // existing line above - push-client.js, its own separate file loaded
+ // after this engine script, owns everything about what happens here).
+ // Must be inside the function body (not after its closing brace) so it
+ // actually re-runs every time render() is called again, not just once at
+ // initial script load - caught by this round's own Playwright suite
+ // (check-attendx-push-ui.js), which failed until this was fixed.
+ if(window.ApPush&&window.ApPush.onRender)try{window.ApPush.onRender()}catch(_){}
+}
 /* ESS LIVE POLISH item 5 (2026-12) - bottom-nav icon size reverted to the
    ORIGINAL 22x22 (all four, including Home - its own separate smaller size
    is removed too) from before commit 68a2a54 shrank them to 19/20/20/20,

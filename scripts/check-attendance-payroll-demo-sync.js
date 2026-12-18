@@ -921,14 +921,17 @@ function main() {
       ["const BN={emp:[['dashboard','<svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 10.5 12 3l9 7.5V21H3z",
         "/* ESS LIVE POLISH item 8 (2026-12, direct instruction) - Home icon SHAPE\n   only, to match the manager panel's own Home icon (a simple house\n   outline). Only the <path> d-attribute below changed (M3 10.5 12 3l9\n   7.5V21H3z -> M3 11l9-8 9 8M5 10v10h14V10) - viewBox/width/height/fill/\n   stroke/stroke-width/stroke-linecap/stroke-linejoin/label (\"Home\") and\n   every other bottom-nav icon (Attendance/Leave-WFH/More) + the center\n   \"+\" FAB are all untouched. */\nconst BN={emp:[['dashboard','<svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 11l9-8 9 8M5 10v10h14V10"],
       // AttendX Web Push PWA (2026-12, feature/push-notifications) - a
-      // single, tiny additive hook at the very end of render() (never a
-      // function-body edit elsewhere) so push-client.js (its own
-      // separate file) can refresh the Home soft-prompt card / More-sheet
-      // toggle on every screen change. Guarded (window.ApPush may not
-      // exist at all, e.g. before push-client.js has loaded) so this is a
-      // true no-op until that file actually runs.
+      // single, tiny additive hook INSIDE render() itself (must be inside
+      // the function body, not after its closing brace, so it re-runs
+      // every time render() is called again - a first version of this
+      // patch got that wrong and was caught by this round's own
+      // Playwright suite, check-attendx-push-ui.js) so push-client.js
+      // (its own separate file) can refresh the Home soft-prompt card /
+      // More-sheet toggle on every screen change. Guarded (window.ApPush
+      // may not exist at all, e.g. before push-client.js has loaded) so
+      // this is a true no-op until that file actually runs.
       [").join('')}\n/* ESS LIVE POLISH item 5 (2026-12) - bottom-nav icon size reverted to the",
-        ").join('')}\n// AttendX Web Push PWA (2026-12, feature/push-notifications) - a single,\n// tiny additive hook (never a function-body edit elsewhere) - push-client.js\n// (its own separate file, loaded after this engine script - see\n// attendx-demo.html's own bootstrap) owns everything about what happens\n// here; this line only gives it a chance to run once per render() call\n// (Home soft-prompt card / More-sheet notifications toggle, kept fresh on\n// every screen change). Guarded - a page that never loaded push-client.js\n// (or an older cached copy of this very file, pre-this-change) just skips\n// this silently, zero behavior change.\nif(window.ApPush&&window.ApPush.onRender)try{window.ApPush.onRender()}catch(_){}\n/* ESS LIVE POLISH item 5 (2026-12) - bottom-nav icon size reverted to the"],
+        ").join('');\n // AttendX Web Push PWA (2026-12, feature/push-notifications) - a single,\n // tiny additive hook INSIDE render() itself (never a change to any\n // existing line above - push-client.js, its own separate file loaded\n // after this engine script, owns everything about what happens here).\n // Must be inside the function body (not after its closing brace) so it\n // actually re-runs every time render() is called again, not just once at\n // initial script load - caught by this round's own Playwright suite\n // (check-attendx-push-ui.js), which failed until this was fixed.\n if(window.ApPush&&window.ApPush.onRender)try{window.ApPush.onRender()}catch(_){}\n}\n/* ESS LIVE POLISH item 5 (2026-12) - bottom-nav icon size reverted to the"],
       // AttendX Web Push PWA (2026-12, feature/push-notifications) - a
       // single, tiny additive hook in essMore() (the ESS More/profile
       // sheet, shared by BOTH employee and manager role - see that
