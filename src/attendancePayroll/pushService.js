@@ -24,7 +24,9 @@
 //   npx web-push generate-vapid-keys
 // Then set these 3 env vars on the real deploy platform (Alcove Deploy) -
 // NEVER in this repo, NEVER printed/logged/committed by any file here:
-//   AP_VAPID_PUBLIC_KEY, AP_VAPID_PRIVATE_KEY, AP_VAPID_SUBJECT (mailto:subhodeep@alcoverealty.in)
+//   AP_VAPID_PUBLIC_KEY, AP_VAPID_PRIVATE_KEY, AP_VAPID_SUBJECT (the
+//   Owner's own real contact address, in mailto: form - set directly by
+//   the Owner on the deploy platform, never hardcoded in this repo)
 // isPushFeatureEnabled() (apPushSqlService.js) is the ONE gate every path
 // below checks first - any of the 3 missing => the whole feature silently
 // no-ops everywhere (app works completely normally otherwise), per direct
@@ -34,9 +36,24 @@ const webPushClient = require('./webPushClient');
 const effectiveApproverService = require('./effectiveApproverService');
 const employeeService = require('../employeeService');
 const payCycleService = require('./payCycleService');
+const basePath = require('../basePath');
 
 function isPushFeatureEnabled() {
   return apPushSqlService.isPushFeatureEnabled();
+}
+
+// Background jobs (the nightly comp-off sweep, the daily team-summary
+// scheduler) have no `req` to read X-Forwarded-Prefix from - basePath.js's
+// own basePathFor() already falls back to the deployment-wide BASE_PATH
+// env var whenever there is no header to read (see that file), so passing
+// it a req-shaped object with no .get() reuses that SAME fallback/
+// validation logic instead of duplicating it here. A route-triggered
+// notification (new request / decided) DOES have a real req, but every
+// one of those is reached through server middleware anyway on the SAME
+// single-deployment-prefix BASE_PATH - there is no per-request prefix
+// variance to lose by not threading req through here.
+function backgroundBasePath() {
+  return basePath.basePathFor({});
 }
 
 // Public key only - safe to expose to any authenticated employee (it is
@@ -451,15 +468,22 @@ async function checkDailyTeamSummary(now = new Date()) {
 // all), `screen` is the logical in-SPA target the open-app case navigates
 // to via postMessage, never a reload. ----------------
 function buildPayload({ title, body, tag, url, screen, meta }) {
+  const base = backgroundBasePath();
   return {
     title,
     body: body || '',
-    icon: '/attendx-demo/icons/icon-192.png',
-    badge: '/attendx-demo/icons/icon-192.png',
+    icon: base + '/attendx-demo/icons/icon-192.png',
+    badge: base + '/attendx-demo/icons/icon-192.png',
     tag,
     requireInteraction: false,
     vibrate: [120, 60, 120],
-    url,
+    // The deep-link target, ALREADY base-path-correct here (sw.js's own
+    // notificationclick handler never needs to know the base path itself -
+    // see that file's own header) - a query string carries the logical
+    // `screen`/`meta` too, for the "app wasn't open at all" case (sw.js
+    // opens this exact URL fresh; push-client.js/attendx-login.js read it
+    // back off location.search on boot - see those files).
+    url: base + (url || '/attendx') + '?pushScreen=' + encodeURIComponent(screen || '') + '&pushMeta=' + encodeURIComponent(JSON.stringify(meta || {})),
     screen,
     meta: meta || {}
   };

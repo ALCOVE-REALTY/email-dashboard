@@ -787,7 +787,16 @@ router.get('/payslip', employeeAuthService.requireEmployeeAuth, async (req, res)
 // served to an authenticated employee, same posture as every other route
 // in this file. ----------------
 router.get('/push/vapid-public-key', employeeAuthService.requireEmployeeAuth, (req, res) => {
-  res.json({ ok: true, enabled: pushService.isPushFeatureEnabled(), publicKey: pushService.getVapidPublicKey() });
+  res.json({
+    ok: true,
+    enabled: pushService.isPushFeatureEnabled(),
+    publicKey: pushService.getVapidPublicKey(),
+    // Server-authoritative (never a client-side empCode guess) - gates
+    // whether push-client.js even RENDERS the "Send test notification"
+    // button in More; the /push/test route itself re-checks this same
+    // function independently either way, so this is UI-visibility-only.
+    canSendTest: pushService.canSendTestNotification(req.apEmployee.empCode)
+  });
 });
 router.post('/push/subscribe', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   const { endpoint, keys, prefs } = req.body || {};
