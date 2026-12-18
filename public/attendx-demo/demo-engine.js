@@ -93,7 +93,14 @@ let LEAVES=[
  {id:16,emp:'ALC1057',type:'WFH',ses:'h1',from:'2026-12-09',to:'2026-12-09',days:0.5,reason:'Child\'s school PTM in the morning',plan:'Customer follow-up calls (12 leads)',status:'Pending',applied:'2026-12-03',trail:[tr('Applied','Priyanka Das','03 Dec')]},
  {id:12,emp:'ALC1113',type:'BL',ses:'full',from:'2026-11-04',to:'2026-11-05',days:2,reason:'Father passed away',status:'Approved',applied:'2026-11-06',trail:[tr('Applied','Rakesh Shaw','06 Nov'),tr('Approved','Rajarshi Basu','06 Nov')]}];
 let REGS=[];
-let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'owner@yourcompany.example'}catch(_){return 'owner@yourcompany.example'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',cycle:CYCLES[CYCLES.length-2].key,payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24',site:'All'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}},hov:{q:''},hodDeptQ:'',sa:{dept:'All',pol:'All',sel:{}},la:{dept:'All',sel:{}},laMode:'add',oda:{dept:'All',sel:{},formOpen:false},ar:{dept:'All',site:'All',emps:[],view:'daily',loading:false,error:null}};
+let S={hrEmail:(()=>{try{return localStorage.getItem('attendx_hruser')||'owner@yourcompany.example'}catch(_){return 'owner@yourcompany.example'}})(),role:APP==='console'?'hr':'emp',view:'dashboard',
+ // ESS LIVE POLISH item 6 (2026-12) - the default cycle must be the one that
+ // genuinely CONTAINS today's real date (cycleOf matches TODAY against each
+ // cycle's own [start,end] range), never a fixed "second-to-last" array
+ // index (CYCLES[CYCLES.length-2] was off by one - always the cycle BEFORE
+ // the real current one, found live: "Nov 2026" shown while the real
+ // current cycle was already "Dec 2026").
+ cycle:cycleOf(ymd(TODAY)),payDone:0,payView:0,punchedOut:false,attF:'all',siteF:'All',locked:false,reqType:'SinglePunch',reqDate:null,swap:false,lvCat:'N',rpTab:'self',cardEmp:ME,rf:{type:'All',status:'All',emps:[],from:'2026-10-25',to:'2026-12-24',site:'All'},af:{from:'',to:'',user:'',action:'',empCode:''},dm:{q:'',dept:'All',status:'All',tab:'devices',sel:{}},hov:{q:''},hodDeptQ:'',sa:{dept:'All',pol:'All',sel:{}},la:{dept:'All',sel:{}},laMode:'add',oda:{dept:'All',sel:{},formOpen:false},ar:{dept:'All',site:'All',emps:[],view:'daily',loading:false,error:null}};
 const nowT=()=>{const d=new Date();return '02 Dec 2026 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
 const UNAME={emp:'Arindam Saha',mgr:'Rajarshi Basu',hr:'HR Admin'};
 /* ---------- LIVE PUNCH ENGINE (tamper-proof) ---------- */
@@ -1196,16 +1203,41 @@ function essMore(){const e=emp(ME),a=asgOf(ME),w=wkShift(ME);const kv=(k,v)=>`<s
  <div class="kv">${kv('Employee ID',e.id)}${kv('Department',e.dept)}${kv('Company',e.co)}${kv('Work location',e.site)}${kv('Shift',GRP[a.grp].name+' · '+w.code+' ('+w.s+'–'+w.e+')')}${kv('Approver',approverOf(ME))}${kv('Face attendance',FACES[ME]&&!FACES[ME].demo?'Registered · '+fdy(FACES[ME].on):FACES[ME]?'Demo sample — ask HR to register':'Not registered — ask HR')}${kv('Date of joining',fdy(e.doj))}</div>
  <div class="row mt" style="justify-content:space-between"><button class="btn sm" onclick="closeM();go('org')">Reporting line</button>${essProfileAuthBtn()}</div>`)}
 function mList(arr){return arr.map(r=>`<div class="rqc"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-size:13px">${r.label}</b>${reqChip(r.status)}</div><div class="muted" style="font-size:12px">${fd(r.date)}${r.to&&r.to!==r.date?' – '+fd(r.to):''} · ${r.days} day(s) · ${r.reason}</div>${trailH(r.trail)}${r.status==='Pending'?`<div class="row mt" style="margin-top:8px"><button class="btn sm no" onclick="cancelReq('${r.k}','${r.id}')">Cancel</button></div>`:r.status==='Review'?`<div class="row" style="margin-top:8px"><button class="btn sm" onclick="resubmit('${r.k}','${r.id}')">Resubmit</button></div>`:''}</div>`).join('')||'<div class="muted">No requests yet</div>'}
-function insights(days,s,e){const out=[];const I=(ic,bg,col,t,d)=>`<div class="ins"><div class="ic" style="background:${bg};color:${col}">${ic}</div><div><b>${t}</b><div class="muted" style="font-size:12px">${d}</div></div></div>`;
+// ESS LIVE POLISH item 7 (2026-12) - I() grew an optional trailing onclick
+// (every existing call site keeps calling it with just 5 args, so this is
+// 100% backward compatible - no behaviour change for them). When present,
+// the whole card becomes tappable (cursor+onclick+a trailing chevron).
+function insights(days,s,e){const out=[];const I=(ic,bg,col,t,d,onclick)=>`<div class="ins"${onclick?` style="cursor:pointer" onclick="${onclick}"`:''}><div class="ic" style="background:${bg};color:${col}">${ic}</div><div style="flex:1"><b>${t}</b><div class="muted" style="font-size:12px">${d}</div></div>${onclick?'<div class="muted" style="align-self:center;font-size:17px">›</div>':''}</div>`;
  const w=wkShift(e.id);const base=w.maxIn||w.s;const wl=[0,0,0,0,0,0,0];days.forEach(d=>{if(d.late||d.grace)wl[d.dow]++});const wd=wl.indexOf(Math.max(...wl));const most=wl[wd]?' Most late days: <b>'+DOWF[wd]+'</b>.':'';
- if(w.lateAct==='HD'&&w.graceDays){const left=w.graceDays-s.graceUsed;out.push(I('⏰',left?'var(--warnl)':'var(--badl)',left?'#a86a00':'var(--bad)',`Grace used ${s.graceUsed} of ${w.graceDays} this cycle`,left?`${left} grace occasion(s) left (IN up to ${m2t(t2m(base)+w.graceMin)}). After that, IN after ${base} = Half Day.`:`No grace left — any IN after ${base} is a Half Day till the cycle ends.`))}
- else if(w.lateAct==='HD'&&s.late)out.push(I('⏰','var(--badl)','var(--bad)',`${s.late} Half Day(s) for late IN`,`IN after ${m2t(t2m(base)+(w.graceMin||0))} is a Half Day.${most}`));
+ // "Grace used X of Y" - only for a shift that genuinely HAS a grace window
+ // (w.graceDays>0, read from the real assigned shift's own policy via
+ // wkShift() - never a hardcoded "if HO" check). Now clickable -> a sheet
+ // of which dates grace was used (date, check-in time, minutes of grace).
+ if(w.lateAct==='HD'&&w.graceDays){const left=w.graceDays-s.graceUsed;out.push(I('⏰',left?'var(--warnl)':'var(--badl)',left?'#a86a00':'var(--bad)',`Grace used ${s.graceUsed} of ${w.graceDays} this cycle`,(left?`${left} grace occasion(s) left (IN up to ${m2t(t2m(base)+w.graceMin)}). After that, IN after ${base} = Half Day.`:`No grace left — any IN after ${base} is a Half Day till the cycle ends.`)+' Tap for dates.','graceUsedSheet()'))}
+ // "Late X this cycle" - shown for ANY HD-type late day this cycle,
+ // independent of the grace card above (not an else-if any more): a
+ // no-grace shift (e.g. Site) shows ONLY this; a shift WITH grace (e.g. HO)
+ // gets this TOO whenever it actually went late beyond its own grace
+ // window, not just the grace-used count. Clickable -> a sheet of which
+ // dates were late (date, check-in time, minutes late).
+ if(w.lateAct==='HD'&&s.late)out.push(I('⏰','var(--badl)','var(--bad)',`Late ${s.late} this cycle`,`IN after ${m2t(t2m(base)+(w.graceMin||0))} is a Half Day.${most} Tap for dates.`,'lateDaysSheet()'));
  if(w.lateAct==='MARK'){const n=s.latePer||w.G.latePer;out.push(I('⏰','var(--badl)','var(--bad)',`${s.lateMarks} late mark(s)${n?' → '+s.lateDed+' day(s) Absent':''}`,`${n?(n-s.lateMarks%n)+' more late mark(s) adds 1 more Absent day. ':''}IN by ${m2t(w.lateAfter)} to avoid a mark.${most}`))}
  if(s.avgIn!=null&&w.maxIn){const buf=w.lateAfter-s.avgIn;out.push(I('🕘','var(--infol)','var(--info)',`Average in-time ${m2t(s.avgIn)}`,buf>0?`Flexi IN window closes at ${m2t(w.lateAfter)} — your average leaves ~${Math.round(buf)} min buffer. Remember OUT = IN + ${w.req}h.`:`Average is after ${m2t(w.lateAfter)} — those days become Half Day.`))}
- if(s.lop)out.push(I('₹','var(--warnl)','#a86a00',`LOP ${r1(s.lop)} day(s)${POLICY.payrollReady?' ≈ '+inr(e.gross/s.total*s.lop):''}`,`${s.A} absent · ${s.MP} single punch · ${s.HD} half day${s.lateDed?' · '+s.lateDed+' late-mark deduction':''}${s.coAdj?' · '+s.coAdj+' adjusted with Comp-off':''}.`));
+ // LOP card removed entirely (direct instruction, 2026-12).
  const b=balances(e.id);if(b.CO.avail||b.CO.pendAp){const soon=b.CO.L.cr.filter(c=>c.st==='Approved'&&c.rem>0&&c.exp>=ymd(TODAY)).sort((a,c)=>a.exp.localeCompare(c.exp))[0];out.push(I('🔁','var(--purl)','var(--pur)',`Comp-off: ${b.CO.avail} available${b.CO.pendAp?' · '+b.CO.pendAp+' awaiting HOD':''}`,soon?`Earliest expiry ${fdy(soon.exp)} — use it before then, it lapses after.`:'Credits are added automatically after HOD approval.'))}
- out.push(I('⌛','var(--teal-l)','var(--teal)',`Avg work hours ${hm(s.avgH)}`,`${w.code} needs ${w.req}h for a full day${w.G.days.filter((c,ix)=>c!==w.code&&SH[c]&&!SH[c].off).length?' (other roster days may differ — see Shift)':''}.`));
+ // "Avg working hours X · shift needs Y" - compares against THIS employee's
+ // own assigned shift's real required hours (w.req, from the shift's own
+ // policy via wkShift() - never a hardcoded "HO needs 8h30m" literal).
+ out.push(I('⌛','var(--teal-l)','var(--teal)',`Avg working hours ${hm(s.avgH)} · shift needs ${w.req}h`,`${w.code} needs ${w.req}h for a full day${w.G.days.filter((c,ix)=>c!==w.code&&SH[c]&&!SH[c].off).length?' (other roster days may differ — see Shift)':''}.`));
  return out}
+// ESS LIVE POLISH item 7 (2026-12) - grace/late detail sheets. Re-reads the
+// SAME current-cycle days + shift insights() itself reads from (getDays/
+// wkShift - never a second, drifting copy of the attendance/shift data),
+// so a tap always matches exactly what the card above just said.
+function graceLateSheetRows(filterFn){const w=wkShift(ME),base=t2m(w.maxIn||w.s);return getDays(ME).filter(filterFn).map(d=>({date:d.date,inM:d.inM,mins:Math.max(0,Math.round((d.inM||0)-base))}))}
+function graceLateSheetHtml(title,rows,unit){return `<h3 style="margin:0 0 4px;color:var(--navy)">${title}</h3><div class="sub">Date, check-in time and ${unit} minutes</div>${rows.length?rows.map(r=>`<div class="dayc"><div class="mid"><b>${fdy(r.date)}</b><div class="muted" style="font-size:12px">IN ${m2t(r.inM)} · ${r.mins} min ${unit}</div></div></div>`).join(''):`<div class="muted">No ${unit} days this cycle</div>`}`}
+function graceUsedSheet(){openM(graceLateSheetHtml('Grace used this cycle',graceLateSheetRows(d=>d.grace),'grace'))}
+function lateDaysSheet(){openM(graceLateSheetHtml('Late this cycle',graceLateSheetRows(d=>d.late&&!d.lateMark),'late'))}
 
 V.attendance=()=>{const days=getDays(ME),s=summ(days);const rows=days.filter(d=>S.attF==='all'||(S.attF==='late'&&(d.late||d.grace))||(S.attF==='exc'&&['MP','A','HD'].includes(d.status))||(S.attF==='ot'&&(d.ot||d.co)));
  const segF=`<div class="seg">${[['all','All'],['late','Late'],['exc','Exceptions'],['ot','OT / CO']].map(f=>`<button class="${S.attF===f[0]?'on':''}" onclick="S.attF='${f[0]}';render()">${f[1]}</button>`).join('')}</div>`;
@@ -2193,7 +2225,12 @@ function render(){
  const nm=APP==='console'?(hrUser()||{name:'?'}).name:emp(ME).name;$('#uname').textContent=nm;$('#urole').textContent=APP==='console'?((hrUser()||{}).email||S.hrEmail):ME+' · '+emp(ME).dept;$('#uav').textContent=ini(nm);
  $('#view').innerHTML=noAcc?V.noaccess():(APP==='ess'&&['attendance','card','analytics','payslip','leave','reportees'].includes(S.view)?cycleBar():'')+V[S.view]();if(S.view==='leave')lvPrev();if(S.view==='access'&&$('#oprev'))odaPrev();
  const bn=APP==='console'?BN.hr.filter(x=>!x||x[0]==='more'||canSee(x[0])):BN[S.role];$('#bnav').innerHTML=noAcc?'':bn.map(x=>x?`<a data-v="${x[0]}" class="${S.view===x[0]||(x[0]==='more'&&!bn.some(y=>y&&y[0]===S.view))?'on':''}" onclick="${x[0]==='more'?'moreSheet()':`go('${x[0]}')`}"><i>${x[1]}</i>${x[2]}${x[0]==='team'&&pend?`<span class="bd">${pend}</span>`:''}${APP==='console'?(n=>n?`<span class="bd">${n}</span>`:'')(badgeN(x[0])):''}</a>`:`<div class="fabw"><button class="fab" onclick="${APP==='console'?'hrQuickSheet()':'applySheet()'}" aria-label="Actions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>`).join('')}
-const BN={emp:[['dashboard','<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V21H3z"/></svg>','Home'],['attendance','<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>','Attendance'],null,['leave','<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>','Leave/WFH'],['more','<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>','More']],
+/* ESS LIVE POLISH item 5 (2026-12) - bottom-nav icon size reverted to the
+   ORIGINAL 22x22 (all four, including Home - its own separate smaller size
+   is removed too) from before commit 68a2a54 shrank them to 19/20/20/20,
+   per direct instruction + git history (`git show 68a2a54`). No other
+   change on this line. */
+const BN={emp:[['dashboard','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V21H3z"/></svg>','Home'],['attendance','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>','Attendance'],null,['leave','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>','Leave/WFH'],['more','<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>','More']],
  mgr:[['team','☷','Approvals'],['reportees','☺','Team'],null,['reports','⎙','Reports'],['more','☰','More']],
  hr:[['hrdash','⌂','Home'],['hrleave','✈','Leave'],null,['access','🧭','Outdoor'],['more','☰','More']]};
 const badgeN=id=>id==='hrleave'?LEAVES.filter(l=>l.type!=='WFH'&&isPend(l.status)).length:id==='hrwfh'?LEAVES.filter(l=>l.type==='WFH'&&isPend(l.status)).length:id==='access'?ODR.filter(r=>r.status==='Pending').length:id==='flaggedPunches'?SFACE_UNDER_REVIEW_COUNT:0;
