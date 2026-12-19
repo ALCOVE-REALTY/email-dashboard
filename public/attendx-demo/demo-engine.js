@@ -1207,16 +1207,52 @@ function dayRow(d,actions){const col=SC[d.status];const dt=pd(d.date);
  ${actions&&actionsFor(d).length?`<div class="row" style="margin-top:6px" onclick="event.stopPropagation()">${actBtns(d)}</div>`:''}</div><div class="code" style="color:${col}">${CODE(d)}</div></div>`}
 function applySheet(){const nx=todayState().next;const it=[...(nx?[['🙂',(nx==='IN'?'Check-in':'Check-out')+' (face match + GPS)',`punchSheet('${nx}')`,'Current time & location auto-captured']]:[]),['✈','Leave Application',"reqGo('leave')",'Normal / Special · full or half day'],['🏠','Work From Home',"reqGo('wfh')",'Full / half day · live-photo punch still required'],['🧭','Outdoor Access',"odrForm()",'Request HR to enable outdoor-duty attendance']];
  openM(`<h3 style="margin:0 0 6px;color:var(--navy)">Punch / Apply</h3><div class="sheetlist">${it.map(x=>`<a onclick="closeM();${x[2]}"><i>${x[0]}</i><div>${x[1]}<small>${x[3]}</small></div></a>`).join('')}</div>`)}
-// ESS LIVE POLISH item 4 (2026-12, direct instruction) - profile photo.
-// STORAGE IS NOT YET DECIDED (see the final report's storage plan) - no
-// server endpoint exists yet, so this is a CLIENT-SIDE-ONLY, TEMPORARY
-// stand-in wired to localStorage purely so the UI can be demoed/reviewed
-// before that decision is made. Completely separate from FACES/face-match
-// data: a different store/key, read only by avatarInnerHTML() below for
-// plain display - never passed to, or read by, any face-verification code.
-const ESS_PHOTO_KEY=id=>'attendx_photo_v1_'+id;
-function essPhotoGet(id){try{return localStorage.getItem(ESS_PHOTO_KEY(id))||null}catch(_){return null}}
-function essPhotoSet(id,dataUrl){try{if(dataUrl)localStorage.setItem(ESS_PHOTO_KEY(id),dataUrl);else localStorage.removeItem(ESS_PHOTO_KEY(id))}catch(_){/* ignore (private mode / quota) */}}
+// ESS LIVE POLISH item 4 (2026-12, direct instruction) - profile photo,
+// now wired to the REAL /api/attendx/photo GET/PUT/DELETE routes (the
+// backend + feature flag already existed - see apProfilePhotoSqlService.js
+// and attendxRoutes.js's own header - the ONE real gap was this client
+// wiring). _essPhotoCache replaces the old localStorage-only stand-in:
+// essPhotoGet() stays a PLAIN, SYNCHRONOUS read (every existing call site -
+// avatarInnerHTML(), essMore(), the header avatar - calls it synchronously
+// during render(), never awaits) backed by this in-memory object,
+// populated from the shared IndexedDB cache (attendx-data-cache.js, loaded
+// before this script - see src/views/attendx-demo.html) at boot for an
+// instant, offline-capable first paint, then kept fresh by a background
+// GET - never a real network wait inside render() itself. Completely
+// separate from FACES/face-match data: a different store, read only by
+// avatarInnerHTML() below for plain display - never passed to, or read by,
+// any face-verification code.
+let _essPhotoCache={};
+function essPhotoGet(id){return _essPhotoCache[id]||null}
+// Cache-only mutation (no network) - essPhotoSave()/essPhotoRemove() below
+// call this for their own optimistic update, then separately own the real
+// PUT/DELETE + rollback-on-failure; kept as its own function (same name as
+// the old localStorage setter, so it stays the one place both an initial
+// cache fill and every write path, flow through).
+function essPhotoSet(id,dataUrl){_essPhotoCache[id]=dataUrl||null;if(window.AXDataCache)window.AXDataCache.setCachedPhoto(id,dataUrl||null).catch(()=>{})}
+// Boot-time load of ME's OWN photo only (GET /api/attendx/photo/:empCode
+// also allows a HOD/manager viewing a reportee's, but this app's own
+// avatar/essMore only ever render ME's own) - IndexedDB first (instant,
+// offline-capable - see getCachedPhoto's own header), then a real network
+// refresh in the background that re-renders only if the photo actually
+// changed. A silent no-op whenever POLICY.photoEnabled is off, matching
+// this flag's existing posture everywhere else in this file.
+(function essPhotoBoot(){
+ if(!POLICY.photoEnabled)return;
+ if(window.AXDataCache){
+  window.AXDataCache.getCachedPhoto(ME).then(cached=>{if(cached){_essPhotoCache[ME]=cached;render()}}).catch(()=>{});
+ }
+ fetch('/api/attendx/photo/'+encodeURIComponent(ME),{credentials:'same-origin'}).then(res=>{
+  if(res.status===404)return null;
+  if(!res.ok)throw new Error('photo load failed');
+  return res.blob();
+ }).then(blob=>{
+  if(!blob)return;
+  const reader=new FileReader();
+  reader.onload=()=>{if(reader.result!==_essPhotoCache[ME]){essPhotoSet(ME,reader.result);render()}};
+  reader.readAsDataURL(blob);
+ }).catch(()=>{/* offline/transient - whatever the cache already rendered above stays as-is */});
+})();
 // Drop-in replacement for the inner content of any `<div class="av ...">`
 // avatar circle - shows the real photo (once one exists for that id)
 // instead of the initials, everywhere an employee's avatar is shown.
@@ -1231,8 +1267,15 @@ let _essPhotoPending=null;
 function essPhotoSheet(){const e=emp(ME);const has=!!essPhotoGet(e.id);
  openM(`<h3 style="margin:0 0 10px;color:var(--navy)">Profile photo</h3>
  <div class="sheetlist"><a onclick="essPhotoPick()"><i>🖼️</i><div>Choose from gallery</div></a>${has?`<a onclick="essPhotoRemove()"><i>🗑️</i><div>Remove photo</div></a>`:''}</div>
- <div class="muted" style="font-size:11.5px;margin-top:10px">Temporary: stored on this device only for now, pending a storage decision - never used for face verification.</div>`)}
-function essPhotoRemove(){essPhotoSet(ME,null);closeM();render();toast('Photo removed')}
+ <div class="muted" style="font-size:11.5px;margin-top:10px">Stored securely on the server, scoped to your own account only - never used for face verification.</div>`)}
+// ESS LIVE POLISH item 4 (real wiring) - optimistic: the cache updates and
+// render() shows the change immediately; the real DELETE happens in the
+// background, and a failure rolls the cache back to what it was + a retry
+// toast, so the UI is never left showing a photo the server doesn't
+// actually have.
+function essPhotoRemove(){const prev=essPhotoGet(ME);essPhotoSet(ME,null);closeM();render();toast('Photo removed');
+ fetch('/api/attendx/photo',{method:'DELETE',credentials:'same-origin'}).then(res=>{if(!res.ok)throw new Error('remove failed')})
+  .catch(()=>{essPhotoSet(ME,prev);render();toast('Could not remove photo — please retry')})}
 function essPhotoPick(){const inp=document.createElement('input');inp.type='file';inp.accept='image/*';
  inp.onchange=()=>{const f=inp.files&&inp.files[0];if(f)essPhotoCropSheet(f)};
  inp.click()}
@@ -1256,7 +1299,16 @@ function essPhotoCropSheet(file){
     <div class="row" style="justify-content:center;gap:10px"><button class="btn sm no" onclick="essPhotoSheet()">Cancel</button><button class="btn sm" onclick="essPhotoSave()">Save</button></div>`)};
   img.src=reader.result};
  reader.readAsDataURL(file)}
-function essPhotoSave(){if(_essPhotoPending){essPhotoSet(ME,_essPhotoPending);_essPhotoPending=null}closeM();render();toast('Photo updated')}
+// ESS LIVE POLISH item 4 (real wiring) - same optimistic-update +
+// rollback-on-failure shape as essPhotoRemove() above. mime is always
+// image/jpeg here (essPhotoCropSheet always re-encodes to JPEG before this
+// is ever reachable) - the server independently re-validates both MIME and
+// the <=60KB size ceiling regardless (apProfilePhotoSqlService.js's own
+// MAX_BYTES/ALLOWED_MIME, never trusted from the client alone).
+function essPhotoSave(){if(!_essPhotoPending)return;const dataUrl=_essPhotoPending;_essPhotoPending=null;
+ const prev=essPhotoGet(ME);essPhotoSet(ME,dataUrl);closeM();render();toast('Photo updated');
+ fetch('/api/attendx/photo',{method:'PUT',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({photo:dataUrl,mime:'image/jpeg'})}).then(res=>{if(!res.ok)throw new Error('save failed')})
+  .catch(()=>{essPhotoSet(ME,prev);render();toast('Could not save photo — please retry')})}
 function moreSheet(){if(APP==='ess')return essMore();const items=NAV.filter(navOK);const nm=APP==='console'?(hrUser()||{name:'?'}).name:emp(ME).name;
  openM(`<div class="row" style="flex-wrap:nowrap;margin-bottom:10px"><div class="av lg">${ini(nm)}</div><div style="flex:1"><b>${nm}</b><div class="muted" style="font-size:12px">${roleLine()}</div></div><button class="btn sm" onclick="signInSheet()">Demo sign-in</button></div>
  <label class="muted" style="font-size:12px;font-weight:600">Payroll cycle</label><select class="inp" style="margin:4px 0 8px" onchange="S.cycle=this.value;render()">${CYCLES.map(c=>`<option value="${c.key}" ${c.key===S.cycle?'selected':''}>${c.label}</option>`).join('')}</select>

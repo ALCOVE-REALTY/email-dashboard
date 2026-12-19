@@ -8,8 +8,11 @@
 // Item 1 (number field clipping) and item 2 (SPA transition + static
 // guard) each have their own dedicated suites already
 // (check-attendx-login-ui.js, check-attendx-ess-live-polish-static-guard.js).
-// Item 4 (profile photo) is client-only/localStorage and covered by a
-// lighter DOM check in the same style below.
+// Item 4 (profile photo) - real server wiring (ESS "one app" rebuild,
+// 2026-12) - covered by a lighter DOM check in the same style below; this
+// stub page has no AXDataCache/real /api/attendx/photo route, so
+// essPhotoSet() is called directly to exercise the cache+render path
+// exactly as essPhotoSave()/essPhotoRemove() themselves do internally.
 // Run with `node scripts/check-attendx-ess-live-polish-ui.js`.
 const { chromium } = require('playwright');
 const http = require('http');
@@ -256,15 +259,15 @@ async function main() {
     }
 
     console.log('='.repeat(70));
-    console.log('Item 4 - profile photo (client-side/localStorage stand-in), feature-flag gated');
+    console.log('Item 4 - profile photo (real server wiring), feature-flag gated');
     console.log('='.repeat(70));
     {
       // Owner decision #2 (2026-12) - the whole feature is now gated
       // behind POLICY.photoEnabled, OFF by default (the raw file's own
       // literal, matching production until AP_ESS_PROFILE_PHOTO_ENABLED=1
       // is set server-side). This first block proves flag-OFF genuinely
-      // hides everything, even when a photo is already sitting in
-      // localStorage from a previous session (the stand-in must NOT ship
+      // hides everything, even when a photo is already sitting in the
+      // in-memory cache from a previous call (the feature must NOT ship
       // live even if some old data happens to still be there).
       const { page } = await loadAt(browser, '2026-12-18T10:00:00+05:30');
       const tinyPngDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAAAAAAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABmX/9k=';
@@ -275,7 +278,7 @@ async function main() {
         headerText: document.getElementById('uav').textContent.trim(),
         clickOpensPhotoSheet: (() => { $('#uav').onclick(); const open = document.getElementById('modal') && !document.getElementById('modal').classList.contains('hidden') && /Profile photo/.test(document.getElementById('mc').innerHTML); closeM(); return open; })()
       }));
-      check('flag OFF - header avatar stays plain initials even with a photo already in localStorage (the stand-in never ships live)', !flagOff.headerHasImg && flagOff.headerText.length > 0 && flagOff.headerText.length <= 3);
+      check('flag OFF - header avatar stays plain initials even with a photo already cached (the feature never ships live)', !flagOff.headerHasImg && flagOff.headerText.length > 0 && flagOff.headerText.length <= 3);
       check('flag OFF - tapping the header avatar never opens the profile-photo sheet (falls back to the original pre-item-4 behaviour)', !flagOff.clickOpensPhotoSheet);
       const moreHtmlOff = await page.evaluate(() => { essMore(); const h = document.getElementById('mc').innerHTML; closeM(); return h; });
       check('flag OFF - the More/profile sheet\'s own avatar has no edit-pencil overlay / onclick (plain, non-interactive, exactly like before item 4)', !/essPhotoSheet\(\)/.test(moreHtmlOff) && !/✎/.test(moreHtmlOff));
@@ -294,12 +297,19 @@ async function main() {
         essPhotoSet(ME, dataUrl);
         render();
       }, tinyPngDataUrl);
-      const after = await page.evaluate(() => ({
+      const after = await page.evaluate((dataUrl2) => ({
         headerHasImg: !!document.querySelector('#uav img'),
-        stored: !!localStorage.getItem('attendx_photo_v1_' + ME)
-      }));
+        // ESS LIVE POLISH item 4 (real wiring, 2026-12) - essPhotoGet/Set
+        // are now backed by an in-memory cache (+ the shared IndexedDB
+        // cache when available - not loaded in this minimal test stub, a
+        // silent no-op), never localStorage directly - this proves the
+        // cache actually holds the real value essPhotoSet() was just
+        // called with, the real-wiring equivalent of the old localStorage
+        // persistence check.
+        stored: essPhotoGet(ME) === dataUrl2
+      }), tinyPngDataUrl);
       check('flag ON - after Save, the header avatar renders an <img> (photo replaces initials)', after.headerHasImg);
-      check('flag ON - the photo is persisted under its own dedicated localStorage key (temporary client-side stand-in, never mixed with FACES)', after.stored);
+      check('flag ON - the photo is held in the in-memory/IndexedDB cache essPhotoGet() reads (real wiring, never mixed with FACES)', after.stored);
       const faceUntouched = await page.evaluate(() => typeof FACES === 'object' && FACES !== null);
       check('FACES (face-match data) is a completely separate object, untouched by the photo feature', faceUntouched);
       await page.evaluate(() => { essPhotoSet(ME, null); });
