@@ -49,3 +49,19 @@ body,button,input,select,textarea{font-family:Inter,"Segoe UI",system-ui,sans-se
    instruction, item C). Pure CSS, no JS/logic change. */
 body:has(#modal:not(.hidden)) .ax-orb,
 body:has(#modal:not(.hidden)) .punch::before{animation-play-state:paused}
+
+/* NATIVE-APP SPEED - offline handling (2026-12, direct instruction -
+   "check-in/apply leave offline e hobe na, clear message"). Toggled by
+   src/views/attendx-demo.html's own bootstrap script (online/offline
+   window events), never by demo-engine.js itself - a pure CSS-only
+   disable so no engine function body needs an "am I offline" branch. The
+   punch button and every quick-action tile that opens a network-only
+   write flow (Leave/WFH/Outdoor - the 3 right after the punch tile in
+   applySheet's own order) are dimmed and made inert; read-only views
+   (Attendance/Att. Card/Analytics/Holidays/Payslip) stay fully usable
+   from whatever cached data demo-engine.js already has in memory. */
+body.ax-offline .punch{opacity:.5;pointer-events:none;filter:grayscale(.3)}
+body.ax-offline .qa a:nth-child(1) i,body.ax-offline .qa a:nth-child(2) i,body.ax-offline .qa a:nth-child(3) i{opacity:.4}
+body.ax-offline .qa a:nth-child(1),body.ax-offline .qa a:nth-child(2),body.ax-offline .qa a:nth-child(3){pointer-events:none}
+body.ax-offline::before{content:"Offline — check-in and apply are paused until you're back online";position:fixed;left:0;right:0;top:0;z-index:999;background:#3a2c06;color:#FFE066;font:600 12px Inter,system-ui,sans-serif;text-align:center;padding:7px 10px}
+body.ax-offline .main{padding-top:34px}

@@ -32,9 +32,20 @@
       <header class="top">
         <div class="ax-orb ax-oh"></div>
         <button class="ham" onclick="toggleSb(true)">☰</button>
-        <h1 id="title">Dashboard<small></small></h1>
+        <!-- ONE APP, ONE PAGE static-guard fix (2026-12) - no baked-in
+             placeholder/demo text ("Dashboard"/"AS"/"Arindam Saha") left in
+             the served HTML itself: render()/renderWI() (demo-engine.js,
+             unchanged) always overwrite #title/#uav/#uname with this real
+             employee's own data before the user ever sees this shell (it
+             only renders at all once already inside the iframe, which
+             stays opacity:0 until Home's own `load` event fires - see
+             attendx-login.js's goHome()) - these three elements simply
+             start empty instead of carrying a stale demo fixture that
+             could otherwise flash on a direct/bookmarked open of this
+             page. -->
+        <h1 id="title"><small></small></h1>
         <select class="inp" id="cycleSel" onchange="S.cycle=this.value;render()"></select>
-        <div class="chipu"><div class="av" id="uav">AS</div><div class="nm"><b id="uname">Arindam Saha</b><div class="muted" id="urole" style="font-size:11px">Employee</div></div></div>
+        <div class="chipu"><div class="av" id="uav"></div><div class="nm"><b id="uname"></b><div class="muted" id="urole" style="font-size:11px">Employee</div></div></div>
       </header>
       <section class="view" id="view"></section>
     </div>
@@ -51,6 +62,10 @@
        UI (see PROGRESS_REPORT.md - that UI is otherwise unused now, but its
        login screen is the one piece still genuinely needed, since the demo
        itself never had a real login flow at all). -->
+  <!-- NATIVE-APP SPEED (2026-12) - IndexedDB data cache, shared (same
+       origin) with the parent sign-in document - see this file's own
+       header comment block below for how it's used here. -->
+  <script src="/js/attendx-data-cache.js"></script>
   <script>
     (function () {
       // Live base-path incident (2026-12) - a `.src =`/`location.href =`
@@ -59,23 +74,90 @@
       // window.open shim; explicit (window.__APP_BASE__||'') prefix here,
       // same pattern as attendx-login.js's own HOME_URL.
       var BASE = window.__APP_BASE__ || '';
-      var s = document.createElement('script');
-      // FACE PUNCH BUG FIX (2026-12) - the route itself already sends
-      // Cache-Control: no-store, but a per-load version query guarantees
-      // a fresh network fetch regardless of any intermediate cache
-      // (iframe/proxy/older browser) that ignores that header.
-      s.src = BASE + '/api/attendx/demo-engine.js?v=' + Date.now();
-      s.onerror = function () { window.location.href = BASE + '/attendx?reason=device-reset'; };
-      s.onload = function () {
-        // WRITE direction (rule C.6) - loaded only after the engine
-        // script above has already run once, so every global it wraps
-        // already exists. Never touches a single engine function body -
-        // see apBridgeWrite.js's own header.
+      var ENGINE_URL = BASE + '/api/attendx/demo-engine.js?v=' + Date.now();
+
+      // NATIVE-APP SPEED (2026-12, direct instruction - "app khullei
+      // network er opekkha na kore... sathe sathe") - this bootstrap (a
+      // thin wrapper, never demo-engine.js's own protected "copy don't
+      // rebuild" code) now tries an IndexedDB-cached copy of the per-
+      // employee templated engine script FIRST. A device is single-
+      // employee in practice (device-binding already enforces this - see
+      // deviceBindingService.js), so a fixed, device-scoped cache slot
+      // ('_device', not per-empCode) is enough here and needs no extra
+      // round trip to learn who's signed in before deciding whether to
+      // use the cache. If the cache is ever stale for a genuinely
+      // different employee on a shared device, that employee's own
+      // device-binding check already runs server-side before a session
+      // ever exists - this cache can only ever hold what THEIR OWN prior
+      // session already legitimately saw.
+      var CACHE_SLOT = '_device';
+      var usedCache = false;
+
+      function runEngineScript(text) {
+        var s = document.createElement('script');
+        s.textContent = text;
+        document.body.appendChild(s);
         var w = document.createElement('script');
         w.src = BASE + '/api/attendx/bridge-write.js';
         document.body.appendChild(w);
-      };
-      document.body.appendChild(s);
+      }
+      function showOfflineNothingCached() {
+        document.body.innerHTML = '<div style="padding:28px;text-align:center;color:#5B6B82;font-family:Inter,system-ui,sans-serif">'
+          + '<b style="color:#0A3E6E;font-size:16px">You\'re offline</b><div style="margin-top:8px;font-size:13px">Nothing is cached yet for this device - connect once to load AttendX, then it works instantly offline too.</div></div>';
+      }
+      function backgroundRefetch() {
+        // Never executed a second time in THIS document (redeclaration of
+        // demo-engine.js's own top-level let/const would throw) - this is
+        // a plain network GET, used only to refresh the IndexedDB cache
+        // for the NEXT open. A failure here is silent and harmless: the
+        // page already rendered from cache (or will render fresh below).
+        fetch(ENGINE_URL, { credentials: 'same-origin' }).then(function (res) {
+          if (!res.ok) return null;
+          return res.text();
+        }).then(function (text) {
+          if (text && window.AXDataCache) {
+            window.AXDataCache.setCachedEngineBundle(CACHE_SLOT, text);
+            window.AXDataCache.setLastUpdate(CACHE_SLOT, Date.now());
+          }
+        }).catch(function () { /* offline or transient - cache simply stays as-is */ });
+      }
+
+      function boot() {
+        if (!navigator.onLine) {
+          document.body.classList.add('ax-offline');
+        }
+        window.addEventListener('offline', function () { document.body.classList.add('ax-offline'); });
+        window.addEventListener('online', function () { document.body.classList.remove('ax-offline'); backgroundRefetch(); });
+
+        var cacheGet = window.AXDataCache ? window.AXDataCache.getCachedEngineBundle(CACHE_SLOT) : Promise.resolve(null);
+        cacheGet.then(function (cached) {
+          if (cached && cached.script) {
+            usedCache = true;
+            runEngineScript(cached.script);
+            backgroundRefetch(); // silent, never re-executed this load - see above
+            return;
+          }
+          // No cache yet (first-ever open on this device) - the original,
+          // always-correct network path, unchanged.
+          var s = document.createElement('script');
+          s.src = ENGINE_URL;
+          s.onerror = function () {
+            if (!navigator.onLine) { showOfflineNothingCached(); return; }
+            window.location.href = BASE + '/attendx?reason=device-reset';
+          };
+          s.onload = function () {
+            var w = document.createElement('script');
+            w.src = BASE + '/api/attendx/bridge-write.js';
+            document.body.appendChild(w);
+            // Cache this first real response too (a second, cheap, plain
+            // GET - the engine already executed above from the script-tag
+            // load; this one is never executed, only stored).
+            backgroundRefetch();
+          };
+          document.body.appendChild(s);
+        });
+      }
+      boot();
     })();
   </script>
 </body>
