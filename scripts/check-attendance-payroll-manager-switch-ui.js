@@ -113,6 +113,20 @@ function startServer() {
       res.end(JSON.stringify({ ok: true, data: { compOff: [] } }));
       return;
     }
+    // Section H - a realistic fake /manager/reports/run response (the
+    // real route is already fully tested, scoped and secured in
+    // check-attendance-payroll-manager-panel.js - this is purely so the
+    // Reports screen's own screenshot/visual-evidence pass below shows a
+    // real rendered result table instead of a network error).
+    if (rel === '/api/attendx/manager/reports/run' && req.method === 'POST') {
+      const rows = ['ALC1042', 'ALC1057', 'ALC1063', 'ALC1071', 'ALC1078'].map((id, i) => ({
+        empCode: id, name: ['Arindam Saha', 'Priyanka Das', 'Rohit Mondal', 'Sneha Chatterjee', 'Abhijit Paul'][i],
+        present: 18 - i, half: i % 2, late: i, leave: 1, wfh: 2, absent: 0
+      }));
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true, rows, total: rows.length, truncated: false }));
+      return;
+    }
     if (rel === '/demo-engine.js' || rel === '/demo.css' || rel === '/ess-theme.css' || rel === '/manager-panel.css') {
       const file = path.join(ROOT, rel.slice(1));
       const ct = rel.endsWith('.css') ? 'text/css' : 'application/javascript';
@@ -373,6 +387,14 @@ async function main() {
       check('Manager Home screenshot saved', fs.existsSync(mgrPath));
       console.log('  Employee Home:', empPath);
       console.log('  Manager Home:', mgrPath);
+      // Section H - Team Reports screen, visual evidence it actually
+      // renders (dropdown/date-range/condition/employee-picker/results).
+      await page.evaluate(() => { go('reports'); });
+      await page.waitForTimeout(500);
+      const repPath = path.join(SCRATCH, 'manager-reports.png');
+      await page.screenshot({ path: repPath });
+      check('Manager Reports screenshot saved', fs.existsSync(repPath));
+      console.log('  Manager Reports:', repPath);
       await page.close();
     }
 
