@@ -88,13 +88,26 @@ self.addEventListener('install', (event) => {
           console.warn('[attendx-sw] precache failed for', url, err && err.message);
         })
       ));
-    }).then(() => self.skipWaiting())
-    // skipWaiting() here only ADVANCES this worker to "installed, waiting" -
-    // it does not itself take control of open pages (see 'activate' below +
-    // attendx-login.js's own update flow, which only swaps control at a
-    // safe, user-invisible moment: next launch or real idle time, per
-    // direct instruction - "notun JS phone e atke thakbe na" but also never
-    // a jarring mid-session swap either).
+    })
+    // BUG FOUND BY THIS SUITE'S OWN SW new-version-deploy test (2026-12):
+    // this used to end with `.then(() => self.skipWaiting())` right here,
+    // believing (per the comment that used to be here) that it only
+    // "advances this worker to installed, waiting". That is wrong -
+    // skipWaiting() called during install does the opposite: it makes
+    // this worker skip the waiting phase entirely and activate as soon as
+    // install finishes, and combined with 'activate' below calling
+    // self.clients.claim(), it takes over every ALREADY-OPEN page
+    // immediately - exactly the jarring mid-session swap the task brief
+    // explicitly said never to do ("notun version background e download,
+    // next launch e (ba user idle hole) silently activate" - never mid-
+    // session). deploy-simulation testing caught this concretely: a
+    // second version's install was already fully in control before the
+    // client ever sent its own SKIP_WAITING message. Fixed by removing
+    // that call entirely - the ONLY path that ever activates a new
+    // version now is the `message` listener below, triggered solely by
+    // attendx-login.js's own SW-registration script at a safe moment
+    // (visibilitychange-hidden or a 10-minute idle fallback - see that
+    // file's own comments), for every install including the very first.
   );
 });
 
