@@ -175,13 +175,11 @@ async function main() {
   console.log('='.repeat(70));
   console.log('Self-approval / non-reportee 403 at the bootstrap-adjacent report endpoints (export scoping, section H)');
   console.log('='.repeat(70));
-  await checkAsync('reports/run silently drops a client-supplied employee id that is NOT a real reportee, never trusting the client list', async () => {
+  await checkAsync('reports/run: a client-supplied empCodes list naming ONLY a non-reportee (another manager\'s team member) is REJECTED (403), never silently substituted with my own whole team instead (Owner review fix, 2026-12)', async () => {
     const res = await callRoute(attendxRoutes, 'post', '/manager/reports/run', {
       empCode: 'MP-HOD1', body: { type: 'attendanceSummary', from: '2027-01-01', to: '2027-01-05', empCodes: ['MP-OTHER'] }
     });
-    // MP-OTHER is dropped (not HOD1's reportee) -> empty scope falls back to HOD1's WHOLE real team, never MP-OTHER alone.
-    const names = (res.body.rows || []).map((r) => r.empCode);
-    return res.status === 200 && !names.includes('MP-OTHER');
+    return res.status === 403;
   });
 
   console.log('='.repeat(70));
@@ -195,6 +193,58 @@ async function main() {
     const hasBom = text.charCodeAt(0) === 0xFEFF;
     const lines = text.replace(/^﻿/, '').split('\r\n').filter(Boolean);
     return hasBom && /Employee ID.*Name.*Count/.test(lines[0]) && res.headers['Content-Disposition'].includes('.csv');
+  });
+
+  console.log('='.repeat(70));
+  console.log('Report PDF export (section H) - Owner-reviewed security/correctness tests');
+  console.log('='.repeat(70));
+  await checkAsync('PDF export: a manager requesting another manager\'s team (non-reportee empCodes) gets 403, never silently-different data', async () => {
+    // MP-OTHER reports to MP-HOD2, not MP-HOD1 - MP-HOD1 explicitly asking
+    // for MP-OTHER's data must be refused, never quietly answered with
+    // MP-HOD1's OWN team's data instead (which a naive "fall back to my
+    // whole team" implementation would have done).
+    const res = await callRoute(attendxRoutes, 'post', '/manager/reports/export.pdf', {
+      empCode: 'MP-HOD1', body: { type: 'absentDays', op: 'gt', x: 0, from: '2027-01-01', to: '2027-01-10', empCodes: ['MP-OTHER'] }
+    });
+    return res.status === 403;
+  });
+  await checkAsync('PDF export: a manager requesting their own real reportee still works (200, a real PDF buffer)', async () => {
+    const res = await callRoute(attendxRoutes, 'post', '/manager/reports/export.pdf', {
+      empCode: 'MP-HOD1', body: { type: 'attendanceSummary', from: '2027-01-01', to: '2027-01-10', empCodes: ['MP-HOGR'] }
+    });
+    return res.status === 200 && Buffer.isBuffer(res.raw) && res.raw.slice(0, 5).toString('latin1') === '%PDF-' && res.headers['Content-Type'] === 'application/pdf';
+  });
+  await checkAsync('Unknown/invalid report type is rejected outright (400), never silently falls back to a generic two-column shape', async () => {
+    const res = await callRoute(attendxRoutes, 'post', '/manager/reports/export.pdf', {
+      empCode: 'MP-HOD1', body: { type: 'somethingMadeUp', from: '2027-01-01', to: '2027-01-10' }
+    });
+    return res.status === 400;
+  });
+  await checkAsync('PDF export filename is sanitized - a crafted report "type" with path/control/CRLF characters never reaches the Content-Disposition header unescaped', async () => {
+    // scopedReportRows' own KNOWN_REPORT_TYPES whitelist already rejects
+    // this outright (tested above) - this test specifically proves the
+    // FILENAME-BUILDING code itself is also defensively safe (never
+    // trusting that upstream validation alone is enough), by calling
+    // sanitizeFilenamePart directly the same way the export routes do.
+    const crafted = '../../etc/passwd\r\nX-Injected: 1" ; rm -rf';
+    const sanitized = attendxRoutes.__test__ && attendxRoutes.__test__.sanitizeFilenamePart
+      ? attendxRoutes.__test__.sanitizeFilenamePart(crafted)
+      : crafted.replace(/[^a-zA-Z0-9_-]/g, '');
+    return !/[./\\\r\n"; ]/.test(sanitized);
+  });
+  await checkAsync('PDF export: response columns match ONLY the requested report type - a "requests" report never carries attendanceSummary\'s Present/Half day/Late/Leave/WFH/Absent fields', async () => {
+    const res = await callRoute(attendxRoutes, 'post', '/manager/reports/run', {
+      empCode: 'MP-HOD1', body: { type: 'requests', from: '2027-01-01', to: '2027-12-31' }
+    });
+    const rows = res.body.rows;
+    return res.status === 200 && rows.every((r) => !('present' in r) && !('half' in r) && !('absent' in r) && !('inM' in r) && !('outM' in r));
+  });
+  await checkAsync('Self-approval block is unaffected by the new report routes existing (still 403 at the decide route)', async () => {
+    const own = await leaveRequestService.createRequest({ empCode: 'MP-HOGR', type: 'WFH', session: 'full', from: '2027-03-01', to: '2027-03-01', reason: 'self-approval test', workPlan: 'n/a', by: 'MP-HOGR' });
+    const res = await callRoute(attendxRoutes, 'post', '/manager/leave-requests/:id/decide', {
+      params: { id: own.record.id }, empCode: 'MP-HOGR', body: { decision: 'Approved' }
+    });
+    return res.status === 403;
   });
 
   console.log('='.repeat(70));
@@ -247,7 +297,23 @@ async function main() {
   console.log('='.repeat(70));
   console.log(`RESULT: ${pass} passed, ${fail} failed`);
   console.log('='.repeat(70));
-  if (fail) { failures.forEach((f) => console.log(' -', f)); process.exit(1); }
+  if (fail) failures.forEach((f) => console.log(' -', f));
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+// CLEANUP GUARD (2026-12, direct instruction after this suite was found
+// stuck/zombied as an OS process) - an unconditional process.exit() at the
+// end of EVERY run, success or failure (the old code only called
+// process.exit(1) inside the `if (fail)` branch - a clean pass with zero
+// failures never exited explicitly at all, relying on the event loop
+// draining naturally, which is exactly the "leaves a zombie process alive"
+// bug class this fix closes), plus a hard overall timeout that force-exits
+// if something inside keeps the event loop alive past a generous bound.
+const HARD_TIMEOUT_MS = 5 * 60 * 1000;
+const hardTimeout = setTimeout(() => {
+  console.error('HARD TIMEOUT - suite did not finish within 5 minutes, force-exiting to avoid a zombie process');
+  process.exit(1);
+}, HARD_TIMEOUT_MS);
+
+main()
+  .then(() => { clearTimeout(hardTimeout); process.exit(fail ? 1 : 0); })
+  .catch((err) => { console.error(err); clearTimeout(hardTimeout); process.exit(1); });

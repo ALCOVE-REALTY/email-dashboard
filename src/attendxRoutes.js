@@ -25,6 +25,9 @@ const attemptNonceService = require('./attendancePayroll/attemptNonceService');
 // standalone module (pushService.js), never piled into any existing
 // service file - see that file's own header.
 const pushService = require('./attendancePayroll/pushService');
+// Team Reports PDF export (section H) - the SAME generic table-PDF builder
+// Automated Workflows' own table-attachment feature already uses.
+const pdfReport = require('./pdfReport');
 const fs = require('fs');
 const path = require('path');
 const basePath = require('./basePath');
@@ -726,16 +729,35 @@ router.get('/manager/pending-comp-off', employeeAuthService.requireEmployeeAuth,
 // effective-approver scope on EVERY call (never trusting a client-supplied
 // employee list) - same posture the brief's own export-scoping requirement
 // asks for, applied here to the on-screen run too, not just the download.
+// Every report type this endpoint actually supports (section H) - an
+// unknown/unvalidated type used to just fall through to a generic
+// {empCode,name}-only row shape, silently "succeeding" with no real data
+// and no error - now a hard, explicit rejection instead.
+const KNOWN_REPORT_TYPES = new Set(['attendanceSummary', 'absentDays', 'halfDays', 'lateMarks', 'outdoorDays', 'wfhDays', 'leaveTaken', 'punchLog', 'requests']);
 async function scopedReportRows(me, body) {
   const team = await effectiveApproverService.teamOf(me);
   const teamCodes = new Set(team.map((e) => e.employeeId));
   const nameOf = new Map(team.map((e) => [e.employeeId, e.name]));
-  const requestedEmps = Array.isArray(body.empCodes) ? body.empCodes.filter((id) => teamCodes.has(id)) : [];
+  // SECURITY (2026-12, Owner review) - a client-supplied empCodes list that
+  // names people who are NOT this manager's real reportees (e.g. another
+  // manager's team) must be rejected outright, not silently swapped for
+  // "run the report over MY OWN full team instead" - that would quietly
+  // give back a different manager's worth of data with no indication
+  // anything was wrong. Only an EMPTY empCodes list (never explicitly
+  // scoped - "my whole team" is the documented default) falls back to the
+  // full team; a non-empty list where NONE of the ids are real reportees
+  // is a 403, not a silent substitution.
+  const requestedRaw = Array.isArray(body.empCodes) ? body.empCodes : [];
+  const requestedEmps = requestedRaw.filter((id) => teamCodes.has(id));
+  if (requestedRaw.length && !requestedEmps.length) {
+    return { error: 'You are not the approver for the requested employee(s).', status: 403 };
+  }
   const scope = requestedEmps.length ? requestedEmps : Array.from(teamCodes);
   const from = /^\d{4}-\d{2}-\d{2}$/.test(body.from || '') ? body.from : null;
   const to = /^\d{4}-\d{2}-\d{2}$/.test(body.to || '') ? body.to : null;
-  if (!from || !to || from > to) return { error: 'Enter a valid From/To date range.' };
+  if (!from || !to || from > to) return { error: 'Enter a valid From/To date range.', status: 400 };
   const type = body.type;
+  if (!KNOWN_REPORT_TYPES.has(type)) return { error: 'Unknown report type.', status: 400 };
   const op = ['gt', 'eq', 'lt'].includes(body.op) ? body.op : 'gt';
   const x = Number.isFinite(Number(body.x)) ? Number(body.x) : 0;
   const CODE_OF_TYPE = { absentDays: 'A', halfDays: 'HD', lateMarks: null, outdoorDays: null, wfhDays: 'WFH', leaveTaken: 'L' };
@@ -755,6 +777,19 @@ async function scopedReportRows(me, body) {
       });
       continue;
     }
+    if (type === 'requests') {
+      // Section H's last report type - "Requests (with its own status
+      // filter)". Scoped the exact same way as every other type above
+      // (team membership re-verified server-side), filtered by date range
+      // + an optional status (body.status, 'All' or unset = every status).
+      const [leaveRows, outdoorRows] = await Promise.all([leaveRequestService.listRecords(), outdoorRequestService.listRecords()]);
+      const statusFilter = body.status && body.status !== 'All' ? body.status : null;
+      leaveRows.filter((r) => r.empCode === empCode && r.from <= to && r.to >= from && (!statusFilter || r.status === statusFilter))
+        .forEach((r) => rows.push({ empCode, name: nameOf.get(empCode) || empCode, date: r.from, status: r.status, type: r.type, days: r.days }));
+      outdoorRows.filter((r) => r.empCode === empCode && r.from <= to && r.to >= from && (!statusFilter || r.status === statusFilter))
+        .forEach((r) => rows.push({ empCode, name: nameOf.get(empCode) || empCode, date: r.from, status: r.status, type: 'OUTDOOR', days: null }));
+      continue;
+    }
     let n = 0;
     if (type === 'absentDays') n = days.filter((d) => d.status === 'A').length;
     else if (type === 'halfDays') n = days.filter((d) => d.status === 'HD').length;
@@ -767,30 +802,76 @@ async function scopedReportRows(me, body) {
   return { rows, from, to, type };
 }
 router.post('/manager/reports/run', employeeAuthService.requireEmployeeAuth, async (req, res) => {
-  const result = await scopedReportRows(req.apEmployee.empCode, req.body || {}).catch(() => ({ error: 'Could not run this report.' }));
-  if (result.error) return res.status(400).json({ ok: false, error: result.error });
+  const result = await scopedReportRows(req.apEmployee.empCode, req.body || {}).catch(() => ({ error: 'Could not run this report.', status: 400 }));
+  if (result.error) return res.status(result.status || 400).json({ ok: false, error: result.error });
   res.json({ ok: true, rows: result.rows.slice(0, 200), total: result.rows.length, truncated: result.rows.length > 200 });
 });
 function csvEscape(v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }
+// Filename sanitization (Owner review) - `type` reaches here from the
+// client's own request body (scopedReportRows only checks it against
+// KNOWN_REPORT_TYPES, which IS already a safe whitelist - but this strips
+// defensively anyway, so a future new type or a path this check doesn't
+// cover can never inject a path-traversal/control/CRLF character into a
+// Content-Disposition header). from/to are already regex-locked to
+// YYYY-MM-DD by scopedReportRows, so they're inherently safe too, but are
+// passed through the same helper for one single, consistent rule.
+function sanitizeFilenamePart(s) { return String(s || '').replace(/[^a-zA-Z0-9_-]/g, ''); }
+// Shared by both export routes below (CSV and PDF) - one source of truth for
+// "what columns does THIS report type have", keyed directly off the
+// request's own `type` (never guessed from which fields happen to be
+// present on a row - a 'requests' row and a 'punchLog' row both carry a
+// `.date` field, so presence-based guessing would have silently shown the
+// wrong, half-blank columns for one of them) - so the response can never
+// leak an unrelated report type's columns, and the two export formats can
+// never silently drift apart from each other.
+const REPORT_COLUMNS = {
+  attendanceSummary: { head: ['Employee ID', 'Name', 'Present', 'Half day', 'Late', 'Leave', 'WFH', 'Absent'], row: (r) => [r.empCode, r.name, r.present, r.half, r.late, r.leave, r.wfh, r.absent] },
+  punchLog: { head: ['Date', 'Employee ID', 'Name', 'Status', 'In', 'Out', 'Hours'], row: (r) => [r.date, r.empCode, r.name, r.status, r.inM, r.outM, r.work != null ? r.work.toFixed(2) : ''] },
+  requests: { head: ['Date', 'Employee ID', 'Name', 'Type', 'Status', 'Days'], row: (r) => [r.date, r.empCode, r.name, r.type, r.status, r.days != null ? r.days : ''] }
+};
+const COUNT_STYLE_COLUMNS = { head: ['Employee ID', 'Name', 'Count'], row: (r) => [r.empCode, r.name, r.count] };
+function reportTableShape(type, rows) {
+  const shape = REPORT_COLUMNS[type] || COUNT_STYLE_COLUMNS;
+  return { head: shape.head, body: rows.map(shape.row) };
+}
 router.post('/manager/reports/export.csv', employeeAuthService.requireEmployeeAuth, async (req, res) => {
-  const result = await scopedReportRows(req.apEmployee.empCode, req.body || {}).catch(() => ({ error: 'Could not run this report.' }));
-  if (result.error) return res.status(400).json({ ok: false, error: result.error });
-  const rows = result.rows;
-  const head = rows.length && rows[0].date != null ? ['Date', 'Employee ID', 'Name', 'Status', 'In', 'Out', 'Hours'] :
-    rows.length && rows[0].count != null ? ['Employee ID', 'Name', 'Count'] :
-      rows.length && rows[0].present != null ? ['Employee ID', 'Name', 'Present', 'Half day', 'Late', 'Leave', 'WFH', 'Absent'] : ['Employee ID', 'Name'];
-  const body = rows.map((r) => {
-    if (r.date != null) return [r.date, r.empCode, r.name, r.status, r.inM, r.outM, r.work != null ? r.work.toFixed(2) : ''];
-    if (r.count != null) return [r.empCode, r.name, r.count];
-    if (r.present != null) return [r.empCode, r.name, r.present, r.half, r.late, r.leave, r.wfh, r.absent];
-    return [r.empCode, r.name];
-  });
+  const result = await scopedReportRows(req.apEmployee.empCode, req.body || {}).catch(() => ({ error: 'Could not run this report.', status: 400 }));
+  if (result.error) return res.status(result.status || 400).json({ ok: false, error: result.error });
+  const { head, body } = reportTableShape(result.type, result.rows);
   const csv = [head, ...body].map((r) => r.map(csvEscape).join(',')).join('\r\n');
-  const filename = 'Team_' + (result.type || 'report') + '_' + result.from + '_to_' + result.to + '.csv';
+  const filename = 'Team_' + sanitizeFilenamePart(result.type || 'report') + '_' + sanitizeFilenamePart(result.from) + '_to_' + sanitizeFilenamePart(result.to) + '.csv';
   res.set('Content-Type', 'text/csv; charset=utf-8');
   res.set('Content-Disposition', 'attachment; filename="' + filename + '"');
   // UTF-8 BOM (section H) so Excel opens this correctly rather than mojibake'd.
   res.send('﻿' + csv);
+});
+// PDF export (section H) - Alcove-branded header, the date range, and a
+// generated-at timestamp. Reuses pdfReport.js's buildTablePdfBuffer (the
+// SAME generic table-PDF builder Automated Workflows' own table-attachment
+// feature already uses - one PDF engine, not a second one for this report),
+// scoped through the exact same scopedReportRows() the CSV export and the
+// on-screen run already use - never a second, parallel scoping path.
+router.post('/manager/reports/export.pdf', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  try {
+    const result = await scopedReportRows(req.apEmployee.empCode, req.body || {}).catch(() => ({ error: 'Could not run this report.', status: 400 }));
+    if (result.error) return res.status(result.status || 400).json({ ok: false, error: result.error });
+    const { head, body } = reportTableShape(result.type, result.rows);
+    const reportLabel = String(result.type || 'Report').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+    const generatedAt = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+    const buffer = await pdfReport.buildTablePdfBuffer({
+      title: 'Alcove AttendX - ' + reportLabel,
+      subtitle: result.from + ' to ' + result.to + '  ·  Generated at ' + generatedAt + ' IST',
+      columns: head,
+      rows: body,
+      footerText: 'Alcove AttendX · Manager report · generated ' + generatedAt + ' IST'
+    });
+    const filename = 'Team_' + sanitizeFilenamePart(result.type || 'report') + '_' + sanitizeFilenamePart(result.from) + '_to_' + sanitizeFilenamePart(result.to) + '.pdf';
+    res.set('Content-Type', 'application/pdf');
+    res.set('Content-Disposition', 'attachment; filename="' + filename + '"');
+    res.send(buffer);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: 'Could not generate the PDF report.' });
+  }
 });
 
 router.get('/manager/team-requests', employeeAuthService.requireEmployeeAuth, async (req, res) => {
@@ -977,4 +1058,9 @@ router.post('/push/test', employeeAuthService.requireEmployeeAuth, async (req, r
   res.json(result);
 });
 
+// Test-only hook (2026-12) - exposes sanitizeFilenamePart so its own
+// targeted test can call the REAL function directly rather than
+// re-implementing (and risking silently drifting from) the same regex in
+// the test file. Never used by any real request-handling code path.
+router.__test__ = { sanitizeFilenamePart };
 module.exports = router;

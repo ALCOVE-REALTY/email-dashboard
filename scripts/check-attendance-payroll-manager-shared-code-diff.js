@@ -25,7 +25,6 @@ require('dotenv').config({ path: '.env.local' });
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
 const assert = require('assert');
 
 let pass = 0, fail = 0;
@@ -42,12 +41,27 @@ function deepEqual(a, b) {
   try { assert.deepStrictEqual(a, b); return true; } catch (_) { return false; }
 }
 
-const BASE_COMMIT = '6ce0ff2';
+// BASELINE SOURCE (2026-12, direct instruction) - the "old" (pre-perf-fix)
+// copy of each shared file comes from a STATIC, committed fixture
+// (scripts/__fixtures__/manager-panel-baseline-6ce0ff2/<filename>, a plain
+// byte-for-byte git-show snapshot of each file at commit 6ce0ff2, feature/
+// manager-panel's own merge-base), never a runtime execSync('git show ...')
+// call - shell-out-from-a-test-suite was found, while debugging this exact
+// suite's own earlier hangs, to be a real risk (a concurrent git operation
+// in another worktree sharing this repo's .git can make `git show` block
+// indefinitely, hanging the whole synchronous execSync call and the suite
+// with it) and is now a hard "never in a committed test suite" rule
+// project-wide. The fixture files were generated once via a throwaway,
+// NEVER-committed dev-scratch script (git show + plain file writes) - see
+// this suite's own git history for that one-time generation step; they are
+// themselves committed, static, reviewable content from here on, exactly
+// like any other test fixture in this repo.
+const BASELINE_DIR = path.join(__dirname, '__fixtures__', 'manager-panel-baseline-6ce0ff2');
 const AP_DIR = path.join(__dirname, '..', 'src', 'attendancePayroll');
 const TEMP_FILES = [];
 
 function loadBaseVersion(filename, exportName) {
-  const old = execSync(`git show ${BASE_COMMIT}:src/attendancePayroll/${filename}`, { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
+  const old = fs.readFileSync(path.join(BASELINE_DIR, filename), 'utf8');
   const tempName = '_diffbase_' + filename;
   const tempPath = path.join(AP_DIR, tempName);
   fs.writeFileSync(tempPath, old);
@@ -204,11 +218,26 @@ async function main() {
   await checkAsync('effectiveApproverOf(MPD-HOGR) old == new (unrelated single-lookup path, must be untouched)', async () => {
     const o = await oldApprover.effectiveApproverOf('MPD-HOGR');
     const n = await effectiveApproverService.effectiveApproverOf('MPD-HOGR');
-    return o === n;
+    // FIXED (2026-12) - this was a test bug, not a product bug: both sides
+    // return a freshly-built OBJECT ({empCode,name,source,reason}), so a
+    // bare `===` always compares object REFERENCES (always unequal, even
+    // for byte-identical content) - deepEqual is the correct check here,
+    // same convention every other assertion in this file already uses.
+    return deepEqual(o, n);
   });
   // An override still resolves identically old vs new (teamOf's own parallelization
   // must never change WHICH override wins, only how concurrently it's fetched).
-  await effectiveApproverService.setOverride({ empCode: 'MPD-OTHER', approverEmpCode: 'MPD-HOD1', by: 'owner@test.local' });
+  // FIXED (2026-12) - this was a test bug, not a product bug: setOverride's
+  // real signature is positional (empCode, hodEmpCode, by), confirmed by
+  // reading effectiveApproverService.js directly - the original call here
+  // passed a single options OBJECT as the first (empCode) argument, so the
+  // override was never actually written at all, and BOTH old and new
+  // teamOf() correctly agreed on the UN-overridden result (confirmed via a
+  // one-off debug print: both returned the exact same 2-member array,
+  // neither including MPD-OTHER) - i.e. old===new was already proven true,
+  // the test's OWN second assertion (the override took effect) was simply
+  // checking a precondition that was never actually set up.
+  await effectiveApproverService.setOverride('MPD-OTHER', 'MPD-HOD1', 'owner@test.local');
   await checkAsync('teamOf(MPD-HOD1) after an override - old == new, override-created reportee included identically', async () => {
     const o = await oldApprover.teamOf('MPD-HOD1');
     const n = await effectiveApproverService.teamOf('MPD-HOD1');
@@ -223,9 +252,23 @@ async function main() {
   process.exitCode = fail ? 1 : 0;
 }
 
+// CLEANUP GUARD (2026-12, direct instruction after this suite was found
+// stuck/zombied as an OS process) - an unconditional process.exit() at the
+// very end (success OR failure), plus a hard overall timeout that force-
+// exits if something inside (a store connection, a leftover temp require)
+// keeps the event loop alive past a generous bound. Never leaves a zombie
+// node process behind regardless of what happens inside main().
+const HARD_TIMEOUT_MS = 5 * 60 * 1000;
+const hardTimeout = setTimeout(() => {
+  console.error('HARD TIMEOUT - suite did not finish within 5 minutes, force-exiting to avoid a zombie process');
+  process.exit(1);
+}, HARD_TIMEOUT_MS);
+
 main().catch((err) => {
   console.error('FATAL:', err);
   process.exitCode = 1;
 }).finally(() => {
   for (const f of TEMP_FILES) { try { fs.unlinkSync(f); } catch (_) {} }
+  clearTimeout(hardTimeout);
+  process.exit(process.exitCode || 0);
 });
