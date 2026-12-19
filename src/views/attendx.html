@@ -21,6 +21,13 @@
        attendx-login.js's goHome() for the rest of this fix. -->
   <link rel="prefetch" href="/api/attendx/demo.css" as="style" />
   <link rel="prefetch" href="/api/attendx/ess-theme.css" as="style" />
+  <!-- NATIVE-APP SPEED (2026-12) - PWA manifest (installable, standalone,
+       splash theme) + the app-shell service worker, registered from
+       attendx-login.js once this page has painted (never blocking first
+       paint). See public/attendx-demo/sw.js's own header for exactly what
+       it caches. -->
+  <link rel="manifest" href="/attendx-manifest.webmanifest" />
+  <script src="/js/attendx-data-cache.js"></script>
 </head>
 <body class="axl-on">
   <div id="axApp">
@@ -31,10 +38,22 @@
       <div class="phone">
         <div class="top" id="axlTop">
           <div class="orb o1"></div><div class="orb o2"></div>
-          <div class="brand">
+          <div class="brand" id="axlBrand">
             <div class="logo"><img src="/img/alcove-logo-transparent.png" alt="Alcove Realty" width="520" height="268"></div>
-            <h1><b class="a">Alcove</b> <span>AttendX</span></h1>
-            <p>Attendance &amp; Leave</p>
+            <h1 id="axlTitle"><b class="a">Alcove</b> <span>AttendX</span></h1>
+            <p id="axlSubtitle">Attendance &amp; Leave</p>
+            <!-- LOGIN -> HOME VISUAL CONTINUITY (2026-12) - "Logged in as
+                 <Employee>" + avatar. Hidden (opacity:0, no layout
+                 participation) during sign-in; faded in by
+                 attendx-login.js's own transition timeline only once the
+                 title (#axlTitle, same element, FLIP-animated via
+                 transform only - never re-created) has settled into its
+                 Home-header position - never before, so it can't visibly
+                 collide with the still-moving title. -->
+            <div class="axhdr-meta" id="axHdrMeta" aria-hidden="true">
+              <div class="axhdr-av" id="axHdrAv"></div>
+              <b id="axHdrName"></b>
+            </div>
           </div>
         </div>
         <div class="card">
@@ -70,7 +89,32 @@
             <div class="row"><button type="button" class="link" id="axlCodeBackBtn">Back</button><span></span></div>
           </div>
         </div>
-        <div class="home" id="axlHome" aria-hidden="true"></div>
+        <div class="home" id="axlHome" aria-hidden="true">
+          <!-- LOGIN -> HOME VISUAL CONTINUITY (2026-12) - a parent-document
+               "ghost" stand-in for Home's own hero card / quick-actions /
+               cycle-summary row, built fresh from this app's OWN real CSS
+               classes (.card/.qa/.mchip etc., loaded via demo.css/
+               ess-theme.css above - never copied from any demo/reference
+               file). Home's own real content lives one document away,
+               inside the iframe below (apBridgeService.js's own per-
+               employee templated engine - unchanged, "copy don't
+               rebuild"); a transform/opacity-only stand-in in THIS
+               document is the only way to stagger-animate "Home appearing"
+               in lockstep with the login card's own exit, since a parent
+               document cannot animate another document's DOM across the
+               iframe boundary. It stays empty/blank (no copied text) and
+               crossfades out the instant the real iframe reports ready -
+               see attendx-login.js's goHome(). -->
+          <div class="axhome-ghost" id="axHomeGhost" aria-hidden="true">
+            <div class="axghost-card axghost-hero"></div>
+            <div class="axghost-card axghost-qa"></div>
+            <div class="axghost-card axghost-cyc"></div>
+          </div>
+          <nav class="axghost-bnav" id="axGhostBnav" aria-hidden="true">
+            <span class="axghost-i"></span><span class="axghost-i"></span><span class="axghost-fab"></span><span class="axghost-i"></span><span class="axghost-i"></span>
+          </nav>
+          <div class="ax-offline-banner" id="axOfflineBanner" hidden>Offline — showing last update <span id="axOfflineTime"></span></div>
+        </div>
       </div>
     </section>
 
@@ -247,5 +291,58 @@
   </div>
   <script src="/js/attendx.js?v=2"></script>
   <script src="/js/attendx-login.js"></script>
+  <script>
+    // NATIVE-APP SPEED (2026-12) - app-shell service worker registration.
+    // Registered AFTER first paint (never blocks it), base-path aware (same
+    // window.__APP_BASE__ runtime shim every other script src/location
+    // write in this app already uses - see src/basePath.js). A registration
+    // failure (older browser, private-mode restriction) is silently a no-op
+    // - the app already works fully without it, just without the instant-
+    // shell/offline benefits.
+    (function () {
+      if (!('serviceWorker' in navigator)) return;
+      var BASE = window.__APP_BASE__ || '';
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register(BASE + '/attendx-sw.js', { scope: BASE + '/attendx' })
+          .then(function (reg) {
+            // Silent background activation (direct instruction - "notun
+            // version background e download, next launch e (ba user idle
+            // hole) silently activate, purono JS phone e atke thakbe na").
+            // A worker that finishes installing while THIS tab is already
+            // open is told to skip waiting only once this tab goes
+            // background (visibilitychange -> hidden) or sits idle for a
+            // while - never mid-interaction, so no asset underneath an
+            // open screen ever changes from under the user.
+            function activateWhenSafe() {
+              if (reg.waiting) reg.waiting.postMessage('SKIP_WAITING');
+            }
+            if (reg.waiting) document.addEventListener('visibilitychange', function onVis() {
+              if (document.hidden) { activateWhenSafe(); document.removeEventListener('visibilitychange', onVis); }
+            });
+            reg.addEventListener('updatefound', function () {
+              var installing = reg.installing;
+              if (!installing) return;
+              installing.addEventListener('statechange', function () {
+                if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                  document.addEventListener('visibilitychange', function onVis2() {
+                    if (document.hidden) { activateWhenSafe(); document.removeEventListener('visibilitychange', onVis2); }
+                  });
+                  // Idle fallback - a tab left open and untouched (no
+                  // visibilitychange) for a while still eventually picks up
+                  // the new shell on its own, rather than staying on a
+                  // stale JS bundle indefinitely.
+                  setTimeout(activateWhenSafe, 10 * 60 * 1000);
+                }
+              });
+            });
+          })
+          .catch(function (err) { console.warn('[AttendX] service worker registration failed', err); });
+        // A new, already-active worker taking control (after SKIP_WAITING)
+        // means a fresh shell is in place for the NEXT load - never a
+        // forced reload of an already-open tab (direct instruction - no
+        // mid-session surprise).
+      });
+    })();
+  </script>
 </body>
 </html>
