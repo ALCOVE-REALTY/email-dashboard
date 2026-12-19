@@ -117,4 +117,17 @@ async function main() {
   console.log('Done - ' + subsTable + ' ready under prefix "' + prefix + '". Safe to re-run any time.');
 }
 
-main().catch((err) => { console.error('Unexpected error:', err); process.exitCode = 1; });
+// Found live (2026-12, coordinator's own real test_ap_ run): this script
+// never exited on its own after success - mysql2's own connection pool
+// keeps an open TCP handle alive indefinitely (no pool.end() call ever
+// closes it), so Node's event loop never drains and the process hangs
+// forever after printing "Done" until killed by hand. Same gap exists in
+// ap-profile-photo-sql-setup.js/ap-audit-schema-setup.js (pre-existing,
+// not introduced by this round) - fixed here unconditionally regardless
+// of success/failure, matching the exact convention already required of
+// every test script that opens a real browser/HTTP server/DB connection
+// in this project (`process.exit(...)`, never only inside an `if`
+// branch).
+main()
+  .catch((err) => { console.error('Unexpected error:', err); process.exitCode = 1; })
+  .finally(() => process.exit(process.exitCode || 0));

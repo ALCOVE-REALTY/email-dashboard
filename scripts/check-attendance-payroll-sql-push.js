@@ -150,6 +150,25 @@ async function main() {
       const r = await apPushSqlService.getByEndpoint(endpointA);
       return rows.length === 0 && r.enabled === false;
     });
+    // Owner's own explicit coverage request: "subscribe -> duplicate ->
+    // disable on 410 -> re-enable". A real 404/410-triggered disable is
+    // pushService.js's own job (already covered there, mocked web-push -
+    // see check-attendance-payroll-push-notifications.js's "a 410
+    // response auto-disables" case) - this suite only proves the SQL
+    // layer underneath it: upsertSubscription's own `ON DUPLICATE KEY
+    // UPDATE ... enabled = 1` genuinely flips a disabled row back on when
+    // the SAME endpoint subscribes again (the real-world case: a push
+    // service reports a subscription gone, the row is disabled, then the
+    // browser's own Push API re-subscribes - possibly with a rotated
+    // key - at that SAME endpoint URL before the subscription object is
+    // actually GCed).
+    await checkAsync('re-subscribing the SAME (disabled) endpoint flips it back to enabled=1, not a new row', async () => {
+      await apPushSqlService.upsertSubscription({ empCode: EMP_A, endpoint: endpointA, p256dh: 'p256dh-re-subscribed', auth: 'auth-re-subscribed' });
+      const [rows] = await pool.query('SELECT COUNT(*) AS n FROM ' + subsTable + ' WHERE emp_code = :e', { e: EMP_A });
+      const r = await apPushSqlService.getByEndpoint(endpointA);
+      const enabledRows = await apPushSqlService.listEnabledForEmployee(EMP_A);
+      return rows[0].n === 1 && r.enabled === true && r.p256dh === 'p256dh-re-subscribed' && enabledRows.length === 1;
+    });
     await checkAsync('a second, different employee/device gets their OWN independent row', async () => {
       const endpointB = 'https://fcm.googleapis.com/fcm/send/test-endpoint-' + EMP_B;
       await apPushSqlService.upsertSubscription({ empCode: EMP_B, endpoint: endpointB, p256dh: 'p256dh-b', auth: 'auth-b' });
