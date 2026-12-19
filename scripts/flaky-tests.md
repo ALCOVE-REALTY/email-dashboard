@@ -1294,9 +1294,9 @@ Real API calls: 0 · cost $0.0000
 ```
 
 ## check-duplicate-send-incident.js
-Flaked on 2026-12-19T07:02:31.750Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-19T13:31:47.556Z - failed once, passed on a lone solo retry.
 ```
-Using a local in-memory fake Upstash store (http://127.0.0.1:59170) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+Using a local in-memory fake Upstash store (http://127.0.0.1:49770) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
 ======================================================================
 LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
 ======================================================================
