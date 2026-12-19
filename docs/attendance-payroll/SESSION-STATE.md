@@ -13,18 +13,12 @@ immediately — this is what a fresh session reads first after `RESUME.md`.
   production today. Everything below (`pilot-candidate-3` through `8`) is
   tagged locally, gate-verified, but **NOT yet pushed/deployed** — that is
   the Owner's own next action whenever he's ready.
-- Newest clean tag so far: `pilot-candidate-8` → commit `6836572`. Contains:
-  ess-one-app (login→Home SPA, offline cache, profile photo, SW) +
-  push-notifications (PWA, VAPID, web-push) + Manager Panel (full A-K +
-  addendum, complete).
-- **`feature/ess-pwa-polish-2` just merged** (Owner approved the final
-  "AX" monogram icon — A white, X gold — shown and signed off in chat) into
-  `feature/ap-wi-native-embed`, clean merge, zero conflicts. demo-sync
-  260/260 post-merge. **Gate 1/3 for the NEXT tag (`pilot-candidate-9`) is
-  running now** — check `ps`/`ListAgents`/this file's own next update for
-  whether it's finished; if a fresh session finds gate output already
-  complete, check `git log --oneline -5` in the main repo to see if it was
-  already tagged.
+- **Current newest tag: `pilot-candidate-9` → commit `c60b109`** (main repo,
+  branch `feature/ap-wi-native-embed`). 3x clean gate confirmed. Contains
+  everything in `pilot-candidate-8` (ess-one-app + push-notifications +
+  Manager Panel) PLUS `feature/ess-pwa-polish-2` (color rule, final "AX"
+  monogram icon - A white/X gold -, splash, instant-Home-on-reopen,
+  OTP→Home transition, the grey-nav-box root-cause fix, install prompt).
 - A full, ready-to-run deploy runbook for `pilot-candidate-7`/`8` (backup →
   pilot table setup for `profile_photos`/`push_subscriptions` → read-only
   verify → env vars needed → push command → post-deploy smoke) was already
