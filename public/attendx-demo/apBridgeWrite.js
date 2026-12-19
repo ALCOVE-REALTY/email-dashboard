@@ -211,14 +211,32 @@
   function wrapActCoAct() {
     if (typeof act === 'function') {
       const origAct = act;
-      act = function (k, id, st) {
+      act = function (k, id, st, remark) {
         const result = origAct.apply(this, arguments);
         if (k === 'L') {
           fetch('/api/attendx/manager/leave-requests/' + encodeURIComponent(id) + '/decide', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ decision: st })
-          }).then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); })
-            .catch((err) => { console.error('[AttendX bridge] real leave-request decide failed', err); notifySyncFailed('decision'); });
+            body: JSON.stringify(remark ? { decision: st, remark } : { decision: st })
+          }).then((res) => {
+              if (!res.ok) throw new Error('HTTP ' + res.status);
+              try { if (window.__mgrDecideReverts) delete window.__mgrDecideReverts[id]; } catch (e) { /* ignore */ }
+            })
+            .catch((err) => {
+              console.error('[AttendX bridge] real leave-request decide failed', err);
+              // Manager Panel (2026-12) - section F: "if the server call
+              // fails, revert the card and show an error toast". Additive,
+              // optional revert hook (window.__mgrDecideReverts, registered
+              // by demo-engine.js's own mgrDecide/mgrDecideConfirm right
+              // before this call) - a complete no-op for every OTHER
+              // act()/coAct() caller that never registers one (the
+              // employee app's own pre-existing write paths through this
+              // same wrapper are completely unaffected).
+              try {
+                var revert = window.__mgrDecideReverts && window.__mgrDecideReverts[id];
+                if (revert) { revert(); delete window.__mgrDecideReverts[id]; }
+              } catch (e) { /* never let a revert bug mask the real failure notice below */ }
+              notifySyncFailed('decision');
+            });
         }
         return result;
       };

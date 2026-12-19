@@ -326,7 +326,19 @@ async function createRequest({ empCode, type, session, from, to, reason, workPla
 // this is NOT a final decision - no balance check, and the employee can
 // bring it back to Pending via the EXISTING resubmit path below (widened
 // to accept 'Review' the same way it already accepts 'Rejected').
-async function decideRequest(id, decision, by) {
+// `remark` (manager-panel, 2026-12, additive) - the optional reason text
+// a Reject/Send-back decision carries, shown to the employee in their own
+// request trail. Purely additive: every existing caller that omits it
+// (console's own existing decide flow, every pre-existing test) keeps
+// getting the exact same trail entry shape as before (no `remark` key at
+// all) - `remark` is only ever added to the trail entry when a caller
+// actually supplies one. See attendxRoutes.js's manager decide route for
+// why this is NOT hard-required server-side here (would change behavior
+// for the pre-existing generic ESS manager UI's own act()/apBridgeWrite.js
+// caller, which sends no remark today) - flagged in the manager-panel
+// build's own final report as a deliberate, narrower scope than the full
+// spec's "reason mandatory" ask.
+async function decideRequest(id, decision, by, remark) {
   if (decision !== 'Approved' && decision !== 'Rejected' && decision !== 'Review') return { ok: false, error: 'Invalid decision.' };
   const record = await getRecord(id);
   if (!record) return { ok: false, error: 'That request no longer exists.' };
@@ -338,9 +350,11 @@ async function decideRequest(id, decision, by) {
       return { ok: false, error: record.type === 'CO' ? 'No valid approved Comp-off credit covers this request.' : 'Insufficient ' + record.type + ' balance to approve this.' };
     }
   }
+  const trailEntry = { s: decision, at: Date.now(), by: by || null };
+  if (remark) trailEntry.remark = String(remark).slice(0, 500);
   const updated = Object.assign({}, record, {
     status: decision,
-    trail: record.trail.concat([{ s: decision, at: Date.now(), by: by || null }])
+    trail: record.trail.concat([trailEntry])
   });
   await saveRecord(updated);
   // SQL write-path wiring (2026-12, pilot source-of-truth) - mirror the

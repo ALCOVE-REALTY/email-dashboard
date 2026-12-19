@@ -81,10 +81,15 @@ function fiLo(sessions) {
 // "Attendance engine: holiday = off day... work earns Comp-off as per
 // the group rule"), independent of whatever shift the roster would
 // otherwise assign that day.
-async function resolveShiftForEngine(empCode, ds, cachedVersions) {
+// cachedHolidays (optional, 2026-12 PERF FIX, additive/backward-compatible -
+// see apHolidaysService.isHoliday's own comment) - a Set of every known
+// holiday date string, built ONCE by a caller evaluating many dates/
+// employees (e.g. managerPanelService's bootstrap), so this never becomes
+// a per-day live store round trip at scale.
+async function resolveShiftForEngine(empCode, ds, cachedVersions, cachedHolidays) {
   const shift = await ruleVersionEngine.shiftOf(empCode, ds, cachedVersions);
   if (!shift) return null;
-  if (await apHolidaysService.isHoliday(ds)) {
+  if (await apHolidaysService.isHoliday(ds, cachedHolidays)) {
     return Object.assign({}, shift, { off: true, holiday: true });
   }
   return shift;
@@ -221,7 +226,8 @@ async function evalDay(empCode, ds, ctx, sessionsOverride, prefetch) {
   const cachedVersions = prefetch && prefetch.ruleVersions;
   const cachedLeave = prefetch && prefetch.leaveRequests;
   const cachedPunches = prefetch && prefetch.punches;
-  const shift = await resolveShiftForEngine(empCode, ds, cachedVersions);
+  const cachedHolidays = prefetch && prefetch.holidays;
+  const shift = await resolveShiftForEngine(empCode, ds, cachedVersions, cachedHolidays);
   const policy = await ruleVersionEngine.policyOf(empCode, ds, cachedVersions);
   const r = { date: ds, status: 'NA', work: 0, late: false, lateMin: 0, grace: false, lateMark: false, ot: 0, co: 0, coWhy: '', reqOut: null, why: [] };
   if (!shift || !policy) { r.why.push('No shift/policy assigned for this date.'); return r; }
@@ -434,9 +440,23 @@ function ordinal(n) {
 // `sessionsOverride` ({i, o} in minutes, `o` omittable for an open IN) -
 // a testing seam only, exactly like evalDay's own (see its comment) -
 // every real call site omits it and gets the real getSessionsForDate.
-async function evalToday(empCode, ds, sessionsOverride) {
-  const shift = await resolveShiftForEngine(empCode, ds);
-  const policy = await ruleVersionEngine.policyOf(empCode, ds);
+// `prefetch` (2026-12, manager-panel build, same N+1 FIX convention as
+// evalDay/evalRange's own optional {punches, leaveRequests, ruleVersions}
+// param - see evalDay's own header for the full reasoning) - when
+// supplied, every lookup below (shift/policy resolution, the cycle-to-date
+// replay's own evalDay calls, and the final getSessionsForDate) reads from
+// these already-fetched arrays instead of re-fetching per call. Needed for
+// a manager bootstrap scanning many employees' "today" status in one
+// request (confirmed live: ONE evalToday call against this repo's test
+// store took ~3s with no prefetch, almost entirely cycle-replay store
+// round trips - the exact N+1 shape this param already fixes elsewhere in
+// this file). Every existing caller (omits it) gets byte-identical
+// behavior to before this change.
+async function evalToday(empCode, ds, sessionsOverride, prefetch) {
+  const cachedVersions = prefetch && prefetch.ruleVersions;
+  const cachedHolidays = prefetch && prefetch.holidays;
+  const shift = await resolveShiftForEngine(empCode, ds, cachedVersions, cachedHolidays);
+  const policy = await ruleVersionEngine.policyOf(empCode, ds, cachedVersions);
   if (!shift || !policy) return null;
   if (shift.off) return { punched: false, off: true, holiday: Boolean(shift.holiday) };
 
@@ -447,11 +467,11 @@ async function evalToday(empCode, ds, sessionsOverride) {
   if (cycleStartYmd < ds) {
     const yesterday = payCycleService.ymd(new Date(new Date(ds + 'T00:00:00').getTime() - 24 * 60 * 60 * 1000));
     if (cycleStartYmd <= yesterday) {
-      for (const d of dateRange(cycleStartYmd, yesterday)) await evalDay(empCode, d, ctx);
+      for (const d of dateRange(cycleStartYmd, yesterday)) await evalDay(empCode, d, ctx, undefined, prefetch);
     }
   }
 
-  const ses = fiLo(sessionsOverride || await getSessionsForDate(empCode, ds));
+  const ses = fiLo(sessionsOverride || await getSessionsForDate(empCode, ds, prefetch && prefetch.punches));
   if (!ses.length) return { punched: false, off: false };
   const firstIn = ses[0].i;
   const done = ses.filter((x) => x.o != null && x.o > x.i);

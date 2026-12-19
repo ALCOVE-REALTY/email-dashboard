@@ -183,6 +183,45 @@ async function main() {
     check('service worker checks (threw: ' + err.message + ')', false);
   }
 
+  // --- 5. Manager Panel bundle reachability (2026-12, feature/manager-panel) ---
+  // The Owner's own locked judgment call for this build was to keep every
+  // manager-mode function INSIDE demo-engine.js (one file, no code-
+  // splitting) rather than a separate lazy chunk - see this build's final
+  // report for the full reasoning. That means there is no separate
+  // "manager bundle" URL to probe, and the one file that DOES carry the
+  // manager code (GET /api/attendx/demo-engine.js) is real per-employee
+  // templated data behind employeeAuthService.requireEmployeeAuth - by
+  // design, genuinely not reachable from a read-only, no-login smoke
+  // check (this script intentionally never logs in - see its own header).
+  // The one new STATIC, unauthenticated asset this build actually added -
+  // manager-panel.css (served the exact same no-auth posture as demo.css/
+  // ess-theme.css above it) - is what this check verifies is reachable
+  // and current. Full proof that the manager code itself is live and
+  // correct post-login is the job of the authenticated suite
+  // (scripts/check-attendance-payroll-manager-panel.js), not this one.
+  try {
+    const res = await request(url('/api/attendx/manager-panel.css'));
+    check('/api/attendx/manager-panel.css (Manager Panel bundle asset) responds 200', res.status === 200);
+    const ct = res.headers.get('content-type') || '';
+    check('manager-panel.css Content-Type is text/css', ct.indexOf('css') !== -1);
+    const body = await res.text();
+    check('manager-panel.css contains the expected Manager Panel marker classes (deployed, not an empty/stub file)', body.indexOf('.mgr-tile') !== -1 && body.indexOf('.mgr-skel') !== -1);
+  } catch (err) {
+    check('manager-panel.css checks (threw: ' + err.message + ')', false);
+  }
+  if (html) {
+    const mgrCssRefs = extractAssetVersions(html).filter((v) => /manager-panel\.css$/.test(v.file));
+    // Only asserted when /attendx's own static shell actually references it
+    // directly (today it does not - the reference lives one level deeper,
+    // in the authenticated iframe document - see the comment above); this
+    // guard is forward-looking so a future change that DOES add it to the
+    // public shell is still held to the same real-hash standard, without
+    // failing today for a page that was never expected to contain it.
+    for (const { file, version } of mgrCssRefs) {
+      check('manager-panel.css reference on the public shell uses a real asset-version hash: ' + file + '?v=' + version, looksLikeRealAssetVersion(version));
+    }
+  }
+
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   if (failures.length) console.log('Failures:\n - ' + failures.join('\n - '));
   process.exit(fail > 0 ? 1 : 0);

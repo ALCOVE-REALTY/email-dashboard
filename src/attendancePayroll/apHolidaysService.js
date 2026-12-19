@@ -94,10 +94,23 @@ async function deleteHoliday(date, by) {
   return { ok: true };
 }
 
-async function isHoliday(dateStr) {
+// PERF FIX (2026-12, manager-panel build) - optional 2nd `cachedDates`
+// param, additive/backward-compatible (every existing caller that omits
+// it gets byte-identical behavior, one live `getRecord` call per date as
+// before). A caller evaluating MANY dates/employees in one request (the
+// manager bootstrap's today+cycle-replay evaluation for a 100+ person
+// team) can instead pass a single already-fetched Set of every known
+// holiday date string (build one from `listHolidays()`, called ONCE) so
+// this never becomes an unbounded per-day store round trip - this was
+// measured as the dominant remaining cost (several THOUSAND individual
+// `redis.get` calls for a 120-member team's cycle-replay) after every
+// other prefetch fix in attendanceEngine.js/coLedgerService.js had
+// already been applied for that same build.
+async function isHoliday(dateStr, cachedDates) {
   if (!isValidDateString(dateStr)) return false;
   const d = new Date(dateStr + 'T00:00:00');
   if (d.getDay() === 0) return true; // Sunday - always off, same as the existing holidaysService convention
+  if (cachedDates) return cachedDates.has(dateStr);
   return Boolean(await getRecord(dateStr));
 }
 

@@ -42,8 +42,8 @@ function addDays(ymd, n) {
   return payCycleService.ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
 }
 
-async function coExpiryFor(empCode, earnedDs) {
-  const policy = await ruleVersionEngine.policyOf(empCode, earnedDs);
+async function coExpiryFor(empCode, earnedDs, cachedVersions) {
+  const policy = await ruleVersionEngine.policyOf(empCode, earnedDs, cachedVersions);
   const validity = policy ? policy.coValid : 'month';
   const d = new Date(earnedDs + 'T00:00:00');
   if (validity === 'month') return payCycleService.ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0));
@@ -151,16 +151,30 @@ async function decideCoCredit(empCode, date, decision, by) {
   return { ok: true, record };
 }
 
-async function buildLedger(empCode, now) {
+// PERF FIX (2026-12, manager-panel build) - optional 3rd `prefetch` param,
+// additive/backward-compatible (every existing caller that omits it gets
+// byte-identical behavior - its own live-call fallbacks are untouched).
+// Lets a caller computing MANY employees' ledgers in one request (the
+// manager bootstrap's pending-comp-off count, for a 100+ person team)
+// avoid this function's own evalRange/policyOf/listRecords store round
+// trips being repeated per employee - threaded through exactly like
+// evalDay/evalRange/evalToday's own established `prefetch` convention
+// elsewhere in this file family. See managerPanelService.js's own header
+// for the full root-cause story (evalRange's unprefetched cycle scan
+// measured several SECONDS per employee against this repo's own test
+// store, multiplied by team size, made the bootstrap's <=500ms target for
+// 100+ members impossible).
+async function buildLedger(empCode, now, prefetch) {
   now = now || new Date();
   const todayYmd = payCycleService.ymd(now);
   const sinceYmd = addDays(todayYmd, -CO_LEDGER_LOOKBACK_DAYS);
+  const cachedVersions = prefetch && prefetch.ruleVersions;
 
-  const days = await attendanceEngine.evalRange(empCode, sinceYmd, todayYmd);
+  const days = await attendanceEngine.evalRange(empCode, sinceYmd, todayYmd, prefetch);
   const credits = [];
   for (const d of days) {
     if (d.co > 0) {
-      const exp = await coExpiryFor(empCode, d.date);
+      const exp = await coExpiryFor(empCode, d.date, cachedVersions);
       const approval = await resolveCoApproval(empCode, d, now);
       const credit = {
         date: d.date, days: d.co, why: d.coWhy, exp, used: 0,
@@ -176,12 +190,12 @@ async function buildLedger(empCode, now) {
   // Demand: approved/pending CO-type leave requests, expanded per
   // working day in range (handover - "CO ... applied through the same
   // leave-application workflow").
-  const leaveRows = await leaveRequestService.listRecords();
+  const leaveRows = (prefetch && prefetch.leaveRequests) || await leaveRequestService.listRecords();
   const demands = [];
   for (const l of leaveRows) {
     if (l.empCode !== empCode || l.type !== 'CO' || !['Approved', 'Pending'].includes(l.status)) continue;
     for (const ds of attendanceEngine.dateRange(l.from, l.to)) {
-      const shift = await ruleVersionEngine.shiftOf(empCode, ds);
+      const shift = await ruleVersionEngine.shiftOf(empCode, ds, cachedVersions);
       if (shift && shift.off) continue;
       demands.push({ ds, need: l.session === 'full' ? 1 : 0.5, kind: l.status === 'Approved' ? 'leave' : 'pending' });
     }
@@ -191,7 +205,7 @@ async function buildLedger(empCode, now) {
   for (const d of days) {
     if (d.date >= todayYmd) continue;
     if (d.status !== 'A' && d.status !== 'MP') continue;
-    const policy = await ruleVersionEngine.policyOf(empCode, d.date);
+    const policy = await ruleVersionEngine.policyOf(empCode, d.date, cachedVersions);
     if (!policy || !policy.coAutoAdj) continue;
     demands.push({ ds: d.date, need: d.status === 'MP' ? (policy.pxLop == null ? 1 : policy.pxLop) : 1, kind: 'adj' });
   }

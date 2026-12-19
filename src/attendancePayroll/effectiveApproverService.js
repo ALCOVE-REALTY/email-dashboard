@@ -122,15 +122,26 @@ async function effectiveApproverOf(empCode) {
 // real "what shows in my Manager-mode team inbox" scope. Override-aware,
 // so an HR-assigned override correctly moves that employee's requests
 // into the override target's queue instead of their (broken) raw HOD.
+// PERF FIX (2026-12, manager-panel build) - was a sequential for-await
+// loop, one effectiveApproverOf() per ACTIVE employee in the WHOLE
+// company (each with its own getOverride() store round trip) - measured
+// at ~1.5s for a ~120-employee company against this repo's own test
+// store, which alone blew well past the manager bootstrap's <=500ms
+// target (section A of the spec), independent of the actual team size
+// being resolved. Fixed the same way the spec's own section A already
+// asks every OTHER internal query in that endpoint to run - Promise.all,
+// matching apBridgeService.js's established convention - since every
+// employee's own effectiveApproverOf() call is already fully independent
+// (no shared mutable state, no ordering dependency), concurrent execution
+// changes ONLY how fast this runs, never which employees end up in the
+// returned team or in what resolved reason - zero semantic change for
+// every existing caller (self-approval 403 checks, the existing
+// /manager/team-requests route, isManager()).
 async function teamOf(empCode) {
   const employees = await activeEmployees();
-  const team = [];
-  for (const e of employees) {
-    if (e.employeeId === empCode) continue;
-    const eff = await effectiveApproverOf(e.employeeId);
-    if (eff.empCode === empCode) team.push(e);
-  }
-  return team;
+  const others = employees.filter((e) => e.employeeId !== empCode);
+  const effs = await Promise.all(others.map((e) => effectiveApproverOf(e.employeeId)));
+  return others.filter((e, i) => effs[i].empCode === empCode);
 }
 
 async function isManager(empCode) {
