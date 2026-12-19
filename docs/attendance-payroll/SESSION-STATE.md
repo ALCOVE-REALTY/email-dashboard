@@ -1,6 +1,6 @@
 # Attendance & Payroll — Live Session State
 
-Updated: 2026-12-19, ~evening IST. This is the moment-to-moment picture —
+Updated: 2026-12-20. This is the moment-to-moment picture —
 for the stable rules/specs behind these decisions, see
 `HANDOVER-REQUIREMENTS.md`. Update this file at every milestone (commit,
 gate, tag, agent status change, Owner decision, deploy) and commit it
@@ -13,11 +13,18 @@ immediately — this is what a fresh session reads first after `RESUME.md`.
   production today. Everything below (`pilot-candidate-3` through `8`) is
   tagged locally, gate-verified, but **NOT yet pushed/deployed** — that is
   the Owner's own next action whenever he's ready.
-- Current newest tag: **`pilot-candidate-8`** → commit `6836572` (main repo,
-  branch `feature/ap-wi-native-embed`). 3x clean gate confirmed. Contains:
+- Newest clean tag so far: `pilot-candidate-8` → commit `6836572`. Contains:
   ess-one-app (login→Home SPA, offline cache, profile photo, SW) +
   push-notifications (PWA, VAPID, web-push) + Manager Panel (full A-K +
   addendum, complete).
+- **`feature/ess-pwa-polish-2` just merged** (Owner approved the final
+  "AX" monogram icon — A white, X gold — shown and signed off in chat) into
+  `feature/ap-wi-native-embed`, clean merge, zero conflicts. demo-sync
+  260/260 post-merge. **Gate 1/3 for the NEXT tag (`pilot-candidate-9`) is
+  running now** — check `ps`/`ListAgents`/this file's own next update for
+  whether it's finished; if a fresh session finds gate output already
+  complete, check `git log --oneline -5` in the main repo to see if it was
+  already tagged.
 - A full, ready-to-run deploy runbook for `pilot-candidate-7`/`8` (backup →
   pilot table setup for `profile_photos`/`push_subscriptions` → read-only
   verify → env vars needed → push command → post-deploy smoke) was already
@@ -73,9 +80,10 @@ immediately — this is what a fresh session reads first after `RESUME.md`.
 
 ### `feature/ess-pwa-polish-2` — worktree
 `.claude/worktrees/agent-a74e8e4f4111590a9`
-- **STATUS: FINAL REPORT DELIVERED, awaiting Owner's icon choice, then
-  merge.** Last commit: `36a9a40`. Tree was clean at last check. Based on
-  `pilot-candidate-7` (`b226706`).
+- **STATUS: COMPLETE AND MERGED.** Final commit `a84d12d` (icon finalized:
+  "AX" monogram, A white #FFFFFF, X gold #FDCD0C — Owner approved in chat).
+  Merged into `feature/ap-wi-native-embed` cleanly, zero conflicts. Nothing
+  further needed from this worktree/agent.
 - All 8 items (color rule, icon options, splash, instant-Home-on-reopen,
   OTP→Home transition, no-visible-loading, install prompt, rigorous testing)
   built and tested — 14/14 new PWA-polish suite, full regression green
@@ -87,23 +95,15 @@ immediately — this is what a fresh session reads first after `RESUME.md`.
   an explicit `z-index` the real content lacked, so it stayed stacked on top
   forever. Fixed in `markHomeReady()` (explicit inline-override clear +
   animation cancel).
-- **Icon decision — OPEN, waiting on Owner**: two options built (A =
-  two-line "Alcove"/"AttendX" wordmark, B = "AX" monogram), applied as a
-  live placeholder (Option A currently wired in). Preview files at
-  `C:\Users\Subhodeep\AppData\Local\Temp\claude\55729aecb0bd533d\737c1682-28a8-44c4-bcbf-5e3250c85180\scratchpad\icon-preview\`
-  (both options at 48/72/192/512px + a real sign-in screenshot + an
-  `index.html` comparison sheet) and a home-screen mockup at
-  `...\scratchpad\homescreen-mockup.png`. **NOTE: this scratchpad path is
-  session-local and may not survive a session/account restart** — if a
-  fresh session can't find these files, regenerate via
-  `node scripts/generate-attendx-pwa-icons-v2.js` in this worktree (both
-  options), then re-run the mockup composite (recreate
-  `_scratch-homescreen-mockup.js` from this session's transcript if needed,
-  or just re-screenshot both PNG options side by side).
-  To finalize whichever option the Owner picks: re-run
-  `node scripts/generate-attendx-pwa-icons-v2.js --apply-placeholder=B` (or
-  re-run with A, already applied) in that worktree, commit, then proceed to
-  merge + 3x gate + retag.
+- **Icon decision — RESOLVED.** Final: "AX" monogram (Option B base), "A"
+  white #FFFFFF, "X" the real `var(--gold)` token (#FDCD0C) — same navy
+  gradient, same safe-zone margin as before, only the 2 letters' colors
+  changed from the original Option B. Regenerated at every size (32/48/72/
+  96/144/192/512 + apple-touch-icon) via
+  `node scripts/generate-attendx-pwa-icons-v2.js --apply-placeholder=B`.
+  Splash screen needed zero code change — it already used these exact 2
+  values. Live at `public/attendx-demo/icons/icon-{size}.png` in the main
+  repo now (post-merge).
 - Two pre-existing, NOT-caused-by-this-branch bugs flagged (verified via
   `git diff pilot-candidate-7` byte-identical): `scripts/check-attendx-push-
   sw-logic.js` crashes with `ReferenceError: caches is not defined`; a stale
@@ -125,20 +125,18 @@ scope, not touched, not relevant to this handover.
 |---|---|---|---|
 | `afe768fec2c59343b` | feature/ap-wi-native | A&P Native rebuild, milestone 10 | Rate-limited, resets 11:40pm IST — resume via SendMessage when ready |
 | `ae9399de348ed1e45` | feature/manager-panel | Manager Panel (complete) | Idle/standing by, nothing pending |
-| `a74e8e4f4111590a9` | feature/ess-pwa-polish-2 | ESS PWA polish | Final report delivered, waiting on Owner's icon pick |
+| `a74e8e4f4111590a9` | feature/ess-pwa-polish-2 | ESS PWA polish (complete, merged) | Idle/standing by, nothing pending |
 
 ## Pending Owner decisions/commands
 
-1. **Icon choice (A or B)** for `feature/ess-pwa-polish-2` — see above.
-2. **Deploy runbook execution** for `pilot-candidate-7`/`8` (backup → table
-   setup → verify → env vars → push → deploy → smoke) — ready whenever the
-   Owner wants to run it; nothing has changed since it was last given.
-3. Once A&P Native finishes all 13 milestones and ESS-PWA-polish-2 is
-   merged (icon picked), the coordinating session will merge both into the
-   integration branch, run a fresh 3x gate, and produce the next tag
-   (`pilot-candidate-9` or similar) — not started yet, A&P Native has 4
-   milestones left (10-13) plus the final full-harness-green/iframe-removal
-   atomic step.
+1. **Deploy runbook execution** for `pilot-candidate-7`/`8`/`9` (backup →
+   table setup → verify → env vars → push → deploy → smoke) — ready whenever
+   the Owner wants to run it; nothing has changed since it was last given
+   (the icon change doesn't add any new env var/setup step).
+2. A&P Native still has 4 milestones left (10 in progress, 11-13 not
+   started) plus the final full-harness-green/iframe-removal atomic step —
+   it will merge separately, later, once fully done; not blocking
+   `pilot-candidate-9`.
 
 ## Open bugs/flags (not yet actioned by the coordinating session)
 
