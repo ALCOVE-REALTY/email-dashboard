@@ -1172,10 +1172,8 @@ Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c, li
 ```
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-18T12:19:41.453Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-19T07:03:59.536Z - failed once, passed on a lone solo retry.
 ```
-[ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
-[ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
 [ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
 [ok] Settings history: its own top-level view (#settingsHistoryView) is visible
 [ok] Settings history: its own page-head title reads "Settings history"
@@ -1210,9 +1208,11 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
 [ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-319/320 passed, 1 FAILED
+317/320 passed, 3 FAILED
 Failed checks:
- - Company details: the edit sheet closes itself after a successful Save
+ - Letter settings: the preview sheet shows the real letter rendered as actual page(s) (pdf.js canvas), never an <iframe> onto a raw PDF data: URL -- got: {"pageCount":0,"firstPageHasPixels":false,"noIframe":true}
+ - Letter settings: tapping "Email to me" posts the EXACT previewed PDF/Ref No. (never regenerated) -- got calls=0 body=null
+ - Letter settings: "Email to me" shows a success toast naming the real Ref No. -- got: null
 ```
 
 ## check-whatsapp-poll-scheduler.js
@@ -1294,9 +1294,9 @@ Real API calls: 0 · cost $0.0000
 ```
 
 ## check-duplicate-send-incident.js
-Flaked on 2026-12-17T11:18:19.739Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-19T07:02:31.750Z - failed once, passed on a lone solo retry.
 ```
-Using a local in-memory fake Upstash store (http://127.0.0.1:57955) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+Using a local in-memory fake Upstash store (http://127.0.0.1:59170) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
 ======================================================================
 LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
 ======================================================================
@@ -1330,7 +1330,7 @@ Failed checks:
 ```
 
 ## check-attendance-payroll-console-write-bridge.js
-Flaked on 2026-12-18T12:46:20.994Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-19T07:04:44.729Z - failed once, passed on a lone solo retry.
 ```
 [ok] filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")
 [ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
@@ -1370,7 +1370,7 @@ Bug-fix item D (2026-12, direct instruction) - onWriteFailure: a genuine server-
 
 112 passed, 1 failed
 Failures:
- - toggleHr() disables the same real record via the real route, resending its just-changed permission unchanged rather than resetting it back to the seeded default
+ - addHr() creates a brand-new real section-access record via the real route once its own built-in validation passes, and the original (now-wrapped) demo function still pushes it into the real browser's own local HRUSERS afterward
 ```
 
 ## check-workflow-v2-phase4-ui.js
