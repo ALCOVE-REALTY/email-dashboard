@@ -186,11 +186,42 @@
     check();
   }
   function code() { return Array.from($('axlOtp').children).map((x) => x.value).join(''); }
+  // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 4) - the
+  // instant the OTP is complete, blur whichever box still has focus so
+  // the on-screen keyboard STARTS closing immediately (never waiting for
+  // the network round trip first) - and don't start the Home reveal
+  // animation until the keyboard has actually finished closing (detected
+  // via visualViewport's own 'resize' event - a closing keyboard shrinks
+  // the visual viewport height), capped at 300ms in case that event is
+  // ever unreliable on some device/browser. This is what used to let the
+  // forward transition start with the keyboard still visibly covering
+  // the bottom half of the freshly-revealed Home.
+  function waitForKeyboardClose(maxWaitMs) {
+    return new Promise((resolve) => {
+      let done = false;
+      const vv = window.visualViewport;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (vv) vv.removeEventListener('resize', onResize);
+        clearTimeout(timer);
+        resolve();
+      };
+      const onResize = () => finish();
+      if (vv) vv.addEventListener('resize', onResize);
+      const timer = setTimeout(finish, maxWaitMs);
+    });
+  }
+  function blurActiveOtpBox() {
+    const active = document.activeElement;
+    const box = $('axlOtp');
+    if (active && box && box.contains(active) && typeof active.blur === 'function') active.blur();
+  }
   // Auto-submit the moment 6 digits are in.
   function check() {
     const full = code().length === 6;
     verBtn.classList.toggle('dim', !full);
-    if (full && !verBtn.disabled) verify();
+    if (full && !verBtn.disabled) { blurActiveOtpBox(); verify(); }
   }
   verBtn.addEventListener('click', verify);
 
@@ -203,9 +234,16 @@
 
   async function verify() {
     if (code().length !== 6 || verBtn.disabled) return;
+    blurActiveOtpBox(); // also covers a manual Verify-button tap, not just the 6th-digit auto-submit
+    const kbClosed = waitForKeyboardClose(300); // starts now, runs IN PARALLEL with the network call below
     busy(verBtn, 'axlVerLbl', true, 'Verifying');
     const { status, data } = await postJson('/api/attendx/auth/verify-otp', { phone: currentPhone, code: code(), deviceId });
-    if (status === 200 && data.ok) { stopWebOtp(); clearInterval(timer); goHome(); return; }
+    if (status === 200 && data.ok) {
+      stopWebOtp(); clearInterval(timer);
+      await kbClosed; // never start the Home reveal while the keyboard is still visibly closing
+      goHome();
+      return;
+    }
     busy(verBtn, 'axlVerLbl', false);
     const o = $('axlOtp');
     o.classList.add('bad');
