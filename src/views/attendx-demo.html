@@ -146,6 +146,13 @@
         var p = document.createElement('script');
         p.src = BASE + '/attendx-demo/push-client.js?v=1';
         document.body.appendChild(p);
+        // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 6) - the
+        // Home-side half of the install-prompt feature, same loading
+        // convention as push-client.js just above (a static asset, loaded
+        // after demo-engine.js has run).
+        var ip = document.createElement('script');
+        ip.src = BASE + '/attendx-demo/install-prompt-client.js?v=1';
+        document.body.appendChild(ip);
         notifyParentContentReady(); // the cached-bundle <script> above already ran render() synchronously
       }
       function showOfflineNothingCached() {
@@ -204,6 +211,9 @@
             var p = document.createElement('script');
             p.src = BASE + '/attendx-demo/push-client.js?v=1';
             document.body.appendChild(p);
+            var ip = document.createElement('script'); // item 6 - see runEngineScript()'s own comment above
+            ip.src = BASE + '/attendx-demo/install-prompt-client.js?v=1';
+            document.body.appendChild(ip);
             // Cache this first real response too (a second, cheap, plain
             // GET - the engine already executed above from the script-tag
             // load; this one is never executed, only stored).

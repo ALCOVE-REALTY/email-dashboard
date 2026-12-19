@@ -366,6 +366,7 @@
     clearGhostTimers();
     home.classList.add('ready'); // CSS fades #axHomeGhost/#axGhostBnav out, iframe in - see attendx-login.css
     updateOfflineBanner();
+    broadcastInstallAvailability(); // tell the freshly-ready iframe the current install-prompt state right away (item 6)
     // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 2+3) - if
     // the splash screen is still up (the instant-reopen-with-session
     // path), only lift it once this ghost->iframe crossfade (.22s, see
@@ -450,6 +451,49 @@
     if (!homeFrame || event.source !== homeFrame.contentWindow) return; // ignore a stale/removed frame's late message
     markHomeReady();
     flushPendingPushNavigate();
+  });
+
+  // ---------------- Install prompt (2026-12, feature/ess-pwa-polish-2,
+  // item 6) ----------------
+  // `beforeinstallprompt` only ever fires on this TOP-LEVEL document (this
+  // page, /attendx) - never inside Home's own iframe, even though the
+  // soft-prompt CARD itself lives in Home's dashboard view (see
+  // public/attendx-demo/install-prompt-client.js, loaded inside that
+  // iframe the same way push-client.js already is). This file is the one
+  // place that can actually capture the real event and later call its own
+  // .prompt() - the iframe relays a tap back up here via postMessage
+  // (ax-install-trigger) and is told the current availability/installed
+  // state the same way (ax-install-available), same pattern as every
+  // other parent<->iframe message already in this file.
+  let deferredInstallPrompt = null;
+  function isStandaloneDisplay() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  }
+  function broadcastInstallAvailability() {
+    if (!homeFrame || !homeFrame.contentWindow) return;
+    try {
+      homeFrame.contentWindow.postMessage({ type: 'ax-install-available', available: !!deferredInstallPrompt, installed: isStandaloneDisplay() }, location.origin);
+    } catch (err) { /* ignore - frame not ready yet, it will ask again once loaded */ }
+  }
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault(); // suppress Chrome's own mini-infobar - this app shows its own card/More-sheet entry instead
+    deferredInstallPrompt = e;
+    broadcastInstallAvailability();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    broadcastInstallAvailability();
+  });
+  window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin) return;
+    if (!event.data) return;
+    if (event.data.type === 'ax-install-ask-state') { broadcastInstallAvailability(); return; }
+    if (event.data.type !== 'ax-install-trigger') return;
+    if (!homeFrame || event.source !== homeFrame.contentWindow || !deferredInstallPrompt) return;
+    const dp = deferredInstallPrompt;
+    deferredInstallPrompt = null; // a captured prompt can only ever be used once
+    dp.prompt();
+    dp.userChoice.catch(() => {}).then(() => broadcastInstallAvailability());
   });
 
   // ---------------- Offline banner (direct instruction - "shell khulbe,
