@@ -57,6 +57,19 @@ const SHELL_ASSETS = [
   AX_BASE + '/js/attendx-data-cache.js',
   AX_BASE + '/api/attendx/demo.css',
   AX_BASE + '/api/attendx/ess-theme.css',
+  // attendx-demo.html itself (the Home iframe's own document, served
+  // dynamically at this URL by attendxRoutes.js's /app route) - NOT
+  // per-employee templated (verified: no substitution happens on this
+  // HTML, only basePath.sendHtml's asset-version query-string rewriting;
+  // the real per-employee data lives entirely in the SEPARATE engine-
+  // script bundle this document's own bootstrap fetches, which this
+  // service worker correctly never caches). Despite living under /api/,
+  // it is genuinely shell markup - without it precached, Home's iframe
+  // could never even open its own document offline, no matter how warm
+  // the IndexedDB engine-bundle cache was. The /app route itself still
+  // 302s to /attendx with no real session at all - that one, uncached
+  // network request path is unaffected.
+  AX_BASE + '/api/attendx/app?embedded=1',
   AX_BASE + '/fonts/inter/inter-latin.woff2',
   AX_BASE + '/fonts/inter/inter-latin-ext.woff2',
   AX_BASE + '/img/alcove-logo-transparent.png',
@@ -117,8 +130,14 @@ self.addEventListener('fetch', (event) => {
 
   // NEVER cache an API call or the per-employee templated engine script -
   // always a real network fetch, straight passthrough, exactly as if this
-  // service worker did not exist for these requests.
-  if (url.pathname.indexOf(AX_BASE + '/api/') === 0 && url.pathname.indexOf('/api/attendx/demo.css') === -1 && url.pathname.indexOf('/api/attendx/ess-theme.css') === -1) return;
+  // service worker did not exist for these requests. demo.css/ess-theme.css
+  // (static CSS) and the Home iframe's own /app document (static markup,
+  // no per-employee templating - see SHELL_ASSETS's own comment above) are
+  // the three deliberate exceptions living under /api/ that ARE shell.
+  const isShellPathUnderApi = url.pathname.indexOf('/api/attendx/demo.css') !== -1 ||
+    url.pathname.indexOf('/api/attendx/ess-theme.css') !== -1 ||
+    url.pathname.indexOf('/api/attendx/app') !== -1;
+  if (url.pathname.indexOf(AX_BASE + '/api/') === 0 && !isShellPathUnderApi) return;
 
   if (!isShellRequest(url)) return;
 
