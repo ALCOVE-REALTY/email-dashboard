@@ -1013,6 +1013,28 @@ function allReq(){return [...LEAVES.map(l=>({k:'L',id:l.id,type:l.type==='WFH'?'
 function repReq(){return [...allReq(),
  ...ODR.map(r=>({k:'O',id:r.id,type:'ODApply',label:'Outdoor Duty · '+r.duty,emp:r.emp,date:r.from,to:r.to,days:Math.round((pd(r.to)-pd(r.from))/864e5)+1,status:r.status,reason:r.place+' — '+r.reason+(r.status==='Approved'&&(r.apFrom!==r.from||r.apTo!==r.to)?` (approved ${fd(r.apFrom)} – ${fd(r.apTo)})`:'')+(r.remark?' · HR: '+r.remark:''),applied:(r.reqOn||'').slice(0,10),trail:[tr('Requested',emp(r.emp).name,fd((r.reqOn||'').slice(0,10)))].concat(r.by?[tr(r.status,r.by,fd(r.on))]:[]),obj:r}))
  ]}
+// AttendX Web Push PWA deep-link (2026-12, Owner review fix) - "Request
+// decided" notifications used to just land on the generic My Requests
+// list (go('leave')); the Owner wants the tap to open THAT SPECIFIC
+// request's own detail instead. Reuses mList()'s existing per-request
+// card markup (the SAME rendering "My leave & WFH history" already shows
+// for every request) inside the existing modal sheet (openM/closeM) -
+// never a new, bespoke detail view. meta.id is the real request id (see
+// pushService.notifyRequestDecided's own `id` field, added alongside this
+// fix) - a comp-off CREDIT decision (the OT auto-credit ledger, decided
+// via a separate empCode+date route, never a LEAVES row) carries no `id`
+// and falls back to the plain list exactly as before this fix (that
+// ledger row is already fully visible inline on the SAME "My leave & WFH
+// history" card, nothing hidden behind a further click there either).
+function openPushRequestDetail(meta) {
+  meta = meta || {};
+  go('leave');
+  if (meta.id == null) return;
+  const k = meta.type === 'OUTDOOR' ? 'O' : 'L';
+  const match = repReq().find((r) => r.k === k && r.emp === ME && String(r.id) === String(meta.id));
+  if (!match) return;
+  openM(mList([match]));
+}
 const reqChip=s=>`<span class="c ${s==='Approved'?'ok':s==='Rejected'?'bad':s==='Cancelled'?'grey':s==='Forwarded'?'info':s==='Review'?'pur':'warn'}">${s}</span>`;
 const trailH=t=>t&&t.length?`<div class="trail">${t.map(x=>`<span>${x.s} · ${x.by} · ${x.t}</span>`).join(' → ')}</div>`:'';
 function act(k,id,st){const o=LEAVES.find(x=>String(x.id)===String(id));if(!o)return;const by=uname();

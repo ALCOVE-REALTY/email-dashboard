@@ -708,7 +708,7 @@ router.post('/manager/leave-requests/:id/decide', employeeAuthService.requireEmp
   // decision call; using it here rather than result's own updated record
   // is deliberate (decideRequest's own return shape isn't guaranteed to
   // carry every display field this notification needs).
-  pushService.notifyRequestDecided({ empCode: record.empCode, type: record.type, from: record.from, to: record.to, decision }).catch((err) => {
+  pushService.notifyRequestDecided({ empCode: record.empCode, type: record.type, from: record.from, to: record.to, decision, id: record.id }).catch((err) => {
     console.error('[attendance-payroll] push notifyRequestDecided (leave) failed', err && err.message);
   });
   res.json(result);
@@ -726,7 +726,7 @@ router.post('/manager/outdoor-requests/:id/decide', employeeAuthService.requireE
   if (!result.ok) return res.status(400).json(result);
   // Push notification hook (2026-12, feature/push-notifications) - see the
   // same hook on POST /manager/leave-requests/:id/decide above.
-  pushService.notifyRequestDecided({ empCode: record.empCode, type: 'OUTDOOR', from: record.from, to: record.to, decision }).catch((err) => {
+  pushService.notifyRequestDecided({ empCode: record.empCode, type: 'OUTDOOR', from: record.from, to: record.to, decision, id: record.id }).catch((err) => {
     console.error('[attendance-payroll] push notifyRequestDecided (outdoor) failed', err && err.message);
   });
   res.json(result);
@@ -786,16 +786,21 @@ router.get('/payslip', employeeAuthService.requireEmployeeAuth, async (req, res)
 // pushService.getVapidPublicKey's own comment) but is still only ever
 // served to an authenticated employee, same posture as every other route
 // in this file. ----------------
-router.get('/push/vapid-public-key', employeeAuthService.requireEmployeeAuth, (req, res) => {
+router.get('/push/vapid-public-key', employeeAuthService.requireEmployeeAuth, async (req, res) => {
   res.json({
     ok: true,
     enabled: pushService.isPushFeatureEnabled(),
     publicKey: pushService.getVapidPublicKey(),
     // Server-authoritative (never a client-side empCode guess) - gates
     // whether push-client.js even RENDERS the "Send test notification"
-    // button in More; the /push/test route itself re-checks this same
-    // function independently either way, so this is UI-visibility-only.
-    canSendTest: pushService.canSendTestNotification(req.apEmployee.empCode)
+    // button in More. Owner review fix (2026-12): this VISIBILITY gate is
+    // now the real WI Owner ONLY (sectionAccessService's own isOwnerEmail,
+    // via pushService.canSeeTestNotificationButton) - a pilot-listed
+    // employee no longer sees this button at all. The /push/test route
+    // itself still independently re-checks pushService.canSendTestNotification
+    // (Owner OR pilot, deliberately UNCHANGED - see that function's own
+    // comment), so this field really is UI-visibility-only.
+    canSendTest: await pushService.canSeeTestNotificationButton(req.apEmployee.empCode)
   });
 });
 router.post('/push/subscribe', employeeAuthService.requireEmployeeAuth, async (req, res) => {

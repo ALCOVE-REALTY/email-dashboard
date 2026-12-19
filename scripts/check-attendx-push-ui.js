@@ -215,6 +215,81 @@ async function main() {
       await context.close();
     }
 
+    console.log('='.repeat(70));
+    console.log('Owner review fix - "Request decided" push navigate opens the SPECIFIC request\'s own detail sheet');
+    console.log('='.repeat(70));
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const page = await context.newPage();
+      await forceNotificationPermission(page, 'default');
+      await page.goto('http://127.0.0.1:' + PORT + '/');
+      await page.waitForFunction(() => typeof window.ApPush !== 'undefined' && typeof S !== 'undefined');
+      // demo-engine.js's own seed data (ME defaults to 'ALC1042') has a
+      // real LEAVES row id:3 ('Family trip – Darjeeling', 21-24 Dec,
+      // Pending) - the exact shape a real notifyRequestDecided payload's
+      // own meta.id would carry for this employee/request.
+      await page.evaluate(() => {
+        window.dispatchEvent(new MessageEvent('message', {
+          origin: location.origin,
+          data: { type: 'ap-push-navigate', screen: 'my-requests', meta: { type: 'PL', from: '2026-12-21', to: '2026-12-24', decision: 'Approved', id: 3 } }
+        }));
+      });
+      await page.waitForFunction(() => S.view === 'leave');
+      await page.waitForSelector('#modal:not(.hidden)', { timeout: 5000 });
+      const modalText = await page.textContent('#mc');
+      check('the modal opens (not just the generic My Requests list)', true);
+      check('the modal shows THAT SPECIFIC request\'s own reason text ("Family trip")', /Family trip/.test(modalText));
+      check('the modal shows that request\'s own date range (21 Dec)', /21 Dec/.test(modalText));
+      await context.close();
+    }
+
+    console.log('='.repeat(70));
+    console.log('Owner review fix - a push navigate with no matching request id falls back to the plain My Requests list (no modal, no crash)');
+    console.log('='.repeat(70));
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const page = await context.newPage();
+      await forceNotificationPermission(page, 'default');
+      const pageErrors = [];
+      page.on('pageerror', (e) => pageErrors.push(e.message));
+      await page.goto('http://127.0.0.1:' + PORT + '/');
+      await page.waitForFunction(() => typeof window.ApPush !== 'undefined' && typeof S !== 'undefined');
+      await page.evaluate(() => {
+        window.dispatchEvent(new MessageEvent('message', {
+          origin: location.origin,
+          data: { type: 'ap-push-navigate', screen: 'my-requests', meta: { type: 'PL', decision: 'Approved', id: 999999 } }
+        }));
+      });
+      await page.waitForFunction(() => S.view === 'leave');
+      await page.waitForTimeout(200);
+      const modalHidden = await page.evaluate(() => document.getElementById('modal').classList.contains('hidden'));
+      check('an unmatched request id lands on the plain My Requests list (modal stays closed, graceful fallback)', modalHidden);
+      check('no page errors for an unmatched/unknown request id', pageErrors.length === 0);
+      await context.close();
+    }
+
+    console.log('='.repeat(70));
+    console.log('Owner review fix - a decided notification with NO id (comp-off credit) falls back to the plain list, exactly like before this fix');
+    console.log('='.repeat(70));
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const page = await context.newPage();
+      await forceNotificationPermission(page, 'default');
+      await page.goto('http://127.0.0.1:' + PORT + '/');
+      await page.waitForFunction(() => typeof window.ApPush !== 'undefined' && typeof S !== 'undefined');
+      await page.evaluate(() => {
+        window.dispatchEvent(new MessageEvent('message', {
+          origin: location.origin,
+          data: { type: 'ap-push-navigate', screen: 'my-requests', meta: { type: 'CO', decision: 'Approved' } }
+        }));
+      });
+      await page.waitForFunction(() => S.view === 'leave');
+      await page.waitForTimeout(200);
+      const modalHidden = await page.evaluate(() => document.getElementById('modal').classList.contains('hidden'));
+      check('a comp-off credit decision (no id) lands on the plain My Requests list, not a modal', modalHidden);
+      await context.close();
+    }
+
     console.log('\n' + pass + '/' + (pass + fail) + ' passed');
     if (failures.length) console.log('Failures:\n - ' + failures.join('\n - '));
   } finally {

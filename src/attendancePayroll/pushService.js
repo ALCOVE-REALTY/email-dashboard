@@ -125,12 +125,35 @@ function isEmployeeAllowedForPush(empCode) {
   return pilotAllowlist().includes(empCode);
 }
 
-// Owner/pilot gate for the More screen's "Send test notification" button -
-// real sends, gated behind the Owner's own explicit tap each time (never
-// automatic), per direct instruction.
+// Owner/pilot gate for the ACTUAL "Send test notification" send (POST
+// /push/test's own server-side enforcement) - real sends, gated behind an
+// explicit tap each time (never automatic), per direct instruction. Left
+// UNCHANGED by the Owner's review-fix below on purpose (that fix is
+// explicitly the BUTTON'S OWN VISIBILITY only, never this - the actual
+// notification-sending scope here - per direct instruction not to touch
+// AP_PILOT_EMPLOYEES's use anywhere else in this feature).
 const OWNER_EMP_CODE = 'AR000356';
 function canSendTestNotification(empCode) {
   return empCode === OWNER_EMP_CODE || pilotAllowlist().includes(empCode);
+}
+
+// Owner review fix (2026-12): the "Send test notification" button's own
+// VISIBILITY (never the send enforcement above, which stays untouched) is
+// now gated on the real WI Owner ONLY - pilot employees must not see this
+// button at all. Reuses sectionAccessService's own already-built
+// isOwnerEmail() (AP_OWNER_EMAIL override, else
+// hrAccountCommands.resolveAdminEmail() fallback - see that file's own
+// header for why that combination, not this file's own OWNER_EMP_CODE
+// constant, is "the real owner" concept the Owner means here) rather than
+// inventing a second owner notion in this file. The employee-app session
+// carries only empCode (no email - a completely separate, phone/OTP
+// login system from WI's own email-keyed one), so empCode is resolved to
+// this employee's own directory email first.
+async function canSeeTestNotificationButton(empCode) {
+  const sectionAccessService = require('./sectionAccessService');
+  const { employees } = await employeeService.getEmployeeData().catch(() => ({ employees: [] }));
+  const emp = (employees || []).find((e) => e.employeeId === empCode);
+  return Boolean(emp && emp.email && sectionAccessService.isOwnerEmail(emp.email));
 }
 
 // ---------------- Low-level send, one subscription row at a time
@@ -242,8 +265,16 @@ async function notifyNewRequest({ empCode, type, from, to }) {
 }
 
 // ---------------- Employee-facing: "Request decided" ----------------
+// `id` (Owner review fix, 2026-12) is the real LEAVES/outdoor-request row
+// id - OPTIONAL, since the comp-off CREDIT decide route (a separate
+// empCode+date ledger entry, never a LEAVES row) has none to give. Carried
+// through into the payload's own `meta` purely so the client's
+// notificationclick deep-link (push-client.js/demo-engine.js's own
+// openPushRequestDetail) can open THAT SPECIFIC request's own detail
+// sheet, instead of just the generic My Requests list - never read or
+// trusted for anything server-side beyond this.
 const DECISION_TEXT = { Approved: 'is approved', Rejected: 'is rejected', Review: 'sent back — please check' };
-async function notifyRequestDecided({ empCode, type, from, to, decision }) {
+async function notifyRequestDecided({ empCode, type, from, to, decision, id }) {
   if (!isPushFeatureEnabled()) return { ok: true, skipped: 'feature-disabled' };
   const label = REQUEST_LABEL[type] || 'leave';
   const decisionText = DECISION_TEXT[decision] || ('is ' + String(decision || '').toLowerCase());
@@ -253,7 +284,7 @@ async function notifyRequestDecided({ empCode, type, from, to, decision }) {
     tag: 'ap-request-decided-' + empCode + '-' + from,
     url: '/attendx',
     screen: 'my-requests',
-    meta: { type, from, to, decision }
+    meta: { type, from, to, decision, id: id == null ? null : id }
   });
   return sendToEmployee(empCode, payload, 'requestUpdates');
 }
@@ -276,7 +307,11 @@ async function notifyCompOffCredited({ empCode, date, days }) {
 // ---------------- Manager-facing: Daily team summary (10:30 AM IST,
 // working days only) ----------------
 function buildDailyTeamSummaryPayload(counts) {
-  const title = 'Team today: ' + counts.inCount + ' in · ' + counts.leaveWfhCount + ' leave/WFH · ' + counts.notMarked + ' not marked';
+  // weekOff (Owner review fix, 2026-12) is OPTIONAL/falsy-safe on purpose -
+  // every existing caller that doesn't pass it (or passes 0) gets the
+  // exact same title string as before this fix, byte for byte.
+  const weekOffPart = counts.weekOff ? ' · ' + counts.weekOff + ' week off' : '';
+  const title = 'Team today: ' + counts.inCount + ' in · ' + counts.leaveWfhCount + ' leave/WFH' + weekOffPart + ' · ' + counts.notMarked + ' not marked';
   return buildPayload({
     title, body: '',
     tag: 'ap-daily-team-summary-' + counts.dateYmd,
@@ -294,9 +329,24 @@ async function notifyDailyTeamSummaryForManager(managerEmpCode, counts) {
 // Real "as of right now" team counts - punch records + approved leave/WFH
 // for today, NOT attendanceEngine.evalDay (which evaluates as though the
 // day is already complete - wrong signal for a 10:30 AM mid-day summary).
+//
+// weekOff (Owner review fix, 2026-12): the "is today a working day"
+// question for EACH team member is answered from THAT member's own real
+// shift/holiday/weekly-off assignment (attendanceEngine.evalToday, the
+// SAME per-employee source of truth every other AttendX screen already
+// reads) - never the manager's own shift. A member on their own personal
+// week off or a holiday that doesn't apply to the manager now lands in a
+// distinct "week off" bucket instead of being lumped into the generic
+// "not marked" count (which should mean "today was a working day for
+// them and they genuinely haven't punched/applied leave yet"). The
+// MANAGER's own "is today a working day at all" gate (whether this
+// summary is sent in the first place) is unchanged - still decided solely
+// by sendDailyTeamSummariesNow's own attendanceEngine.evalToday(managerEmpCode, ...)
+// call, never by this function.
 async function computeTeamTodaySummary(teamEmpCodes, todayYmd) {
   const punchService = require('./punchService');
   const leaveRequestService = require('./leaveRequestService');
+  const attendanceEngine = require('./attendanceEngine');
   const [allPunches, allLeave] = await Promise.all([
     punchService.listRecords().catch(() => []),
     leaveRequestService.listRecords().catch(() => [])
@@ -308,22 +358,36 @@ async function computeTeamTodaySummary(teamEmpCodes, todayYmd) {
   const leaveSet = new Set(
     allLeave.filter((l) => teamSet.has(l.empCode) && l.status === 'Approved' && l.from <= todayYmd && l.to >= todayYmd).map((l) => l.empCode)
   );
-  let inCount = 0, leaveWfhCount = 0, notMarked = 0;
+  // A lookup failure (no shift ever assigned, etc.) defaults to "not off"
+  // here - the same conservative fallback every other evalToday caller in
+  // this app already uses - it simply falls through to the existing in/
+  // leave/not-marked buckets below, never a new failure mode.
+  const offFlags = await Promise.all(
+    teamEmpCodes.map((code) => attendanceEngine.evalToday(code, todayYmd).then((r) => Boolean(r && r.off)).catch(() => false))
+  );
+  const offSet = new Set();
+  teamEmpCodes.forEach((code, i) => { if (offFlags[i]) offSet.add(code); });
+
+  let inCount = 0, leaveWfhCount = 0, weekOff = 0, notMarked = 0;
   for (const code of teamEmpCodes) {
     if (inSet.has(code)) inCount++;
     else if (leaveSet.has(code)) leaveWfhCount++;
+    else if (offSet.has(code)) weekOff++;
     else notMarked++;
   }
-  return { inCount, leaveWfhCount, notMarked, dateYmd: todayYmd };
+  return { inCount, leaveWfhCount, weekOff, notMarked, dateYmd: todayYmd };
 }
 
 // Every manager (anyone effectiveApproverService resolves a non-empty team
-// for) - a working day ONLY for that manager's own assigned shift
-// (attendanceEngine.evalToday's own off/holiday flag, the SAME real shift
-// data every other screen already reads - never a second, hand-rolled
-// "is Sunday" guess). A manager whose team spans multiple shifts/weekly-
-// off patterns is evaluated against the MANAGER's OWN shift only - a
-// deliberate simplification, flagged in this round's own report.
+// for) - whether the summary is SENT AT ALL today is decided ONLY by that
+// manager's own assigned shift (attendanceEngine.evalToday's own off/
+// holiday flag, the SAME real shift data every other screen already reads
+// - never a second, hand-rolled "is Sunday" guess); this send/don't-send
+// gate is unchanged by the Owner review fix below. The COUNTS that go
+// into the summary text, however, are computed per-member against each
+// team member's OWN shift/holiday/week-off (see computeTeamTodaySummary's
+// own comment) - a team member whose personal week off or holiday doesn't
+// apply to the manager no longer gets lumped into "not marked".
 async function sendDailyTeamSummariesNow(now) {
   if (!isPushFeatureEnabled()) return { sent: 0, skipped: true };
   const attendanceEngine = require('./attendanceEngine');
@@ -492,7 +556,7 @@ function buildPayload({ title, body, tag, url, screen, meta }) {
 module.exports = {
   isPushFeatureEnabled, getVapidPublicKey, buildWebManifest,
   subscribe, unsubscribe, updatePrefs,
-  isEmployeeAllowedForPush, canSendTestNotification, OWNER_EMP_CODE,
+  isEmployeeAllowedForPush, canSendTestNotification, canSeeTestNotificationButton, OWNER_EMP_CODE,
   sendToEmployee, sendToSubscriptionRow,
   notifyNewRequest, notifyRequestDecided, notifyCompOffCredited,
   notifyDailyTeamSummaryForManager, computeTeamTodaySummary, sendDailyTeamSummariesNow,

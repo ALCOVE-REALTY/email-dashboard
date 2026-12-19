@@ -299,7 +299,15 @@
         break;
       case 'my-requests':
         if (typeof setRole === 'function' && S.role !== 'emp') setRole('emp');
-        go('leave');
+        // Owner review fix (2026-12): open the SPECIFIC decided request's
+        // own detail sheet (demo-engine.js's own openPushRequestDetail,
+        // added alongside this fix - reuses the My Requests list's own
+        // per-request card rendering), not just the generic list. Falls
+        // back to the old plain go('leave') if that function somehow
+        // isn't loaded yet (defensive, same posture as every other
+        // typeof-guarded call in this file).
+        if (typeof openPushRequestDetail === 'function') openPushRequestDetail(meta);
+        else go('leave');
         break;
       default:
         go('dashboard');
