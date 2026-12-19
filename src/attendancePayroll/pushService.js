@@ -83,9 +83,21 @@ function buildWebManifest(base) {
     start_url: b + '/attendx',
     scope: b + '/attendx',
     display: 'standalone',
-    theme_color: '#0A3E6E',
+    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 2) - both
+    // theme_color AND background_color are now the SAME #06294A, the
+    // gradient's own start stop (see attendx-login.css's `.top` background
+    // and this app's splash screen) - previously theme_color was
+    // #0A3E6E (the gradient's MIDPOINT), which is why the OS-level system
+    // splash screen (auto-built by Android/iOS from these two manifest
+    // values, before any of this app's own JS even runs) visibly jumped
+    // color the instant this app's own content/splash painted over it.
+    theme_color: '#06294A',
     background_color: '#06294A',
     icons: [
+      { src: b + '/attendx-demo/icons/icon-48.png', sizes: '48x48', type: 'image/png', purpose: 'any maskable' },
+      { src: b + '/attendx-demo/icons/icon-72.png', sizes: '72x72', type: 'image/png', purpose: 'any maskable' },
+      { src: b + '/attendx-demo/icons/icon-96.png', sizes: '96x96', type: 'image/png', purpose: 'any maskable' },
+      { src: b + '/attendx-demo/icons/icon-144.png', sizes: '144x144', type: 'image/png', purpose: 'any maskable' },
       { src: b + '/attendx-demo/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
       { src: b + '/attendx-demo/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
     ]

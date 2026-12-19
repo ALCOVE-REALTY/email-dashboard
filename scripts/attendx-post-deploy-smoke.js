@@ -155,7 +155,12 @@ async function main() {
     const manifest = await res.json();
     check('manifest name === "Alcove AttendX"', manifest.name === 'Alcove AttendX');
     check('manifest short_name === "AttendX"', manifest.short_name === 'AttendX');
-    check('manifest theme_color === "#0A3E6E"', manifest.theme_color === '#0A3E6E');
+    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 2) - theme_color
+    // moved from #0A3E6E (gradient midpoint) to #06294A (gradient start),
+    // matching background_color exactly, so the OS's own auto-generated
+    // system splash never visibly jumps color before this app's own splash
+    // paints over it. See pushService.js's buildWebManifest().
+    check('manifest theme_color === "#06294A"', manifest.theme_color === '#06294A');
     check('manifest background_color === "#06294A"', manifest.background_color === '#06294A');
     check('manifest display === "standalone"', manifest.display === 'standalone');
     check('manifest start_url is under this base path + /attendx', manifest.start_url === basePath + '/attendx');

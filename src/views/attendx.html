@@ -17,6 +17,18 @@
        platform base-path prefix, same as every other asset URL on this
        page. -->
   <link rel="manifest" href="/attendx-manifest.webmanifest" />
+  <!-- ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 1) - iOS
+       Safari does not read the manifest's own icons array for its
+       Home Screen icon (its own, separate, long-standing convention) -
+       this apple-touch-icon link is the one iOS actually uses. A plain
+       favicon.ico/icon link covers browser tabs/bookmarks (desktop
+       Chrome, etc.) the manifest doesn't reach either. Same PLACEHOLDER
+       pipeline as the manifest icons below (see
+       scripts/generate-attendx-pwa-icons-v2.js's own header) - swapped
+       to the Owner's chosen option with the same one command once
+       decided, no other change needed here. -->
+  <link rel="apple-touch-icon" href="/attendx-demo/icons/icon-180.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/attendx-demo/icons/icon-32.png" />
   <link rel="preload" href="/fonts/inter/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/img/alcove-logo-transparent.png" as="image" />
   <link rel="stylesheet" href="/css/attendx.css?v=2" />
@@ -41,6 +53,35 @@
 <body class="axl-on">
   <div id="axApp">
     <section id="axLoginView" class="axl-pending">
+      <!-- ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 2) - the
+           app's OWN first-paint splash screen (covers the OS's own
+           auto-generated system splash - see attendx-manifest.webmanifest's
+           background_color/theme_color/icon - with zero color jump, since
+           both use the exact same #06294A). Deliberately placed INSIDE
+           #axLoginView (not a sibling) so its markup can reuse THIS
+           element's own CSS custom properties (--navy/--gold/etc., see
+           attendx-login.css's #axLoginView rule) and its existing
+           .orb/.o1/.o2 (spinning orb + attached glowing gold dot) and
+           .brand h1 (pop-in animation, "Alcove" white / "AttendX" gold)
+           selectors directly - zero new color/animation values invented,
+           per the Owner's own "single source of truth" instruction. Driven
+           by attendx-login.js's splash controller (fades out once the
+           sign-in screen OR an already-signed-in Home is actually ready to
+           show - never a fixed timer alone). -->
+      <div id="axSplash" aria-hidden="true">
+        <div class="orb o1"></div><div class="orb o2"></div>
+        <!-- NOT class="brand" - the real sign-in brand block
+             (#axlBrand below) also carries that class, and several
+             existing tests/selectors do `.brand`/`#axLoginView .brand`
+             expecting exactly ONE match, the real one. This id-scoped
+             block gets its own CSS rules just below (attendx-login.css)
+             that still derive every color from the SAME --gold/--navy
+             tokens and reuse the SAME axl-up pop-in keyframe - never a
+             second, independently-hardcoded copy of any color value. -->
+        <div id="axSplashBrand">
+          <h1><b class="a">Alcove</b> <span>AttendX</span></h1>
+        </div>
+      </div>
       <!-- LOGIN FLOW redesign (2026-12) - exact copy of
            docs/attendance-payroll/design/attendx-login-demo.html's markup,
            demo-only bits removed, real API wired in public/js/attendx-login.js. -->

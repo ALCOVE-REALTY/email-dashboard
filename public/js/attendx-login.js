@@ -186,11 +186,42 @@
     check();
   }
   function code() { return Array.from($('axlOtp').children).map((x) => x.value).join(''); }
+  // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 4) - the
+  // instant the OTP is complete, blur whichever box still has focus so
+  // the on-screen keyboard STARTS closing immediately (never waiting for
+  // the network round trip first) - and don't start the Home reveal
+  // animation until the keyboard has actually finished closing (detected
+  // via visualViewport's own 'resize' event - a closing keyboard shrinks
+  // the visual viewport height), capped at 300ms in case that event is
+  // ever unreliable on some device/browser. This is what used to let the
+  // forward transition start with the keyboard still visibly covering
+  // the bottom half of the freshly-revealed Home.
+  function waitForKeyboardClose(maxWaitMs) {
+    return new Promise((resolve) => {
+      let done = false;
+      const vv = window.visualViewport;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (vv) vv.removeEventListener('resize', onResize);
+        clearTimeout(timer);
+        resolve();
+      };
+      const onResize = () => finish();
+      if (vv) vv.addEventListener('resize', onResize);
+      const timer = setTimeout(finish, maxWaitMs);
+    });
+  }
+  function blurActiveOtpBox() {
+    const active = document.activeElement;
+    const box = $('axlOtp');
+    if (active && box && box.contains(active) && typeof active.blur === 'function') active.blur();
+  }
   // Auto-submit the moment 6 digits are in.
   function check() {
     const full = code().length === 6;
     verBtn.classList.toggle('dim', !full);
-    if (full && !verBtn.disabled) verify();
+    if (full && !verBtn.disabled) { blurActiveOtpBox(); verify(); }
   }
   verBtn.addEventListener('click', verify);
 
@@ -203,9 +234,16 @@
 
   async function verify() {
     if (code().length !== 6 || verBtn.disabled) return;
+    blurActiveOtpBox(); // also covers a manual Verify-button tap, not just the 6th-digit auto-submit
+    const kbClosed = waitForKeyboardClose(300); // starts now, runs IN PARALLEL with the network call below
     busy(verBtn, 'axlVerLbl', true, 'Verifying');
     const { status, data } = await postJson('/api/attendx/auth/verify-otp', { phone: currentPhone, code: code(), deviceId });
-    if (status === 200 && data.ok) { stopWebOtp(); clearInterval(timer); goHome(); return; }
+    if (status === 200 && data.ok) {
+      stopWebOtp(); clearInterval(timer);
+      await kbClosed; // never start the Home reveal while the keyboard is still visibly closing
+      goHome();
+      return;
+    }
     busy(verBtn, 'axlVerLbl', false);
     const o = $('axlOtp');
     o.classList.add('bad');
@@ -326,8 +364,49 @@
     if (!home || home.classList.contains('ready')) return;
     clearTimeout(homeReadyTimer);
     clearGhostTimers();
+    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 3+5) - BUG
+    // FOUND BY THIS ROUND'S OWN test suite (check-attendx-ess-pwa-polish-
+    // ui.js), TWO WAYS:
+    //   1. The instant-reopen path (goHome({instant:true}), below) and the
+    //      reduced-motion branch of playForwardTransition both set
+    //      `ghost.style.opacity='1'` etc as INLINE styles, to show the
+    //      ghost's final state with no animation.
+    //   2. playForwardTransition's own ghost-card stagger animates them
+    //      with the Web Animations API using `fill:'forwards'`, which
+    //      ALSO persists that end-state indefinitely (until cancelled).
+    // Both outrank the class-based CSS rule right below (`.home.ready
+    // .axhome-ghost,.home.ready .axghost-bnav{opacity:0}`), so once
+    // `.ready` was added, that rule could never actually take visible
+    // effect on ANY path - the grey-square ghost stayed permanently
+    // visible, layered ON TOP of the real iframe (it has an explicit
+    // z-index, the iframe does not), forever. This is very likely THE
+    // root cause of the Owner's "grey nav box never goes away" complaint.
+    // Fix: explicitly clear every inline override AND cancel every
+    // lingering animation on these elements, right here, so the CSS
+    // crossfade below can actually run on every path that reaches this
+    // function.
+    [$('axHomeGhost'), $('axGhostBnav'), $('axHdrMeta')].forEach((el) => {
+      if (!el) return;
+      el.style.opacity = ''; el.style.transform = ''; el.style.transition = '';
+      el.getAnimations().forEach((a) => a.cancel());
+    });
+    document.querySelectorAll('#axHomeGhost .axghost-card').forEach((c) => {
+      c.style.opacity = ''; c.style.transform = '';
+      c.getAnimations().forEach((a) => a.cancel());
+    });
     home.classList.add('ready'); // CSS fades #axHomeGhost/#axGhostBnav out, iframe in - see attendx-login.css
     updateOfflineBanner();
+    broadcastInstallAvailability(); // tell the freshly-ready iframe the current install-prompt state right away (item 6)
+    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 2+3) - if
+    // the splash screen is still up (the instant-reopen-with-session
+    // path), only lift it once this ghost->iframe crossfade (.22s, see
+    // attendx-login.css's own `.home.ready .axhome-ghost{transition:
+    // opacity .22s}`) has had time to settle - never mid-crossfade, so
+    // lifting the splash can never itself expose a half-faded ghost. A
+    // genuinely fresh OTP verify (the non-instant path) also calls this,
+    // but by then the splash is already long gone (axSplash.markReady is
+    // a safe no-op once hidden - see its own definition below).
+    setTimeout(() => axSplash.markReady(), 260); // axSplash (declared below) is always initialized by the time this async callback runs
   }
   // AttendX Web Push PWA (2026-12, feature/push-notifications) - a tapped
   // notification's own target screen, relayed into Home's iframe once it
@@ -371,14 +450,81 @@
   // SAME smooth transition too, never a parent-level reload. Every other
   // `load` event (the initial real Home load) is a no-op here - its own
   // path never ends in "/attendx".
+  // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 3+5) - ROOT
+  // CAUSE FOUND + FIXED: this handler used to call markHomeReady() itself,
+  // straight off the iframe's own `load` event. `load` only means the
+  // iframe's DOCUMENT finished parsing - it does NOT mean demo-engine.js's
+  // own render() has actually run yet, since the bootstrap in
+  // src/views/attendx-demo.html reads its IndexedDB cache ASYNCHRONOUSLY
+  // first (see that file's own header comment). On a fast device/warm
+  // cache this is a real, reproducible race: `load` fires, this reveals
+  // Home (fading the parent's own grey-square #axHomeGhost/#axGhostBnav
+  // ghost out), and the real iframe content is STILL its static, empty
+  // shell for a few more ms - exactly the "grey nav box" flash reported.
+  // Fix: Home's own document now tells us explicitly once it has actually
+  // painted real content (see that file's notifyParentContentReady()) via
+  // postMessage - THAT message, not `load`, is what calls markHomeReady()
+  // now (see the 'message' listener registered right below this function).
+  // `load` itself is kept only for what it's actually reliable for: the
+  // logout/device-reset navigation-away detection and flushing a pending
+  // push deep-link once the frame is at least parseable.
   function onHomeFrameLoad() {
     if (!homeFrame) return;
-    markHomeReady(); // the very first load already means Home rendered
     flushPendingPushNavigate();
     let path = null;
     try { path = homeFrame.contentWindow.location.pathname; } catch (err) { return; }
     if (path && path.endsWith('/attendx')) returnToSignIn();
   }
+  window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin) return;
+    if (!event.data || event.data.type !== 'ax-home-content-ready') return;
+    if (!homeFrame || event.source !== homeFrame.contentWindow) return; // ignore a stale/removed frame's late message
+    markHomeReady();
+    flushPendingPushNavigate();
+  });
+
+  // ---------------- Install prompt (2026-12, feature/ess-pwa-polish-2,
+  // item 6) ----------------
+  // `beforeinstallprompt` only ever fires on this TOP-LEVEL document (this
+  // page, /attendx) - never inside Home's own iframe, even though the
+  // soft-prompt CARD itself lives in Home's dashboard view (see
+  // public/attendx-demo/install-prompt-client.js, loaded inside that
+  // iframe the same way push-client.js already is). This file is the one
+  // place that can actually capture the real event and later call its own
+  // .prompt() - the iframe relays a tap back up here via postMessage
+  // (ax-install-trigger) and is told the current availability/installed
+  // state the same way (ax-install-available), same pattern as every
+  // other parent<->iframe message already in this file.
+  let deferredInstallPrompt = null;
+  function isStandaloneDisplay() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  }
+  function broadcastInstallAvailability() {
+    if (!homeFrame || !homeFrame.contentWindow) return;
+    try {
+      homeFrame.contentWindow.postMessage({ type: 'ax-install-available', available: !!deferredInstallPrompt, installed: isStandaloneDisplay() }, location.origin);
+    } catch (err) { /* ignore - frame not ready yet, it will ask again once loaded */ }
+  }
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault(); // suppress Chrome's own mini-infobar - this app shows its own card/More-sheet entry instead
+    deferredInstallPrompt = e;
+    broadcastInstallAvailability();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    broadcastInstallAvailability();
+  });
+  window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin) return;
+    if (!event.data) return;
+    if (event.data.type === 'ax-install-ask-state') { broadcastInstallAvailability(); return; }
+    if (event.data.type !== 'ax-install-trigger') return;
+    if (!homeFrame || event.source !== homeFrame.contentWindow || !deferredInstallPrompt) return;
+    const dp = deferredInstallPrompt;
+    deferredInstallPrompt = null; // a captured prompt can only ever be used once
+    dp.prompt();
+    dp.userChoice.catch(() => {}).then(() => broadcastInstallAvailability());
+  });
 
   // ---------------- Offline banner (direct instruction - "shell khulbe,
   // cached data dekhabe... 'Offline — showing last update h:mm' chhoto
@@ -478,17 +624,28 @@
         if (meta) meta.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
       }, 360));
 
+      // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 5) - ROOT
+      // CAUSE FOUND + FIXED: this stagger used to start 180ms AFTER
+      // `home.classList.add('show')` (just above). `.home` itself starts
+      // sliding up (its own `.6s` transform transition) the instant `show`
+      // is applied, revealing its plain `--bg` (#EEF1F6 - visually near-
+      // white on a phone screen) background panel - but with every ghost
+      // card still at opacity:0 for that whole 180ms, there was nothing
+      // ELSE on screen yet: a real, reproducible all-but-white flash,
+      // confirmed as the Owner's "ekbar puro screen sada flash" report.
+      // Fix: start the stagger at the SAME moment the panel starts
+      // sliding (0ms, not 180ms) so a card is already fading/rising in
+      // from the very first rendered frame of the slide-up - never a bare
+      // background-only panel. The "+" FAB (inside ghostBnav) is never
+      // shown before this point.
       ghostStaggerTimers.push(setTimeout(() => {
-        // ~380ms absolute (180ms into phase 2) - hero-card/quick-actions/
-        // cycle-summary stagger up (80ms gap), bottom nav slides up. The
-        // "+" FAB (inside ghostBnav) is never shown before this point.
         ghostCards.forEach((el, i) => {
           ghostStaggerTimers.push(setTimeout(() => {
             el.animate([{ opacity: 0, transform: 'translateY(20px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
           }, i * 80));
         });
         if (ghostBnav) ghostBnav.animate([{ opacity: 0, transform: 'translateY(100%)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
-      }, 180));
+      }, 0));
     }, 200));
   }
 
@@ -635,6 +792,55 @@
     shake($('axlCf'));
   }
 
+  // ---------------- Splash screen (2026-12, feature/ess-pwa-polish-2,
+  // items 2+3) ----------------
+  // Covers BOTH possible hand-offs - "no session -> sign-in screen" and
+  // "session exists -> straight to Home" - so NEITHER path can ever expose
+  // a transient blank/half-built frame while checkSession() (below) or
+  // Home's own content-ready signal (see markHomeReady()'s own hook just
+  // above) is still pending. ~650ms floor so the brand moment (gradient +
+  // orb + gold dot + the title's own pop-in) actually reads, per the
+  // Owner's own "~600-900ms" instruction - well under this, both the
+  // sign-in screen (static markup, always instant) and a warm-cache Home
+  // (<=500ms, see attendx-data-cache.js/check-attendx-ess-one-app-cache-ui.js)
+  // are already long ready by the time the floor is hit, so this is a
+  // deliberate minimum brand beat, never extra perceived lag on top of a
+  // real wait. 1.5s hard ceiling matches item 3's own stated bound for a
+  // genuinely cache-less Home open; past that, the splash lifts regardless
+  // (a bounded worst case, not an unbounded hang) - see this function's own
+  // markReady() doc below for what can still be visible in that rare case.
+  const axSplash = (function () {
+    const el = $('axSplash');
+    if (!el) return { markReady() {} };
+    const MIN_MS = 650;
+    const MAX_MS = 1500;
+    let minDone = false, ready = false, hidden = false;
+    const minTimer = setTimeout(() => { minDone = true; tryReveal(false); }, MIN_MS);
+    const maxTimer = setTimeout(() => { tryReveal(true); }, MAX_MS);
+    function tryReveal(force) {
+      if (hidden) return;
+      if (!force && !(minDone && ready)) return;
+      hidden = true;
+      clearTimeout(minTimer); clearTimeout(maxTimer);
+      el.classList.add('axsplash-out');
+      const finish = () => { el.hidden = true; };
+      el.addEventListener('transitionend', finish, { once: true });
+      setTimeout(finish, 500); // safety net if transitionend never fires (e.g. display:none ancestor)
+    }
+    // markReady(): called once whichever real destination screen is
+    // actually ready to be SEEN - reveal() for "no session" (sign-in
+    // screen, always instant - static markup) and markHomeReady() for
+    // "session exists" (only once Home's real content-ready message has
+    // arrived AND the ghost->iframe CSS crossfade has had time to finish -
+    // see markHomeReady()'s own +260ms hook - so lifting the splash never
+    // exposes the grey-square ghost mid-crossfade). If the 1.5s ceiling
+    // above forces a reveal before Home was ever actually ready, the
+    // (still mid-build, not yet crossfaded) ghost becomes visible
+    // underneath - a known, bounded edge case (see this file's own task
+    // report), never an unbounded blank/frozen splash.
+    return { markReady() { ready = true; tryReveal(false); } };
+  })();
+
   // ---------------- Session check on open ----------------
   // Signed in -> straight to Home, the sign-in screen never shows.
   // Signed out by a rule (mobile changed / HR reset this device / access
@@ -643,6 +849,7 @@
     root.classList.remove('axl-pending');
     if (message) showErr('m', message);
     try { if (location.search.indexOf('reason=') !== -1) history.replaceState(null, '', location.pathname + location.search.replace(/[?&]reason=[^&]*/, '').replace(/^&/, '?')); } catch (err) { /* ignore */ }
+    axSplash.markReady(); // sign-in screen's own static markup is already painted underneath - safe to lift the splash
   }
   (async function checkSession() {
     try {
@@ -653,7 +860,11 @@
         // Home's skeleton+iframe, never the old full top-level reload -
         // this re-open path hit the exact same 12-15s/demo-placeholder bug
         // just as often as a fresh sign-in did, since most app opens find
-        // an existing session rather than needing a fresh OTP.
+        // an existing session rather than needing a fresh OTP. Built
+        // entirely BEHIND the still-visible splash (see axSplash above) -
+        // the splash only lifts once markHomeReady() says Home's real
+        // content is actually painted (or the 1.5s ceiling), so this
+        // instant-reopen path never exposes its own ghost/placeholder.
         root.classList.remove('axl-pending');
         goHome({ instant: true });
         return;

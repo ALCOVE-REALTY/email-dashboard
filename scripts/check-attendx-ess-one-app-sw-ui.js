@@ -29,7 +29,16 @@ async function checkAsync(label, fn) {
 
 const ROOT = path.join(__dirname, '..');
 const SW_SRC = fs.readFileSync(path.join(ROOT, 'public', 'attendx-demo', 'sw.js'), 'utf8');
-const MANIFEST_SRC = fs.readFileSync(path.join(ROOT, 'public', 'attendx-demo', 'manifest.webmanifest'), 'utf8');
+// ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2) - FIX: this used to
+// read a static public/attendx-demo/manifest.webmanifest file that no
+// longer exists (pre-existing breakage from the ess-one-app/push-
+// notifications merge - the manifest has been served dynamically via
+// pushService.buildWebManifest() since that merge, see src/views/
+// attendx.html's own comment on its <link rel="manifest"> tag and
+// server.js's /attendx-manifest.webmanifest route). Reuse the REAL
+// builder (root base path, '') instead of a second, drifted copy of the
+// manifest's field values.
+const MANIFEST_JSON = JSON.stringify(require(path.join(ROOT, 'src', 'attendancePayroll', 'pushService.js')).buildWebManifest(''));
 const ATTENDX_HTML_SRC = fs.readFileSync(path.join(ROOT, 'src', 'views', 'attendx.html'), 'utf8');
 
 // Every file this suite needs to actually serve for the real SHELL_ASSETS
@@ -53,7 +62,7 @@ function startServer(state) {
   const server = http.createServer((req, res) => {
     const urlPath = req.url.split('?')[0];
     if (urlPath === '/attendx') { res.setHeader('Content-Type', 'text/html'); res.end(ATTENDX_HTML_SRC); return; }
-    if (urlPath === '/attendx-manifest.webmanifest') { res.setHeader('Content-Type', 'application/manifest+json'); res.end(MANIFEST_SRC.split('__AX_BASE__').join('')); return; }
+    if (urlPath === '/attendx-manifest.webmanifest') { res.setHeader('Content-Type', 'application/manifest+json'); res.end(MANIFEST_JSON); return; }
     if (urlPath === '/api/attendx/demo.css' || urlPath === '/api/attendx/ess-theme.css') {
       // A trivial, deliberately version-stamped body - real byte content
       // doesn't matter here, only that "deploy 2" serves something
@@ -95,8 +104,11 @@ async function main() {
     check('served attendx.html contains no placeholder/demo name anywhere ("Arindam Saha", a bare "Dashboard" page title, etc.)', !/Arindam Saha/.test(ATTENDX_HTML_SRC) && !/>Dashboard</.test(ATTENDX_HTML_SRC));
     check('served attendx.html is exactly one HTML document (one <html>, one <body> - no second nested document)', (ATTENDX_HTML_SRC.match(/<html[\s>]/g) || []).length === 1 && (ATTENDX_HTML_SRC.match(/<body[\s>]/g) || []).length === 1);
     check('manifest.webmanifest has the exact field values specified (name, short_name, theme_color, background_color, display, start_url/scope, icons)', (() => {
-      const m = JSON.parse(MANIFEST_SRC.split('__AX_BASE__').join(''));
-      return m.name === 'Alcove AttendX' && m.short_name === 'AttendX' && m.theme_color === '#0A3E6E' && m.background_color === '#06294A' &&
+      const m = JSON.parse(MANIFEST_JSON);
+      // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 2) - theme_color
+      // moved to #06294A (== background_color, the gradient's own start
+      // stop) so the OS's auto-built system splash never jumps color.
+      return m.name === 'Alcove AttendX' && m.short_name === 'AttendX' && m.theme_color === '#06294A' && m.background_color === '#06294A' &&
         m.display === 'standalone' && m.start_url === '/attendx' && m.scope === '/attendx' &&
         Array.isArray(m.icons) && m.icons.some((i) => i.src === '/attendx-demo/icons/icon-192.png') && m.icons.some((i) => i.src === '/attendx-demo/icons/icon-512.png');
     })());
