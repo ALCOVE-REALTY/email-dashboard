@@ -17,6 +17,18 @@
        platform base-path prefix, same as every other asset URL on this
        page. -->
   <link rel="manifest" href="/attendx-manifest.webmanifest" />
+  <!-- ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 1) - iOS
+       Safari does not read the manifest's own icons array for its
+       Home Screen icon (its own, separate, long-standing convention) -
+       this apple-touch-icon link is the one iOS actually uses. A plain
+       favicon.ico/icon link covers browser tabs/bookmarks (desktop
+       Chrome, etc.) the manifest doesn't reach either. Same PLACEHOLDER
+       pipeline as the manifest icons below (see
+       scripts/generate-attendx-pwa-icons-v2.js's own header) - swapped
+       to the Owner's chosen option with the same one command once
+       decided, no other change needed here. -->
+  <link rel="apple-touch-icon" href="/attendx-demo/icons/icon-180.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/attendx-demo/icons/icon-32.png" />
   <link rel="preload" href="/fonts/inter/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/img/alcove-logo-transparent.png" as="image" />
   <link rel="stylesheet" href="/css/attendx.css?v=2" />

@@ -45,8 +45,9 @@ const PUBLIC_DIR = path.join(ROOT, 'public');
 const ATTENDX_HTML = path.join(ROOT, 'src', 'views', 'attendx.html');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' };
 const SIZES = [48, 72, 192, 512];
-const OUT_DIR = process.argv[2] || path.join(require('os').tmpdir(), 'ax-icon-preview-' + Date.now());
-fs.mkdirSync(OUT_DIR, { recursive: true });
+const isApplyMode = process.argv.some((a) => a.startsWith('--apply-placeholder'));
+const OUT_DIR = (!isApplyMode && process.argv[2]) || path.join(require('os').tmpdir(), 'ax-icon-preview-' + Date.now());
+if (!isApplyMode) fs.mkdirSync(OUT_DIR, { recursive: true });
 
 function iconTemplate(opt, size) {
   // Font sizes scaled proportionally to the icon size, not fixed px -
@@ -105,7 +106,49 @@ function startServer() {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
+const ICONS_DIR = path.join(PUBLIC_DIR, 'attendx-demo', 'icons');
+// Sizes the LIVE app actually references: 48/72/192/512 - pushService.js's
+// buildWebManifest() manifest icons (see that file's own icons array);
+// 180 - apple-touch-icon convention (iOS home-screen icon, no manifest
+// entry needed); 32 - favicon.
+const PLACEHOLDER_SIZES = [32, 48, 72, 180, 192, 512];
+
+// --apply-placeholder=A|B (default A) - writes DIRECTLY into the live
+// public/attendx-demo/icons/ directory, overwriting the existing
+// (generic Alcove logo) icon-48/72/192/512.png and adding icon-32.png/
+// icon-180.png. This is the ONE placeholder option item 1's own task
+// brief explicitly allows building the full pipeline against while the
+// Owner's real choice between Option A and Option B is still pending -
+// trivially re-run with the other letter once that choice comes back
+// (see this file's own closing "SWAPPING IN THE CHOSEN OPTION" comment).
+async function applyPlaceholder(opt) {
+  const server = await startServer();
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch();
+  try {
+    fs.mkdirSync(ICONS_DIR, { recursive: true });
+    for (const size of PLACEHOLDER_SIZES) {
+      const page = await browser.newPage({ viewport: { width: size, height: size }, deviceScaleFactor: 1 });
+      await page.goto(origin + '/icon-template.html?opt=' + opt + '&size=' + size);
+      await page.waitForTimeout(150);
+      const outPath = path.join(ICONS_DIR, 'icon-' + size + '.png');
+      await page.screenshot({ path: outPath, clip: { x: 0, y: 0, width: size, height: size } });
+      await page.close();
+      console.log('[ok] wrote LIVE icon (placeholder, option ' + opt + '):', outPath);
+    }
+  } finally {
+    await browser.close();
+    server.close();
+  }
+}
+
 async function main() {
+  const applyArg = process.argv.find((a) => a.startsWith('--apply-placeholder'));
+  if (applyArg) {
+    const opt = (applyArg.split('=')[1] || 'A').toUpperCase();
+    await applyPlaceholder(opt === 'B' ? 'B' : 'A');
+    return;
+  }
   const server = await startServer();
   const port = server.address().port;
   const origin = 'http://127.0.0.1:' + port;
