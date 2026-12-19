@@ -43,13 +43,15 @@ function fail(msg) {
   process.exitCode = 1;
 }
 
-// The 6 genuinely-wired tables (see ap-pilot-full-schema-setup.js's own
+// The 6 originally-wired tables (see ap-pilot-full-schema-setup.js's own
 // header for the full "confirmed by reading every real require() site"
-// audit trail) + the KV adapter's own 2 tables (created by
-// ap-pilot-sql-setup.js, a separate, earlier script) - NOT the ~28
-// design-only tables with no live caller yet (ROADMAP's "SQL wiring
-// before go-live" section).
-const NORMALIZED_TABLES = ['punches', 'leave_requests', 'leave_request_trail', 'outdoor_requests', 'daily_attendance', 'audit', 'audit_outbox'];
+// audit trail), plus 2026-12's real additions once each got its own real
+// client wiring - profile_photos (ess-one-app, /api/attendx/photo) and
+// push_subscriptions (feature/push-notifications) - plus the KV adapter's
+// own 2 tables (created by ap-pilot-sql-setup.js, a separate, earlier
+// script). NOT the ~20 remaining design-only tables with no live caller
+// yet (ROADMAP's "SQL wiring before go-live" section).
+const NORMALIZED_TABLES = ['punches', 'leave_requests', 'leave_request_trail', 'outdoor_requests', 'daily_attendance', 'audit', 'audit_outbox', 'profile_photos', 'push_subscriptions'];
 const KV_TABLES = ['kv', 'sets']; // -> pilot_ap_kv / pilot_ap_sets
 // BUG FIX (2026-12-17, direct instruction): this array used to hold the BARE
 // base names ('v_daily_attendance' etc.) and pass them straight through as
