@@ -1517,12 +1517,29 @@ function teamApprRowsHtml(){const team=S.role==='hr'?EMPS:myTeam();const R=allRe
  const coPF=(flt==='all'||flt==='co'?coP:[]).filter(c=>qf(emp(c.emp)));
  const inboxF=inbox.filter(r=>qf(emp(r.emp))).filter(r=>flt==='all'?true:flt==='leave'?(r.k==='L'&&r.obj.type!=='WFH'):flt==='wfh'?(r.k==='L'&&r.obj.type==='WFH'):flt==='outdoor'?r.k==='O':flt==='co'?false:true);
  return coPF.map(c=>{const e=emp(c.emp);return `<div class="ins"><div class="av" style="background:var(--pur)">${ini(e.name)}</div><div style="flex:1;min-width:0"><b>${e.name}</b> · <span class="c pur">Comp-off credit +${c.days}</span><div class="muted" style="font-size:12px">${fd(c.date)} · ${c.why} · valid till ${fd(c.exp)}</div></div><div class="row" style="flex-direction:column;align-items:stretch"><button class="btn sm ok" onclick="coAct('${c.key}','Approved')">Approve</button><button class="btn sm no" onclick="coAct('${c.key}','Rejected')">Reject</button></div></div>`}).join('')
- +inboxF.map(r=>{const e=emp(r.emp);const hr=needsHR(r.k,r.obj);const bb=r.k==='L'&&r.obj.type!=='WFH'?balances(r.emp)[r.obj.type]:null;const bal=bb?(r.obj.type==='CO'?bb.avail+bb.pend:bb.bal):null;return `<div class="ins"><div class="av" style="background:${r.k==='L'?'var(--info)':'var(--pur)'}">${ini(e.name)}</div><div style="flex:1;min-width:0"><b>${e.name}</b> · <span class="c ${r.k==='L'?'info':'pur'}">${r.label}</span><div class="muted" style="font-size:12px">${fd(r.date)}${r.to!==r.date?'–'+fd(r.to):''} · ${r.days}d · ${r.reason}${r.obj.plan?' · <b>Plan:</b> '+r.obj.plan:''}${r.obj.type==='WFH'?' · WFH '+wfhUsed(r.emp,r.date.slice(0,7))+'/'+POLICY.wfhCap+' this month':''}${bal!=null?' · Bal '+bal:''}</div>${r.obj.type!=='WFH'&&lvLocked(r.obj)?'<span class="c bad">🔒 Cycle closed — cannot approve</span>':lvShort(r.obj)>0?'<span class="c bad">Balance short by '+lvShort(r.obj)+'</span>':''}${trailH(r.trail)}</div><div class="row" style="flex-direction:column;align-items:stretch"><button class="btn sm ok" onclick="act('${r.k}','${r.id}','Approved')">Approve</button>${S.role==='hr'?`<button class="btn sm" onclick="act('${r.k}','${r.id}','Review')">Review</button>`:''}<button class="btn sm no" onclick="act('${r.k}','${r.id}','Rejected')">Reject</button></div></div>`}).join('')}
+ +inboxF.map(r=>{const e=emp(r.emp);const hr=needsHR(r.k,r.obj);const bb=r.k==='L'&&r.obj.type!=='WFH'?balances(r.emp)[r.obj.type]:null;const bal=bb?(r.obj.type==='CO'?bb.avail+bb.pend:bb.bal):null;
+ // Section F - "a same-date clash warning if another request overlaps the
+ // same date(s) for the same employee or conflicts with another approved
+ // request" - checked against the SAME real request pool (repReq(), leave
+ // + WFH + outdoor together) every other report/export already reads from.
+ const clash=repReq().filter(o=>o.emp===r.emp&&String(o.id)!==String(r.id)&&(o.status==='Pending'||o.status==='Approved')&&r.date<=o.to&&o.date<=r.to);
+ const cardId='apr-'+r.k+'-'+r.id;
+ return `<div class="ins" id="${cardId}"><div class="av" style="background:${r.k==='L'?'var(--info)':'var(--pur)'}">${ini(e.name)}</div><div style="flex:1;min-width:0"><b>${e.name}</b> · <span class="c ${r.k==='L'?'info':'pur'}">${r.label}</span><div class="muted" style="font-size:12px">${fd(r.date)}${r.to!==r.date?'–'+fd(r.to):''} · ${r.days}d · ${r.reason}${r.obj.plan?' · <b>Plan:</b> '+r.obj.plan:''}${r.obj.type==='WFH'?' · WFH '+wfhUsed(r.emp,r.date.slice(0,7))+'/'+POLICY.wfhCap+' this month':''}${bal!=null?' · Bal '+bal:''}</div>${r.obj.type!=='WFH'&&lvLocked(r.obj)?'<span class="c bad">🔒 Cycle closed — cannot approve</span>':lvShort(r.obj)>0?'<span class="c bad">Balance short by '+lvShort(r.obj)+'</span>':''}${clash.length?`<div class="c bad" style="margin-top:3px">⚠ Overlaps ${clash.length} other request${clash.length>1?'s':''} for this employee</div>`:''}${trailH(r.trail)}</div><div class="row" style="flex-direction:column;align-items:stretch">${S.role==='mgr'?`<button class="btn sm ok" onclick="mgrDecide('${r.k}','${r.id}','Approved','${cardId}')">Approve</button><button class="btn sm" onclick="mgrDecide('${r.k}','${r.id}','Review','${cardId}')">Send back</button><button class="btn sm no" onclick="mgrDecide('${r.k}','${r.id}','Rejected','${cardId}')">Reject</button>`:`<button class="btn sm ok" onclick="act('${r.k}','${r.id}','Approved')">Approve</button>${S.role==='hr'?`<button class="btn sm" onclick="act('${r.k}','${r.id}','Review')">Review</button>`:''}<button class="btn sm no" onclick="act('${r.k}','${r.id}','Rejected')">Reject</button>`}</div></div>`}).join('')}
 function teamApprUpdate(){const el=$('#teamApprList');if(el)el.innerHTML=teamApprRowsHtml()}
+// Section F - "A 'Recently decided' list shows requests this manager has
+// already acted on." Scoped to S.role==='mgr' only - the HR console's own
+// approval inbox is unaffected (this function is never called there).
+function mgrRecentlyDecidedHtml(){
+ const team=myTeam();
+ const decided=repReq().filter(r=>team.some(t=>t.id===r.emp)&&['Approved','Review','Rejected'].includes(r.status)&&(r.trail||[]).some(t=>t.by===uname()))
+  .sort((a,b)=>{const ta=(a.trail||[]).slice().reverse().find(t=>t.by===uname());const tb=(b.trail||[]).slice().reverse().find(t=>t.by===uname());return (tb&&tb.at||0)-(ta&&ta.at||0)}).slice(0,10);
+ if(!decided.length)return '';
+ return `<div class="sec">Recently decided</div><div class="card"><div class="sheetlist">${decided.map(r=>{const e=emp(r.emp);const last=(r.trail||[]).slice().reverse().find(t=>t.by===uname());return `<div class="rqc"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-size:13px">${e.name}</b>${reqChip(r.status)}</div><div class="muted" style="font-size:12px">${r.label} · ${fd(r.date)}${r.to!==r.date?'–'+fd(r.to):''}${last&&last.remark?' · "'+last.remark+'"':''}</div></div>`}).join('')}</div></div>`;
+}
 function teamApprWrapHtml(){const team=S.role==='hr'?EMPS:myTeam();const R=allReq();
  const inbox=S.role==='hr'?R.filter(r=>isPend(r.status)&&!l1Of(r.emp)):R.filter(r=>r.status==='Pending'&&team.some(t=>t.id===r.emp));const coP=pendingCO(S.role==='hr'?EMPS.filter(e=>!l1Of(e.id)):team);
  const tabs=S.role==='mgr'?`<div class="row mb" style="gap:6px;flex-wrap:wrap">${[['all','All',inbox.length+coP.length],['leave','Leave',inbox.filter(r=>r.k==='L'&&r.obj.type!=='WFH').length],['wfh','WFH',inbox.filter(r=>r.k==='L'&&r.obj.type==='WFH').length],['outdoor','Outdoor',inbox.filter(r=>r.k==='O').length],['co','Comp-off',coP.length]].map(x=>`<button class="btn sm ${((S.apprFilter||'all')===x[0])?'p':''}" onclick="S.apprFilter='${x[0]}';teamApprFilterUpdate()">${x[1]} (${x[2]})</button>`).join('')}</div>`:'';
- return tabs+(inbox.length+coP.length===0?'<div class="note o">All caught up 🎉</div>':`<div class="row mb">${empSearchBar('teamApprQ',S.teamApprQ,'Search code or name','S.teamApprQ=this.value;teamApprUpdate()')}</div><div id="teamApprList">${teamApprRowsHtml()}</div>`);
+ return tabs+(inbox.length+coP.length===0?'<div class="note o">All caught up 🎉</div>':`<div class="row mb">${empSearchBar('teamApprQ',S.teamApprQ,'Search code or name','S.teamApprQ=this.value;teamApprUpdate()')}</div><div id="teamApprList">${teamApprRowsHtml()}</div>`)+(S.role==='mgr'?mgrRecentlyDecidedHtml():'');
 }
 function teamApprFilterUpdate(){const el=$('#teamApprWrap');if(el)el.innerHTML=teamApprWrapHtml()}
 V.team=()=>{const team=S.role==='hr'?EMPS:myTeam();const R=allReq();
@@ -1540,12 +1557,18 @@ V.team=()=>{const team=S.role==='hr'?EMPS:myTeam();const R=allReq();
 V.reportees=()=>{const team=S.role==='hr'?EMPS:myTeam();
  return `<div class="note mb">Reportee Attendance Report — ${cyc().label}. Tap a card for that person's periodic attendance card.</div><div class="grid g3">${team.map(e=>{const dd=getDays(e.id),s=summ(dd);const last=dd.filter(d=>d.date<=ymd(TODAY)).slice(-2).reverse();
   return `<div class="card" style="cursor:pointer" onclick="S.cardEmp='${e.id}';go('card')"><div class="row" style="flex-wrap:nowrap"><div class="av lg">${avatarInnerHTML(e.id,e.name)}</div><div style="min-width:0"><b>${e.name}</b><div class="muted" style="font-size:12px">${e.id} · ${e.desig}</div><div class="muted" style="font-size:11.5px">${e.dept} · OU ${e.ou}</div></div></div>
-  <div class="grid g4 mt" style="gap:6px">${[['Present',s.P+s.IN,'var(--ok)'],['Absent',s.A,'var(--bad)'],['Week off',s.WO,'#7b8696'],["Holiday's",s.H,'#9a7a00'],['Leave',s.L,'var(--info)'],[s.lateMarks?'Late mk':'Late',s.lateMarks||s.late,'var(--bad)'],['Comp-off',s.co,'var(--pur)'],['Work hrs',Math.round(s.hSum),'var(--navy)']].map(k=>`<div style="text-align:center;background:#f7f9fc;border-radius:8px;padding:6px 2px"><b style="font-size:16px;color:${k[2]}">${k[1]}</b><div class="muted" style="font-size:10.5px">${k[0]}</div></div>`).join('')}</div>
+  <div class="grid g4 mt" style="gap:6px">${(()=>{const lk=lateKpi(s,e.id);return [['Present',s.P+s.IN,'var(--ok)'],['Absent',s.A,'var(--bad)'],['Week off',s.WO,'#7b8696'],["Holiday's",s.H,'#9a7a00'],['Leave',s.L,'var(--info)'],[lk[0],lk[1],'var(--bad)'],['Comp-off',s.co,'var(--pur)'],['Work hrs',Math.round(s.hSum),'var(--navy)']]})().map(k=>`<div style="text-align:center;background:#f7f9fc;border-radius:8px;padding:6px 2px"><b style="font-size:16px;color:${k[2]}">${k[1]}</b><div class="muted" style="font-size:10.5px">${k[0]}</div></div>`).join('')}</div>
   <div class="mt" style="font-size:12px">${last.map(d=>`<div class="row" style="justify-content:space-between;border-top:1px dashed var(--line);padding-top:5px;margin-top:5px"><span>${DOW[d.dow]}, ${fd(d.date)}</span><span class="muted">${m2t(d.inM)} – ${d.outM!=null?m2t(d.outM):'--:--'}</span><b style="color:${SC[d.status]}">${CODE(d)}</b></div>`).join('')}</div></div>`}).join('')}</div>`};
 
 V.org=()=>{const oc=(e,cls,tag)=>`<div class="oc ${cls||''}"><div class="av">${ini(e.name)}</div><div><b>${e.name}</b><div class="muted" style="font-size:11.5px">${e.desig}</div><div class="muted" style="font-size:11px">${e.dept}</div>${tag?`<span class="c teal" style="margin-top:3px">${tag}</span>`:''}</div></div>`;
  if(S.role==='hr')return `<div class="card"><h3>Organisation · department heads</h3><div class="sub">HODs with manager access approve their department's leave, WFH and Comp-off credits — final approval</div><div class="grid g3 mt">${DEPTS.map(d=>{const h=d.hod&&emp(d.hod);const mem=EMPS.filter(e=>e.dept===d.name&&e.id!==d.hod);return `<div class="rqc" style="margin:0"><div class="row" style="justify-content:space-between"><b>${d.name}</b>${d.mgr&&h?'<span class="c ok">Manager access</span>':'<span class="c grey">No manager access</span>'}</div><div style="margin:8px 0">${h?oc(h,'self','HOD'):'<span class="muted">HOD not set — requests go to HR</span>'}</div><div class="muted" style="font-size:12px">${mem.length} member(s): ${mem.map(e=>e.name.split(' ')[0]).join(', ')||'—'}</div></div>`}).join('')}</div></div>`;
- const self=emp(ME),up=l1Of(ME),up2=up?l1Of(up.id):null,down=S.role==='mgr'?myTeam():[];
+ const self=emp(ME),up=l1Of(ME),up2=(up&&S.role!=='mgr')?l1Of(up.id):null,down=S.role==='mgr'?myTeam():[];
+ // Section I (Manager Panel, 2026-12) - "this manager's own reporting head
+ // at the top, then the manager themselves, then their team below them" -
+ // exactly 3 levels. up2 (the boss's own boss) is suppressed for
+ // S.role==='mgr' above so Manager mode shows precisely those 3 levels;
+ // the employee's own "Reporting line" view (More -> Reporting line) is
+ // completely unchanged - up2 still shows there exactly as it always did.
  return `<div class="card"><h3>Reporting line</h3><div class="sub">${up?`Your leave, WFH & attendance requests go to ${up.name}`:'Your leave, WFH & attendance requests need a reporting head assigned'}</div><div class="org">
  ${up2?`<div class="lvt">HOD</div><div class="lvl">${oc(up2,'','Approver')}</div><div class="vline"></div>`:''}
  ${up?`<div class="lvt">HOD</div><div class="lvl">${oc(up,'','Approver')}</div><div class="vline"></div>`:'<div class="muted mb">Reporting manager not set — contact HR</div>'}
@@ -1650,17 +1673,41 @@ V.mgrmatrix=()=>{
 // and Reject REQUIRE a reason"). Scoped to S.role==='mgr' only - the HR
 // console's own existing Approve/Review/Reject buttons (teamApprRowsHtml)
 // still call act() directly with no remark, completely unchanged.
+// Optimistic slide-out (section F - "the card visually resolves/slides out
+// of the pending list immediately on tap, before the server confirms") -
+// a short CSS transition (.apr-slideout, manager-panel.css) plays on the
+// SPECIFIC tapped card, then act()'s own real mutation + re-render runs.
+// act()'s real server write happens in the background, via apBridgeWrite.js's
+// wrapActCoAct - that existing wrapper only ever showed a generic warning
+// toast on failure, never reverting the optimistic local mutation (checked
+// directly, not assumed). Section F explicitly wants a real revert on
+// failure, so a small, additive registry closes that gap here WITHOUT
+// touching apBridgeWrite.js's own generic behavior for every other write
+// path it wraps (leave/WFH apply, outdoor requests, comp-off decide, etc.) -
+// only this one decide call registers a revert function; apBridgeWrite.js's
+// own failure handler looks it up by id and runs it (additive, optional,
+// a complete no-op for every call site that never registers one).
+window.__mgrDecideReverts=window.__mgrDecideReverts||{};
+function mgrSlideOutThenAct(cardSelId,fn){
+ const el=cardSelId&&document.getElementById(cardSelId);
+ if(el){el.classList.add('apr-slideout');setTimeout(fn,200)}else fn();
+}
+function mgrRegisterDecideRevert(id){
+ const o=LEAVES.find(x=>String(x.id)===String(id));if(!o)return;
+ const before={status:o.status,trail:(o.trail||[]).slice()};
+ window.__mgrDecideReverts[id]=()=>{o.status=before.status;o.trail=before.trail;render()};
+}
 function mgrDecide(k,id,st,cardSelId){
- if(st==='Approved'){act(k,id,'Approved');toast('Approved ✔ · employee notified');return}
+ if(st==='Approved'){if(k==='L')mgrRegisterDecideRevert(id);mgrSlideOutThenAct(cardSelId,()=>{act(k,id,'Approved');toast('Approved ✔ · employee notified')});return}
  openM(`<h3 style="margin:0 0 6px;color:var(--navy)">${st==='Review'?'Send back':'Reject'} — reason required</h3>
  <div class="sub">The employee will see this reason in their own app.</div>
  <textarea id="mgrRsn" class="inp" rows="3" style="margin-top:8px;width:100%" placeholder="Reason..."></textarea>
- <div class="row mt" style="justify-content:flex-end;gap:8px"><button class="btn sm" onclick="closeM()">Cancel</button><button class="btn sm ${st==='Rejected'?'no':''}" onclick="mgrDecideConfirm('${k}','${id}','${st}')">${st==='Review'?'Send back':'Reject'}</button></div>`);
+ <div class="row mt" style="justify-content:flex-end;gap:8px"><button class="btn sm" onclick="closeM()">Cancel</button><button class="btn sm ${st==='Rejected'?'no':''}" onclick="mgrDecideConfirm('${k}','${id}','${st}','${cardSelId}')">${st==='Review'?'Send back':'Reject'}</button></div>`);
 }
-function mgrDecideConfirm(k,id,st){
+function mgrDecideConfirm(k,id,st,cardSelId){
  const v=($('#mgrRsn')||{}).value||'';
  if(!v.trim()){toast('A reason is required');return}
- closeM();act(k,id,st,v.trim());toast((st==='Review'?'Sent back':'Rejected')+' · employee notified');
+ closeM();if(k==='L')mgrRegisterDecideRevert(id);mgrSlideOutThenAct(cardSelId,()=>{act(k,id,st,v.trim());toast((st==='Review'?'Sent back':'Rejected')+' · employee notified')});
 }
 // More (section J) - manager's own profile/settings tab. Reuses the SAME
 // sheet (openM) the employee More already uses - manager mode changes
@@ -1677,9 +1724,27 @@ function essMgrMore(){
  const e=emp(ME);const d=MGRC.data;const team=myTeam();const up=l1Of(ME);
  const decided=(LEAVES||[]).filter(l=>team.some(t=>t.id===l.emp)&&['Approved','Review','Rejected'].includes(l.status)&&(l.trail||[]).some(t=>t.by===uname()));
  const appr=decided.filter(l=>l.status==='Approved').length,sb=decided.filter(l=>l.status==='Review').length,rej=decided.filter(l=>l.status==='Rejected').length;
- const times=decided.map(l=>{const applied=l.trail&&l.trail[0]?l.trail[0].t:null;const act_=(l.trail||[]).find(t=>t.by===uname());return applied&&act_?1:null}).filter(Boolean);
+ // Average response time (section J) - decision timestamp minus applied
+ // timestamp, averaged. Real bridged data carries precise epoch-ms
+ // timestamps (leaveRequestService.js: `appliedAt`/trail entries' own
+ // `at` field) - only the LOCAL DEMO fixture's own tr() helper uses a
+ // display-only date string instead, which never reaches production (
+ // apBridgeService always substitutes real LEAVES before this script is
+ // ever served) - entries without a numeric timestamp are simply skipped
+ // here rather than guessed at.
+ const responseMs=decided.map(l=>{
+  const appliedAt=typeof l.appliedAt==='number'?l.appliedAt:(l.trail&&l.trail[0]&&typeof l.trail[0].at==='number'?l.trail[0].at:null);
+  const decidedEntry=(l.trail||[]).slice().reverse().find(t=>t.by===uname()&&typeof t.at==='number');
+  return (appliedAt!=null&&decidedEntry)?Math.max(0,decidedEntry.at-appliedAt):null;
+ }).filter(ms=>ms!=null);
+ const avgResponseTxt=(()=>{
+  if(!responseMs.length)return '—';
+  const avgMs=responseMs.reduce((a,b)=>a+b,0)/responseMs.length;
+  const hrs=avgMs/3600000;
+  return hrs<24?r1(hrs)+' hr':r1(hrs/24)+' day'+(hrs/24>=2?'s':'');
+ })();
  openM(`<div class="row" style="flex-wrap:nowrap;margin-bottom:12px"><div class="av lg">${avatarInnerHTML(e.id,e.name)}</div><div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:12px">HOD · ${myDepts().join(', ')}</div><div class="muted" style="font-size:11.5px">${roleLine()}</div></div></div>
- <div class="kv"><span>Approver for</span><b>${team.length} people</b><span>Approved this cycle</span><b>${appr}</b><span>Sent back</span><b>${sb}</b><span>Rejected</span><b>${rej}</b><span>Reports to</span><b>${up?up.name:'—'}</b></div>
+ <div class="kv"><span>Approver for</span><b>${team.length} people</b><span>Approved this cycle</span><b>${appr}</b><span>Sent back</span><b>${sb}</b><span>Rejected</span><b>${rej}</b><span>Avg response time</span><b>${avgResponseTxt}</b><span>Reports to</span><b>${up?up.name:'—'}</b></div>
  <div id="axPushMoreSlot"></div>
  <div class="row mt" style="justify-content:space-between"><button class="btn sm" onclick="closeM();go('org')">Reporting line</button><button class="btn sm no" onclick="essLogout()">Sign out</button></div>
  <div class="muted mt" style="font-size:11px">Manager access comes from HR data automatically. You can't approve your own requests.</div>`);
@@ -1760,7 +1825,101 @@ const LGR_KINDS={
 };
 let LGR_EMPLOYEES=[];let LGR_EMP_LOADED=false;let LGR_ROWS=[];let LGR_EMPS_OUT=[];
 function repOnTypeChange(){if(S.rf.type==='AttendanceReport')arOnTypeChange();else if(LGR_KINDS[S.rf.type])lgrOnTypeChange()}
-V.reports=()=>{const F=S.rf;const team=S.role==='hr'?EMPS:myTeam();const isAR=APP==='console'&&F.type==='AttendanceReport';const isLGR=APP==='console'&&!!LGR_KINDS[F.type];
+// Manager panel section H - Team Reports client screen (2026-12). The
+// server side (POST /manager/reports/run|export.csv|export.pdf,
+// managerPanelService-adjacent scoping in attendxRoutes.js's own
+// scopedReportRows) already existed, tested and secured - this is the
+// client UI to actually drive it. Deliberately its own small state object
+// (S.mrf) and its own result cache (MGR_REPORT_RESULT), never reusing
+// S.rf/repRows() - those belong to the HR console's own Requests-only
+// report screen (a different, pre-existing feature with a different data
+// source - client-side repReq() filtering - left completely untouched).
+// Employee multi-select REUSES the existing repEmpList/repEmpTog/
+// repEmpAll/repEmpShown building blocks as-is (they already resolve to
+// myTeam() for any non-'hr' role) - only the picker's own open/apply
+// wrapper is new, writing into S.mrf.emps instead of S.rf.emps.
+const MGR_REPORT_TYPES=[
+ ['attendanceSummary','Attendance summary',false,false],
+ ['absentDays','Absent days',true,false],
+ ['halfDays','Half days',true,false],
+ ['lateMarks','Late marks',true,false],
+ ['outdoorDays','Outdoor duty days',true,false],
+ ['wfhDays','WFH days',true,false],
+ ['leaveTaken','Leave taken',true,false],
+ ['punchLog','Daily punch log (in/out/hours)',false,false],
+ ['requests','Requests',false,true]
+];
+let MGR_REPORT_RESULT=null,MGR_REPORT_LOADING=false,MGR_REPORT_ERROR=null;
+function mgrRepInit(){if(!S.mrf){const to=ymd(TODAY),from=ymd(addD(TODAY,-29));S.mrf={type:'attendanceSummary',from,to,op:'gt',x:3,status:'All',emps:[]}}}
+function mgrRepTypeMeta(type){return MGR_REPORT_TYPES.find(t=>t[0]===type)||MGR_REPORT_TYPES[0]}
+async function mgrRepRun(){
+ mgrRepInit();MGR_REPORT_LOADING=true;MGR_REPORT_ERROR=null;render();
+ try{
+  const res=await fetch('/api/attendx/manager/reports/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(S.mrf)});
+  const j=await res.json().catch(()=>null);
+  MGR_REPORT_LOADING=false;
+  if(!res.ok||!j||!j.ok){MGR_REPORT_ERROR=(j&&j.error)||'Could not run this report.';MGR_REPORT_RESULT=null}
+  else{MGR_REPORT_RESULT=j;MGR_REPORT_ERROR=null}
+ }catch(e){MGR_REPORT_LOADING=false;MGR_REPORT_ERROR='Could not reach the server — check connection and retry.'}
+ render();
+}
+async function mgrRepDownload(fmt){
+ mgrRepInit();
+ try{
+  const res=await fetch('/api/attendx/manager/reports/export.'+fmt,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(S.mrf)});
+  if(!res.ok){toast('Could not download the report');return}
+  const blob=await res.blob();
+  const cd=res.headers.get('Content-Disposition')||'';
+  const m=cd.match(/filename="([^"]+)"/);
+  const filename=m?m[1]:('Team_report.'+fmt);
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;document.body.appendChild(a);a.click();a.remove();
+  toast('Downloaded '+filename);
+ }catch(e){toast('Could not download the report')}
+}
+function mgrRepEmpPick(){S.rpTmp=(S.mrf.emps||[]).slice();S.rpQ='';S.rpD='All';openM(`<div class="hd" style="margin-bottom:6px"><h3 style="margin:0;color:var(--navy)">Select employees</h3><span class="c teal" id="rpCnt"></span></div>
+ <div class="row" style="gap:8px;flex-wrap:nowrap">${empSearchBar('rpQ',S.rpQ,'Search name or ID…','S.rpQ=this.value;repEmpList()')}<select class="inp" style="width:auto" onchange="S.rpD=this.value;repEmpList()"><option value="All">All depts</option>${[...new Set(myTeam().map(e=>e.dept))].sort().map(d=>`<option>${d}</option>`).join('')}</select></div>
+ <div class="row" style="justify-content:space-between;margin:8px 2px"><label style="font-size:13px;cursor:pointer"><input type="checkbox" id="rpAll" onchange="repEmpAll(this.checked)"> Select all shown</label><a class="muted" style="cursor:pointer;font-size:12.5px" onclick="S.rpTmp=[];repEmpList()">Clear</a></div>
+ <div id="rpList" class="rplist"></div>
+ <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" onclick="closeM()">Cancel</button><button class="btn p" onclick="S.mrf.emps=S.rpTmp.slice();closeM();mgrRepRun()">Done</button></div>`);repEmpList()}
+function mgrRepTable(type,rows){
+ const cols=type==='attendanceSummary'?['Present','Half day','Late','Leave','WFH','Absent']:
+  type==='punchLog'?['Date','Status','In','Out','Hours']:
+  type==='requests'?['Date','Type','Status','Days']:['Count'];
+ return `<div class="tw mt"><table><thead><tr><th>Employee</th>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>{
+  const cells=type==='attendanceSummary'?[r.present,r.half,r.late,r.leave,r.wfh,r.absent]:
+   type==='punchLog'?[fd(r.date),r.status,r.inM!=null?m2t(r.inM):'--:--',r.outM!=null?m2t(r.outM):'--:--',r.work!=null?r.work.toFixed(2):'']:
+   type==='requests'?[fd(r.date),r.type,r.status,r.days!=null?r.days:'']:[r.count];
+  return `<tr><td><b>${r.name}</b><div class="muted" style="font-size:11px">${r.empCode}</div></td>${cells.map(c=>`<td>${c}</td>`).join('')}</tr>`;
+ }).join('')}</tbody></table></div>`;
+}
+function mgrReportsView(){
+ mgrRepInit();
+ if(!MGR_REPORT_RESULT&&!MGR_REPORT_LOADING&&!MGR_REPORT_ERROR)mgrRepRun();
+ const F=S.mrf;const meta=mgrRepTypeMeta(F.type);
+ const chips=(F.emps||[]).map(id=>{const e=emp(id);return e?`<span class="c info">${e.name} <a style="cursor:pointer;margin-left:4px" onclick="S.mrf.emps=S.mrf.emps.filter(x=>x!=='${id}');mgrRepRun()">✕</a></span>`:''}).join('');
+ const rows=(MGR_REPORT_RESULT&&MGR_REPORT_RESULT.rows)||[];
+ const truncated=MGR_REPORT_RESULT&&MGR_REPORT_RESULT.truncated;
+ return `<div class="card mb"><h3>Team reports</h3><div class="sub">Server-computed, scoped to your own real reportees</div>
+ <div class="grid g2" style="gap:10px">
+ <div><label class="muted" style="font-size:12px">Report type</label><select class="inp" onchange="S.mrf.type=this.value;MGR_REPORT_RESULT=null;mgrRepRun()">${MGR_REPORT_TYPES.map(t=>`<option value="${t[0]}" ${F.type===t[0]?'selected':''}>${t[1]}</option>`).join('')}</select></div>
+ <div style="min-width:0"><label class="muted" style="font-size:12px">Employees</label><button type="button" class="inp msel" onclick="mgrRepEmpPick()"><span>${!F.emps.length?'Whole team':F.emps.length===1?((emp(F.emps[0])||{}).name||F.emps[0]):F.emps.length+' selected'}</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button></div>
+ <div><label class="muted" style="font-size:12px">From</label><input type="date" class="inp" value="${F.from}" onchange="S.mrf.from=this.value;mgrRepRun()"></div>
+ <div><label class="muted" style="font-size:12px">To</label><input type="date" class="inp" value="${F.to}" onchange="S.mrf.to=this.value;mgrRepRun()"></div>
+ ${meta[2]?`<div><label class="muted" style="font-size:12px">Condition</label><select class="inp" onchange="S.mrf.op=this.value;mgrRepRun()"><option value="gt" ${F.op==='gt'?'selected':''}>More than</option><option value="eq" ${F.op==='eq'?'selected':''}>Exactly</option><option value="lt" ${F.op==='lt'?'selected':''}>Less than</option></select></div>
+ <div><label class="muted" style="font-size:12px">Days</label><input type="number" min="0" class="inp" value="${F.x}" onchange="S.mrf.x=this.value;mgrRepRun()"></div>`:''}
+ ${meta[3]?`<div><label class="muted" style="font-size:12px">Status</label><select class="inp" onchange="S.mrf.status=this.value;mgrRepRun()">${['All','Pending','Approved','Review','Rejected'].map(s=>`<option value="${s}" ${F.status===s?'selected':''}>${s}</option>`).join('')}</select></div>`:''}
+ </div>
+ ${chips?`<div class="row mt" style="gap:6px;flex-wrap:wrap">${chips}<a class="muted" style="cursor:pointer;font-size:12px" onclick="S.mrf.emps=[];mgrRepRun()">Clear all</a></div>`:''}
+ <div class="row mt" style="gap:8px"><button class="btn p" onclick="mgrRepRun()">Run report</button>${rows.length?`<button class="btn sm" onclick="mgrRepDownload('csv')">⬇ CSV</button><button class="btn sm" onclick="mgrRepDownload('pdf')">⬇ PDF</button>`:''}</div>
+ </div>
+ ${MGR_REPORT_LOADING?'<div class="card mt"><div class="muted">Running report…</div></div>':''}
+ ${MGR_REPORT_ERROR?`<div class="card mt"><div class="note b">${MGR_REPORT_ERROR}</div></div>`:''}
+ ${MGR_REPORT_RESULT&&!MGR_REPORT_LOADING?`<div class="card mt"><div class="sub">${MGR_REPORT_RESULT.total} result(s)${truncated?' — showing first 200, download for the full set':''}</div>
+ ${truncated?`<div class="row mt"><button class="btn sm" onclick="mgrRepDownload('csv')">⬇ Download all (CSV)</button><button class="btn sm" onclick="mgrRepDownload('pdf')">⬇ Download all (PDF)</button></div>`:
+ rows.length?mgrRepTable(F.type,rows):'<div class="muted mt">No matching records</div>'}
+ </div>`:''}`;
+}
+V.reports=()=>{if(S.role==='mgr')return mgrReportsView();const F=S.rf;const team=S.role==='hr'?EMPS:myTeam();const isAR=APP==='console'&&F.type==='AttendanceReport';const isLGR=APP==='console'&&!!LGR_KINDS[F.type];
  const rows=(isAR||isLGR)?[]:repReq().filter(r=>team.some(t=>t.id===r.emp)&&(F.type==='All'||r.type===F.type)&&(F.status==='All'||r.status===F.status)&&(!F.emps.length||F.emps.includes(r.emp))&&r.date<=F.to&&r.to>=F.from);
  const groups=[['LeaveApply','Leave Application Report'],['WFHApply','WFH Application Report'],['ODApply','Outdoor Duty Report']],GL={LeaveApply:'Leave Apply',WFHApply:'WFH Apply',ODApply:'Outdoor Duty'};
  const sel=(id,opts,key)=>`<select class="inp" onchange="S.rf.${key}=this.value;${key==='type'?'repOnTypeChange();':''}render()">${opts.map(o=>`<option value="${o[0]}" ${F[key]===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select>`;

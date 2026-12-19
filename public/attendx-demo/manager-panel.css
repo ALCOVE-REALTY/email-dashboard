@@ -45,3 +45,11 @@ body.mgr-switch-out #view{opacity:0;transform:translateY(6px)}
 body.mgr-switch-in #view{animation:mgrSwitchIn .32s ease both}
 @keyframes mgrSwitchIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}
 @media (prefers-reduced-motion:reduce){#view,body.mgr-switch-in #view{transition:none!important;animation:none!important}}
+
+/* Section F - Approve/Reject/Send-back's own optimistic slide-out, the
+   card resolving out of the pending list immediately on tap, before the
+   server confirms (mgrDecide/mgrSlideOutThenAct, demo-engine.js). Reuses
+   the app's own existing .ins card - this only ever adds a transform/
+   opacity transition on top of it, never a new card shape. */
+.ins.apr-slideout{transform:translateX(110%);opacity:0;transition:transform .2s ease,opacity .2s ease;pointer-events:none}
+@media (prefers-reduced-motion:reduce){.ins.apr-slideout{transition:none!important}}

@@ -5,6 +5,17 @@
 // established convention for driving this file directly, not a
 // re-implementation of it).
 //
+// NODE_ENV=production (addendum requirement) - set here rather than left
+// to however the process happens to be invoked. Noted honestly: this
+// suite's own minimal HTTP server is a hand-rolled stand-in (see below for
+// why), not the real attendxRoutes.js router, so the couple of places
+// that router itself branches on NODE_ENV (a 404 shape, a local-store test
+// exemption) are not actually reachable through this harness either way -
+// this line is still set for genuine production-mode compliance wherever
+// it DOES matter (e.g. any shared module this script requires that reads
+// it, like basePath.js's own behaviour), not just for show.
+process.env.NODE_ENV = 'production';
+//
 // WHY this is a lightweight fake-JSON-endpoint harness, not a full
 // Express+real-SQL production server (a flagged, reasoned scope decision,
 // not a silent cut corner - see this build's own final report): the
