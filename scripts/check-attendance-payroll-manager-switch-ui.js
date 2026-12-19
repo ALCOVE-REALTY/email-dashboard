@@ -105,7 +105,7 @@ function startServer() {
     if (rel === '/demo-engine.js' || rel === '/demo.css' || rel === '/ess-theme.css' || rel === '/manager-panel.css') {
       const file = path.join(ROOT, rel.slice(1));
       const ct = rel.endsWith('.css') ? 'text/css' : 'application/javascript';
-      res.setHeader('Content-Type', ct);
+      res.setHeader('Content-Type', ct + '; charset=utf-8');
       res.end(fs.readFileSync(file, 'utf8'));
       return;
     }
@@ -130,7 +130,7 @@ function startServer() {
       <script src="/demo-engine.js"></script>
       </body></html>`;
     const html = basePath.withBasePath(rawHtml, BASE);
-    res.setHeader('Content-Type', 'text/html');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(html);
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
