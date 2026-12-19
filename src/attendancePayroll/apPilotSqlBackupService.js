@@ -58,7 +58,13 @@ function assertPilotContext() {
 const NORMALIZED_TABLES = [
   'punches', 'leave_requests', 'leave_request_trail', 'outdoor_requests',
   'holidays', 'audit', 'daily_attendance', 'comp_off',
-  'device_bindings', 'device_owners', 'face_registrations'
+  'device_bindings', 'device_owners', 'face_registrations',
+  // Owner-approved additions (2026-12, ess-one-app + push-notifications
+  // merge) - same defensive tableMissing handling above applies: each
+  // starts out missing in pilot_ap_ until its own setup script is run
+  // there (a separate, explicitly-approved step), and is picked up
+  // automatically the moment it's created, with no further change here.
+  'profile_photos', 'push_subscriptions'
 ];
 
 async function selectAllOrMissing(pool, baseName) {

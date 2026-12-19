@@ -118,7 +118,7 @@ async function main() {
       });
       await checkAsync('A7 item 6 - every normalized table is attempted and reported, a genuinely missing pilot_ap_ table never crashes the backup', async () => {
         const backup = await svc.exportPilotTables();
-        const NORMALIZED = ['punches', 'leave_requests', 'leave_request_trail', 'outdoor_requests', 'holidays', 'audit', 'daily_attendance', 'comp_off', 'device_bindings', 'device_owners', 'face_registrations'];
+        const NORMALIZED = ['punches', 'leave_requests', 'leave_request_trail', 'outdoor_requests', 'holidays', 'audit', 'daily_attendance', 'comp_off', 'device_bindings', 'device_owners', 'face_registrations', 'profile_photos', 'push_subscriptions'];
         return NORMALIZED.every((name) =>
           Array.isArray(backup.normalized[name]) && backup.normalized[name].length === 0 &&
           backup.summary[name] && backup.summary[name].tableMissing === true && backup.summary[name].count === 0
@@ -259,6 +259,48 @@ async function main() {
       restoreRealPool();
       restoreRealDrive();
     }
+  }));
+
+  console.log('='.repeat(70));
+  console.log('profile_photos/push_subscriptions (Owner-approved additions, 2026-12) - real rows captured + a full backup-restore round trip');
+  console.log('='.repeat(70));
+  const FAKE_PHOTO_ROWS = [{ emp_code: 'AR000356', photo: Buffer.from('fake-jpeg-bytes'), mime: 'image/jpeg', updated_at: new Date() }];
+  const FAKE_PUSH_ROWS = [{ id: 1, emp_code: 'AR000356', endpoint: 'https://fcm.example/fake-endpoint', endpoint_hash: 'deadbeef', p256dh: 'p', auth: 'a', enabled: 1, prefs: '{}' }];
+  function installFakePoolWithNewTables() {
+    apSqlClient.getPool = () => ({
+      query: async (sql) => {
+        queriesSeen.push(sql);
+        if (sql.includes('pilot_ap_kv')) return [FAKE_KV_ROWS];
+        if (sql.includes('pilot_ap_sets')) return [FAKE_SET_ROWS];
+        if (sql.includes('pilot_ap_profile_photos')) return [FAKE_PHOTO_ROWS];
+        if (sql.includes('pilot_ap_push_subscriptions')) return [FAKE_PUSH_ROWS];
+        if (/^SELECT \* FROM pilot_ap_/.test(sql)) throw fakeNoSuchTableError(sql);
+        throw new Error('fake pool: unexpected query ' + sql);
+      }
+    });
+  }
+  await withEnv('AP_PILOT_MODE', '1', () => withEnv('AP_DB_TABLE_PREFIX', 'pilot_ap_', async () => {
+    installFakePoolWithNewTables();
+    installFakeDrive();
+    try {
+      let exportedFileId = null;
+      await checkAsync('exportPilotTables captures real rows for both new tables once they exist (not tableMissing)', async () => {
+        const backup = await svc.exportPilotTables();
+        return backup.normalized.profile_photos.length === 1 && backup.normalized.profile_photos[0].emp_code === 'AR000356' &&
+          backup.summary.profile_photos.tableMissing === false && backup.summary.profile_photos.count === 1 &&
+          backup.normalized.push_subscriptions.length === 1 && backup.normalized.push_subscriptions[0].endpoint_hash === 'deadbeef' &&
+          backup.summary.push_subscriptions.tableMissing === false && backup.summary.push_subscriptions.count === 1;
+      });
+      await checkAsync('BACKUP-RESTORE round trip: runBackupNow uploads a JSON file to (fake) Drive, reading it back yields the SAME real rows for both new tables', async () => {
+        const result = await svc.runBackupNow();
+        exportedFileId = result.driveFileId;
+        const file = driveFiles.find((f) => f.id === exportedFileId);
+        if (!file) return false;
+        const restored = JSON.parse(file.content);
+        return restored.normalized.profile_photos.length === 1 && restored.normalized.profile_photos[0].emp_code === 'AR000356' &&
+          restored.normalized.push_subscriptions.length === 1 && restored.normalized.push_subscriptions[0].endpoint_hash === 'deadbeef';
+      });
+    } finally { restoreRealPool(); restoreRealDrive(); }
   }));
 
   console.log('='.repeat(70));
