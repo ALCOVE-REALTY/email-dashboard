@@ -198,8 +198,22 @@ async function main() {
     // already be visible at that very first captured instant.
     const fabEarly = fabFrames.filter((f) => f.i === 0 && parseFloat(f.snap.fabOpacity) > 0.05);
     check('forward transition: the "+" FAB is not visible at the instant verify succeeds (still part of the login screen at that point)', fabEarly.length === 0);
-    const fabLate = fabFrames.filter((f) => f.i >= Math.floor(forwardFrames.length * 0.8) && parseFloat(f.snap.fabOpacity) > 0.5);
-    check('forward transition: the "+" FAB (bottom nav) is visible by the end of the captured window', fabLate.length > 0);
+    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2) - FIX: this used
+    // to check the GHOST's own fab opacity at the literal end of the
+    // capture window, which (before this round's own markHomeReady() fix)
+    // happened to stay stuck at 1 forever - a real bug (the ghost was
+    // permanently layered over the real iframe, never actually crossfading
+    // away), not intended behaviour this test should have locked in. Now
+    // that markHomeReady() correctly clears the inline style/animation
+    // overrides so the `.home.ready .axghost-bnav{opacity:0}` CSS rule can
+    // actually apply, the ghost fab visibly fades OUT once Home is ready
+    // (replaced by the real iframe's own content) - so the right place to
+    // assert "the ghost fab was visible" is during the stagger, i.e. the
+    // last frame BEFORE `.ready`, not the end of the whole window.
+    const fabBeforeReady = fabFrames.filter((f) => f.snap && !f.snap.homeReady && parseFloat(f.snap.fabOpacity) > 0.5);
+    check('forward transition: the "+" FAB (ghost bottom nav) becomes visible during the stagger, before Home is marked ready', fabBeforeReady.length > 0);
+    const fabAfterReady = fabFrames.filter((f) => f.snap && f.snap.homeReady);
+    check('forward transition: the ghost fab actually crossfades away once Home is marked ready (never stuck visible on top of the real iframe)', fabAfterReady.length === 0 || fabAfterReady.every((f) => parseFloat(f.snap.fabOpacity) < 0.5));
     console.log('  forward frames saved to', FRAMES_DIR, '(prefix "forward-")');
 
     await context.close(); // flushes the recorded video to VIDEO_DIR
@@ -268,7 +282,18 @@ async function main() {
     console.log('  measured: reopen (existing session) -> Home ready in', reopenMs, 'ms (parent-shell overhead only - this mock has no real IndexedDB engine-bundle cache behind it, see check-attendx-ess-one-app-cache-ui.js for that measurement)');
     check('reopen: no login screen flash - straight to Home, same page (stays on /attendx)', new URL(page3.url()).pathname.endsWith('/attendx'));
     check('reopen: no JS error', pageErrors3.length === 0);
-    check('reopen: no animation classes/timers left running (instant path, no ghost stagger)', await page3.evaluate(() => { const g = document.getElementById('axHomeGhost'); return g ? parseFloat(getComputedStyle(g).opacity) >= 0.99 : true; }));
+    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2) - FIX: this used
+    // to assert the ghost STAYS at opacity>=0.99 once "ready" - that was
+    // actually locking in a real bug (the instant path set the ghost's
+    // opacity via an inline style, which outranked the `.home.ready
+    // .axhome-ghost{opacity:0}` CSS rule, so it could never actually
+    // crossfade away - permanently layered over the real iframe).
+    // markHomeReady() now explicitly clears that inline override (and any
+    // lingering Web Animations API fill) once ready, so the correct,
+    // intended behaviour is the opposite: the ghost DOES crossfade to
+    // invisible once ready, on every path including this instant one.
+    await page3.waitForTimeout(300); // longer than the crossfade's own .22s CSS transition (attendx-login.css's `.home.ready .axhome-ghost{transition:opacity .22s}`) - this checks the SETTLED end state, not mid-fade
+    check('reopen: the ghost actually crossfades to invisible once ready (never stuck visible on top of the real iframe - see this round\'s own markHomeReady() fix)', await page3.evaluate(() => { const g = document.getElementById('axHomeGhost'); return g ? parseFloat(getComputedStyle(g).opacity) < 0.05 : true; }));
     await context3.close();
 
     console.log('='.repeat(70));

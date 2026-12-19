@@ -364,6 +364,36 @@
     if (!home || home.classList.contains('ready')) return;
     clearTimeout(homeReadyTimer);
     clearGhostTimers();
+    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 3+5) - BUG
+    // FOUND BY THIS ROUND'S OWN test suite (check-attendx-ess-pwa-polish-
+    // ui.js), TWO WAYS:
+    //   1. The instant-reopen path (goHome({instant:true}), below) and the
+    //      reduced-motion branch of playForwardTransition both set
+    //      `ghost.style.opacity='1'` etc as INLINE styles, to show the
+    //      ghost's final state with no animation.
+    //   2. playForwardTransition's own ghost-card stagger animates them
+    //      with the Web Animations API using `fill:'forwards'`, which
+    //      ALSO persists that end-state indefinitely (until cancelled).
+    // Both outrank the class-based CSS rule right below (`.home.ready
+    // .axhome-ghost,.home.ready .axghost-bnav{opacity:0}`), so once
+    // `.ready` was added, that rule could never actually take visible
+    // effect on ANY path - the grey-square ghost stayed permanently
+    // visible, layered ON TOP of the real iframe (it has an explicit
+    // z-index, the iframe does not), forever. This is very likely THE
+    // root cause of the Owner's "grey nav box never goes away" complaint.
+    // Fix: explicitly clear every inline override AND cancel every
+    // lingering animation on these elements, right here, so the CSS
+    // crossfade below can actually run on every path that reaches this
+    // function.
+    [$('axHomeGhost'), $('axGhostBnav'), $('axHdrMeta')].forEach((el) => {
+      if (!el) return;
+      el.style.opacity = ''; el.style.transform = ''; el.style.transition = '';
+      el.getAnimations().forEach((a) => a.cancel());
+    });
+    document.querySelectorAll('#axHomeGhost .axghost-card').forEach((c) => {
+      c.style.opacity = ''; c.style.transform = '';
+      c.getAnimations().forEach((a) => a.cancel());
+    });
     home.classList.add('ready'); // CSS fades #axHomeGhost/#axGhostBnav out, iframe in - see attendx-login.css
     updateOfflineBanner();
     broadcastInstallAvailability(); // tell the freshly-ready iframe the current install-prompt state right away (item 6)
