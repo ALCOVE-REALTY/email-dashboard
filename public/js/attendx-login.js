@@ -299,6 +299,41 @@
     clearTimeout(homeReadyTimer);
     home.classList.add('ready');
   }
+  // AttendX Web Push PWA (2026-12, feature/push-notifications) - a tapped
+  // notification's own target screen, relayed into Home's iframe once it
+  // is actually ready (never before - posting into a not-yet-loaded
+  // iframe's contentWindow is silently dropped). Two sources, same
+  // target shape ({screen, meta}):
+  //   1. The app was ALREADY open - sw.js's own notificationclick handler
+  //      found this exact top-level tab and called client.postMessage(),
+  //      delivered here via navigator.serviceWorker's own 'message' event
+  //      (NOT window.addEventListener('message') - a page receives a SW's
+  //      client.postMessage() through navigator.serviceWorker itself).
+  //   2. The app was closed - sw.js called clients.openWindow() on a URL
+  //      carrying ?pushScreen=&pushMeta= (see pushService.buildPayload) -
+  //      read off location.search once, below, at page load.
+  let pendingPushNavigate = null;
+  try {
+    const params = new URLSearchParams(location.search);
+    const screen = params.get('pushScreen');
+    if (screen) {
+      let meta = {};
+      try { meta = JSON.parse(params.get('pushMeta') || '{}'); } catch (err) { meta = {}; }
+      pendingPushNavigate = { screen, meta };
+    }
+  } catch (err) { /* no URLSearchParams support - push deep-link silently skipped, app still opens normally */ }
+  function flushPendingPushNavigate() {
+    if (!pendingPushNavigate || !homeFrame) return;
+    try { homeFrame.contentWindow.postMessage({ type: 'ap-push-navigate', screen: pendingPushNavigate.screen, meta: pendingPushNavigate.meta }, location.origin); } catch (err) { /* ignore */ }
+    pendingPushNavigate = null;
+  }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (!event.data || event.data.type !== 'ap-push-navigate') return;
+      pendingPushNavigate = { screen: event.data.screen, meta: event.data.meta || {} };
+      flushPendingPushNavigate();
+    });
+  }
   // Home's own iframe navigating itself BACK to the sign-in route (its
   // existing essLogout()/401-device-reset handlers already do a plain
   // `location.href='/attendx...'` from inside that iframe, completely
@@ -309,6 +344,7 @@
   function onHomeFrameLoad() {
     if (!homeFrame) return;
     markHomeReady(); // the very first load already means Home rendered
+    flushPendingPushNavigate();
     let path = null;
     try { path = homeFrame.contentWindow.location.pathname; } catch (err) { return; }
     if (path && path.endsWith('/attendx')) returnToSignIn();

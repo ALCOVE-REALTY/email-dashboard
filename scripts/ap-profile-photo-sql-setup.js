@@ -97,4 +97,12 @@ async function main() {
   console.log('Done - ' + photosTable + ' ready under prefix "' + prefix + '". Safe to re-run any time.');
 }
 
-main().catch((err) => { console.error('Unexpected error:', err); process.exitCode = 1; });
+// Never exited on its own after success - mysql2's connection pool keeps
+// an open TCP handle alive indefinitely (no pool.end() call), so Node's
+// event loop never drains and the process hangs forever after printing
+// "Done" until killed by hand (same gap found and fixed in
+// ap-push-sql-setup.js, 2026-12). Fixed unconditionally regardless of
+// success/failure.
+main()
+  .catch((err) => { console.error('Unexpected error:', err); process.exitCode = 1; })
+  .finally(() => process.exit(process.exitCode || 0));

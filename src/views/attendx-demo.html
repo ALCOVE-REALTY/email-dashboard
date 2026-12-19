@@ -74,6 +74,16 @@
         var w = document.createElement('script');
         w.src = BASE + '/api/attendx/bridge-write.js';
         document.body.appendChild(w);
+        // AttendX Web Push PWA (2026-12, feature/push-notifications) - its
+        // own separate module, loaded the SAME way (after demo-engine.js
+        // has run, so S/APP/ME/go/setRole/moreSheet/render all already
+        // exist as plain globals it reads/calls, never redeclares). A
+        // static asset, not part of the templated bridge - served as a
+        // plain public file, no auth/versioning needed beyond the normal
+        // static-asset cache headers.
+        var p = document.createElement('script');
+        p.src = BASE + '/attendx-demo/push-client.js?v=1';
+        document.body.appendChild(p);
       };
       document.body.appendChild(s);
     })();

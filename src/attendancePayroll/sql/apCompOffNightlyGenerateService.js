@@ -52,6 +52,19 @@ async function nightlyGenerateCredits(now) {
       if (!d || !(d.co > 0)) continue;
       await apCompOffSqlService.generateCredit({ empCode, date: d.date, days: d.co, why: d.coWhy, coWfhRequestId: d.coWfh }, 'co-nightly-sweep');
       results.creditsGenerated++;
+      // Push notification hooks (2026-12, feature/push-notifications) -
+      // fire-and-forget, own separate module (pushService.js), never able
+      // to fail this sweep. Two distinct notifications for the SAME
+      // credit: the employee always gets a "credited" heads-up; the
+      // employee's OWN manager additionally gets a "new request" heads-up
+      // ONLY when this credit still needs a real HOD decision (a
+      // WFH-sourced credit is auto-approved a few lines below and never
+      // sits in anyone's approval queue, so there is nothing for a manager
+      // to be notified about there).
+      require('../pushService').notifyCompOffCredited({ empCode, date: d.date, days: d.co }).catch(() => {});
+      if (!d.coWfh) {
+        require('../pushService').notifyNewRequest({ empCode, type: 'CO', from: d.date, to: d.date }).catch(() => {});
+      }
       if (d.coWfh) {
         const wf = await leaveRequestService.getRecord(d.coWfh).catch(() => null);
         const approvedEntry = wf && (wf.trail || []).slice().reverse().find((t) => t.s === 'Approved');

@@ -8,6 +8,15 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="AttendX" />
+  <!-- AttendX Web Push PWA (2026-12, feature/push-notifications) - the
+       installable-PWA manifest. Served dynamically (not a static file) so
+       its start_url/scope/icon URLs are base-path aware per request - see
+       server.js's own /attendx-manifest.webmanifest route and
+       pushService.buildWebManifest(). href is root-absolute, so
+       basePath.js's own prefixAttributes already rewrites it under a
+       platform base-path prefix, same as every other asset URL on this
+       page. -->
+  <link rel="manifest" href="/attendx-manifest.webmanifest" />
   <link rel="preload" href="/fonts/inter/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/img/alcove-logo-transparent.png" as="image" />
   <link rel="stylesheet" href="/css/attendx.css?v=2" />

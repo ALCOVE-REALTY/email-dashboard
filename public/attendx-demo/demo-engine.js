@@ -1013,6 +1013,28 @@ function allReq(){return [...LEAVES.map(l=>({k:'L',id:l.id,type:l.type==='WFH'?'
 function repReq(){return [...allReq(),
  ...ODR.map(r=>({k:'O',id:r.id,type:'ODApply',label:'Outdoor Duty · '+r.duty,emp:r.emp,date:r.from,to:r.to,days:Math.round((pd(r.to)-pd(r.from))/864e5)+1,status:r.status,reason:r.place+' — '+r.reason+(r.status==='Approved'&&(r.apFrom!==r.from||r.apTo!==r.to)?` (approved ${fd(r.apFrom)} – ${fd(r.apTo)})`:'')+(r.remark?' · HR: '+r.remark:''),applied:(r.reqOn||'').slice(0,10),trail:[tr('Requested',emp(r.emp).name,fd((r.reqOn||'').slice(0,10)))].concat(r.by?[tr(r.status,r.by,fd(r.on))]:[]),obj:r}))
  ]}
+// AttendX Web Push PWA deep-link (2026-12, Owner review fix) - "Request
+// decided" notifications used to just land on the generic My Requests
+// list (go('leave')); the Owner wants the tap to open THAT SPECIFIC
+// request's own detail instead. Reuses mList()'s existing per-request
+// card markup (the SAME rendering "My leave & WFH history" already shows
+// for every request) inside the existing modal sheet (openM/closeM) -
+// never a new, bespoke detail view. meta.id is the real request id (see
+// pushService.notifyRequestDecided's own `id` field, added alongside this
+// fix) - a comp-off CREDIT decision (the OT auto-credit ledger, decided
+// via a separate empCode+date route, never a LEAVES row) carries no `id`
+// and falls back to the plain list exactly as before this fix (that
+// ledger row is already fully visible inline on the SAME "My leave & WFH
+// history" card, nothing hidden behind a further click there either).
+function openPushRequestDetail(meta) {
+  meta = meta || {};
+  go('leave');
+  if (meta.id == null) return;
+  const k = meta.type === 'OUTDOOR' ? 'O' : 'L';
+  const match = repReq().find((r) => r.k === k && r.emp === ME && String(r.id) === String(meta.id));
+  if (!match) return;
+  openM(mList([match]));
+}
 const reqChip=s=>`<span class="c ${s==='Approved'?'ok':s==='Rejected'?'bad':s==='Cancelled'?'grey':s==='Forwarded'?'info':s==='Review'?'pur':'warn'}">${s}</span>`;
 const trailH=t=>t&&t.length?`<div class="trail">${t.map(x=>`<span>${x.s} · ${x.by} · ${x.t}</span>`).join(' → ')}</div>`:'';
 function act(k,id,st){const o=LEAVES.find(x=>String(x.id)===String(id));if(!o)return;const by=uname();
@@ -1269,7 +1291,16 @@ function essMore(){const e=emp(ME),a=asgOf(ME),w=wkShift(ME);const kv=(k,v)=>`<s
  const avB=POLICY.photoEnabled?`<div class="av lg" style="cursor:pointer;position:relative" onclick="essPhotoSheet()">${avatarInnerHTML(e.id,e.name)}<span style="position:absolute;right:-2px;bottom:-2px;background:var(--gold);color:var(--navy);border-radius:50%;width:18px;height:18px;display:grid;place-items:center;font-size:10px;border:2px solid var(--card)">✎</span></div>`:`<div class="av lg">${ini(e.name)}</div>`;
  openM(`<div class="row" style="flex-wrap:nowrap;margin-bottom:12px">${avB}<div style="flex:1;min-width:0"><b>${e.name}</b><div class="muted" style="font-size:12px">${e.desig}</div><div class="muted" style="font-size:11.5px">${roleLine()}</div></div></div>
  <div class="kv">${kv('Employee ID',e.id)}${kv('Department',e.dept)}${kv('Company',e.co)}${kv('Work location',e.site)}${kv('Shift',GRP[a.grp].name+' · '+w.code+' ('+w.s+'–'+w.e+')')}${kv('Approver',approverOf(ME))}${kv('Face attendance',FACES[ME]&&!FACES[ME].demo?'Registered · '+fdy(FACES[ME].on):FACES[ME]?'Demo sample — ask HR to register':'Not registered — ask HR')}${kv('Date of joining',fdy(e.doj))}</div>
- <div class="row mt" style="justify-content:space-between"><button class="btn sm" onclick="closeM();go('org')">Reporting line</button>${essProfileAuthBtn()}</div>`)}
+ <div class="row mt" style="justify-content:space-between"><button class="btn sm" onclick="closeM();go('org')">Reporting line</button>${essProfileAuthBtn()}</div>
+ <div id="axPushMoreSlot"></div>`);
+ // AttendX Web Push PWA (2026-12, feature/push-notifications) - a single,
+ // tiny additive hook (never a function-body edit elsewhere) - the real
+ // Notifications toggle markup (employee "Request updates" / manager
+ // "New requests" + "Daily team summary", per device) is built entirely
+ // by push-client.js's own renderMoreSlot(), targeting the
+ // #axPushMoreSlot placeholder right above. Guarded exactly like the
+ // render() hook above.
+ if(window.ApPush&&window.ApPush.renderMoreSlot)try{window.ApPush.renderMoreSlot()}catch(_){}}
 function mList(arr){return arr.map(r=>`<div class="rqc"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-size:13px">${r.label}</b>${reqChip(r.status)}</div><div class="muted" style="font-size:12px">${fd(r.date)}${r.to&&r.to!==r.date?' – '+fd(r.to):''} · ${r.days} day(s) · ${r.reason}</div>${trailH(r.trail)}${r.status==='Pending'?`<div class="row mt" style="margin-top:8px"><button class="btn sm no" onclick="cancelReq('${r.k}','${r.id}')">Cancel</button></div>`:r.status==='Review'?`<div class="row" style="margin-top:8px"><button class="btn sm" onclick="resubmit('${r.k}','${r.id}')">Resubmit</button></div>`:''}</div>`).join('')||'<div class="muted">No requests yet</div>'}
 // ESS LIVE POLISH item 7 (2026-12) - I() grew an optional trailing onclick
 // (every existing call site keeps calling it with just 5 args, so this is
@@ -2426,7 +2457,17 @@ function render(){
  // (once one is set) instead of initials, ESS only; console is unchanged.
  $('#uav').innerHTML=APP==='ess'?avatarInnerHTML(ME,nm):ini(nm);
  $('#view').innerHTML=noAcc?V.noaccess():(APP==='ess'&&['attendance','card','analytics','payslip','leave','reportees'].includes(S.view)?cycleBar():'')+V[S.view]();if(S.view==='leave')lvPrev();if(S.view==='access'&&$('#oprev'))odaPrev();
- const bn=APP==='console'?BN.hr.filter(x=>!x||x[0]==='more'||canSee(x[0])):BN[S.role];$('#bnav').innerHTML=noAcc?'':bn.map(x=>x?`<a data-v="${x[0]}" class="${S.view===x[0]||(x[0]==='more'&&!bn.some(y=>y&&y[0]===S.view))?'on':''}" onclick="${x[0]==='more'?'moreSheet()':`go('${x[0]}')`}"><i>${x[1]}</i>${x[2]}${x[0]==='team'&&pend?`<span class="bd">${pend}</span>`:''}${APP==='console'?(n=>n?`<span class="bd">${n}</span>`:'')(badgeN(x[0])):''}</a>`:`<div class="fabw"><button class="fab" onclick="${APP==='console'?'hrQuickSheet()':'applySheet()'}" aria-label="Actions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>`).join('')}
+ const bn=APP==='console'?BN.hr.filter(x=>!x||x[0]==='more'||canSee(x[0])):BN[S.role];$('#bnav').innerHTML=noAcc?'':bn.map(x=>x?`<a data-v="${x[0]}" class="${S.view===x[0]||(x[0]==='more'&&!bn.some(y=>y&&y[0]===S.view))?'on':''}" onclick="${x[0]==='more'?'moreSheet()':`go('${x[0]}')`}"><i>${x[1]}</i>${x[2]}${x[0]==='team'&&pend?`<span class="bd">${pend}</span>`:''}${APP==='console'?(n=>n?`<span class="bd">${n}</span>`:'')(badgeN(x[0])):''}</a>`:`<div class="fabw"><button class="fab" onclick="${APP==='console'?'hrQuickSheet()':'applySheet()'}" aria-label="Actions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>`).join('');
+ // AttendX Web Push PWA (2026-12, feature/push-notifications) - a single,
+ // tiny additive hook INSIDE render() itself (never a change to any
+ // existing line above - push-client.js, its own separate file loaded
+ // after this engine script, owns everything about what happens here).
+ // Must be inside the function body (not after its closing brace) so it
+ // actually re-runs every time render() is called again, not just once at
+ // initial script load - caught by this round's own Playwright suite
+ // (check-attendx-push-ui.js), which failed until this was fixed.
+ if(window.ApPush&&window.ApPush.onRender)try{window.ApPush.onRender()}catch(_){}
+}
 /* ESS LIVE POLISH item 5 (2026-12) - bottom-nav icon size reverted to the
    ORIGINAL 22x22 (all four, including Home - its own separate smaller size
    is removed too) from before commit 68a2a54 shrank them to 19/20/20/20,

@@ -212,6 +212,30 @@ app.get('/attendx', (req, res) => {
   sendNoStore(res, path.join(__dirname, 'src', 'views', 'attendx-login-shell.html'));
 });
 
+// AttendX Web Push PWA (2026-12, feature/push-notifications) - manifest +
+// service worker, served as TOP-LEVEL siblings of /attendx (never nested
+// under /api/attendx, which is attendxRoutes.js's own mount point) so each
+// gets the broadest default service-worker scope ('/') without needing a
+// Service-Worker-Allowed header - push-client.js still only ever REQUESTS
+// the narrow scope it actually needs (basePath + '/attendx', matching
+// start_url/scope below exactly), this placement just avoids a
+// scope-registration error given sw.js's own file location. Static JSON/JS
+// content, computed per-request for the manifest (basePathFor(req) -
+// every field is base-path aware, same convention as every other HTML
+// page this app serves - see basePath.js's own header) - sw.js itself
+// needs no per-request templating (see that file's own header for why).
+const attendancePayrollPushService = require('./src/attendancePayroll/pushService');
+app.get('/attendx-manifest.webmanifest', (req, res) => {
+  res.set('Content-Type', 'application/manifest+json; charset=utf-8');
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json(attendancePayrollPushService.buildWebManifest(basePath.basePathFor(req)));
+});
+app.get('/attendx-push-sw.js', (req, res) => {
+  res.set('Content-Type', 'application/javascript; charset=utf-8');
+  res.set('Cache-Control', 'no-cache'); // service workers should be re-checked often, never aggressively cached
+  res.sendFile(path.join(__dirname, 'public', 'attendx-demo', 'sw.js'));
+});
+
 app.get('/workforce.html', hrAuth.requireInterviewPanelAccess, (req, res) => {
   const isScopedInterviewPanel = req.hrUser && req.hrUser.scope === 'interviewPanel';
   const isMobileDevice = MOBILE_USER_AGENT.test(req.headers['user-agent'] || '');

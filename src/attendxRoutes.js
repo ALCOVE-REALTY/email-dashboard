@@ -21,6 +21,10 @@ const apHolidaysService = require('./attendancePayroll/apHolidaysService');
 const apBridgeService = require('./attendancePayroll/apBridgeService');
 const hodService = require('./attendancePayroll/hodService');
 const attemptNonceService = require('./attendancePayroll/attemptNonceService');
+// AttendX Web Push PWA (2026-12, feature/push-notifications) - its own
+// standalone module (pushService.js), never piled into any existing
+// service file - see that file's own header.
+const pushService = require('./attendancePayroll/pushService');
 const fs = require('fs');
 const path = require('path');
 const basePath = require('./basePath');
@@ -575,6 +579,13 @@ router.post('/leave-requests', employeeAuthService.requireEmployeeAuth, async (r
   const { type, session, from, to, reason, workPlan } = req.body || {};
   const result = await leaveRequestService.createRequest({ empCode: req.apEmployee.empCode, type, session, from, to, reason, workPlan, by: req.apEmployee.empCode });
   if (!result.ok) return res.status(400).json(result);
+  // Push notification hook (2026-12, feature/push-notifications) - fire-
+  // and-forget, never awaited into the response and never able to fail
+  // this request (pushService.notifyNewRequest already resolves the real
+  // approver itself and no-ops if the feature is off - see that file).
+  pushService.notifyNewRequest({ empCode: req.apEmployee.empCode, type, from, to }).catch((err) => {
+    console.error('[attendance-payroll] push notifyNewRequest (leave) failed', err && err.message);
+  });
   res.json(result);
 });
 // Demo's own live preview (lvPrev/lvCalc/lvCheck) BEFORE the form is
@@ -622,6 +633,11 @@ router.post('/outdoor-requests', employeeAuthService.requireEmployeeAuth, async 
   const { from, to, duty, place, reason } = req.body || {};
   const result = await outdoorRequestService.createRequest({ empCode: req.apEmployee.empCode, from, to, duty, place, reason, by: req.apEmployee.empCode });
   if (!result.ok) return res.status(400).json(result);
+  // Push notification hook (2026-12, feature/push-notifications) - see the
+  // same hook on POST /leave-requests above for the full reasoning.
+  pushService.notifyNewRequest({ empCode: req.apEmployee.empCode, type: 'OUTDOOR', from, to }).catch((err) => {
+    console.error('[attendance-payroll] push notifyNewRequest (outdoor) failed', err && err.message);
+  });
   res.json(result);
 });
 
@@ -687,6 +703,14 @@ router.post('/manager/leave-requests/:id/decide', employeeAuthService.requireEmp
   if (eff.empCode !== me) return res.status(403).json({ ok: false, error: 'You are not the approver for this request.' });
   const result = await leaveRequestService.decideRequest(req.params.id, decision, me);
   if (!result.ok) return res.status(400).json(result);
+  // Push notification hook (2026-12, feature/push-notifications) - `record`
+  // above is the PRE-decision record (type/from/to), fetched before the
+  // decision call; using it here rather than result's own updated record
+  // is deliberate (decideRequest's own return shape isn't guaranteed to
+  // carry every display field this notification needs).
+  pushService.notifyRequestDecided({ empCode: record.empCode, type: record.type, from: record.from, to: record.to, decision, id: record.id }).catch((err) => {
+    console.error('[attendance-payroll] push notifyRequestDecided (leave) failed', err && err.message);
+  });
   res.json(result);
 });
 
@@ -700,6 +724,11 @@ router.post('/manager/outdoor-requests/:id/decide', employeeAuthService.requireE
   if (eff.empCode !== me) return res.status(403).json({ ok: false, error: 'You are not the approver for this request.' });
   const result = await outdoorRequestService.decideRequest(req.params.id, decision, { approvedFrom, approvedTo, remark, by: me });
   if (!result.ok) return res.status(400).json(result);
+  // Push notification hook (2026-12, feature/push-notifications) - see the
+  // same hook on POST /manager/leave-requests/:id/decide above.
+  pushService.notifyRequestDecided({ empCode: record.empCode, type: 'OUTDOOR', from: record.from, to: record.to, decision, id: record.id }).catch((err) => {
+    console.error('[attendance-payroll] push notifyRequestDecided (outdoor) failed', err && err.message);
+  });
   res.json(result);
 });
 
@@ -712,6 +741,13 @@ router.post('/manager/comp-off/:empCode/:date/decide', employeeAuthService.requi
   if (eff.empCode !== me) return res.status(403).json({ ok: false, error: 'You are not the approver for this request.' });
   const result = await coLedgerService.decideCoCredit(target, req.params.date, decision, me);
   if (!result.ok) return res.status(400).json(result);
+  // Push notification hook (2026-12, feature/push-notifications) - see the
+  // same hook on POST /manager/leave-requests/:id/decide above. Comp-off
+  // has no from/to range (a single date) - from===to is handled by
+  // notifyRequestDecided's own formatDateRange (collapses to one date).
+  pushService.notifyRequestDecided({ empCode: target, type: 'CO', from: req.params.date, to: req.params.date, decision }).catch((err) => {
+    console.error('[attendance-payroll] push notifyRequestDecided (comp-off) failed', err && err.message);
+  });
   res.json(result);
 });
 
@@ -741,6 +777,69 @@ router.get('/payslip', employeeAuthService.requireEmployeeAuth, async (req, res)
   } catch (err) {
     res.status(400).json({ ok: false, error: 'Could not compute your payslip for this cycle.' });
   }
+});
+
+// ---------------- Web Push PWA (2026-12, feature/push-notifications) -
+// subscribe/unsubscribe/prefs are per-DEVICE (the endpoint IS the device
+// identity - see pushService.js/apPushSqlService.js's own comments), never
+// per-account. The public VAPID key is not a secret (see
+// pushService.getVapidPublicKey's own comment) but is still only ever
+// served to an authenticated employee, same posture as every other route
+// in this file. ----------------
+router.get('/push/vapid-public-key', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  res.json({
+    ok: true,
+    enabled: pushService.isPushFeatureEnabled(),
+    publicKey: pushService.getVapidPublicKey(),
+    // Server-authoritative (never a client-side empCode guess) - gates
+    // whether push-client.js even RENDERS the "Send test notification"
+    // button in More. Owner review fix (2026-12): this VISIBILITY gate is
+    // now the real WI Owner ONLY (sectionAccessService's own isOwnerEmail,
+    // via pushService.canSeeTestNotificationButton) - a pilot-listed
+    // employee no longer sees this button at all. The /push/test route
+    // itself still independently re-checks pushService.canSendTestNotification
+    // (Owner OR pilot, deliberately UNCHANGED - see that function's own
+    // comment), so this field really is UI-visibility-only.
+    canSendTest: await pushService.canSeeTestNotificationButton(req.apEmployee.empCode)
+  });
+});
+router.post('/push/subscribe', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const { endpoint, keys, prefs } = req.body || {};
+  const p256dh = keys && keys.p256dh;
+  const auth = keys && keys.auth;
+  const result = await pushService.subscribe({
+    empCode: req.apEmployee.empCode, endpoint, p256dh, auth,
+    userAgent: req.headers['user-agent'], prefs
+  });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+router.post('/push/unsubscribe', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const { endpoint } = req.body || {};
+  const result = await pushService.unsubscribe({ endpoint });
+  res.json(result);
+});
+router.post('/push/prefs', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const { endpoint, prefs } = req.body || {};
+  const result = await pushService.updatePrefs({ empCode: req.apEmployee.empCode, endpoint, prefs });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+// Real send, gated behind the Owner's/pilot's own explicit tap each time
+// (direct instruction) - never automatic, and only ever to the CALLER's
+// own subscriptions (never an arbitrary empCode from the client).
+router.post('/push/test', employeeAuthService.requireEmployeeAuth, async (req, res) => {
+  const me = req.apEmployee.empCode;
+  if (!pushService.canSendTestNotification(me)) return res.status(403).json({ ok: false, error: 'Test notifications are owner/pilot-only.' });
+  const payload = pushService.buildPayload({
+    title: 'AttendX test notification',
+    body: 'If you can see this, push notifications are working on this device.',
+    tag: 'ap-push-test-' + me,
+    url: '/attendx',
+    screen: 'my-requests'
+  });
+  const result = await pushService.sendToEmployee(me, payload, 'requestUpdates');
+  res.json(result);
 });
 
 module.exports = router;
