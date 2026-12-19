@@ -172,3 +172,69 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 @media (prefers-reduced-motion:reduce){
  #axLoginView *,#axLoginView *::before,#axLoginView *::after{animation:none!important;transition:none!important}
 }
+
+/* ======================================================================
+   LOGIN -> HOME VISUAL CONTINUITY (2026-12, direct instruction - the
+   Owner's own precise timeline). Every animation below runs via the Web
+   Animations API (element.animate(), see attendx-login.js's own
+   goHome()/returnToSignIn()) using ONLY transform/opacity (never
+   width/height/top/left - those two "min-height" transitions on .top/.card
+   above are the one pre-existing exception, kept exactly as-is since they
+   already only affect .top/.card's own box, never trigger a reflow of
+   anything outside .phone). The classes below are static END-STATE hooks
+   the JS timeline adds/removes - the actual keyframe easing/duration/delay
+   lives in JS so one shared timeline can be scrubbed, reversed (logout) and
+   captured frame-by-frame by a test, not duplicated across two places.
+   ====================================================================== */
+
+/* Home header position/size target - .top shrinks into this via its own
+   existing min-height transition (now reused for Home too, not just the
+   OTP step) and .brand re-lays-out to a left-aligned compact header row -
+   the FLIP transform on #axlTitle (computed in JS) lands it exactly where
+   this CSS already places it, so once the transform animation ends and is
+   cleared, the title is already in its correct, final, non-transformed
+   position (no snap). */
+#axLoginView .top.toHome{min-height:64px;padding-top:env(safe-area-inset-top);transition-duration:.48s}
+#axLoginView .top.toHome .brand{padding-top:0;display:flex;align-items:center;gap:10px;text-align:left;padding:10px 16px;min-height:44px}
+#axLoginView .top.toHome .logo{display:none} /* the small Alcove mark is dropped at header size - same as Home's own real compact header, which never shows it either */
+#axLoginView .top.toHome .brand h1{margin:0;font-size:17px;line-height:1.1}
+#axLoginView .top.toHome .brand p{display:none}
+#axLoginView .brand p{transition:opacity .18s linear}
+#axLoginView .axhdr-meta{display:flex;align-items:center;gap:8px;margin-left:auto;opacity:0;transform:translateY(4px);pointer-events:none}
+#axLoginView .top.toHome .axhdr-meta{pointer-events:auto}
+#axLoginView .axhdr-av{width:30px;height:30px;border-radius:50%;background:var(--gold);color:var(--navy);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none}
+#axLoginView .axhdr-meta b{font-size:12.5px;font-weight:700;color:#fff;white-space:nowrap}
+
+/* Login card exit (0-200ms: slide down ~28px + fade). */
+#axLoginView .card.axl-exit{pointer-events:none}
+
+/* Home ghost stand-in (see the HTML comment above #axHomeGhost) - built
+   from this app's own real card tokens (border-radius/shadow match .card/
+   .mhero exactly, loaded from demo.css/ess-theme.css) so the handoff to
+   the real iframe content is seamless, never a visibly different shape. */
+#axLoginView .home{overflow:visible}
+#axLoginView .axhome-ghost{position:absolute;left:0;right:0;top:64px;padding:14px 14px 0;display:flex;flex-direction:column;gap:14px;z-index:1}
+#axLoginView .axghost-card{border-radius:20px;opacity:0;transform:translateY(20px);background:#fff;box-shadow:0 2px 10px rgba(15,39,71,.06)}
+#axLoginView .axghost-hero{height:170px;border-radius:22px;background:linear-gradient(160deg,#06294A 0%,#0A3E6E 55%,#0B5591 100%)!important;box-shadow:0 12px 30px rgba(6,41,74,.25)}
+#axLoginView .axghost-qa{height:92px}
+#axLoginView .axghost-cyc{height:76px}
+#axLoginView .axghost-bnav{position:absolute;left:0;right:0;bottom:0;height:60px;background:#fff;border-top:1px solid #E3E8F0;display:flex;align-items:center;justify-content:space-around;opacity:0;transform:translateY(100%);z-index:2}
+#axLoginView .axghost-i{width:22px;height:22px;border-radius:6px;background:#E4E8EF}
+#axLoginView .axghost-fab{width:46px;height:46px;border-radius:50%;background:var(--gold);box-shadow:0 6px 16px rgba(201,162,39,.4);margin-top:-18px}
+#axLoginView .home.ready .axhome-ghost,
+#axLoginView .home.ready .axghost-bnav{opacity:0;pointer-events:none;transition:opacity .22s linear}
+
+/* Offline banner (direct instruction - "Offline — showing last update
+   h:mm"), parent-level so it can show even when the iframe itself can't
+   reach the network at all. */
+#axLoginView .ax-offline-banner{position:absolute;left:10px;right:10px;top:70px;z-index:6;background:#3a2c06;color:#FFE066;font-size:12px;font-weight:600;text-align:center;padding:7px 10px;border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+#axLoginView .ax-offline-banner[hidden]{display:none}
+
+@media (prefers-reduced-motion:reduce){
+  /* Simple fade fallback (direct instruction) - the JS timeline checks
+     prefers-reduced-motion itself and swaps to a single opacity
+     crossfade with no transform/stagger at all; these rules just make
+     sure nothing is ever left mid-transform if JS is still catching up. */
+  #axLoginView .top,#axLoginView .brand,#axLoginView .card,#axLoginView .axhdr-meta,
+  #axLoginView .axghost-card,#axLoginView .axghost-bnav,#axlTitle{transition:opacity .25s linear!important;transform:none!important}
+}

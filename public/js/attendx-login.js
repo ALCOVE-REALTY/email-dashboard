@@ -282,22 +282,52 @@
   // top-level navigation - demo-engine.js/apBridgeService.js are completely
   // unchanged (a direct link/bookmark to /api/attendx/app still works
   // exactly as before, full page and all, as a safety-net fallback path
-  // below). A themed skeleton (real "Alcove AttendX" header + the real
-  // signed-in user's own initials once known via a fast /api/attendx/me
-  // call - never a demo name, never the word "Dashboard") fills the panel
-  // first; the iframe only fades in once Home's own page confirms (via the
-  // browser's own `load` event on the iframe - fires once that whole
-  // document, including its inline bootstrap script's synchronous
-  // demo-engine.js fetch+exec, is done) that it has actually rendered -
-  // never before. A generous timeout falls back to the OLD, always-correct
-  // full navigation so a genuine failure can never leave anyone stuck.
+  // below).
+  //
+  // LOGIN -> HOME VISUAL CONTINUITY (2026-12, direct instruction - the
+  // Owner's own precise timeline, built from this app's OWN existing login
+  // (#axLoginView, attendx-login.css) + Home (ess-theme.css's real `.top`
+  // header gradient/colors - byte-identical to the login hero's own
+  // gradient already, see ess-theme.css's own `--ax-grad`) tokens only,
+  // never copied from any demo/reference file. The architecture note this
+  // relies on: Home's own real content (hero card/quick actions/cycle
+  // summary/bottom nav) renders one document away, inside the iframe below
+  // - a parent document cannot reach across that boundary to animate
+  // another document's own DOM nodes. So the parent plays this ENTIRE
+  // choreography itself, using:
+  //   - the REAL #axlTitle/#axlBrand/.top/.card elements (FLIP-animated
+  //     in place, never re-created, never copied) for the header/title
+  //     portion, and
+  //   - a blank, tokens-only "ghost" stand-in (#axHomeGhost/#axGhostBnav -
+  //     see their own HTML comment) for the hero-card/quick-actions/
+  //     cycle-summary/bottom-nav portion, which crossfades into the real
+  //     iframe content (which shares the exact same gradient/colors
+  //     already) the instant Home's own `load` event says it's actually
+  //     rendered - never before, so no blank/placeholder frame is ever
+  //     shown.
+  // A themed skeleton is no longer needed as a separate markup block (the
+  // ghost above fills that role, mid-animation, with real motion instead of
+  // a static shimmer) - it is kept ONLY for the instant-reopen path
+  // (an existing session, see checkSession() below), where there is no
+  // login screen to transition FROM at all.
   const HOME_READY_TIMEOUT_MS = 8000;
   let homeFrame = null, homeReadyTimer = null;
+  let ghostStaggerTimers = [];
+  const $top = () => $('axlTop');
+  const $title = () => $('axlTitle');
+  const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function clearGhostTimers() {
+    ghostStaggerTimers.forEach((t) => clearTimeout(t));
+    ghostStaggerTimers = [];
+  }
   function markHomeReady() {
     const home = $('axlHome');
     if (!home || home.classList.contains('ready')) return;
     clearTimeout(homeReadyTimer);
-    home.classList.add('ready');
+    clearGhostTimers();
+    home.classList.add('ready'); // CSS fades #axHomeGhost/#axGhostBnav out, iframe in - see attendx-login.css
+    updateOfflineBanner();
   }
   // AttendX Web Push PWA (2026-12, feature/push-notifications) - a tapped
   // notification's own target screen, relayed into Home's iframe once it
@@ -349,16 +379,177 @@
     try { path = homeFrame.contentWindow.location.pathname; } catch (err) { return; }
     if (path && path.endsWith('/attendx')) returnToSignIn();
   }
-  function returnToSignIn() {
+
+  // ---------------- Offline banner (direct instruction - "shell khulbe,
+  // cached data dekhabe... 'Offline — showing last update h:mm' chhoto
+  // banner; check-in/apply offline e hobe na") - parent-level, so it shows
+  // even if the iframe itself can never reach the network at all. The
+  // iframe's own body gets a matching `ax-offline` class + banner too (see
+  // src/views/attendx-demo.html's own bootstrap) which disables the
+  // network-only actions (punch/leave/WFH/outdoor) - this parent banner is
+  // purely the "last known good" indicator, shown above the whole app. ----
+  function fmtTime(ts) {
+    try { return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch (err) { return ''; }
+  }
+  function updateOfflineBanner() {
+    const banner = $('axOfflineBanner');
+    if (!banner) return;
+    if (navigator.onLine) { banner.hidden = true; return; }
+    if (window.AXDataCache) {
+      window.AXDataCache.getLastUpdate('_device').then((ts) => {
+        $('axOfflineTime').textContent = ts ? fmtTime(ts) : '—';
+        banner.hidden = false;
+      });
+    } else {
+      banner.hidden = false;
+    }
+  }
+  window.addEventListener('online', updateOfflineBanner);
+  window.addEventListener('offline', updateOfflineBanner);
+
+  // ---------------- FLIP helper (transform-only, no layout thrash) ----------------
+  // Measures `el` before `applyLayoutChange()` runs, lets the layout change
+  // happen (CSS classes only - a real, synchronous reflow), measures again,
+  // then plays the visual difference back as a single transform animation -
+  // the browser never sees anything BUT the final, correct layout; the
+  // "old position" is purely a starting transform, never a real style.
+  function flip(el, applyLayoutChange, duration, easing) {
+    const before = el.getBoundingClientRect();
+    applyLayoutChange();
+    const after = el.getBoundingClientRect();
+    const dx = before.left - after.left, dy = before.top - after.top;
+    const sx = before.width / Math.max(1, after.width), sy = before.height / Math.max(1, after.height);
+    if (dx === 0 && dy === 0 && sx === 1 && sy === 1) return null;
+    return el.animate(
+      [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')' }, { transform: 'translate(0,0) scale(1,1)' }],
+      { duration, easing: easing || 'cubic-bezier(.2,.8,.2,1)', fill: 'both' }
+    );
+  }
+
+  // ---------------- Forward timeline: Sign-in success -> Home ----------------
+  // Exact timings per direct instruction: 0-200ms card exit, 200-680ms hero
+  // -> header collapse + title FLIP, ~560ms "Logged in as <Employee>" +
+  // avatar fade-in, ~380ms onward hero-card/quick-actions/cycle-summary
+  // stagger (80ms gap) + bottom nav slide-up. ~450ms total headline
+  // duration (the hero/title phase is the long pole); every step is
+  // transform/opacity only.
+  function playForwardTransition(empName) {
+    const top = $top(), title = $title(), card = document.querySelector('#axLoginView .card');
+    const subtitle = $('axlSubtitle'), logo = document.querySelector('#axLoginView .logo');
+    const meta = $('axHdrMeta'), av = $('axHdrAv'), nameEl = $('axHdrName');
+    const ghost = $('axHomeGhost'), ghostCards = ghost ? Array.prototype.slice.call(ghost.querySelectorAll('.axghost-card')) : [];
+    const ghostBnav = $('axGhostBnav');
     const home = $('axlHome');
-    if (!home) return;
-    clearTimeout(homeReadyTimer);
-    home.classList.remove('show', 'ready');
-    home.innerHTML = '';
+    const initials = String(empName || '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();
+    if (av) av.textContent = initials;
+    if (nameEl) nameEl.textContent = 'Logged in as ' + (empName ? String(empName).split(/\s+/)[0] : 'Employee');
+
+    if (reduceMotion()) {
+      if (card) { card.style.transition = 'opacity .25s linear'; card.style.opacity = '0'; }
+      if (subtitle) subtitle.style.opacity = '0';
+      if (logo) logo.style.opacity = '0';
+      if (top) top.classList.add('toHome');
+      if (meta) { meta.style.transition = 'opacity .25s linear'; meta.style.opacity = '1'; meta.style.transform = 'none'; }
+      if (home) home.classList.add('show');
+      if (ghost) { ghost.style.transition = 'opacity .25s linear'; ghost.style.opacity = '1'; ghostCards.forEach((c) => { c.style.opacity = '1'; c.style.transform = 'none'; }); }
+      if (ghostBnav) { ghostBnav.style.transition = 'opacity .25s linear'; ghostBnav.style.opacity = '1'; ghostBnav.style.transform = 'none'; }
+      return;
+    }
+
+    // Phase 1 (0-200ms): login card slides down ~28px + fades; logo scales
+    // down + fades; subtitle fades.
+    if (card) card.animate([{ transform: 'translateY(0)', opacity: 1 }, { transform: 'translateY(28px)', opacity: 0 }], { duration: 200, easing: 'ease-in', fill: 'forwards' });
+    if (subtitle) subtitle.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'linear', fill: 'forwards' });
+    if (logo) logo.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(.6)', opacity: 0 }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
+    if (card) card.classList.add('axl-exit');
+
+    ghostStaggerTimers.push(setTimeout(() => {
+      // Phase 2 (200-680ms, 480ms span): hero -> header height collapse
+      // (the existing .top min-height transition, now driven at .48s via
+      // the .toHome class) + the title's own FLIP move into the header.
+      if (title && top) flip(title, () => top.classList.add('toHome'), 480);
+      else if (top) top.classList.add('toHome');
+      if (home) home.classList.add('show');
+
+      ghostStaggerTimers.push(setTimeout(() => {
+        // ~560ms absolute (360ms into phase 2) - meta fades in only once
+        // the title has essentially settled (480ms FLIP, so this starts
+        // comfortably after the move is mostly done).
+        if (meta) meta.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
+      }, 360));
+
+      ghostStaggerTimers.push(setTimeout(() => {
+        // ~380ms absolute (180ms into phase 2) - hero-card/quick-actions/
+        // cycle-summary stagger up (80ms gap), bottom nav slides up. The
+        // "+" FAB (inside ghostBnav) is never shown before this point.
+        ghostCards.forEach((el, i) => {
+          ghostStaggerTimers.push(setTimeout(() => {
+            el.animate([{ opacity: 0, transform: 'translateY(20px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+          }, i * 80));
+        });
+        if (ghostBnav) ghostBnav.animate([{ opacity: 0, transform: 'translateY(100%)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+      }, 180));
+    }, 200));
+  }
+
+  // ---------------- Reverse timeline: sign-out -> Home -> login ----------------
+  // Exact reverse of the forward timeline per direct instruction: Home
+  // content fades/sinks, nav slides down, header grows back into the full
+  // hero, the title flies back to its login position, then the logo +
+  // sign-in card return - landing on Step 1 (phone entry), never flashing
+  // the OTP step.
+  function playReverseTransition() {
+    const top = $top(), title = $title(), card = document.querySelector('#axLoginView .card');
+    const subtitle = $('axlSubtitle'), logo = document.querySelector('#axLoginView .logo');
+    const meta = $('axHdrMeta'), ghost = $('axHomeGhost'), ghostBnav = $('axGhostBnav');
+    const home = $('axlHome'), iframeEl = home ? home.querySelector('iframe') : null;
+    clearGhostTimers();
+
+    // Reset to Step 1 NOW, while everything is still hidden behind the
+    // still-visible Home panel - so when the card fades back in at the end
+    // it is always the phone-entry step, never a stale OTP step flash.
+    slide('axlS2', 'axlS1');
+    slide('axlS3', 'axlS1');
+    clearInterval(timer);
+
+    if (reduceMotion()) {
+      if (home) home.classList.remove('show', 'ready');
+      if (top) top.classList.remove('toHome');
+      if (meta) meta.style.opacity = '0';
+      if (card) { card.style.opacity = ''; card.style.transition = ''; }
+      if (subtitle) subtitle.style.opacity = '';
+      if (logo) logo.style.opacity = '';
+      finishReturnToSignIn();
+      return;
+    }
+
+    const doneAfter = [];
+    if (meta) doneAfter.push(meta.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'linear', fill: 'forwards' }).finished.catch(() => {}));
+    if (iframeEl) iframeEl.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(14px)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
+    if (ghost) ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'linear', fill: 'forwards' });
+    if (ghostBnav) ghostBnav.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(100%)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
+
+    Promise.all(doneAfter).then(() => {
+      setTimeout(() => {
+        if (title && top) flip(title, () => top.classList.remove('toHome'), 420);
+        else if (top) top.classList.remove('toHome');
+        if (home) home.classList.remove('show', 'ready');
+
+        setTimeout(() => {
+          if (logo) logo.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'forwards' });
+          if (subtitle) subtitle.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'linear', fill: 'forwards' });
+          if (card) {
+            card.classList.remove('axl-exit');
+            card.animate([{ transform: 'translateY(28px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
+          }
+          setTimeout(finishReturnToSignIn, 220);
+        }, 260);
+      }, 40);
+    });
+  }
+  function finishReturnToSignIn() {
     homeFrame = null;
-    // Re-runs the exact same "why was I signed out" check the page already
-    // does on a fresh load (checkSession() below) - same message, same
-    // showErr('m', ...) - just triggered from this new return path instead.
+    if (window.AXDataCache) window.AXDataCache.clearForEmpCode('_device').catch(() => {});
     fetch('/api/attendx/me', { credentials: 'same-origin' }).then(async (res) => {
       if (res.ok) { goHome(); return; } // still actually signed in - a race, just re-show Home
       let data = {};
@@ -366,30 +557,50 @@
       if (data.message) showErr('m', data.message);
     }).catch(() => {});
   }
-  const HOME_SKELETON_HTML = '<div class="ax-home-skel"><div class="ax-skel-head">Alcove <span>AttendX</span></div>'
-    + '<div class="ax-skel-row"><div class="ax-skel-av" id="axSkelAv"></div><div class="ax-skel-lines"><i class="w1"></i><i class="w2"></i></div></div>'
-    + '<div class="ax-skel-card"></div><div class="ax-skel-card"></div></div>';
-  function goHome() {
+  function returnToSignIn() {
+    const home = $('axlHome');
+    if (!home) return;
+    clearTimeout(homeReadyTimer);
+    playReverseTransition();
+  }
+  function goHome(opts) {
+    const o = opts || {};
     const home = $('axlHome');
     home.classList.remove('ready');
-    home.innerHTML = HOME_SKELETON_HTML;
     home.classList.add('show');
-    // Fast, lightweight real-identity lookup (findEmployeeByCode only -
-    // never the heavy templated bridge) purely so the skeleton can show the
-    // REAL signed-in user's own initials/name while Home's own iframe is
-    // still loading - never a demo fixture name.
-    fetch('/api/attendx/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((me) => {
-      if (!me || !me.name) return;
-      const av = $('axSkelAv');
-      if (av) av.textContent = String(me.name).trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();
-    }).catch(() => {});
+    if (!o.instant) {
+      // A fresh OTP verify (or HR one-time-code) success - the full
+      // choreographed reveal, driven FROM the still-visible login screen.
+      fetch('/api/attendx/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((me) => {
+        playForwardTransition(me && me.name);
+      }).catch(() => playForwardTransition(null));
+    } else {
+      // Re-opening with an existing session (direct instruction - "Session
+      // thakle /attendx khullei sorasori Home (login flash na)") - there is
+      // no login screen visible to transition FROM at all, so this jumps
+      // straight to Home's own final state, no animation, no login flash.
+      const top = $top(); if (top) top.classList.add('toHome');
+      const meta = $('axHdrMeta'); if (meta) { meta.style.opacity = '1'; meta.style.transform = 'none'; }
+      const ghost = $('axHomeGhost'); if (ghost) { ghost.style.opacity = '1'; ghost.querySelectorAll('.axghost-card').forEach((c) => { c.style.opacity = '1'; c.style.transform = 'none'; }); }
+      const ghostBnav = $('axGhostBnav'); if (ghostBnav) { ghostBnav.style.opacity = '1'; ghostBnav.style.transform = 'none'; }
+      fetch('/api/attendx/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((me) => {
+        if (!me || !me.name) return;
+        const av = $('axHdrAv'); if (av) av.textContent = String(me.name).trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();
+        const nameEl = $('axHdrName'); if (nameEl) nameEl.textContent = 'Logged in as ' + String(me.name).split(/\s+/)[0];
+      }).catch(() => {});
+    }
+    updateOfflineBanner();
+    // A stale iframe from a prior sign-in/sign-out cycle on this SAME page
+    // (never a reload) is removed first - goHome() can run more than once
+    // per page lifetime (logout then sign back in), and each run always
+    // gets its own fresh iframe/session.
+    const staleFrame = home.querySelector('iframe');
+    if (staleFrame) staleFrame.remove();
     // PERF (2026-12) - Home's own load starts IMMEDIATELY, never delayed
-    // for the slide-up animation: unlike the old full-page navigation (
-    // where starting early could visibly swap the WHOLE screen mid-slide,
-    // the reason the original version of this function waited), the iframe
-    // is invisible (opacity:0) until `.ready` - starting its fetch while
-    // the slide is still animating costs nothing visually and saves the
-    // animation's own ~600ms off the real-Home-visible timing budget.
+    // for the slide-up animation: the iframe is invisible (opacity:0) until
+    // `.ready` - starting its fetch while the reveal is still animating
+    // costs nothing visually and saves the animation's own time off the
+    // real-Home-visible timing budget.
     homeFrame = document.createElement('iframe');
     homeFrame.title = 'AttendX';
     homeFrame.setAttribute('allow', 'camera; geolocation');
@@ -398,13 +609,6 @@
     clearTimeout(homeReadyTimer);
     homeReadyTimer = setTimeout(() => location.replace(HOME_URL), HOME_READY_TIMEOUT_MS);
     homeFrame.src = HOME_URL;
-    // The slide-up reveal itself (the reference's .home transition:
-    // transform .6s) still plays on its own clock - purely visual, no
-    // longer gating when Home's own data starts loading. No wait when the
-    // user asked for reduced motion.
-    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce) home.classList.add('show');
-    else setTimeout(() => home.classList.add('show'), 0);
   }
 
   // ---------------- HR one-time code (existing fallback) ----------------
@@ -451,7 +655,7 @@
         // just as often as a fresh sign-in did, since most app opens find
         // an existing session rather than needing a fresh OTP.
         root.classList.remove('axl-pending');
-        goHome();
+        goHome({ instant: true });
         return;
       }
       let data = {};

@@ -68,7 +68,13 @@
     if (swRegistration) return swRegistration;
     if (!supportsWebPush()) return null;
     try {
-      swRegistration = await navigator.serviceWorker.register(BASE + '/attendx-push-sw.js', { scope: BASE + '/attendx' });
+      // Merged sw.js now serves app-shell caching + push handling together,
+      // only at the templated /attendx-sw.js route (the raw, unsubstituted
+      // /attendx-push-sw.js route no longer exists - see server.js). Calling
+      // register() here with the SAME scriptURL/scope attendx.html already
+      // registers at boot just returns that existing registration (no-op if
+      // already registered, idempotent per the Service Worker spec).
+      swRegistration = await navigator.serviceWorker.register(BASE + '/attendx-sw.js', { scope: BASE + '/attendx' });
       return swRegistration;
     } catch (err) {
       console.error('[attendx-push] service worker registration failed', err);

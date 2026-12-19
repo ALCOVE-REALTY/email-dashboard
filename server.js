@@ -212,28 +212,66 @@ app.get('/attendx', (req, res) => {
   sendNoStore(res, path.join(__dirname, 'src', 'views', 'attendx-login-shell.html'));
 });
 
-// AttendX Web Push PWA (2026-12, feature/push-notifications) - manifest +
-// service worker, served as TOP-LEVEL siblings of /attendx (never nested
-// under /api/attendx, which is attendxRoutes.js's own mount point) so each
-// gets the broadest default service-worker scope ('/') without needing a
-// Service-Worker-Allowed header - push-client.js still only ever REQUESTS
-// the narrow scope it actually needs (basePath + '/attendx', matching
-// start_url/scope below exactly), this placement just avoids a
-// scope-registration error given sw.js's own file location. Static JSON/JS
-// content, computed per-request for the manifest (basePathFor(req) -
-// every field is base-path aware, same convention as every other HTML
-// page this app serves - see basePath.js's own header) - sw.js itself
-// needs no per-request templating (see that file's own header for why).
+// ONE APP, ONE PAGE (2026-12) - a one-time redirect for any old
+// `/attendx/app`-style bookmark/link (the real app page has always been
+// `/attendx` itself; `/api/attendx/app` is the SEPARATE, still-live route
+// Home's own iframe loads - see attendxRoutes.js's own `/app` handler and
+// public/js/attendx-login.js's goHome()). No such literal `/attendx/app`
+// link was found anywhere in this codebase at the time of this change, but
+// the redirect costs nothing and guards against a stale external
+// bookmark/QR code pointing at it.
+app.get('/attendx/app', (req, res) => res.redirect(301, basePath.basePathFor(req) + '/attendx'));
+
+// APP-SHELL SERVICE WORKER (2026-12) - MERGED: see public/attendx-demo/sw.js's
+// own header for exactly what this caches (shell assets only, never /api/*)
+// plus Web Push's push/notificationclick handlers (feature/push-notifications)
+// - the two halves were combined by the coordinating session into one file,
+// served at this single route (the former separate /attendx-push-sw.js route
+// is gone - a raw, unsubstituted copy of this file would have left
+// __AX_SW_VERSION__/__AX_BASE__ as literal text, so only this templated
+// route may ever serve it; push-client.js's own registration call was
+// updated to point here too). CACHE_VERSION is this request's own base
+// path's shell-asset content hashes, joined - any shell file changing (even
+// one byte) bumps it, so `activate` in sw.js evicts every stale cache
+// automatically; a deploy that touches nothing shell-related keeps the same
+// cache name (no needless re-download for every employee). Cache-Control:
+// no-store - a service worker script itself must never be cached by an
+// intermediate cache/CDN layer, only by the browser's own SW update
+// mechanism, which already does its own byte-for-byte diff on every
+// registration.
+const SW_SHELL_ASSET_PATHS = [
+  '/css/attendx.css', '/css/attendx-login.css', '/js/attendx.js', '/js/attendx-login.js',
+  '/js/attendx-data-cache.js', '/fonts/inter/inter-latin.woff2', '/fonts/inter/inter-latin-ext.woff2',
+  '/img/alcove-logo-transparent.png'
+];
+app.get('/attendx-sw.js', (req, res) => {
+  const base = basePath.basePathFor(req);
+  const versionSeed = SW_SHELL_ASSET_PATHS.map((p) => assetVersions.versionFor(p.replace(/^\//, ''))).join('.');
+  let src = fs.readFileSync(path.join(__dirname, 'public', 'attendx-demo', 'sw.js'), 'utf8');
+  src = src.split('__AX_SW_VERSION__').join(versionSeed).split('__AX_BASE__').join(base);
+  res.set('Content-Type', 'application/javascript; charset=utf-8');
+  res.set('Cache-Control', 'no-store');
+  // Service-Worker-Allowed lets this file (served from the app's static
+  // root) control a scope narrower than its own directory would otherwise
+  // allow by default - not needed today (registered at /attendx-sw.js,
+  // scope /attendx, same directory level) but harmless and future-proofs a
+  // later path change.
+  res.set('Service-Worker-Allowed', base + '/');
+  res.send(src);
+});
+
+// PWA manifest (2026-12) - dynamic builder (feature/push-notifications),
+// preferred over feature/ess-one-app's static-file stand-in per that
+// branch's own header note ("the coordinating session's merge should
+// prefer the push branch's own dynamic builder if the two ever disagree on
+// a field") - every field is base-path aware (basePathFor(req)), same
+// convention as every other HTML page this app serves (see basePath.js's
+// own header).
 const attendancePayrollPushService = require('./src/attendancePayroll/pushService');
 app.get('/attendx-manifest.webmanifest', (req, res) => {
   res.set('Content-Type', 'application/manifest+json; charset=utf-8');
   res.set('Cache-Control', 'public, max-age=300');
   res.json(attendancePayrollPushService.buildWebManifest(basePath.basePathFor(req)));
-});
-app.get('/attendx-push-sw.js', (req, res) => {
-  res.set('Content-Type', 'application/javascript; charset=utf-8');
-  res.set('Cache-Control', 'no-cache'); // service workers should be re-checked often, never aggressively cached
-  res.sendFile(path.join(__dirname, 'public', 'attendx-demo', 'sw.js'));
 });
 
 app.get('/workforce.html', hrAuth.requireInterviewPanelAccess, (req, res) => {
