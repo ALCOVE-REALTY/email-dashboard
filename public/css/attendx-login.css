@@ -238,3 +238,38 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
   #axLoginView .top,#axLoginView .brand,#axLoginView .card,#axLoginView .axhdr-meta,
   #axLoginView .axghost-card,#axLoginView .axghost-bnav,#axlTitle{transition:opacity .25s linear!important;transform:none!important}
 }
+
+/* ======================================================================
+   SPLASH SCREEN (2026-12, feature/ess-pwa-polish-2, item 2). Covers the
+   OS's own auto-generated system splash (manifest background_color/
+   theme_color are both #06294A, the SAME gradient start stop used below)
+   with zero color jump, then this app's own first-paint brand moment
+   (gradient + orb + gold dot, reused byte-for-byte from .orb/.o1/.o2
+   above - see #axSplash's own HTML comment) before handing off to either
+   the sign-in screen or - for an already-signed-in device - straight to
+   Home. Driven by attendx-login.js; z-index:10 sits above everything else
+   in #axLoginView (.home itself is z-index:5). ====================== */
+#axLoginView #axSplash{
+  position:fixed;inset:0;z-index:10;overflow:hidden;
+  display:flex;align-items:center;justify-content:center;
+  background:linear-gradient(160deg,#06294A 0%,#0A3E6E 55%,#0B5591 100%);
+  transition:opacity .4s ease;
+}
+#axLoginView #axSplash.axsplash-out{opacity:0;pointer-events:none}
+#axLoginView #axSplash[hidden]{display:none}
+/* #axSplashBrand is deliberately NOT class="brand" (see its own HTML
+   comment - several existing selectors/tests expect exactly one
+   `#axLoginView .brand`, the real sign-in one). Every value below is
+   still copied FROM the real `.brand h1`/`.a`/`span` rules above
+   (font-size/weight/letter-spacing/pop-in keyframe) - only the color
+   values are never re-hardcoded: "Alcove" is the same literal #fff the
+   real brand uses, "AttendX" is var(--gold), the SAME custom property
+   #axLoginView itself defines (never a second, independent copy). */
+#axLoginView #axSplashBrand{text-align:center;color:#fff}
+#axLoginView #axSplashBrand h1{margin:16px 0 4px;font-size:28px;font-weight:800;letter-spacing:-.01em;animation:axl-up .6s .15s both}
+#axLoginView #axSplashBrand h1 .a{color:#fff}
+#axLoginView #axSplashBrand h1 span{color:var(--gold)}
+
+@media (prefers-reduced-motion:reduce){
+  #axLoginView #axSplash{transition:opacity .25s linear!important}
+}

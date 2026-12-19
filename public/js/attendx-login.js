@@ -366,6 +366,16 @@
     clearGhostTimers();
     home.classList.add('ready'); // CSS fades #axHomeGhost/#axGhostBnav out, iframe in - see attendx-login.css
     updateOfflineBanner();
+    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 2+3) - if
+    // the splash screen is still up (the instant-reopen-with-session
+    // path), only lift it once this ghost->iframe crossfade (.22s, see
+    // attendx-login.css's own `.home.ready .axhome-ghost{transition:
+    // opacity .22s}`) has had time to settle - never mid-crossfade, so
+    // lifting the splash can never itself expose a half-faded ghost. A
+    // genuinely fresh OTP verify (the non-instant path) also calls this,
+    // but by then the splash is already long gone (axSplash.markReady is
+    // a safe no-op once hidden - see its own definition below).
+    setTimeout(() => axSplash.markReady(), 260); // axSplash (declared below) is always initialized by the time this async callback runs
   }
   // AttendX Web Push PWA (2026-12, feature/push-notifications) - a tapped
   // notification's own target screen, relayed into Home's iframe once it
@@ -708,6 +718,55 @@
     shake($('axlCf'));
   }
 
+  // ---------------- Splash screen (2026-12, feature/ess-pwa-polish-2,
+  // items 2+3) ----------------
+  // Covers BOTH possible hand-offs - "no session -> sign-in screen" and
+  // "session exists -> straight to Home" - so NEITHER path can ever expose
+  // a transient blank/half-built frame while checkSession() (below) or
+  // Home's own content-ready signal (see markHomeReady()'s own hook just
+  // above) is still pending. ~650ms floor so the brand moment (gradient +
+  // orb + gold dot + the title's own pop-in) actually reads, per the
+  // Owner's own "~600-900ms" instruction - well under this, both the
+  // sign-in screen (static markup, always instant) and a warm-cache Home
+  // (<=500ms, see attendx-data-cache.js/check-attendx-ess-one-app-cache-ui.js)
+  // are already long ready by the time the floor is hit, so this is a
+  // deliberate minimum brand beat, never extra perceived lag on top of a
+  // real wait. 1.5s hard ceiling matches item 3's own stated bound for a
+  // genuinely cache-less Home open; past that, the splash lifts regardless
+  // (a bounded worst case, not an unbounded hang) - see this function's own
+  // markReady() doc below for what can still be visible in that rare case.
+  const axSplash = (function () {
+    const el = $('axSplash');
+    if (!el) return { markReady() {} };
+    const MIN_MS = 650;
+    const MAX_MS = 1500;
+    let minDone = false, ready = false, hidden = false;
+    const minTimer = setTimeout(() => { minDone = true; tryReveal(false); }, MIN_MS);
+    const maxTimer = setTimeout(() => { tryReveal(true); }, MAX_MS);
+    function tryReveal(force) {
+      if (hidden) return;
+      if (!force && !(minDone && ready)) return;
+      hidden = true;
+      clearTimeout(minTimer); clearTimeout(maxTimer);
+      el.classList.add('axsplash-out');
+      const finish = () => { el.hidden = true; };
+      el.addEventListener('transitionend', finish, { once: true });
+      setTimeout(finish, 500); // safety net if transitionend never fires (e.g. display:none ancestor)
+    }
+    // markReady(): called once whichever real destination screen is
+    // actually ready to be SEEN - reveal() for "no session" (sign-in
+    // screen, always instant - static markup) and markHomeReady() for
+    // "session exists" (only once Home's real content-ready message has
+    // arrived AND the ghost->iframe CSS crossfade has had time to finish -
+    // see markHomeReady()'s own +260ms hook - so lifting the splash never
+    // exposes the grey-square ghost mid-crossfade). If the 1.5s ceiling
+    // above forces a reveal before Home was ever actually ready, the
+    // (still mid-build, not yet crossfaded) ghost becomes visible
+    // underneath - a known, bounded edge case (see this file's own task
+    // report), never an unbounded blank/frozen splash.
+    return { markReady() { ready = true; tryReveal(false); } };
+  })();
+
   // ---------------- Session check on open ----------------
   // Signed in -> straight to Home, the sign-in screen never shows.
   // Signed out by a rule (mobile changed / HR reset this device / access
@@ -716,6 +775,7 @@
     root.classList.remove('axl-pending');
     if (message) showErr('m', message);
     try { if (location.search.indexOf('reason=') !== -1) history.replaceState(null, '', location.pathname + location.search.replace(/[?&]reason=[^&]*/, '').replace(/^&/, '?')); } catch (err) { /* ignore */ }
+    axSplash.markReady(); // sign-in screen's own static markup is already painted underneath - safe to lift the splash
   }
   (async function checkSession() {
     try {
@@ -726,7 +786,11 @@
         // Home's skeleton+iframe, never the old full top-level reload -
         // this re-open path hit the exact same 12-15s/demo-placeholder bug
         // just as often as a fresh sign-in did, since most app opens find
-        // an existing session rather than needing a fresh OTP.
+        // an existing session rather than needing a fresh OTP. Built
+        // entirely BEHIND the still-visible splash (see axSplash above) -
+        // the splash only lifts once markHomeReady() says Home's real
+        // content is actually painted (or the 1.5s ceiling), so this
+        // instant-reopen path never exposes its own ghost/placeholder.
         root.classList.remove('axl-pending');
         goHome({ instant: true });
         return;
