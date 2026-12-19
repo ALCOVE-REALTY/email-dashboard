@@ -50,10 +50,21 @@ function startServer() {
       res.end(fs.readFileSync(file, 'utf8'));
       return;
     }
-    if (urlPath === '/attendx-push-sw.js') {
+    if (urlPath === '/attendx-sw.js') {
+      // Merged sw.js (2026-12, coordinator merge of feature/ess-one-app +
+      // feature/push-notifications) now serves BOTH shell-caching and
+      // push/notificationclick from one file, only at this templated route
+      // - the old, separate /attendx-push-sw.js route is gone (see
+      // server.js's own header comment). The real route substitutes
+      // __AX_SW_VERSION__/__AX_BASE__ server-side; this mock does the same
+      // minimal substitution (empty base, a fixed fake version string) so
+      // the served file is syntactically/functionally real, never left
+      // with literal unsubstituted placeholder text.
       res.setHeader('Content-Type', 'application/javascript');
       res.setHeader('Service-Worker-Allowed', '/');
-      res.end(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'));
+      let src = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+      src = src.split('__AX_SW_VERSION__').join('test-fixed-version').split('__AX_BASE__').join('');
+      res.end(src);
       return;
     }
     if (urlPath === '/api/attendx/push/vapid-public-key') {
@@ -152,6 +163,9 @@ async function main() {
     {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
       const page = await context.newPage();
+      const consoleMsgs = [];
+      page.on('console', (m) => consoleMsgs.push(m.type() + ': ' + m.text()));
+      page.on('pageerror', (e) => consoleMsgs.push('pageerror: ' + e.message));
       await forceNotificationPermission(page, 'default');
       await page.goto('http://127.0.0.1:' + PORT + '/');
       // getRegistration() (no args) matches by the CALLING document's own
@@ -163,16 +177,29 @@ async function main() {
       // every registration for this origin, regardless of the calling
       // page's own URL) is the reliable way to find it in a test harness
       // whose own page doesn't live under the real app's scope.
-      await page.waitForFunction(async () => {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        return regs.some((r) => r.active && r.active.scriptURL.includes('attendx-push-sw.js'));
-      }, { timeout: 8000 });
-      const scope = await page.evaluate(async () => {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        const reg = regs.find((r) => r.active && r.active.scriptURL.includes('attendx-push-sw.js'));
-        return reg.scope;
-      });
-      check('the service worker registered with scope ending in "/attendx" (matching the manifest\'s own start_url/scope exactly)', scope.endsWith('/attendx'));
+      // Single atomic evaluate (find + read .scope in ONE browser round trip)
+      // - a separate waitForFunction THEN a second evaluate() left a real
+      // window for the registration to transition between the two calls
+      // (confirmed empirically: waitForFunction's own poll found it, yet an
+      // immediately-following separate evaluate() sometimes did not).
+      let scope = null;
+      for (let attempt = 0; attempt < 40 && scope == null; attempt++) {
+        scope = await page.evaluate(async () => {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          const reg = regs.find((r) => r.active && r.active.scriptURL.includes('attendx-sw.js'));
+          return reg ? reg.scope : null;
+        });
+        if (scope == null) await page.waitForTimeout(200);
+      }
+      if (scope == null) {
+        const debugRegs = await page.evaluate(async () => {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          return regs.map((r) => ({ scope: r.scope, active: r.active && r.active.scriptURL, installing: r.installing && r.installing.scriptURL, waiting: r.waiting && r.waiting.scriptURL }));
+        });
+        console.log('DEBUG registrations after retries:', JSON.stringify(debugRegs));
+        console.log('DEBUG console/page messages:', JSON.stringify(consoleMsgs, null, 2));
+      }
+      check('the service worker registered with scope ending in "/attendx" (matching the manifest\'s own start_url/scope exactly)', Boolean(scope) && scope.endsWith('/attendx'));
       await context.close();
     }
 
