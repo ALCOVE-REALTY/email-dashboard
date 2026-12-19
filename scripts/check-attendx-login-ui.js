@@ -71,7 +71,13 @@ async function main() {
     const calls = { request: [], verify: [], code: [] };
     await page.route('**/api/attendx/me', (route) => route.fulfill(o.me || json(401, { error: 'Not logged in', reason: 'none', message: null })));
     await page.route('**/api/attendx/debug-flags', (route) => route.fulfill(json(200, { debugPunch: false })));
-    await page.route('**/api/attendx/app**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Home</title><div id="realHome">HOME</div>' }));
+    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2) - markHomeReady()
+    // now waits for an explicit postMessage from Home's own document (see
+    // attendx-login.js's onHomeFrameLoad comment + 'message' listener),
+    // not the iframe's `load` event - this fake stand-in sends the same
+    // message the real src/views/attendx-demo.html sends once it has
+    // actually rendered, so waitForHomeReady() below still resolves.
+    await page.route('**/api/attendx/app**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Home</title><div id="realHome">HOME</div><script>try{window.parent.postMessage({type:"ax-home-content-ready"},window.location.origin)}catch(e){}</script>' }));
     await page.route('**/api/attendx/auth/request-otp', async (route) => {
       calls.request.push(JSON.parse(route.request().postData() || '{}'));
       if (o.request) return o.request(route, calls.request.length);

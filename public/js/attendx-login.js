@@ -371,14 +371,38 @@
   // SAME smooth transition too, never a parent-level reload. Every other
   // `load` event (the initial real Home load) is a no-op here - its own
   // path never ends in "/attendx".
+  // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 3+5) - ROOT
+  // CAUSE FOUND + FIXED: this handler used to call markHomeReady() itself,
+  // straight off the iframe's own `load` event. `load` only means the
+  // iframe's DOCUMENT finished parsing - it does NOT mean demo-engine.js's
+  // own render() has actually run yet, since the bootstrap in
+  // src/views/attendx-demo.html reads its IndexedDB cache ASYNCHRONOUSLY
+  // first (see that file's own header comment). On a fast device/warm
+  // cache this is a real, reproducible race: `load` fires, this reveals
+  // Home (fading the parent's own grey-square #axHomeGhost/#axGhostBnav
+  // ghost out), and the real iframe content is STILL its static, empty
+  // shell for a few more ms - exactly the "grey nav box" flash reported.
+  // Fix: Home's own document now tells us explicitly once it has actually
+  // painted real content (see that file's notifyParentContentReady()) via
+  // postMessage - THAT message, not `load`, is what calls markHomeReady()
+  // now (see the 'message' listener registered right below this function).
+  // `load` itself is kept only for what it's actually reliable for: the
+  // logout/device-reset navigation-away detection and flushing a pending
+  // push deep-link once the frame is at least parseable.
   function onHomeFrameLoad() {
     if (!homeFrame) return;
-    markHomeReady(); // the very first load already means Home rendered
     flushPendingPushNavigate();
     let path = null;
     try { path = homeFrame.contentWindow.location.pathname; } catch (err) { return; }
     if (path && path.endsWith('/attendx')) returnToSignIn();
   }
+  window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin) return;
+    if (!event.data || event.data.type !== 'ax-home-content-ready') return;
+    if (!homeFrame || event.source !== homeFrame.contentWindow) return; // ignore a stale/removed frame's late message
+    markHomeReady();
+    flushPendingPushNavigate();
+  });
 
   // ---------------- Offline banner (direct instruction - "shell khulbe,
   // cached data dekhabe... 'Offline — showing last update h:mm' chhoto
@@ -478,17 +502,28 @@
         if (meta) meta.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
       }, 360));
 
+      // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 5) - ROOT
+      // CAUSE FOUND + FIXED: this stagger used to start 180ms AFTER
+      // `home.classList.add('show')` (just above). `.home` itself starts
+      // sliding up (its own `.6s` transform transition) the instant `show`
+      // is applied, revealing its plain `--bg` (#EEF1F6 - visually near-
+      // white on a phone screen) background panel - but with every ghost
+      // card still at opacity:0 for that whole 180ms, there was nothing
+      // ELSE on screen yet: a real, reproducible all-but-white flash,
+      // confirmed as the Owner's "ekbar puro screen sada flash" report.
+      // Fix: start the stagger at the SAME moment the panel starts
+      // sliding (0ms, not 180ms) so a card is already fading/rising in
+      // from the very first rendered frame of the slide-up - never a bare
+      // background-only panel. The "+" FAB (inside ghostBnav) is never
+      // shown before this point.
       ghostStaggerTimers.push(setTimeout(() => {
-        // ~380ms absolute (180ms into phase 2) - hero-card/quick-actions/
-        // cycle-summary stagger up (80ms gap), bottom nav slides up. The
-        // "+" FAB (inside ghostBnav) is never shown before this point.
         ghostCards.forEach((el, i) => {
           ghostStaggerTimers.push(setTimeout(() => {
             el.animate([{ opacity: 0, transform: 'translateY(20px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
           }, i * 80));
         });
         if (ghostBnav) ghostBnav.animate([{ opacity: 0, transform: 'translateY(100%)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
-      }, 180));
+      }, 0));
     }, 200));
   }
 

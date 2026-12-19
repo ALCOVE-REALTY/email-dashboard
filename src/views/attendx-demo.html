@@ -93,6 +93,42 @@
       var CACHE_SLOT = '_device';
       var usedCache = false;
 
+      // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 3+5) -
+      // ROOT CAUSE of the "grey nav box" / stale-skeleton complaint: the
+      // parent document (attendx-login.js) used to treat this iframe's own
+      // `load` event as "Home is ready to show". `load` fires once this
+      // document has finished PARSING (all synchronous <script> tags run,
+      // all referenced stylesheets/fonts resolved) - but the cache lookup
+      // above (`cacheGet.then(...)`) is itself an ASYNC IndexedDB callback,
+      // so the parser can reach the end of </html> and fire `load` BEFORE
+      // that callback ever runs demo-engine.js's own render() - on a fast
+      // device this is a real, reproducible race, not a hypothetical one.
+      // The parent would then reveal this iframe (fading out its own
+      // "ghost" placeholder - #axHomeGhost's grey .axghost-i squares in
+      // attendx-login.css) while THIS document's #bnav/#nav/#title were
+      // still their static, empty, unstyled shells - a flash of exactly
+      // the "grey box" the Owner described.
+      //
+      // Fix: explicitly tell the parent once real content has actually
+      // painted, instead of relying on `load`. demo-engine.js's own last
+      // top-level statement is `render()` (see that file's final line) -
+      // a synchronous call, so by the moment EITHER of the two call sites
+      // below runs (right after the cached bundle's <script> has executed,
+      // or inside the network path's s.onload, which only fires once that
+      // same script has finished executing), the real DOM (hero/quick
+      // actions/cycle summary/bottom nav) is already fully built. One
+      // rAF is still added before posting, purely so the browser has
+      // actually PAINTED that DOM (not just committed it) before the
+      // parent is told it's safe to reveal - postMessage is same-origin
+      // only (this document and its parent always share one origin).
+      function notifyParentContentReady() {
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            try { window.parent.postMessage({ type: 'ax-home-content-ready' }, window.location.origin); } catch (err) { /* not in an iframe, or parent gone - harmless no-op */ }
+          });
+        });
+      }
+
       function runEngineScript(text) {
         var s = document.createElement('script');
         s.textContent = text;
@@ -110,6 +146,7 @@
         var p = document.createElement('script');
         p.src = BASE + '/attendx-demo/push-client.js?v=1';
         document.body.appendChild(p);
+        notifyParentContentReady(); // the cached-bundle <script> above already ran render() synchronously
       }
       function showOfflineNothingCached() {
         document.body.innerHTML = '<div style="padding:28px;text-align:center;color:#5B6B82;font-family:Inter,system-ui,sans-serif">'
@@ -171,6 +208,7 @@
             // GET - the engine already executed above from the script-tag
             // load; this one is never executed, only stored).
             backgroundRefetch();
+            notifyParentContentReady(); // s.onload only fires once ENGINE_URL's script has finished executing render()
           };
           document.body.appendChild(s);
         });

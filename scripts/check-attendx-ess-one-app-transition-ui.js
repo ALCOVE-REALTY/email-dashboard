@@ -72,7 +72,16 @@ const json = (status, body) => ({ status, contentType: 'application/json', body:
 // placeholder frame" screenshot assertions below, without pulling in the
 // real (heavy, camera/face-api-dependent) demo-engine.js bundle, which is
 // exercised directly by its own dedicated suites instead.
-const FAKE_HOME_HTML = '<!doctype html><html><head><title>Home</title></head><body style="margin:0;background:#F4F6F9"><div id="realHome" style="padding:20px;font-family:sans-serif">Real Home content (fake stand-in for this suite)</div></body></html>';
+// ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 3+5) - the real
+// src/views/attendx-demo.html now tells its parent explicitly, via
+// postMessage, once it has actually painted real content (see that file's
+// notifyParentContentReady()) - the parent's markHomeReady() waits for
+// THAT message instead of this iframe's own `load` event (which used to
+// race ahead of an async IndexedDB cache read and reveal an empty shell -
+// see attendx-login.js's own onHomeFrameLoad comment). This fake stand-in
+// sends the SAME message so this suite still exercises the real contract
+// the parent now depends on, not a since-removed one.
+const FAKE_HOME_HTML = '<!doctype html><html><head><title>Home</title></head><body style="margin:0;background:#F4F6F9"><div id="realHome" style="padding:20px;font-family:sans-serif">Real Home content (fake stand-in for this suite)</div><script>try{window.parent.postMessage({type:"ax-home-content-ready"},window.location.origin)}catch(e){}</script></body></html>';
 // A second fake page this suite navigates the SAME iframe to, standing in
 // for demo-engine.js's own essLogout() (`location.href = (window.__APP_BASE__||"")+"/attendx"`)
 // - the real trigger `onHomeFrameLoad` reacts to (path ending in `/attendx`).
