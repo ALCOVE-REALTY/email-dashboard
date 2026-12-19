@@ -15,7 +15,9 @@
 //   A - two-line wordmark: "Alcove" (white, smaller) / "AttendX" (bold,
 //       the real --gold token), same gradient background as the sign-in
 //       hero.
-//   B - "AX" monogram in the same --gold token, sized to read at 48px.
+//   B (Owner's final choice, 2026-12) - "AX" monogram, "A" white (#fff,
+//       same literal value the real brand's own .a rule uses) / "X" the
+//       real --gold token, sized to read at 48px.
 // Both are built from literal `#axLoginView .top`/`.brand`/`.a`/`span`
 // classes (byte-identical background-gradient/color rules to the real
 // sign-in screen) - only font-size/line-height/padding (layout, never
@@ -56,8 +58,16 @@ function iconTemplate(opt, size) {
   const fAlcove = Math.round(size * 0.145);
   const fMono = Math.round(size * 0.44);
   const pad = Math.round(size * 0.15); // keeps content inside the inner ~70% safe zone
+  // Owner's final decision (2026-12): Option B monogram, "A" white
+  // (#fff - the SAME literal value the real sign-in brand's own .a{color:
+  // #fff} rule uses; attendx-login.css never defines a --white custom
+  // property to reference, so this matches how the production CSS itself
+  // already treats white - a literal, not a second token), "X" the real
+  // --gold token (var(--gold), never a hardcoded hex copy). Same font-
+  // size/position/safe-zone as before - only the two letters' colors
+  // changed, nothing resized or repositioned.
   const body = opt === 'B'
-    ? `<span class="ax-mono" style="font-family:Inter,system-ui,sans-serif;font-weight:800;font-size:${fMono}px;letter-spacing:-.01em;color:var(--gold);line-height:1">AX</span>`
+    ? `<span style="font-family:Inter,system-ui,sans-serif;font-weight:800;font-size:${fMono}px;letter-spacing:-.01em;line-height:1"><span style="color:#fff">A</span><span style="color:var(--gold)">X</span></span>`
     : `<div class="brand" style="padding-top:0;text-align:center">
          <h1 style="margin:0;line-height:1.08"><b class="a" style="display:block;font-size:${fAlcove}px;font-weight:700">Alcove</b><span style="display:block;font-size:${fAttendx}px;margin-top:${Math.round(size * 0.02)}px">AttendX</span></h1>
        </div>`;
@@ -107,11 +117,13 @@ function startServer() {
 }
 
 const ICONS_DIR = path.join(PUBLIC_DIR, 'attendx-demo', 'icons');
-// Sizes the LIVE app actually references: 48/72/192/512 - pushService.js's
-// buildWebManifest() manifest icons (see that file's own icons array);
-// 180 - apple-touch-icon convention (iOS home-screen icon, no manifest
-// entry needed); 32 - favicon.
-const PLACEHOLDER_SIZES = [32, 48, 72, 180, 192, 512];
+// Sizes the LIVE app actually references: 48/72/96/144/192/512 -
+// pushService.js's buildWebManifest() manifest icons (see that file's own
+// icons array); 180 - apple-touch-icon convention (iOS home-screen icon,
+// no manifest entry needed); 32 - favicon. 96/144 added per the Owner's
+// own final-icon-decision request (2026-12) for broader Android
+// launcher-density coverage alongside the existing 48/72/192/512.
+const PLACEHOLDER_SIZES = [32, 48, 72, 96, 144, 180, 192, 512];
 
 // --apply-placeholder=A|B (default A) - writes DIRECTLY into the live
 // public/attendx-demo/icons/ directory, overwriting the existing
