@@ -184,10 +184,14 @@ architecture reversals, or scope/budget changes.
   `AP_ESS_PROFILE_PHOTO_ENABLED`, default OFF. `pilot_ap_profile_photos`
   table creation is Owner-pre-approved (backup first, then create) — executed
   by the coordinating session only, when the Owner is ready.
-- **Bottom-nav icon size**: Home 19px, other 3 icons 20px (direct Owner
-  instruction, a deliberate deviation from the design-reference file, which
-  was itself then updated to match so it stops looking like a mismatch).
-  Home icon SHAPE: simple house outline (`M3 11l9-8 9 8M5 10v10h14V10`),
+- **Bottom-nav icon size**: CORRECTED 2026-12-20 after re-verifying against
+  the real live code (this bullet was stale) — a 19px-Home/20px-others size
+  change DID ship, but was then itself REVERTED back to uniform 22x22 for
+  all 4 icons per a later direct instruction (`git show 68a2a54`, see the
+  "ESS LIVE POLISH item 5" patch comment in
+  `scripts/check-attendance-payroll-demo-sync.js`). Current real state:
+  all 4 bottom-nav icons are 22x22. Home icon SHAPE: simple house outline
+  (`M3 11l9-8 9 8M5 10v10h14V10`), that part was NOT reverted —
   matching the Manager Panel's own Home icon — only the `d` attribute
   changed, nothing else about that icon or any other bottom-nav icon.
 - **Check-in button color, Smart Insights shift-wise rework, LOP card
