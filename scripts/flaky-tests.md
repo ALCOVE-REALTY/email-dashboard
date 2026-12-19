@@ -1330,8 +1330,9 @@ Failed checks:
 ```
 
 ## check-attendance-payroll-console-write-bridge.js
-Flaked on 2026-12-18T12:32:56.689Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-18T12:46:20.994Z - failed once, passed on a lone solo retry.
 ```
+[ok] filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")
 [ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
 [ok] clearAuditFilter() resets every filter field and restores the full unfiltered feed
 ======================================================================
@@ -1367,9 +1368,8 @@ Bug-fix item D (2026-12, direct instruction) - onWriteFailure: a genuine server-
 [ok] every item-D-remainder write-wrapping catch site (pinHere/fregSave/faceDel/setPol matching+misc/setHrRole/toggleHr/addHr/dmConfirmReset) now calls onWriteFailure, and the exact expected total count of onWriteFailure call sites in the file has not silently regressed
 [ok] the deliberately-untouched READ-ONLY refresh catches (refreshRv/refreshHol/refreshSites/refreshMatchingPolicy/refreshMiscPolicy/refreshAudit, the wrapGo nav-refreshes incl. deviceMgmt/flaggedPunches/hodOverride/hods, wrapRestore, applyAuditFilter) are still bare no-ops - a failed refresh after an already-successful write must never show the misleading "Couldn't save" toast
 
-111 passed, 2 failed
+112 passed, 1 failed
 Failures:
- - setHrRole() saves the real, pre-seeded non-owner HRUSERS[1] (cw.access@test.com) via the real route, resending its unchanged name/active alongside the new permission (full-triple convention)
  - toggleHr() disables the same real record via the real route, resending its just-changed permission unchanged rather than resetting it back to the seeded default
 ```
 
