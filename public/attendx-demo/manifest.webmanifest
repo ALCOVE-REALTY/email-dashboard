@@ -1,0 +1,13 @@
+{
+  "name": "Alcove AttendX",
+  "short_name": "AttendX",
+  "theme_color": "#0A3E6E",
+  "background_color": "#06294A",
+  "display": "standalone",
+  "start_url": "__AX_BASE__/attendx",
+  "scope": "__AX_BASE__/attendx",
+  "icons": [
+    { "src": "__AX_BASE__/attendx-demo/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "__AX_BASE__/attendx-demo/icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
