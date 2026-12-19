@@ -121,6 +121,27 @@
     return idbSet(lastUpdateKey(empCode), ts || Date.now());
   }
 
+  // ---------------- Manager bootstrap (instant Employee<->Manager switch
+  // reopen, 2026-12, feature/manager-panel rebase onto this file) - the
+  // Manager Panel's own aggregated /api/attendx/manager/bootstrap response
+  // (team list, today's status, pending approvals, counts), per-empCode
+  // scoped same as every other key here. Added as its own small wrapper
+  // around the SAME 'kv' object store this whole file already uses - this
+  // is "the same cache layer", never a second, parallel cache - per the
+  // Owner's explicit instruction not to build a separate one. The data
+  // shape here is genuinely a different domain from the engine-script
+  // bundle above (a parsed JSON object, not a script string, and refreshed
+  // far more often - every switch to Manager mode triggers a background
+  // refresh), so it gets its own key rather than being folded into
+  // engineKey's bundle. ----------------
+  function mgrBootstrapKey(empCode) { return 'mgrBootstrap:' + empCode; }
+  async function getCachedManagerBootstrap(empCode) {
+    return idbGet(mgrBootstrapKey(empCode));
+  }
+  async function setCachedManagerBootstrap(empCode, data) {
+    return idbSet(mgrBootstrapKey(empCode), { data, fetchedAt: Date.now() });
+  }
+
   async function clearForEmpCode(empCode) {
     const keys = await idbKeysWithPrefix(''); // small store - fine to scan all keys
     const mine = keys.filter((k) => String(k).endsWith(':' + empCode));
@@ -131,6 +152,7 @@
     getCachedEngineBundle, setCachedEngineBundle,
     getCachedPhoto, setCachedPhoto,
     getLastUpdate, setLastUpdate,
+    getCachedManagerBootstrap, setCachedManagerBootstrap,
     clearForEmpCode
   };
 })(window);

@@ -211,12 +211,12 @@
   function wrapActCoAct() {
     if (typeof act === 'function') {
       const origAct = act;
-      act = function (k, id, st) {
+      act = function (k, id, st, remark) {
         const result = origAct.apply(this, arguments);
         if (k === 'L') {
           fetch('/api/attendx/manager/leave-requests/' + encodeURIComponent(id) + '/decide', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ decision: st })
+            body: JSON.stringify(remark ? { decision: st, remark } : { decision: st })
           }).then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); })
             .catch((err) => { console.error('[AttendX bridge] real leave-request decide failed', err); notifySyncFailed('decision'); });
         }

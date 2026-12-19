@@ -105,6 +105,12 @@ router.get('/demo.css', (req, res) => {
 router.get('/ess-theme.css', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'ess-theme.css'));
 });
+// MANAGER PANEL (2026-12) - new structural CSS for manager mode's own
+// content area (tiles grid, skeleton, switch transition). Same static,
+// non-sensitive-asset posture as /demo.css and /ess-theme.css above.
+router.get('/manager-panel.css', (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'manager-panel.css'));
+});
 // FACE_SECURITY.md #3 (2026-12-13, direct instruction) - public/js/attendx.js
 // is a plain static asset (no server-side templating bridge like
 // demo-engine.js's own POLICY.debugPunch) - this tiny public route is its
@@ -705,36 +711,16 @@ router.get('/manager/pending-comp-off', employeeAuthService.requireEmployeeAuth,
   }
 });
 
-// Notification preferences (More tab, section J) - persisted server-side
-// per manager so the toggle state survives a reload/device change, same
-// "owner-settings-style get/set-by-key" convention as every other small
-// settings store in this app. The DELIVERY mechanism (push/in-app badge/
-// WhatsApp) is NOT built yet - see this build's own final report for the
-// sign-off question - so these routes only ever persist on/off state; the
-// client keeps the toggles' own UI hidden until a delivery mechanism is
-// approved and wired (never ships a toggle that silently does nothing).
-router.get('/manager/notification-prefs', employeeAuthService.requireEmployeeAuth, async (req, res) => {
-  try {
-    const redis = apStore.getClient();
-    const raw = redis ? await redis.get('ap-mgr-notif-prefs:' + req.apEmployee.empCode) : null;
-    const prefs = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : { newRequests: true, dailySummary: true };
-    res.json({ ok: true, prefs });
-  } catch (err) {
-    res.status(400).json({ ok: false, error: 'Could not load notification preferences.' });
-  }
-});
-router.post('/manager/notification-prefs', employeeAuthService.requireEmployeeAuth, async (req, res) => {
-  try {
-    const redis = apStore.getClient();
-    if (!redis) return res.status(400).json({ ok: false, error: 'Store unavailable.' });
-    const { newRequests, dailySummary } = req.body || {};
-    const prefs = { newRequests: Boolean(newRequests), dailySummary: Boolean(dailySummary) };
-    await redis.set('ap-mgr-notif-prefs:' + req.apEmployee.empCode, JSON.stringify(prefs));
-    res.json({ ok: true, prefs });
-  } catch (err) {
-    res.status(400).json({ ok: false, error: 'Could not save notification preferences.' });
-  }
-});
+// Notification preferences (More tab, section J) - REMOVED (2026-12, rebase
+// onto bf9eae9). This route originally persisted a manager-only on/off
+// toggle with no real delivery mechanism behind it yet (the client kept its
+// own UI hidden). feature/push-notifications has since landed its own real,
+// device-scoped, role-aware preference mechanism (stored on the
+// push_subscriptions row itself, toggled via push-client.js) for BOTH
+// employee and manager - that is now the one real notification-prefs path.
+// Keeping this separate, never-actually-shown 'ap-mgr-notif-prefs:<empCode>'
+// key/route around would just be confusing dead infrastructure, so it's
+// removed rather than left in place.
 
 // Team Reports (section H) - server-side computed, re-verifying the
 // effective-approver scope on EVERY call (never trusting a client-supplied

@@ -17,6 +17,18 @@
        animations/icons only, ESS shell only. demo.css itself is never
        edited; this is a layer loaded after it. -->
   <link rel="stylesheet" href="/api/attendx/ess-theme.css?v=1" />
+  <!-- MANAGER PANEL (2026-12) - genuinely NEW structural CSS (the 7-tile
+       grid with a full-width last tile, the switch skeleton, the Employee<->
+       Manager transition) for manager mode's own content area. Kept in its
+       OWN file, never appended to ess-theme.css above - that file's own
+       header restricts it to color/gradient/animation/icon-only edits
+       copied byte-for-byte from the design reference (a separate, earlier
+       direct instruction), and demo.css is the untouched pristine copy -
+       neither is the right place for new layout. Every value in this file
+       still reuses the SAME existing tokens (var(--navy)/var(--gold)/
+       var(--card), the app's own card radius/shadow) rather than inventing
+       new ones - see that file's own header for the full reasoning. -->
+  <link rel="stylesheet" href="/api/attendx/manager-panel.css?v=1" />
 </head>
 <body>
   <!-- Demo's own body shell, copied byte-for-byte (public/attendx-demo/demo-body.html). -->

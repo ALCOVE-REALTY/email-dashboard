@@ -214,18 +214,12 @@ async function main() {
     return res.status === 200 && codes.join(',') === 'MP-HOGR,MP-SITEL';
   });
 
-  console.log('='.repeat(70));
-  console.log('Notification preferences - persisted server-side, default on (section J)');
-  console.log('='.repeat(70));
-  await checkAsync('GET with nothing saved yet returns the documented defaults', async () => {
-    const res = await callRoute(attendxRoutes, 'get', '/manager/notification-prefs', { empCode: 'MP-HOD1' });
-    return res.status === 200 && res.body.prefs.newRequests === true && res.body.prefs.dailySummary === true;
-  });
-  await checkAsync('POST persists and a later GET reflects it (per-user, not localStorage)', async () => {
-    await callRoute(attendxRoutes, 'post', '/manager/notification-prefs', { empCode: 'MP-HOD1', body: { newRequests: false, dailySummary: true } });
-    const res = await callRoute(attendxRoutes, 'get', '/manager/notification-prefs', { empCode: 'MP-HOD1' });
-    return res.body.prefs.newRequests === false && res.body.prefs.dailySummary === true;
-  });
+  // Notification preferences section REMOVED (2026-12, rebase onto bf9eae9) -
+  // the /manager/notification-prefs route itself was removed from
+  // attendxRoutes.js; feature/push-notifications' own device-scoped,
+  // role-aware mechanism (push-client.js, tested by its own suite) is now
+  // the one real path. See attendxRoutes.js's own comment at the removal
+  // site for the full reasoning.
 
   console.log('='.repeat(70));
   console.log('120-member synthetic team - real bootstrap-endpoint timing (test_ prefixed fixture ids)');
