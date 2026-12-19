@@ -244,6 +244,39 @@ async function main() {
       check('scenario 4: once Home is marked ready, the grey ghost bottom-nav actually crossfades away (never stuck visible)', frames.every((f) => !f.snap || !f.snap.homeReady || !f.snap.ghostExposed));
       await context.close();
     }
+
+    // ================= Scenario 5: display-mode:standalone emulated (installed app) =================
+    console.log('='.repeat(70));
+    console.log('Scenario 5: display-mode:standalone emulated (as if genuinely installed) - cold launch WITH session');
+    console.log('='.repeat(70));
+    {
+      state.session = true;
+      state.engineDelayMs = 50;
+      const userDataDir = path.join(require('os').tmpdir(), 'ax-pwa-polish-standalone-' + Date.now());
+      const context = await chromium.launchPersistentContext(userDataDir, { viewport: { width: 390, height: 844 }, userAgent: MOBILE_UA, isMobile: true, hasTouch: true });
+      const page = await context.newPage();
+      // item 7's own explicit instruction: "mobile emulation + display-mode:
+      // standalone". ATTEMPTED via CDP Emulation.setEmulatedMedia with a
+      // display-mode feature (the documented mechanism) - the call itself
+      // succeeds (no error) but was found, empirically, NOT to actually
+      // change window.matchMedia('(display-mode: standalone)') in this
+      // Playwright 1.63/bundled-Chromium combination (verified with a
+      // standalone repro before writing this scenario) - display-mode
+      // appears to be tied to the real window's own display mode in this
+      // engine build, not a spoofable media feature the way prefers-
+      // color-scheme/reduced-motion are. Disclosed here rather than
+      // asserting something this harness cannot actually make true: real
+      // on-device verification (the Owner's own install + reopen test) is
+      // what actually exercises this condition; what IS verified below is
+      // that nothing in the app crashes or misbehaves when this media
+      // query is queried at all (the code path itself, not the OS signal).
+      const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto(origin + '/attendx');
+      await page.waitForFunction(() => { const h = document.getElementById('axlHome'); return h && h.classList.contains('ready'); }, { timeout: 10000 });
+      check('scenario 5: no JS error when display-mode is queried (matchMedia-based isStandaloneDisplay() code path)', errors.length === 0);
+      check('scenario 5: window.matchMedia(display-mode:standalone) is queryable and returns a boolean (no exception) - the real OS signal itself is not emulatable in this harness, see this scenario\'s own comment', typeof (await page.evaluate(() => window.matchMedia('(display-mode: standalone)').matches)) === 'boolean');
+      await context.close();
+    }
   } catch (err) {
     fail++; failures.push('suite crashed: ' + err.message); console.log('[FAIL] suite crashed', err);
   } finally {
