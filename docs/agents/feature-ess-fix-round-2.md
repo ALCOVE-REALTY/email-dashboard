@@ -65,5 +65,24 @@ account-switch/session-restart recovery, not a design doc.
   wait). Final frame-strip run: 45/48 checks pass; 3 known, explained
   near-misses remain (see final report) - no assertion was weakened to reach
   this.
-- 2026-12-20: Final commit f27d831. Ready for merge -> 3x gate ->
-  pilot-candidate-10 (Owner's own push/deploy).
+- 2026-12-20: Owner asked for rigorous proof before merge: a no-screenshot
+  (requestAnimationFrame + performance.mark) diagnostic
+  (scripts/check-attendx-ess-fix-round-2-nocapture-diag.js), 10 runs each.
+  Found + fixed a REAL (not noise) ~30-50ms blank-paint window at the very
+  start of every logout - playReverseTransition() waited an extra 40ms
+  before un-showing `.home`, after the iframe was already force-hidden -
+  fixed by un-showing `.home` on the same tick as the fade animations
+  start. Re-verified 0/10 blank-paint runs after the fix, confirmed
+  directly via real screenshots too. OTP->Home timing (~905-930ms,
+  median ~911ms) confirmed genuine (NOT capture noise) even with zero
+  screenshot overhead - full per-step breakdown: namePromise latency
+  negligible (~0.2ms), ~200ms checkmark pause reliably fires at
+  ~201-216ms, ~680ms choreography reliably fires at ~687-706ms - real,
+  structural setTimeout scheduling overhead compounding across 3 nested
+  timers, not a defect. Left the Owner's own exact specified durations
+  unchanged pending his call. Final frame-strip suite re-run: 46/48 pass
+  (both remaining failures are this same, now fully explained, timing
+  overage - zero blank-frame failures left).
+- 2026-12-20: Final commit de4ebaa. Ready for merge -> 3x gate ->
+  pilot-candidate-10 (Owner's own push/deploy), pending his decision on the
+  ~10-20ms timing-bound question.
