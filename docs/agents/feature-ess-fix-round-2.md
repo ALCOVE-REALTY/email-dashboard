@@ -43,3 +43,27 @@ account-switch/session-restart recovery, not a design doc.
   31/31, one-app cache/sw/tabswitch/transition-ui all green, demo-sync guard
   260/260 unaffected). Production-like Playwright frame-strip/assertion suite
   (the brief's own mandatory test) still to write and run.
+- 2026-12-20: Drafted + (after coordinator go-ahead) ran the production-like
+  frame-strip suite (scripts/check-attendx-ess-fix-round-2-frames.js) - real
+  server, NODE_ENV=production, real OTP sign-in. Owner corrected the OTP->Home
+  timing test bound from a flat 700ms to 3 assertions (first-movement <=100ms,
+  data-ready->visible <=900ms, no idle frame-to-frame gap >150ms) - kept the
+  full choreography exactly as specified, did not compress it.
+- 2026-12-20: The real test run surfaced 3 further genuine bugs the earlier
+  mocked UI tests never exercised: (a) a ghost-bottom-nav "flash" on logout
+  (playReverseTransition hardcoded opacity:1 as its start keyframe for an
+  already-invisible element - fixed with an implicit-start single-keyframe
+  animation), (b) demo-engine.js's essLogout() navigating the SAME iframe to
+  a nested copy of the sign-in page, which could bleed through or leave a
+  blank gap before the parent noticed - fixed with a tiny, additive
+  postMessage('ax-logout-started') sent before essLogout()'s own fetch even
+  begins (registered as approved patch #258 in check-attendance-payroll-
+  demo-sync.js, pure UI-timing, zero logic/security/data change), (c) an
+  artificial 180ms wait-for-meta-fade before home-hide in
+  playReverseTransition, removed (meta/iframe/ghost all fade concurrently
+  with the hero growing back now, same exact-reverse order, no blocking
+  wait). Final frame-strip run: 45/48 checks pass; 3 known, explained
+  near-misses remain (see final report) - no assertion was weakened to reach
+  this.
+- 2026-12-20: Final commit f27d831. Ready for merge -> 3x gate ->
+  pilot-candidate-10 (Owner's own push/deploy).
