@@ -62,6 +62,22 @@ async function main() {
   const browser = await chromium.launch();
   const pageErrors = [];
 
+  // ESS FIX ROUND 2 (2026-12, item 1) - the sign-in screen's own brand/card
+  // entrance is now gated on the splash's own hide (see attendx-login.js's
+  // reveal()/axSplash.onHideStart() - one continuous, synchronized motion,
+  // replacing the old independent "animation:...both" that used to settle
+  // on page load regardless of the splash's own timing). Every check below
+  // that waits for "the sign-in screen" now waits for the splash to have
+  // actually hidden too, not just for `.phone` to stop being display:none -
+  // otherwise a check could measure the screen mid-entrance (card/logo
+  // still in their pre-reveal opacity:0/transform state), which is a real,
+  // user-visible intermediate frame, never the "fully shown" state these
+  // checks mean to assert against.
+  async function waitForSignInSettled(page) {
+    await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
+    await page.waitForFunction(() => { const s = document.getElementById('axSplash'); return !s || s.hidden; }, { timeout: 5000 });
+  }
+
   // opts.me: response for GET /me; opts.request/verify/code: handlers.
   async function openPage(opts) {
     const o = opts || {};
@@ -116,7 +132,7 @@ async function main() {
     console.log('--- Screen 1 ---');
     {
       const { page, context, calls } = await openPage();
-      await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
+      await waitForSignInSettled(page);
       check('signed out -> the sign-in screen is revealed', true);
       check('exact title + subtitle + footer texts', await page.evaluate(() =>
         document.querySelector('#axlS1 h2').textContent === 'Sign in' &&
@@ -153,7 +169,7 @@ async function main() {
       let release;
       const gate = new Promise((r) => { release = r; });
       const { page, context, calls } = await openPage({ request: async (route) => { await gate; return route.fulfill(json(404, { ok: false, code: 'not_registered', error: 'This mobile number is not registered in our HR records. Please contact HR.' })); } });
-      await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
+      await waitForSignInSettled(page);
       await page.fill('#axlMob', '9830009999');
       await page.click('#axlSendBtn');
       await page.waitForSelector('#axlSendBtn .spin');
@@ -183,7 +199,7 @@ async function main() {
         clock: true,
         verify: (route, n) => route.fulfill(n === 1 ? json(400, { ok: false, code: 'wrong_otp', error: 'Incorrect OTP. 4 attempts left.', attemptsLeft: 4 }) : json(200, { ok: true }))
       });
-      await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
+      await waitForSignInSettled(page);
       await page.fill('#axlMob', '9830001001');
       await page.click('#axlSendBtn');
       await page.waitForFunction(() => !document.getElementById('axlS2').classList.contains('out-right'));
@@ -229,7 +245,7 @@ async function main() {
       let release;
       const gate = new Promise((r) => { release = r; });
       const { page, context } = await openPage({ verify: async (route) => { await gate; return route.fulfill(json(400, { ok: false, code: 'too_many_wrong', error: 'Too many wrong attempts. Please request a new OTP.', attemptsLeft: 0 })); } });
-      await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
+      await waitForSignInSettled(page);
       await page.fill('#axlMob', '9830001001');
       await page.click('#axlSendBtn');
       await page.waitForFunction(() => !document.getElementById('axlS2').classList.contains('out-right'));
@@ -277,7 +293,7 @@ async function main() {
     console.log('--- HR one-time code + reduced motion ---');
     {
       const { page, context, calls } = await openPage({ reducedMotion: true });
-      await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
+      await waitForSignInSettled(page);
       check('prefers-reduced-motion -> orbs/logo animations are off', await page.evaluate(() =>
         getComputedStyle(document.querySelector('#axLoginView .o1')).animationName === 'none' && getComputedStyle(document.querySelector('#axLoginView .logo')).animationName === 'none'));
       await page.click('#axlOneTimeLink');
@@ -293,7 +309,7 @@ async function main() {
     console.log('--- Under the production base path (/p/<slug>/) ---');
     {
       const { page, context } = await openPage({ prefix: '/p/wi' });
-      await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
+      await waitForSignInSettled(page);
       check('under /p/wi/: logo + self-hosted Inter still load (CSS font URL is relative)', await page.evaluate(async () => {
         await document.fonts.ready;
         const img = document.querySelector('#axLoginView .logo img');
@@ -353,7 +369,7 @@ async function main() {
     for (const viewport of VIEWPORTS) {
       const tag = viewport.width + 'x' + viewport.height;
       const { page, context } = await openPage({ viewport });
-      await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
+      await waitForSignInSettled(page);
       await inflateFontsBy30Percent(page);
       check(tag + ' @130% text: Screen 1 footer + "one-time code" link are fully reachable (never clipped), page can scroll to them', await lastVisibleChildFullyReachable(page, 'axlS1'));
       check(tag + ' @130% text: brand (logo/title) is fully contained within the top banner, not clipped', await brandFullyInsideTop(page));
@@ -371,7 +387,7 @@ async function main() {
     // space" case named in the live incident, at normal (non-inflated) text.
     {
       const { page, context } = await openPage({ viewport: { width: 760, height: 360 } });
-      await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
+      await waitForSignInSettled(page);
       check('760x360 landscape @normal text: Screen 1 footer + link still fully reachable', await lastVisibleChildFullyReachable(page, 'axlS1'));
       check('760x360 landscape @normal text: brand still fully contained in the top banner', await brandFullyInsideTop(page));
       await context.close();

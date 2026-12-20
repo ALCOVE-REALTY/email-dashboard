@@ -82,6 +82,17 @@
     btn.setAttribute('aria-busy', on ? 'true' : 'false');
     $(lbl).innerHTML = on ? '<span class="spin"></span><span class="sr">' + aria + '</span>' : LABELS[lbl];
   }
+  // ESS FIX ROUND 2 (2026-12, item 2) - a short checkmark swap, shown on
+  // whichever button is actually driving this sign-in (OTP Verify, or the
+  // HR one-time-code button - see goHome()'s own tickTarget) ONLY once
+  // Home's entire payload is genuinely ready (see goHome()'s
+  // contentReadyPromise), replacing the spinner for ~200ms right before the
+  // forward transition begins.
+  function showVerifyTick(target) {
+    const t = target || { btn: verBtn, lbl: 'axlVerLbl' };
+    t.btn.disabled = true;
+    $(t.lbl).innerHTML = '<span class="tick">\u2713</span><span class="sr">Verified</span>';
+  }
 
   // 10-digit Indian mobile: +91 / leading 0 / spaces / dashes stripped.
   function cleanMobile(v) {
@@ -351,6 +362,28 @@
   const HOME_READY_TIMEOUT_MS = 8000;
   let homeFrame = null, homeReadyTimer = null;
   let ghostStaggerTimers = [];
+  // ESS FIX ROUND 2 (2026-12, item 2) - homeContentReadyResolve/
+  // homeAwaitingChoreography let goHome() hold the ENTIRE forward
+  // choreography (and the home panel's own reveal) until Home's real
+  // content is actually ready, instead of the old design where the ghost
+  // stand-in's own reveal started immediately and the real iframe was
+  // revealed independently, whenever its own content-ready message
+  // happened to arrive - which, on a normal network, was USUALLY well
+  // after the ghost had already finished its own stagger-in and was just
+  // sitting there fully visible and static: exactly the "skeleton/blank
+  // screen for ~1.5s" the Owner reported. homeAwaitingChoreography also
+  // gates the shared 'ax-home-content-ready' listener below so it never
+  // flips the ghost->iframe crossfade (.ready) on its own mid-choreography
+  // - only the choreography's own onDone (playForwardTransition) does that
+  // now, once its ~680ms sequence has actually finished.
+  let homeContentReadyResolve = null;
+  let homeAwaitingChoreography = false;
+  // item 3 - reverseInFlight guards against the (now much more likely,
+  // since it can fire the instant the Home iframe begins navigating away -
+  // see attachHomeFrameUnloadWatch()) pagehide signal and the pre-existing
+  // onHomeFrameLoad path-check both trying to start playReverseTransition()
+  // for the same logout.
+  let reverseInFlight = false;
   const $top = () => $('axlTop');
   const $title = () => $('axlTitle');
   const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -473,13 +506,36 @@
     flushPendingPushNavigate();
     let path = null;
     try { path = homeFrame.contentWindow.location.pathname; } catch (err) { return; }
-    if (path && path.endsWith('/attendx')) returnToSignIn();
+    if (path && path.endsWith('/attendx')) returnToSignIn(); // fallback path - attachHomeFrameUnloadWatch()'s pagehide listener normally already caught this earlier, before the new document even started loading
+  }
+  // ESS FIX ROUND 2 (2026-12, item 3) - logout used to only be detected
+  // once the iframe's own navigation-away (essLogout() -> location.href to
+  // the sign-in route) had fully finished loading a brand-new document
+  // (onHomeFrameLoad's path check above) - a real, visible gap (fetch the
+  // logout endpoint, then a full nested page load) during which the Home
+  // panel just sat there showing whatever the mid-navigation iframe
+  // happened to render (a blank/default page background) - exactly the
+  // Owner's "sheet close -> blank/skeleton screen" report. A same-origin
+  // iframe's contentWindow fires its own 'pagehide' the INSTANT it starts
+  // unloading (well before the new document's network fetch even begins),
+  // so attaching this directly on that window - never touching
+  // demo-engine.js itself - starts the reverse transition as early as
+  // possible with zero server/demo-engine changes. onHomeFrameLoad's own
+  // path check above is kept as a fallback for the rare case pagehide
+  // isn't supported.
+  function attachHomeFrameUnloadWatch() {
+    if (!homeFrame) return;
+    try {
+      homeFrame.contentWindow.addEventListener('pagehide', () => { returnToSignIn(); }, { once: true });
+    } catch (err) { /* cross-origin or already gone - onHomeFrameLoad's fallback above still covers it */ }
   }
   window.addEventListener('message', (event) => {
     if (event.origin !== location.origin) return;
     if (!event.data || event.data.type !== 'ax-home-content-ready') return;
     if (!homeFrame || event.source !== homeFrame.contentWindow) return; // ignore a stale/removed frame's late message
-    markHomeReady();
+    if (homeContentReadyResolve) { const r = homeContentReadyResolve; homeContentReadyResolve = null; r(); }
+    if (!homeAwaitingChoreography) markHomeReady(); // instant-reopen path (or any other caller not driving its own timed reveal) - unchanged behaviour
+    attachHomeFrameUnloadWatch(); // real Home content is up - watch THIS document for logout/device-reset navigating away
     flushPendingPushNavigate();
   });
 
@@ -579,7 +635,8 @@
   // stagger (80ms gap) + bottom nav slide-up. ~450ms total headline
   // duration (the hero/title phase is the long pole); every step is
   // transform/opacity only.
-  function playForwardTransition(empName) {
+  function playForwardTransition(empName, opts) {
+    const onDone = (opts && opts.onDone) || function () {};
     const top = $top(), title = $title(), card = document.querySelector('#axLoginView .card');
     const subtitle = $('axlSubtitle'), logo = document.querySelector('#axLoginView .logo');
     const meta = $('axHdrMeta'), av = $('axHdrAv'), nameEl = $('axHdrName');
@@ -599,6 +656,7 @@
       if (home) home.classList.add('show');
       if (ghost) { ghost.style.transition = 'opacity .25s linear'; ghost.style.opacity = '1'; ghostCards.forEach((c) => { c.style.opacity = '1'; c.style.transform = 'none'; }); }
       if (ghostBnav) { ghostBnav.style.transition = 'opacity .25s linear'; ghostBnav.style.opacity = '1'; ghostBnav.style.transform = 'none'; }
+      setTimeout(onDone, 0);
       return;
     }
 
@@ -616,6 +674,12 @@
       if (title && top) flip(title, () => top.classList.add('toHome'), 480);
       else if (top) top.classList.add('toHome');
       if (home) home.classList.add('show');
+      // item 2 - the title FLIP (480ms, started this tick) is the long
+      // pole of the whole sequence (200ms + 480ms = 680ms absolute) - onDone
+      // (goHome()'s own markHomeReady() call) fires once it's genuinely
+      // done, never earlier, so the ghost->real-iframe crossfade always
+      // lands on an already-fully-settled header/title, never mid-FLIP.
+      ghostStaggerTimers.push(setTimeout(onDone, 480));
 
       ghostStaggerTimers.push(setTimeout(() => {
         // ~560ms absolute (360ms into phase 2) - meta fades in only once
@@ -705,6 +769,7 @@
     });
   }
   function finishReturnToSignIn() {
+    reverseInFlight = false;
     homeFrame = null;
     if (window.AXDataCache) window.AXDataCache.clearForEmpCode('_device').catch(() => {});
     fetch('/api/attendx/me', { credentials: 'same-origin' }).then(async (res) => {
@@ -716,7 +781,8 @@
   }
   function returnToSignIn() {
     const home = $('axlHome');
-    if (!home) return;
+    if (!home || reverseInFlight) return; // already reversing (pagehide + the onHomeFrameLoad fallback can both fire for the same logout) - never double-trigger
+    reverseInFlight = true;
     clearTimeout(homeReadyTimer);
     playReverseTransition();
   }
@@ -724,18 +790,70 @@
     const o = opts || {};
     const home = $('axlHome');
     home.classList.remove('ready');
-    home.classList.add('show');
+    updateOfflineBanner();
+    // A stale iframe from a prior sign-in/sign-out cycle on this SAME page
+    // (never a reload) is removed first - goHome() can run more than once
+    // per page lifetime (logout then sign back in), and each run always
+    // gets its own fresh iframe/session.
+    const staleFrame = home.querySelector('iframe');
+    if (staleFrame) staleFrame.remove();
+    // ESS FIX ROUND 2 (2026-12, item 2) - Home's own load starts
+    // IMMEDIATELY and fully HIDDEN (the home panel itself stays off-screen,
+    // translateY(100%), until the code below is actually ready to reveal
+    // it) - never delayed, so it has the maximum possible head start while
+    // the verify button is still spinning.
+    homeContentReadyResolve = null;
+    const contentReadyPromise = new Promise((resolve) => { homeContentReadyResolve = resolve; });
+    homeFrame = document.createElement('iframe');
+    homeFrame.title = 'AttendX';
+    homeFrame.setAttribute('allow', 'camera; geolocation');
+    homeFrame.addEventListener('load', onHomeFrameLoad);
+    home.appendChild(homeFrame);
+    clearTimeout(homeReadyTimer);
+    homeReadyTimer = setTimeout(() => location.replace(HOME_URL), HOME_READY_TIMEOUT_MS);
+    homeFrame.src = HOME_URL;
+
     if (!o.instant) {
-      // A fresh OTP verify (or HR one-time-code) success - the full
-      // choreographed reveal, driven FROM the still-visible login screen.
-      fetch('/api/attendx/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((me) => {
-        playForwardTransition(me && me.name);
-      }).catch(() => playForwardTransition(null));
+      // A fresh OTP verify (or HR one-time-code) success. ESS FIX ROUND 2
+      // (2026-12, item 2) - ROOT CAUSE of the "~1.5s dim grey skeleton"
+      // complaint: the home panel used to be revealed (home.classList.add
+      // ('show')) and the ghost stand-in's own stagger-in choreography
+      // used to START the instant verify-otp succeeded, racing a SEPARATE,
+      // independently-timed '/api/attendx/me' fetch and Home's own
+      // content-ready signal - on a normal network, the ghost routinely
+      // finished its own stagger (fully visible, static) well BEFORE either
+      // of those arrived, so the user stared at a fully-revealed-but-still-
+      // fake "skeleton" panel for however much longer the real wait took.
+      // Fixed: nothing is revealed and no choreography starts until BOTH
+      // the employee's name (for "Logged in as ...") and Home's own real
+      // content (data+DOM+fonts+images - see attendx-demo.html's
+      // notifyParentContentReady) are ALREADY ready - the verify button
+      // keeps spinning the whole time. Once both are ready: a short
+      // checkmark (~200ms), THEN home.classList.add('show') and the
+      // choreography begin TOGETHER - so by the time the ghost's own
+      // stagger-in finishes (~680ms later), the real iframe underneath has
+      // already been ready the whole time, and markHomeReady() (fired by
+      // the choreography's own onDone, not the moment-it-arrives content-
+      // ready message - see homeAwaitingChoreography above) crossfades
+      // straight into it with no further wait, ever.
+      homeAwaitingChoreography = true;
+      const namePromise = fetch('/api/attendx/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      Promise.all([namePromise, contentReadyPromise]).then(([me]) => {
+        showVerifyTick(o.tickTarget);
+        setTimeout(() => {
+          home.classList.add('show');
+          playForwardTransition(me && me.name, {
+            onDone: () => { homeAwaitingChoreography = false; markHomeReady(); }
+          });
+        }, 200);
+      });
     } else {
       // Re-opening with an existing session (direct instruction - "Session
       // thakle /attendx khullei sorasori Home (login flash na)") - there is
       // no login screen visible to transition FROM at all, so this jumps
       // straight to Home's own final state, no animation, no login flash.
+      homeAwaitingChoreography = false;
+      home.classList.add('show');
       const top = $top(); if (top) top.classList.add('toHome');
       const meta = $('axHdrMeta'); if (meta) { meta.style.opacity = '1'; meta.style.transform = 'none'; }
       const ghost = $('axHomeGhost'); if (ghost) { ghost.style.opacity = '1'; ghost.querySelectorAll('.axghost-card').forEach((c) => { c.style.opacity = '1'; c.style.transform = 'none'; }); }
@@ -746,26 +864,6 @@
         const nameEl = $('axHdrName'); if (nameEl) nameEl.textContent = 'Logged in as ' + String(me.name).split(/\s+/)[0];
       }).catch(() => {});
     }
-    updateOfflineBanner();
-    // A stale iframe from a prior sign-in/sign-out cycle on this SAME page
-    // (never a reload) is removed first - goHome() can run more than once
-    // per page lifetime (logout then sign back in), and each run always
-    // gets its own fresh iframe/session.
-    const staleFrame = home.querySelector('iframe');
-    if (staleFrame) staleFrame.remove();
-    // PERF (2026-12) - Home's own load starts IMMEDIATELY, never delayed
-    // for the slide-up animation: the iframe is invisible (opacity:0) until
-    // `.ready` - starting its fetch while the reveal is still animating
-    // costs nothing visually and saves the animation's own time off the
-    // real-Home-visible timing budget.
-    homeFrame = document.createElement('iframe');
-    homeFrame.title = 'AttendX';
-    homeFrame.setAttribute('allow', 'camera; geolocation');
-    homeFrame.addEventListener('load', onHomeFrameLoad);
-    home.appendChild(homeFrame);
-    clearTimeout(homeReadyTimer);
-    homeReadyTimer = setTimeout(() => location.replace(HOME_URL), HOME_READY_TIMEOUT_MS);
-    homeFrame.src = HOME_URL;
   }
 
   // ---------------- HR one-time code (existing fallback) ----------------
@@ -786,7 +884,7 @@
     if (codeBtn.disabled || !codeInput.value.trim()) return;
     busy(codeBtn, 'axlCodeLbl', true, 'Signing in');
     const { status, data } = await postJson('/api/attendx/auth/verify-one-time-code', { code: codeInput.value.trim(), deviceId });
-    if (status === 200 && data.ok) { goHome(); return; }
+    if (status === 200 && data.ok) { goHome({ tickTarget: { btn: codeBtn, lbl: 'axlCodeLbl' } }); return; }
     busy(codeBtn, 'axlCodeLbl', false);
     showErr('c', data.error || MSG.codeFailed);
     shake($('axlCf'));
@@ -809,12 +907,21 @@
   // genuinely cache-less Home open; past that, the splash lifts regardless
   // (a bounded worst case, not an unbounded hang) - see this function's own
   // markReady() doc below for what can still be visible in that rare case.
+  // ESS FIX ROUND 2 (2026-12, item 1) - onHideStart() lets reveal() (below)
+  // synchronize the real sign-in screen's own entrance (the new .axl-ready
+  // CSS state, attendx-login.css) to the EXACT tick the splash itself
+  // starts to hide/shrink - one continuous, JS-driven motion instead of
+  // the old bug (the real brand's CSS "on load" animation always finished
+  // hidden behind the still-opaque splash, so lifting it just snapped to
+  // an already-fully-settled screen with no visible connection between
+  // the two).
   const axSplash = (function () {
     const el = $('axSplash');
-    if (!el) return { markReady() {} };
+    const icon = $('axSplashIcon');
+    if (!el) return { markReady() {}, onHideStart() {} };
     const MIN_MS = 650;
     const MAX_MS = 1500;
-    let minDone = false, ready = false, hidden = false;
+    let minDone = false, ready = false, hidden = false, hideStartCb = null;
     const minTimer = setTimeout(() => { minDone = true; tryReveal(false); }, MIN_MS);
     const maxTimer = setTimeout(() => { tryReveal(true); }, MAX_MS);
     function tryReveal(force) {
@@ -823,6 +930,10 @@
       hidden = true;
       clearTimeout(minTimer); clearTimeout(maxTimer);
       el.classList.add('axsplash-out');
+      if (icon && !reduceMotion()) {
+        icon.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(.55)', opacity: 0 }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+      }
+      if (hideStartCb) { const cb = hideStartCb; hideStartCb = null; cb(); }
       const finish = () => { el.hidden = true; };
       el.addEventListener('transitionend', finish, { once: true });
       setTimeout(finish, 500); // safety net if transitionend never fires (e.g. display:none ancestor)
@@ -838,7 +949,10 @@
     // (still mid-build, not yet crossfaded) ghost becomes visible
     // underneath - a known, bounded edge case (see this file's own task
     // report), never an unbounded blank/frozen splash.
-    return { markReady() { ready = true; tryReveal(false); } };
+    return {
+      markReady() { ready = true; tryReveal(false); },
+      onHideStart(cb) { hideStartCb = cb; } // fires exactly once, the instant the splash itself begins to hide
+    };
   })();
 
   // ---------------- Session check on open ----------------
@@ -849,6 +963,11 @@
     root.classList.remove('axl-pending');
     if (message) showErr('m', message);
     try { if (location.search.indexOf('reason=') !== -1) history.replaceState(null, '', location.pathname + location.search.replace(/[?&]reason=[^&]*/, '').replace(/^&/, '?')); } catch (err) { /* ignore */ }
+    // ESS FIX ROUND 2 (2026-12, item 1) - the real sign-in brand/card
+    // entrance (attendx-login.css's .axl-ready state) starts at the EXACT
+    // same moment the splash itself begins to hide/shrink - one continuous
+    // motion, never a hard cut onto an already-settled screen.
+    axSplash.onHideStart(() => { root.classList.add('axl-ready'); });
     axSplash.markReady(); // sign-in screen's own static markup is already painted underneath - safe to lift the splash
   }
   (async function checkSession() {
