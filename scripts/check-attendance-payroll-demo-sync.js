@@ -839,6 +839,27 @@ function main() {
         "const BN={emp:[['dashboard','<svg viewBox=\"0 0 24 24\" width=\"19\" height=\"19\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 10.5 12 3l9 7.5V21H3z\"/></svg>','Home'],['attendance','<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M3 9h18M3 15h18M9 3v18M15 3v18\"/></svg>','Attendance'],null,['leave','<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z\"/></svg>','Leave/WFH'],['more','<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 6h16M4 12h16M4 18h16\"/></svg>','More']],"],
       ["function essLogout(){fetch('/api/attendx/auth/logout',{method:'POST'}).catch(()=>{}).then(()=>{location.href='/attendx'})}",
         "function essLogout(){fetch('/api/attendx/auth/logout',{method:'POST'}).catch(()=>{}).then(()=>{location.href=(window.__APP_BASE__||'')+'/attendx'})}"],
+      // ESS FIX ROUND 2 (2026-12) - pure UI-timing additive change, no
+      // logic/security/data change at all (verified: the fetch, the
+      // endpoint, and the navigation target are all byte-identical to
+      // before - only one new, purely informational postMessage() call is
+      // inserted before them). Confirmed by the real production-like
+      // frame-strip test (scripts/check-attendx-ess-fix-round-2-frames.js)
+      // that logout left a real, visible gap (a flash of the nested
+      // sign-in page's own splash, or - once that was fixed on the parent
+      // side - a flat, un-branded blank frame) between tapping Logout and
+      // the parent's own reverse transition actually starting, because the
+      // parent could previously only detect logout once this iframe's own
+      // nested navigation to /attendx had ALREADY fully loaded a brand-new
+      // document. This message lets the parent (attendx-login.js's
+      // 'ax-logout-started' listener) start its reverse transition the
+      // INSTANT Logout is tapped - before the fetch, before the
+      // navigation - closing that gap at the source instead of only
+      // reacting to it after the fact (the parent's existing `pagehide`-
+      // based detection, added earlier in this same round, stays as a
+      // redundant safety net).
+      ["function essLogout(){fetch('/api/attendx/auth/logout',{method:'POST'}).catch(()=>{}).then(()=>{location.href=(window.__APP_BASE__||'')+'/attendx'})}",
+        "function essLogout(){try{parent.postMessage({type:'ax-logout-started'},location.origin)}catch(e){}fetch('/api/attendx/auth/logout',{method:'POST'}).catch(()=>{}).then(()=>{location.href=(window.__APP_BASE__||'')+'/attendx'})}"],
       ["if(res.status===401){location.href='/attendx?reason=device-reset';return}result=await res.json()}",
         "if(res.status===401){location.href=(window.__APP_BASE__||'')+'/attendx?reason=device-reset';return}result=await res.json()}"],
       ["const a=document.createElement('a');a.href='/api/attendance/reports/attendance-summary/export?'+p.toString();a.download='';document.body.appendChild(a);a.click();a.remove();toast('Export started')}",

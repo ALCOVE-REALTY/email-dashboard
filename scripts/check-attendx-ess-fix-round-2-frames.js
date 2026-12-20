@@ -144,15 +144,27 @@ function aboveBottomColor(png, offsetPx) {
 // frames (a small per-pixel tolerance absorbs PNG/compositing noise, never
 // a real content change). Used generically (continuous-progress check) -
 // it does not care WHAT animated, only whether anything visibly did.
-function frameDiffFraction(pngA, pngB) {
-  if (pngA.width !== pngB.width || pngA.height !== pngB.height) return 1;
+// Absolute changed-pixel COUNT, not a fraction of the frame - calibrated
+// empirically against this suite's own real captures (2026-12 debug fix):
+// a small ~24px rotating spinner against a 400x900-class viewport only
+// ever changes on the order of 130-500 real pixels between two genuine,
+// continuously-progressing 50ms-apart frames (a tiny fraction of the
+// ~377,000-pixel frame) - a FRACTION-based threshold big enough to ignore
+// PNG/compositing noise was, empirically, also big enough to wrongly
+// swallow the spinner's own entire visible rotation, false-flagging the
+// correct "still spinning, waiting for data" phase as "idle". An absolute
+// count is scale-appropriate for a small UI element regardless of overall
+// frame size; a genuinely static pair of frames (headless Chromium's
+// rendering of an unchanging DOM is deterministic, no real noise) reads
+// as 0, nowhere near this threshold.
+function frameDiffCount(pngA, pngB) {
+  if (pngA.width !== pngB.width || pngA.height !== pngB.height) return Infinity;
   let diff = 0;
-  const total = pngA.width * pngA.height;
   for (let i = 0; i < pngA.data.length; i += 4) {
     const d = Math.abs(pngA.data[i] - pngB.data[i]) + Math.abs(pngA.data[i + 1] - pngB.data[i + 1]) + Math.abs(pngA.data[i + 2] - pngB.data[i + 2]);
     if (d > 24) diff++;
   }
-  return diff / total;
+  return diff;
 }
 // Owner's own corrected assertion 3 (2026-12): no 50ms-to-50ms gap in the
 // verify-tap -> Home-fully-visible window may sit idle/unchanged for more
@@ -166,12 +178,12 @@ function assertContinuousProgress(frames, label, intervalMs, maxIdleMs) {
   let maxIdleSeen = 0;
   const violations = [];
   for (let i = 1; i < frames.length; i++) {
-    let fracChanged;
-    try { fracChanged = frameDiffFraction(readPng(frames[i - 1].file), readPng(frames[i].file)); }
-    catch (err) { fracChanged = 1; }
-    if (fracChanged < 0.002) {
+    let changedPx;
+    try { changedPx = frameDiffCount(readPng(frames[i - 1].file), readPng(frames[i].file)); }
+    catch (err) { changedPx = Infinity; }
+    if (changedPx < 20) {
       idleRun += intervalMs;
-      if (idleRun > maxIdleMs) violations.push('frame ' + frames[i].i + ' (idle run ' + idleRun + 'ms)');
+      if (idleRun > maxIdleMs) violations.push('frame ' + frames[i].i + ' (idle run ' + idleRun + 'ms, changed ' + changedPx + 'px)');
     } else {
       idleRun = 0;
     }
@@ -301,9 +313,30 @@ async function buildApp() {
   delete process.env.AP_TEST_WHATSAPP_ALLOWLIST;
   process.env.AP_DEBUG_PUNCH = '';
 
-  const EMPLOYEE = { employeeId: 'FR2', name: 'Frame Strip Tester', status: 'ACTIVE', contactNumber: '9830007777' };
+  // ESS FIX ROUND 2 debug fix (2026-12) - LIVE BUG FOUND BY THIS TEST
+  // ITSELF: an earlier draft reused ONE phone number/employee for every
+  // scenario. Device binding (Part C, deviceBindingService) is real and
+  // per-EMPLOYEE, not per-browser-context - a SECOND fresh sign-in for the
+  // SAME employee from a brand-new context (a new random deviceId, same as
+  // a genuinely different device) is correctly REFUSED by the server
+  // unless an HR device reset happens first - exactly the real rule
+  // check-attendx-login.js's own locked scenario covers ("sign-in from
+  // ANOTHER phone without a reset -> refused"). Each independent fresh
+  // sign-in this suite performs now gets its OWN distinct fake employee/
+  // phone number, so no two scenarios ever fight over the same binding.
+  const FAKE_EMPLOYEES = Array.from({ length: 12 }, (_, i) => ({
+    employeeId: 'FR' + (i + 1),
+    name: 'Frame Strip Tester ' + (i + 1),
+    status: 'ACTIVE',
+    contactNumber: '98300077' + String(i + 1).padStart(2, '0')
+  }));
+  let nextEmpIdx = 0;
+  function nextEmployeePhone() {
+    if (nextEmpIdx >= FAKE_EMPLOYEES.length) throw new Error('ran out of fake test employees - add more to FAKE_EMPLOYEES');
+    return FAKE_EMPLOYEES[nextEmpIdx++].contactNumber;
+  }
   const employeeService = require('../src/employeeService');
-  employeeService.getEmployeeData = async () => ({ employees: [EMPLOYEE] });
+  employeeService.getEmployeeData = async () => ({ employees: FAKE_EMPLOYEES });
 
   const otpProviderService = require('../src/attendancePayroll/otpProviderService');
   let lastOtpCode = null;
@@ -345,7 +378,7 @@ async function buildApp() {
   app.use('/api/attendx', attendxRoutes);
 
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
-  return { server, port: server.address().port, getLastOtpCode: () => lastOtpCode, EMPLOYEE };
+  return { server, port: server.address().port, getLastOtpCode: () => lastOtpCode, nextEmployeePhone };
 }
 
 async function newPhoneContext(browser, viewport, opts) {
@@ -359,7 +392,7 @@ async function newPhoneContext(browser, viewport, opts) {
 }
 
 async function main() {
-  const { server, port, getLastOtpCode } = await buildApp();
+  const { server, port, getLastOtpCode, nextEmployeePhone } = await buildApp();
   const origin = 'http://127.0.0.1:' + port;
   const browser = await chromium.launch();
   try {
@@ -402,7 +435,7 @@ async function main() {
       const { context, page, pageErrors } = await newPhoneContext(browser, viewport);
       await page.goto(origin + PREFIX + '/attendx');
       await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
-      await page.fill('#axlMob', '9830007777');
+      await page.fill('#axlMob', nextEmployeePhone());
       await page.click('#axlSendBtn');
       await page.waitForFunction(() => !document.getElementById('axlS2').classList.contains('out-right'));
       const code = getLastOtpCode();
@@ -410,46 +443,43 @@ async function main() {
       await page.locator('#axlOtp input').nth(0).click();
       await page.keyboard.type(code);
       await page.waitForSelector('#axlHome.ready', { state: 'attached', timeout: 8000 });
-      await context.close(); // the session cookie lives in this context only - reopen fresh below
 
+      // ESS FIX ROUND 2 debug fix (2026-12) - LIVE BUG FOUND BY THIS VERY
+      // TEST: the original draft closed this context and signed in AGAIN
+      // in a brand-new one (fresh localStorage -> a brand-new random
+      // deviceId) to "simulate a reopen" - but a second real device for
+      // the SAME employee is exactly what the real, correct device-binding
+      // rule refuses (see check-attendx-login.js's own locked scenario:
+      // "sign-in from ANOTHER phone without a reset -> refused"). That
+      // second sign-in's verify-otp was silently refused server-side, so
+      // Home never reached .ready and the test hung on its own 8s timeout
+      // - a real device-binding behaviour correctly firing, not a product
+      // bug. Fixed: reuse this SAME context/page (same cookie, same
+      // deviceId) for the reopen - a real app reopen is the SAME device by
+      // definition, never a new one.
       const framesDir = path.join(STRIP_DIR, viewport.tag, 'launch-with-session');
-      const { context: context2, page: page2, pageErrors: pageErrors2 } = await newPhoneContext(browser, viewport);
-      // Re-use the SAME real cookie by signing in again through the real
-      // flow in this fresh context (a real device always re-sends its own
-      // cookie - a brand fresh context has none, so repeat the real OTP
-      // flow once more here deliberately, then reload to simulate "reopen
-      // with an existing session").
-      await page2.goto(origin + PREFIX + '/attendx');
-      await page2.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
-      await page2.fill('#axlMob', '9830007777');
-      await page2.click('#axlSendBtn');
-      await page2.waitForFunction(() => !document.getElementById('axlS2').classList.contains('out-right'));
-      const code2 = getLastOtpCode();
-      await page2.locator('#axlOtp input').nth(0).click();
-      await page2.keyboard.type(code2);
-      await page2.waitForSelector('#axlHome.ready', { state: 'attached', timeout: 8000 });
+      fs.mkdirSync(framesDir, { recursive: true });
       // Now the REAL reopen: reload the page with the session cookie
       // already set - this is the actual "launch WITH session" path
       // (checkSession() -> goHome({instant:true})).
       const tReopen = Date.now();
-      await page2.reload({ waitUntil: 'commit' });
+      await page.reload({ waitUntil: 'commit' });
       const frame0 = path.join(framesDir, 'frame0.png');
-      fs.mkdirSync(framesDir, { recursive: true });
-      await page2.screenshot({ path: frame0 }).catch(() => {});
+      await page.screenshot({ path: frame0 }).catch(() => {});
       await checkAsync(viewport.tag + ' launch (with session): very first frame colour matches the manifest background_color', async () => {
         const png = readPng(frame0);
         return colorClose(cornerColor(png, false, false), hexToRgb(MANIFEST_BG), 10);
       });
-      const frames = await captureFrames(page2, framesDir, 'frame', 2200, 50);
-      await page2.waitForSelector('#axlHome.ready', { state: 'attached', timeout: 5000 }).catch(() => {});
+      const frames = await captureFrames(page, framesDir, 'frame', 2200, 50);
+      await page.waitForSelector('#axlHome.ready', { state: 'attached', timeout: 5000 }).catch(() => {});
       const reopenMs = Date.now() - tReopen;
       report(viewport.tag + ' reopen (existing session) reload -> Home ready', reopenMs + 'ms');
-      check(viewport.tag + ' launch (with session): no login screen ever shown (straight to Home)', await page2.evaluate(() => document.getElementById('axLoginView').classList.contains('axl-pending') === false && document.getElementById('axlHome').classList.contains('ready')));
-      check(viewport.tag + ' launch (with session): no JS error', pageErrors2.length === 0);
+      check(viewport.tag + ' launch (with session): no login screen ever shown (straight to Home)', await page.evaluate(() => document.getElementById('axLoginView').classList.contains('axl-pending') === false && document.getElementById('axlHome').classList.contains('ready')));
+      check(viewport.tag + ' launch (with session): no JS error', pageErrors.length === 0);
       assertNoOrphanSkeleton(frames, viewport.tag + ' launch (with session)');
       const stripPath = buildFrameStrip(frames.map((f) => f.file).filter((p) => fs.existsSync(p)), path.join(STRIP_DIR, viewport.tag + '-launch-with-session-strip.png'), 80);
       console.log('  frame-strip:', stripPath);
-      await context2.close();
+      await context.close();
     }
 
     for (const viewport of VIEWPORTS) {
@@ -460,7 +490,7 @@ async function main() {
       const { context, page, pageErrors } = await newPhoneContext(browser, viewport);
       await page.goto(origin + PREFIX + '/attendx');
       await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
-      await page.fill('#axlMob', '9830007777');
+      await page.fill('#axlMob', nextEmployeePhone());
       await page.click('#axlSendBtn');
       await page.waitForFunction(() => !document.getElementById('axlS2').classList.contains('out-right'));
       const code = getLastOtpCode();
@@ -542,9 +572,22 @@ async function main() {
       const { context, page, pageErrors } = await newPhoneContext(browser, viewport);
       await page.goto(origin + PREFIX + '/attendx');
       await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
-      await page.fill('#axlMob', '9830007777');
+      await page.fill('#axlMob', nextEmployeePhone());
       await page.click('#axlSendBtn');
       await page.waitForFunction(() => !document.getElementById('axlS2').classList.contains('out-right'));
+      // ESS FIX ROUND 2 debug fix (2026-12) - LIVE TEST BUG FOUND BY THIS
+      // VERY SCRIPT: reaching Step 2 ALSO starts #axlTop's own, unrelated
+      // min-height CSS transition (.55s, 360px -> 250px, see goOtp() in
+      // attendx-login.js) - capturing the "before" baseline immediately
+      // (before that transition has even started animating) and the
+      // "after" baseline ~300ms later (naturally well into/past that same
+      // transition, regardless of anything to do with the keyboard) made
+      // the two baselines genuinely different, with zero connection to the
+      // keyboard cycle itself - a test-timing artifact, not a product bug
+      // (confirmed via a standalone debug script tracing #axlTop's own
+      // height at each step). Wait out this transition FIRST so "before"
+      // captures the real, settled state.
+      await page.waitForTimeout(650);
       const beforeRect = await page.evaluate(() => document.querySelector('#axlS2 .row').getBoundingClientRect());
       // Headless Chromium has no real IME/on-screen keyboard - emulate the
       // viewport shrink a real keyboard causes (visualViewport resize is

@@ -514,24 +514,58 @@
   // (onHomeFrameLoad's path check above) - a real, visible gap (fetch the
   // logout endpoint, then a full nested page load) during which the Home
   // panel just sat there showing whatever the mid-navigation iframe
-  // happened to render (a blank/default page background) - exactly the
-  // Owner's "sheet close -> blank/skeleton screen" report. A same-origin
-  // iframe's contentWindow fires its own 'pagehide' the INSTANT it starts
-  // unloading (well before the new document's network fetch even begins),
-  // so attaching this directly on that window - never touching
-  // demo-engine.js itself - starts the reverse transition as early as
-  // possible with zero server/demo-engine changes. onHomeFrameLoad's own
-  // path check above is kept as a fallback for the rare case pagehide
-  // isn't supported.
+  // happened to render - exactly the Owner's "sheet close -> blank/
+  // skeleton screen" report. Two layers now catch this, earliest first:
+  //   1. 'ax-logout-started' (below) - a tiny, additive postMessage()
+  //      demo-engine.js's essLogout() now sends BEFORE even its own fetch
+  //      begins (see that file's own comment + the matching approved
+  //      patch in check-attendance-payroll-demo-sync.js) - the earliest
+  //      possible signal, letting the reverse transition start before the
+  //      iframe has even begun navigating.
+  //   2. A same-origin iframe's own 'pagehide', which fires the INSTANT it
+  //      starts unloading (well before the new document's network fetch
+  //      even begins) - kept as a redundant safety net in case message #1
+  //      is ever missed for any reason, requiring zero demo-engine.js
+  //      awareness on its own.
+  // onHomeFrameLoad's own path check above is a THIRD, even-later fallback
+  // for the rare case neither of the above fires.
+  function hideHomeFrameAndReverse() {
+    // LIVE BUG FOUND BY THE REAL production-like frame-strip test (real
+    // demo-engine.js, real nested navigation - the mocked UI test never
+    // exercised this, since its fake stand-in's own nested page loaded too
+    // fast to ever be caught by a 50ms-interval screenshot): essLogout()
+    // navigates THIS SAME iframe to a full nested copy of the sign-in page
+    // (its own splash included). playReverseTransition()'s own
+    // choreography only actually hides `.home` ~180ms after this runs (the
+    // meta fade + a short settle delay) - during that real window, the new
+    // nested document can start painting (its own splash, pending state)
+    // and visibly bleed through the still-showing `.home` panel. The
+    // iframe HOST element is hidden HARD and instantly here (visibility,
+    // not opacity - so it is never re-exposed by playReverseTransition's
+    // own unrelated opacity fade on this same element) - the reverse
+    // choreography's other elements (meta/ghost/title/hero) are completely
+    // unaffected and still play exactly as designed. With signal #1 above
+    // now firing BEFORE the iframe even starts navigating, the reverse
+    // transition typically has real time to finish well before this would
+    // even matter - this stays as a defensive backstop either way.
+    if (homeFrame) { try { homeFrame.style.visibility = 'hidden'; } catch (err) { /* ignore */ } }
+    returnToSignIn(); // idempotent (reverseInFlight guard) - safe to call from more than one signal
+  }
   function attachHomeFrameUnloadWatch() {
     if (!homeFrame) return;
     try {
-      homeFrame.contentWindow.addEventListener('pagehide', () => { returnToSignIn(); }, { once: true });
+      homeFrame.contentWindow.addEventListener('pagehide', hideHomeFrameAndReverse, { once: true });
     } catch (err) { /* cross-origin or already gone - onHomeFrameLoad's fallback above still covers it */ }
   }
   window.addEventListener('message', (event) => {
     if (event.origin !== location.origin) return;
-    if (!event.data || event.data.type !== 'ax-home-content-ready') return;
+    if (!event.data) return;
+    if (event.data.type === 'ax-logout-started') {
+      if (!homeFrame || event.source !== homeFrame.contentWindow) return; // ignore a stale/removed frame's late message
+      hideHomeFrameAndReverse();
+      return;
+    }
+    if (event.data.type !== 'ax-home-content-ready') return;
     if (!homeFrame || event.source !== homeFrame.contentWindow) return; // ignore a stale/removed frame's late message
     if (homeContentReadyResolve) { const r = homeContentReadyResolve; homeContentReadyResolve = null; r(); }
     if (!homeAwaitingChoreography) markHomeReady(); // instant-reopen path (or any other caller not driving its own timed reveal) - unchanged behaviour
@@ -744,29 +778,55 @@
       return;
     }
 
-    const doneAfter = [];
-    if (meta) doneAfter.push(meta.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'linear', fill: 'forwards' }).finished.catch(() => {}));
+    // ESS FIX ROUND 2 debug fix (2026-12) - LIVE BUG FOUND BY THE REAL
+    // production-like frame-strip test: the home-hide sequence below used
+    // to be BLOCKED on waiting for meta's own 140ms fade (+40ms settle) to
+    // finish before even starting - 180ms during which `.home` stayed
+    // fully shown with nothing left visible inside it (iframe/ghost
+    // already hidden by this point, see their own fixes above) except its
+    // own flat background colour - a real, measured blank frame. meta's
+    // fade is purely cosmetic (a small header-corner element) and has no
+    // real reason to GATE the rest of the reverse choreography - it is now
+    // simply started alongside everything else, fading out concurrently
+    // while `.home` itself ALSO starts hiding immediately (the exact
+    // reverse ORDER - meta fades, then the hero grows back - is unchanged;
+    // only the artificial blocking wait between them is gone).
+    if (meta) meta.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'linear', fill: 'forwards' });
     if (iframeEl) iframeEl.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(14px)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
-    if (ghost) ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'linear', fill: 'forwards' });
-    if (ghostBnav) ghostBnav.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(100%)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
+    // ESS FIX ROUND 2 debug fix (2026-12) - LIVE BUG FOUND BY THE REAL
+    // production-like frame-strip test: unlike iframeEl/meta (genuinely
+    // visible at opacity 1 while Home is shown), the ghost/ghostBnav are
+    // ALREADY at opacity 0 by the time Home is '.ready' (hidden via the
+    // `.home.ready .axhome-ghost,.axghost-bnav{opacity:0}` CSS rule, see
+    // markHomeReady()) - logout can only happen once Home is ready, so
+    // this is always true here. The OLD code hardcoded `{opacity:1}` as
+    // this animation's FIRST keyframe, which forces the element's real
+    // rendered opacity to 1 the instant the animation starts, regardless
+    // of its actual current value - making the already-invisible ghost
+    // bottom nav suddenly FLASH visible (grey tiles + gold FAB) the
+    // moment logout begins, then fade back down - a real, visible
+    // "skeleton flash" the production-like test caught directly. A
+    // single-keyframe animation (0% implicit = the element's own current
+    // computed style, never a guessed/hardcoded value) fixes this for any
+    // future state too, not just today's.
+    if (ghost) ghost.animate([{ opacity: 0 }], { duration: 160, easing: 'linear', fill: 'forwards' });
+    if (ghostBnav) ghostBnav.animate([{ opacity: 0, transform: 'translateY(100%)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
 
-    Promise.all(doneAfter).then(() => {
+    setTimeout(() => {
+      if (title && top) flip(title, () => top.classList.remove('toHome'), 420);
+      else if (top) top.classList.remove('toHome');
+      if (home) home.classList.remove('show', 'ready');
+
       setTimeout(() => {
-        if (title && top) flip(title, () => top.classList.remove('toHome'), 420);
-        else if (top) top.classList.remove('toHome');
-        if (home) home.classList.remove('show', 'ready');
-
-        setTimeout(() => {
-          if (logo) logo.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'forwards' });
-          if (subtitle) subtitle.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'linear', fill: 'forwards' });
-          if (card) {
-            card.classList.remove('axl-exit');
-            card.animate([{ transform: 'translateY(28px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
-          }
-          setTimeout(finishReturnToSignIn, 220);
-        }, 260);
-      }, 40);
-    });
+        if (logo) logo.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'forwards' });
+        if (subtitle) subtitle.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'linear', fill: 'forwards' });
+        if (card) {
+          card.classList.remove('axl-exit');
+          card.animate([{ transform: 'translateY(28px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
+        }
+        setTimeout(finishReturnToSignIn, 220);
+      }, 260);
+    }, 40);
   }
   function finishReturnToSignIn() {
     reverseInFlight = false;
