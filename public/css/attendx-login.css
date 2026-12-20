@@ -244,26 +244,15 @@ body.axl-on{margin:0;overscroll-behavior:none;background:#E4E8EF;font-family:Int
 /* Login card exit (0-200ms: slide down ~28px + fade). */
 #axLoginView .card.axl-exit{pointer-events:none}
 
-/* Home ghost stand-in (see the HTML comment above #axHomeGhost) - built
-   from this app's own real card tokens (border-radius/shadow match .card/
-   .mhero exactly, loaded from demo.css/ess-theme.css) so the handoff to
-   the real iframe content is seamless, never a visibly different shape. */
+/* ESS FIX ROUND 2 (2026-12, direct instruction) - the old "ghost" stand-in
+   (blank navy hero box + blank white card + a grey/gold placeholder bottom
+   nav) is a skeleton by any real definition and has been removed entirely
+   (markup, these rules, and the JS that staggered it). Home's own real
+   iframe is already fully loaded/rendered before the morph is ever allowed
+   to start (see attendx-login.js's goHome()/playForwardTransition()) - it
+   is what fades/rises into view directly now, so the very first visible
+   frame of the reveal is already the real dashboard. */
 #axLoginView .home{overflow:visible}
-#axLoginView .axhome-ghost{position:absolute;left:0;right:0;top:64px;padding:14px 14px 0;display:flex;flex-direction:column;gap:14px;z-index:1}
-#axLoginView .axghost-card{border-radius:20px;opacity:0;transform:translateY(20px);background:#fff;box-shadow:0 2px 10px rgba(15,39,71,.06)}
-#axLoginView .axghost-hero{height:170px;border-radius:22px;background:linear-gradient(160deg,#06294A 0%,#0A3E6E 55%,#0B5591 100%)!important;box-shadow:0 12px 30px rgba(6,41,74,.25)}
-#axLoginView .axghost-qa{height:92px}
-#axLoginView .axghost-cyc{height:76px}
-/* ESS FIX ROUND 2 (2026-12, item 4) - env(safe-area-inset-bottom) as extra
-   padding (not just extra height) so the white nav background itself
-   extends all the way to the real bottom edge on a device with a gesture
-   bar - matching the real Home nav's own bnav rule (demo.css) exactly,
-   never a separate, mismatched-color strip below it. */
-#axLoginView .axghost-bnav{position:absolute;left:0;right:0;bottom:0;height:60px;padding-bottom:env(safe-area-inset-bottom);background:#fff;border-top:1px solid #E3E8F0;display:flex;align-items:center;justify-content:space-around;opacity:0;transform:translateY(100%);z-index:2;box-sizing:content-box}
-#axLoginView .axghost-i{width:22px;height:22px;border-radius:6px;background:#E4E8EF}
-#axLoginView .axghost-fab{width:46px;height:46px;border-radius:50%;background:var(--gold);box-shadow:0 6px 16px rgba(201,162,39,.4);margin-top:-18px}
-#axLoginView .home.ready .axhome-ghost,
-#axLoginView .home.ready .axghost-bnav{opacity:0;pointer-events:none;transition:opacity .22s linear}
 
 /* Offline banner (direct instruction - "Offline — showing last update
    h:mm"), parent-level so it can show even when the iframe itself can't
@@ -277,7 +266,7 @@ body.axl-on{margin:0;overscroll-behavior:none;background:#E4E8EF;font-family:Int
      crossfade with no transform/stagger at all; these rules just make
      sure nothing is ever left mid-transform if JS is still catching up. */
   #axLoginView .top,#axLoginView .brand,#axLoginView .card,#axLoginView .axhdr-meta,
-  #axLoginView .axghost-card,#axLoginView .axghost-bnav,#axlTitle{transition:opacity .25s linear!important;transform:none!important}
+  #axLoginView .home iframe,#axlTitle{transition:opacity .25s linear!important;transform:none!important}
 }
 
 /* ======================================================================

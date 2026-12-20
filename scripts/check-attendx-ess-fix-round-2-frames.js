@@ -233,11 +233,20 @@ async function captureFrames(page, framesDir, prefix, totalMs, intervalMs) {
     const file = path.join(framesDir, prefix + '-' + String(i).padStart(3, '0') + '.png');
     await page.screenshot({ path: file }).catch(() => {});
     const snap = await page.evaluate(() => {
-      const skelSelectors = ['.ax-home-skel', '[class*="skeleton"]'];
-      const orphanSkel = skelSelectors.some((sel) => document.querySelector(sel));
+      // ESS FIX ROUND 2 (2026-12, direct instruction) - reaches into the
+      // real Home iframe's own contentDocument too (same-origin, directly
+      // accessible), not just the parent document - see captureUntilReady's
+      // own matching comment for the full reasoning.
+      const skelSelectors = ['.ax-home-skel', '[class*="skeleton"]', '[class*="placeholder"]'];
+      const home = document.getElementById('axlHome');
+      const ifr = home ? home.querySelector('iframe') : null;
+      let ifrDoc = null;
+      try { ifrDoc = ifr && ifr.contentDocument; } catch (err) { ifrDoc = null; }
+      const ifrHasSkeleton = !!(ifrDoc && skelSelectors.some((sel) => { try { return ifrDoc.querySelector(sel); } catch (e) { return false; } }));
+      const orphanSkel = skelSelectors.some((sel) => document.querySelector(sel)) || ifrHasSkeleton;
       return {
         orphanSkel,
-        homeReady: !!(document.getElementById('axlHome') && document.getElementById('axlHome').classList.contains('ready')),
+        homeReady: !!(home && home.classList.contains('ready')),
         splashHidden: (() => { const s = document.getElementById('axSplash'); return !s || s.hidden; })()
       };
     }).catch(() => null);
@@ -263,14 +272,48 @@ async function captureUntilReady(page, framesDir, prefix, intervalMs, maxMs) {
     const file = path.join(framesDir, prefix + '-' + String(i).padStart(3, '0') + '.png');
     await page.screenshot({ path: file }).catch(() => {});
     const snap = await page.evaluate(() => {
-      const skelSelectors = ['.ax-home-skel', '[class*="skeleton"]'];
+      // ESS FIX ROUND 2 (2026-12, direct instruction, after the Owner's own
+      // live-phone video + frame-strip PNGs showed the OLD "ghost" stand-in
+      // for exactly what it was - a skeleton) - the skeleton-class check
+      // below now ALSO reaches into the real Home iframe's own
+      // contentDocument (same-origin, directly accessible), not just the
+      // parent document - a skeleton/placeholder shown THERE would be just
+      // as real a regression as one in the parent.
+      const skelSelectors = ['.ax-home-skel', '[class*="skeleton"]', '[class*="placeholder"]'];
       const verBtn = document.getElementById('axlVerBtn');
+      const home = document.getElementById('axlHome');
+      const ifr = home ? home.querySelector('iframe') : null;
+      let ifrDoc = null;
+      try { ifrDoc = ifr && ifr.contentDocument; } catch (err) { ifrDoc = null; }
+      const ifrOpacity = ifr ? parseFloat(getComputedStyle(ifr).opacity) : 0;
+      // "Real Home content is actually showing" - checked via known,
+      // always-present real dashboard markup (the bottom nav's own real
+      // items, the hero's own real check-in button) - NEVER a placeholder
+      // shape, and never just "some element exists" (a skeleton has
+      // elements too) - these specific selectors only ever exist in the
+      // real, fully-rendered dashboard.
+      const ifrHasRealContent = !!(ifrDoc && ifrDoc.querySelector('.bnav') && ifrDoc.querySelector('.punch'));
+      const ifrHasSkeleton = !!(ifrDoc && skelSelectors.some((sel) => { try { return ifrDoc.querySelector(sel); } catch (e) { return false; } }));
       return {
-        orphanSkel: skelSelectors.some((sel) => document.querySelector(sel)),
-        homeReady: !!(document.getElementById('axlHome') && document.getElementById('axlHome').classList.contains('ready')),
+        orphanSkel: skelSelectors.some((sel) => document.querySelector(sel)) || ifrHasSkeleton,
+        homeReady: !!(home && home.classList.contains('ready')),
+        // "the morph has begun" - the earliest visible signal of the
+        // header-morph choreography starting (home.classList.add('show'),
+        // see goHome()/playForwardTransition()).
+        morphShown: !!(home && home.classList.contains('show')),
         splashHidden: true,
         tickVisible: !!(verBtn && verBtn.querySelector('.tick')),
-        spinnerVisible: !!(verBtn && verBtn.querySelector('.spin'))
+        spinnerVisible: !!(verBtn && verBtn.querySelector('.spin')),
+        ifrOpacity,
+        ifrHasRealContent,
+        // A frame where the iframe is meaningfully visible but DOESN'T yet
+        // show real content would be exactly "neither the starting OTP
+        // screen nor the final settled Home" - an in-between placeholder
+        // layout (the Owner's own requirement (b)) - checked directly via
+        // DOM content rather than a pixel-reference comparison, which
+        // would otherwise false-positive on every ordinary mid-animation
+        // frame of a genuinely smooth transition.
+        ifrVisibleWithoutRealContent: ifrOpacity > 0.5 && !ifrHasRealContent
       };
     }).catch(() => null);
     frames.push({ i, file, t, snap });
@@ -284,7 +327,19 @@ async function captureUntilReady(page, framesDir, prefix, intervalMs, maxMs) {
 
 function assertNoOrphanSkeleton(frames, label) {
   const offenders = frames.filter((f) => f.snap && f.snap.orphanSkel);
-  check(label + ': no captured frame has a dead/orphaned skeleton element', offenders.length === 0);
+  check(label + ': no captured frame has a dead/orphaned skeleton element (parent OR inside the real Home iframe)', offenders.length === 0);
+}
+// Owner's own new requirement (b) (2026-12, direct instruction) - every
+// frame where the real Home iframe is meaningfully visible must ALREADY
+// show real, substantive dashboard content (checked via known always-
+// present real markup, not a pixel-reference comparison that would
+// false-positive on an ordinary mid-animation frame) - never an
+// in-between placeholder layout that resembles neither the starting OTP
+// screen nor the final settled Home.
+function assertNoPlaceholderLayout(frames, label) {
+  const offenders = frames.filter((f) => f.snap && f.snap.ifrVisibleWithoutRealContent);
+  check(label + ': no frame shows the real Home iframe visible without its real dashboard content already rendered inside it (no in-between placeholder layout)', offenders.length === 0);
+  if (offenders.length) console.log('    offending frames:', offenders.map((f) => f.i).join(', '));
 }
 // Blank-frame check deliberately skips any frame while the splash is still
 // up (that period is a DELIBERATE solid-colour brand moment, asserted
@@ -517,6 +572,17 @@ async function main() {
       const dataReadyToHomeMs = dataReadyAt ? tHomeReady - dataReadyAt : null;
       const firstTickFrame = frames.find((f) => f.snap && f.snap.tickVisible);
       const firstMovementMs = (dataReadyAt && firstTickFrame) ? firstTickFrame.t - dataReadyAt : null;
+      // Owner's own new requirement (c) (2026-12, direct instruction) -
+      // "home-ready" (the real content-ready signal, see dataReadyAt
+      // above) must already be true at the EXACT moment the morph begins
+      // (home.classList.add('show') - the earliest visible signal of the
+      // header-morph choreography starting) - if the morph ever started
+      // before that, the ghost-replacement iframe reveal would show
+      // not-yet-ready content, exactly the bug this whole round-2 pass is
+      // about. Checked against the very first sampled frame where
+      // morphShown is true.
+      const firstMorphFrame = frames.find((f) => f.snap && f.snap.morphShown);
+      const homeReadyAtMorphStart = firstMorphFrame ? (dataReadyAt != null && dataReadyAt <= firstMorphFrame.t) : null;
       report(viewport.tag + ' OTP verify tap -> Home fully visible', tapToHomeMs + 'ms');
       report(viewport.tag + ' real data-ready -> Home fully visible', (dataReadyToHomeMs == null ? 'n/a (content-ready never observed)' : dataReadyToHomeMs + 'ms'));
       report(viewport.tag + ' real data-ready -> first visible movement (checkmark)', (firstMovementMs == null ? 'n/a (checkmark never observed)' : firstMovementMs + 'ms'));
@@ -530,7 +596,11 @@ async function main() {
       check(viewport.tag + ' OTP->Home: data-ready -> Home fully visible <= 900ms', dataReadyToHomeMs != null && dataReadyToHomeMs <= 900);
       check(viewport.tag + ' OTP->Home: no JS error', pageErrors.length === 0);
       check(viewport.tag + ' OTP->Home: zero top-level navigations (true SPA, never left /attendx)', new URL(page.url()).pathname === PREFIX + '/attendx');
+      // Owner's own new requirement (c) - home-ready (real content-ready)
+      // must already be true at the exact moment the morph begins.
+      check(viewport.tag + ' OTP->Home: home-ready (real content-ready) is already true at the exact moment the morph begins', homeReadyAtMorphStart === true);
       assertNoOrphanSkeleton(frames, viewport.tag + ' OTP->Home');
+      assertNoPlaceholderLayout(frames, viewport.tag + ' OTP->Home');
       assertNoBlankFrame(frames, viewport.tag + ' OTP->Home');
       // The most important of the 3 corrected assertions (direct
       // instruction) - every 50ms frame from tap to Home-visible must show

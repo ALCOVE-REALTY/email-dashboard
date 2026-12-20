@@ -117,7 +117,11 @@ async function captureFrames(page, prefix, totalMs, intervalMs) {
     await page.screenshot({ path: file }).catch(() => {});
     const snap = await page.evaluate(() => ({
       bodyText: document.body.innerText || '',
-      fabOpacity: (() => { const el = document.querySelector('.axghost-fab'); return el ? getComputedStyle(el.closest('.axghost-bnav') || el).opacity : null; })(),
+      // ESS FIX ROUND 2 (2026-12, direct instruction) - the old "ghost"
+      // stand-in (.axghost-fab/.axghost-bnav) is gone entirely (it was a
+      // real skeleton, whatever tokens it borrowed) - the real iframe's
+      // own opacity is what now represents Home's content reveal.
+      iframeOpacity: (() => { const el = document.querySelector('#axlHome iframe'); return el ? getComputedStyle(el).opacity : null; })(),
       homeReady: !!(document.getElementById('axlHome') && document.getElementById('axlHome').classList.contains('ready')),
       // The .home panel is a full-screen, z-index:5 overlay - while
       // `.show` is present it visually covers Step 1/2/3 entirely (see
@@ -187,33 +191,33 @@ async function main() {
     const forbidden = /Arindam Saha|^Dashboard$/;
     const offenders = forwardFrames.filter((f) => f.snap && forbidden.test(f.snap.bodyText));
     check('forward transition: no captured frame (every ~50ms from verify tap) shows a placeholder/demo name', offenders.length === 0);
-    const fabFrames = forwardFrames.filter((f) => f.snap && f.snap.fabOpacity != null);
-    if (process.env.AX_TRANSITION_UI_DEBUG) console.log('  [debug] fabOpacity by frame:', fabFrames.map((f) => f.i + ':' + f.snap.fabOpacity).join(', '));
+    // ESS FIX ROUND 2 (2026-12, direct instruction) - the old "ghost"
+    // stand-in (.axghost-fab/.axghost-bnav) these 3 checks used to track
+    // is gone entirely - it was a real skeleton (a blank navy box, a blank
+    // white card, a placeholder bottom nav), whatever design tokens it
+    // borrowed. The real iframe's own opacity is what now represents
+    // Home's content reveal - it rises/fades into view directly, already
+    // fully loaded, well BEFORE Home is marked `.ready` (which now just
+    // means "the header-morph choreography has finished", not "content
+    // just became available" - see playForwardTransition()/goHome()).
+    const iframeFrames = forwardFrames.filter((f) => f.snap && f.snap.iframeOpacity != null);
+    if (process.env.AX_TRANSITION_UI_DEBUG) console.log('  [debug] iframeOpacity by frame:', iframeFrames.map((f) => f.i + ':' + f.snap.iframeOpacity).join(', '));
     // Frame 0 is captured immediately (before captureFrames' own first
     // waitForTimeout), i.e. as close to "the instant verify succeeded" as
-    // this harness can get - a wall-clock "first ~100ms" cutoff is too
-    // sensitive to this shared/virtualized sandbox's own scheduling jitter
-    // (observed to shift the ghost stagger's apparent start by 100-300ms
-    // run to run); the real, non-flaky invariant is that the FAB must not
-    // already be visible at that very first captured instant.
-    const fabEarly = fabFrames.filter((f) => f.i === 0 && parseFloat(f.snap.fabOpacity) > 0.05);
-    check('forward transition: the "+" FAB is not visible at the instant verify succeeds (still part of the login screen at that point)', fabEarly.length === 0);
-    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2) - FIX: this used
-    // to check the GHOST's own fab opacity at the literal end of the
-    // capture window, which (before this round's own markHomeReady() fix)
-    // happened to stay stuck at 1 forever - a real bug (the ghost was
-    // permanently layered over the real iframe, never actually crossfading
-    // away), not intended behaviour this test should have locked in. Now
-    // that markHomeReady() correctly clears the inline style/animation
-    // overrides so the `.home.ready .axghost-bnav{opacity:0}` CSS rule can
-    // actually apply, the ghost fab visibly fades OUT once Home is ready
-    // (replaced by the real iframe's own content) - so the right place to
-    // assert "the ghost fab was visible" is during the stagger, i.e. the
-    // last frame BEFORE `.ready`, not the end of the whole window.
-    const fabBeforeReady = fabFrames.filter((f) => f.snap && !f.snap.homeReady && parseFloat(f.snap.fabOpacity) > 0.5);
-    check('forward transition: the "+" FAB (ghost bottom nav) becomes visible during the stagger, before Home is marked ready', fabBeforeReady.length > 0);
-    const fabAfterReady = fabFrames.filter((f) => f.snap && f.snap.homeReady);
-    check('forward transition: the ghost fab actually crossfades away once Home is marked ready (never stuck visible on top of the real iframe)', fabAfterReady.length === 0 || fabAfterReady.every((f) => parseFloat(f.snap.fabOpacity) < 0.5));
+    // this harness can get - the real, non-flaky invariant is that the
+    // real Home iframe must not already be visible at that very first
+    // captured instant (still part of the login screen at that point).
+    const iframeEarly = iframeFrames.filter((f) => f.i === 0 && parseFloat(f.snap.iframeOpacity) > 0.05);
+    check('forward transition: the real Home iframe is not visible at the instant verify succeeds (still part of the login screen at that point)', iframeEarly.length === 0);
+    // The iframe's own reveal animation runs DURING the header-morph
+    // choreography (starting well before `.ready` is set) - at least one
+    // captured frame before `.ready` must show it meaningfully visible,
+    // proving the reveal genuinely started during the stagger window, not
+    // only once everything else had already finished.
+    const iframeDuringMorph = iframeFrames.filter((f) => f.snap && !f.snap.homeReady && parseFloat(f.snap.iframeOpacity) > 0.5);
+    check('forward transition: the real Home iframe becomes visible during the header-morph choreography, before Home is marked ready', iframeDuringMorph.length > 0);
+    const iframeAfterReady = iframeFrames.filter((f) => f.snap && f.snap.homeReady);
+    check('forward transition: the real Home iframe stays fully visible once Home is marked ready (never regresses/hides again)', iframeAfterReady.length === 0 || iframeAfterReady.every((f) => parseFloat(f.snap.iframeOpacity) > 0.95));
     console.log('  forward frames saved to', FRAMES_DIR, '(prefix "forward-")');
 
     await context.close(); // flushes the recorded video to VIDEO_DIR
@@ -282,18 +286,14 @@ async function main() {
     console.log('  measured: reopen (existing session) -> Home ready in', reopenMs, 'ms (parent-shell overhead only - this mock has no real IndexedDB engine-bundle cache behind it, see check-attendx-ess-one-app-cache-ui.js for that measurement)');
     check('reopen: no login screen flash - straight to Home, same page (stays on /attendx)', new URL(page3.url()).pathname.endsWith('/attendx'));
     check('reopen: no JS error', pageErrors3.length === 0);
-    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2) - FIX: this used
-    // to assert the ghost STAYS at opacity>=0.99 once "ready" - that was
-    // actually locking in a real bug (the instant path set the ghost's
-    // opacity via an inline style, which outranked the `.home.ready
-    // .axhome-ghost{opacity:0}` CSS rule, so it could never actually
-    // crossfade away - permanently layered over the real iframe).
-    // markHomeReady() now explicitly clears that inline override (and any
-    // lingering Web Animations API fill) once ready, so the correct,
-    // intended behaviour is the opposite: the ghost DOES crossfade to
-    // invisible once ready, on every path including this instant one.
-    await page3.waitForTimeout(300); // longer than the crossfade's own .22s CSS transition (attendx-login.css's `.home.ready .axhome-ghost{transition:opacity .22s}`) - this checks the SETTLED end state, not mid-fade
-    check('reopen: the ghost actually crossfades to invisible once ready (never stuck visible on top of the real iframe - see this round\'s own markHomeReady() fix)', await page3.evaluate(() => { const g = document.getElementById('axHomeGhost'); return g ? parseFloat(getComputedStyle(g).opacity) < 0.05 : true; }));
+    // ESS FIX ROUND 2 (2026-12, direct instruction) - the old "ghost"
+    // stand-in this used to check is gone entirely (see the forward-
+    // transition section above for the full reasoning) - on the instant-
+    // reopen path there is no choreography to crossfade through at all,
+    // so the real iframe itself must simply already be fully visible once
+    // `.ready` settles.
+    await page3.waitForTimeout(300); // longer than the iframe's own .25s CSS opacity transition - checks the SETTLED end state, not mid-fade
+    check('reopen: the real Home iframe is fully visible once ready (instant path, no ghost/placeholder ever shown)', await page3.evaluate(() => { const ifr = document.querySelector('#axlHome iframe'); return ifr ? parseFloat(getComputedStyle(ifr).opacity) > 0.95 : false; }));
     await context3.close();
 
     console.log('='.repeat(70));

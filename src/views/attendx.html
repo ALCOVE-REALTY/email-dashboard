@@ -137,29 +137,20 @@
           </div>
         </div>
         <div class="home" id="axlHome" aria-hidden="true">
-          <!-- LOGIN -> HOME VISUAL CONTINUITY (2026-12) - a parent-document
-               "ghost" stand-in for Home's own hero card / quick-actions /
-               cycle-summary row, built fresh from this app's OWN real CSS
-               classes (.card/.qa/.mchip etc., loaded via demo.css/
-               ess-theme.css above - never copied from any demo/reference
-               file). Home's own real content lives one document away,
-               inside the iframe below (apBridgeService.js's own per-
-               employee templated engine - unchanged, "copy don't
-               rebuild"); a transform/opacity-only stand-in in THIS
-               document is the only way to stagger-animate "Home appearing"
-               in lockstep with the login card's own exit, since a parent
-               document cannot animate another document's DOM across the
-               iframe boundary. It stays empty/blank (no copied text) and
-               crossfades out the instant the real iframe reports ready -
-               see attendx-login.js's goHome(). -->
-          <div class="axhome-ghost" id="axHomeGhost" aria-hidden="true">
-            <div class="axghost-card axghost-hero"></div>
-            <div class="axghost-card axghost-qa"></div>
-            <div class="axghost-card axghost-cyc"></div>
-          </div>
-          <nav class="axghost-bnav" id="axGhostBnav" aria-hidden="true">
-            <span class="axghost-i"></span><span class="axghost-i"></span><span class="axghost-fab"></span><span class="axghost-i"></span><span class="axghost-i"></span>
-          </nav>
+          <!-- ESS FIX ROUND 2 (2026-12, direct instruction - the Owner's
+               OWN live phone video, frame-strip-confirmed) - the "ghost"
+               stand-in that used to live here (blank navy hero box + blank
+               white card + a grey/gold placeholder bottom nav) IS a
+               skeleton by any real definition, whatever tokens it was
+               built from - removed ENTIRELY, markup and all. Home's own
+               real content (inside the iframe below) is now ALREADY fully
+               loaded/rendered/ready (content-ready + fonts + images - see
+               attendx-login.js's goHome()) BEFORE the header-morph
+               choreography is ever allowed to start at all, so the iframe
+               itself is what fades/rises into view during the morph - the
+               very first frame of its own reveal is already the real,
+               final dashboard, never a placeholder. See
+               attendx-login.js's playForwardTransition() for the timing. -->
           <div class="ax-offline-banner" id="axOfflineBanner" hidden>Offline — showing last update <span id="axOfflineTime"></span></div>
         </div>
       </div>

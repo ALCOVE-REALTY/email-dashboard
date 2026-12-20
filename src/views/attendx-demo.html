@@ -4,7 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>AttendX · Alcove Employee App</title>
-  <meta name="theme-color" content="#0f2747" />
+  <!-- ESS FIX ROUND 2 (2026-12, item 3) - was #0f2747 (demo.css's own
+       pristine-source navy, --navy token) - now matches the REAL brand
+       navy/manifest value (#06294A, same as attendx.html's own tag and
+       pushService.js's buildWebManifest()) so the OS/browser never has two
+       different "this app's colour" values to reconcile between the
+       sign-in page and this one. This tag only ever has a real effect when
+       THIS document is the top-level navigation (the desktop/non-embedded
+       shell fallback, or a direct bookmark - see attendxRoutes.js's own
+       '/app' route) - normally it loads inside attendx.html's own iframe,
+       where a nested document's <meta name="theme-color"> is not read by
+       the OS at all (only the outermost page's own tag/manifest is) - kept
+       consistent anyway, for that direct-navigation path and for plain
+       correctness/consistency. -->
+  <meta name="theme-color" content="#06294A" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="AttendX" />
