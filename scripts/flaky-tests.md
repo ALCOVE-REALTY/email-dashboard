@@ -1172,8 +1172,9 @@ Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c, li
 ```
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-19T07:03:59.536Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-19T19:07:27.937Z - failed once, passed on a lone solo retry.
 ```
+[ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
 [ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
 [ok] Settings history: its own top-level view (#settingsHistoryView) is visible
 [ok] Settings history: its own page-head title reads "Settings history"
@@ -1208,17 +1209,15 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
 [ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-317/320 passed, 3 FAILED
+318/320 passed, 2 FAILED
 Failed checks:
- - Letter settings: the preview sheet shows the real letter rendered as actual page(s) (pdf.js canvas), never an <iframe> onto a raw PDF data: URL -- got: {"pageCount":0,"firstPageHasPixels":false,"noIframe":true}
- - Letter settings: tapping "Email to me" posts the EXACT previewed PDF/Ref No. (never regenerated) -- got calls=0 body=null
- - Letter settings: "Email to me" shows a success toast naming the real Ref No. -- got: null
+ - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
+ - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(178, 223, 214)"}
 ```
 
 ## check-whatsapp-poll-scheduler.js
-Flaked on 2026-12-16T09:01:56.071Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-19T19:05:44.512Z - failed once, passed on a lone solo retry.
 ```
-[ok] the backgrounded slow job does eventually run to completion on its own
 [ok] the backgrounded job still records a normal heartbeat once it finishes
 [ok] a second firing of the SAME job while the first is still in flight is skipped outright - never double-started
 [ok] once the first run finishes, its own onResult still fires exactly once
@@ -1253,9 +1252,10 @@ HARDENING (2026-11-24, direct instruction) - single-instance KV lease (point 4) 
 [ok] HARDENING, point 3 (graceful shutdown) - the drain hook releases this instance's own lease immediately on SIGTERM, rather than waiting out its 30s TTL, so a replacement process can take over right away
 [ok] after the drain hook runs, this instance never schedules/accepts further tick work (shuttingDown stops the recursive chain)
 ======================================================================
-49/50 passed
+48/50 passed
 Failed checks:
- - after pollOnce() stops hanging, later ticks still proceed normally -- before: 7, after: 7
+ - pollOnce() was actually called (the tick ran) -- calls: 0
+ - pollEvents() (new-gateway backup polling) is actually called by the scheduler's fast tick - was NEVER wired in before this fix -- calls: 0
 ======================================================================
 ```
 
@@ -1486,4 +1486,77 @@ Failed checks:
 Skipped 162 real-model tests (run with RUN_REAL_MODEL=1 and ANTHROPIC_API_KEY_TEST set)
 Real API calls: 0 · cost $0.0000
 ======================================================================
+```
+
+## check-attendance-payroll-sface-verify.js
+Flaked on 2026-12-19T19:05:56.094Z - failed once, passed on a lone solo retry.
+```
+======================================================================
+sfaceVerifyQueueService - adaptive wait timeout (real ~3s wait), restart-resume, and the timeout sweep (never silent pass)
+======================================================================
+[face-match] SF1: threshold=0.5 bestDistance=0.0011 matched=true - frame 0: ownDistance=0.0011 nearestOther=SF2(56.5674) matched=true | frame 1: ownDistance=0.0023 nearestOther=SF2(56.5663) matched=true | frame 2: ownDistance=0.0034 nearestOther=SF2(56.5651) matched=true
+[punch-timing] SF1: total=0ms preFace=0ms faceMatch=0ms liveness=0ms save=0ms sfaceWait=0ms evalToday=0ms
+[ok] a SLOW background verify (past the adaptive wait) responds "pending" immediately, then the record itself updates once the background verify actually finishes
+[face-match] SF1: threshold=0.5 bestDistance=0.0011 matched=true - frame 0: ownDistance=0.0011 nearestOther=SF2(56.5674) matched=true | frame 1: ownDistance=0.0023 nearestOther=SF2(56.5663) matched=true | frame 2: ownDistance=0.0034 nearestOther=SF2(56.5651) matched=true
+[punch-timing] SF1: total=0ms preFace=0ms faceMatch=0ms liveness=0ms save=0ms sfaceWait=0ms evalToday=0ms
+[ok] restart-resume: a job seeded directly into the store (no in-memory state at all, simulating a job surviving a restart) is picked up and completed by sweepAndProcessOneTick()
+[face-match] SF1: threshold=0.5 bestDistance=0.0011 matched=true - frame 0: ownDistance=0.0011 nearestOther=SF2(56.5674) matched=true | frame 1: ownDistance=0.0023 nearestOther=SF2(56.5663) matched=true | frame 2: ownDistance=0.0034 nearestOther=SF2(56.5651) matched=true
+[punch-timing] SF1: total=0ms preFace=0ms faceMatch=0ms liveness=0ms save=0ms sfaceWait=0ms evalToday=0ms
+[ok] forced retry: a job pending past SWEEP_TIMEOUT_MS (10 min) gets ONE prioritized real attempt, not an immediate give-up - attempts increments and it resolves via genuine verification
+[face-match] SF1: threshold=0.5 bestDistance=0.0011 matched=true - frame 0: ownDistance=0.0011 nearestOther=SF2(56.5674) matched=true | frame 1: ownDistance=0.0023 nearestOther=SF2(56.5663) matched=true | frame 2: ownDistance=0.0034 nearestOther=SF2(56.5651) matched=true
+[punch-timing] SF1: total=0ms preFace=0ms faceMatch=0ms liveness=0ms save=0ms sfaceWait=0ms evalToday=0ms
+[ok] backstop: a job whose forced retry already ran (attempts>=1) and is STILL unresolved this far past SWEEP_TIMEOUT_MS+RETRY_GRACE_MS is forced to "Under review" (reason verify_timeout) - never pending forever
+======================================================================
+punchFlagService - Flagged Punches + "N under review" badge count
+======================================================================
+[ok] countSfaceUnderReview() reflects the real count of under_review punches recorded above
+[ok] listFlaggedPunches() includes a kind:"sface_under_review" entry for a flagged punch
+======================================================================
+sfaceVerifyQueueService.displaySfaceStatus - defensive display-side fallback
+======================================================================
+[ok] a punch whose sface is still "pending" well past SWEEP_TIMEOUT_MS+RETRY_GRACE_MS displays as under_review even before any sweep has physically run
+[ok] a punch still within the retry window (past SWEEP_TIMEOUT_MS but not yet past the grace deadline) still displays as pending, not under_review
+[ok] a genuinely fresh "pending" punch still displays as pending
+[ok] a punch with no sface field at all displays as null (Face B never ran for it)
+======================================================================
+faceRecognitionWorkerPool - cold-start preload (2026-12, investigated after the AR000356 incident)
+======================================================================
+[ok] server.js preloads the SFace worker pool in the background right after boot (never on the first real punch) - faceRecognitionWorkerPool.init() is called, not left purely lazy
+[ok] faceRecognitionWorkerPool.init is exported and is a function (the exact call server.js makes at boot) - never actually invoked here, which would spawn real worker_threads/load real ONNX models in this otherwise-stubbed suite
+======================================================================
+33/35 passed, 2 FAILED
+Failed checks:
+ - recordPunch OUT (same day) - fast SFace match resolves within the adaptive wait: record.sface.status is "match" inline, no background pending left over
+ - a background SFace MISMATCH never un-accepts the punch (still ok:true) and flags it "Under review" on the stored record
+Real API calls: 0 · cost $0.0000
+======================================================================
+```
+
+## check-integrations-ui.js
+Flaked on 2026-12-19T19:07:47.504Z - failed once, passed on a lone solo retry.
+```
+[ok] page loaded with the ☰ menu button present
+[ok] drawer opens with an "Integrations" entry (registered exactly like SUBH Settings)
+[ok] ☰ menu order: Data Quality -> Integrations -> SUBH Settings -> Profile
+[ok] Integrations view becomes visible (not a blank page)
+[ok] Integrations opens to the LIST (one card per integration), not the detail page directly
+[ok] The "Together We Can" list card shows its real status line ("Last synced <time> · OK/Failed", or "Not synced yet")
+[ok] The "Together We Can" card spans the FULL width of the list panel (same left/right margins as the screen/other list cards), never stopping short on the right
+[ok] The list sits a bit lower than the generic 10px convention - at least 14px of real space under the heading
+[ok] Tapping the card opens the current Together We Can detail page
+[ok] "Together We Can" card is present
+[ok] The back button from the detail page returns to the LIST (not Dashboard)
+[ok] #twcPreviewBtn is present and not clipped at 384px width
+[ok] #twcSyncNowBtn is present and not clipped at 384px width
+[ok] #twcAutoSyncEnabled is present and not clipped at 384px width
+[ok] Preview shows the counts line (ACTIVE/INACTIVE/NOTICE PERIOD) without sending anything
+[ok] Preview shows the "changed since last successful sync" count + short list
+[ok] Preview shows the full warnings list (missing HOD + unknown status)
+[ok] Sync Now button shows a spinner and is disabled while the sync is in flight
+[ok] Sync Now button returns to its normal (non-busy) state after success
+SUITE CRASHED page.waitForFunction: Timeout 15000ms exceeded.
+    at C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-integrations-ui.js:332:14 {
+  log: [],
+  name: 'TimeoutError'
+}
 ```
