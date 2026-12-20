@@ -23,10 +23,20 @@
 //     NAMED assertion below, not checked by this one)
 //   - the very first launch frame's colour == the manifest's own
 //     background_color (#06294A)
-//   - OTP verify -> Home fully visible within a measured, reported bound
-//     of the real `ax-home-content-ready` timestamp (the brief's own
-//     ≤700ms target - see this script's own note on the result if it is
-//     not met, which is reported, never silently loosened)
+//   - OTP verify -> Home, measured from the real `ax-home-content-ready`
+//     timestamp (2026-12, Owner's own corrected bound, replacing an
+//     earlier ≤700ms figure he confirmed was his own miscalculation - the
+//     full choreography is kept exactly as specified, never compressed to
+//     fit a number):
+//       1. data-ready -> first visible movement (the checkmark appearing)
+//          <= 100ms
+//       2. data-ready -> Home fully visible <= 900ms
+//       3. (most important) across EVERY 50ms frame from the verify tap to
+//          Home fully visible, no frame-to-frame gap sits idle/unchanged
+//          for more than 150ms (pngjs pixel-diffed, not eyeballed) - only
+//          the spinner (itself continuously rotating), then the checkmark,
+//          then the morph transition may ever be on screen, continuously
+//          progressing
 //   - overscroll/drag on sign-in and Home: no frame exposes an empty band
 //     outside the hero/nav, and the safe-area bottom strip is never a
 //     visibly different colour from its surrounding content
@@ -130,6 +140,48 @@ function aboveBottomColor(png, offsetPx) {
   return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
 }
 
+// Fraction of pixels that changed meaningfully between two same-size
+// frames (a small per-pixel tolerance absorbs PNG/compositing noise, never
+// a real content change). Used generically (continuous-progress check) -
+// it does not care WHAT animated, only whether anything visibly did.
+function frameDiffFraction(pngA, pngB) {
+  if (pngA.width !== pngB.width || pngA.height !== pngB.height) return 1;
+  let diff = 0;
+  const total = pngA.width * pngA.height;
+  for (let i = 0; i < pngA.data.length; i += 4) {
+    const d = Math.abs(pngA.data[i] - pngB.data[i]) + Math.abs(pngA.data[i + 1] - pngB.data[i + 1]) + Math.abs(pngA.data[i + 2] - pngB.data[i + 2]);
+    if (d > 24) diff++;
+  }
+  return diff / total;
+}
+// Owner's own corrected assertion 3 (2026-12): no 50ms-to-50ms gap in the
+// verify-tap -> Home-fully-visible window may sit idle/unchanged for more
+// than maxIdleMs - a run of consecutive near-identical frames is exactly
+// that "nothing moving" gap (the OLD bug: a static grey ghost just sitting
+// there). The spinner's own continuous rotation, the checkmark's pop-in,
+// and the morph transition's own motion all register as real pixel change
+// here, so this never false-flags genuine, continuous progress.
+function assertContinuousProgress(frames, label, intervalMs, maxIdleMs) {
+  let idleRun = 0;
+  let maxIdleSeen = 0;
+  const violations = [];
+  for (let i = 1; i < frames.length; i++) {
+    let fracChanged;
+    try { fracChanged = frameDiffFraction(readPng(frames[i - 1].file), readPng(frames[i].file)); }
+    catch (err) { fracChanged = 1; }
+    if (fracChanged < 0.002) {
+      idleRun += intervalMs;
+      if (idleRun > maxIdleMs) violations.push('frame ' + frames[i].i + ' (idle run ' + idleRun + 'ms)');
+    } else {
+      idleRun = 0;
+    }
+    if (idleRun > maxIdleSeen) maxIdleSeen = idleRun;
+  }
+  check(label + ': no frame-to-frame gap sits idle/unchanged for more than ' + maxIdleMs + 'ms (continuous progress - spinner/checkmark/morph only, pixel-diffed)', violations.length === 0);
+  report(label + ' longest idle run observed', maxIdleSeen + 'ms');
+  if (violations.length) console.log('    idle violations:', violations.join(', '));
+}
+
 // Stitches a set of frame PNGs into one horizontal contact-sheet strip
 // (downscaled per-frame so the whole strip stays a reasonable size).
 function buildFrameStrip(framePaths, outPath, thumbW) {
@@ -179,6 +231,41 @@ async function captureFrames(page, framesDir, prefix, totalMs, intervalMs) {
     }).catch(() => null);
     frames.push({ i, file, snap });
     if (i < n) await page.waitForTimeout(intervalMs);
+  }
+  return frames;
+}
+
+// Same idea as captureFrames, but with absolute timestamps per frame and
+// an early stop the MOMENT Home reaches .ready (never capturing extra
+// "settled, nothing moving" frames past that point, which would otherwise
+// corrupt the continuous-progress check below with an expected, legitimate
+// idle tail that isn't part of the verify-tap -> Home-visible window at
+// all) - bounded by maxMs as a hard safety ceiling regardless.
+async function captureUntilReady(page, framesDir, prefix, intervalMs, maxMs) {
+  fs.mkdirSync(framesDir, { recursive: true });
+  const frames = [];
+  const start = Date.now();
+  let i = 0;
+  for (;;) {
+    const t = Date.now();
+    const file = path.join(framesDir, prefix + '-' + String(i).padStart(3, '0') + '.png');
+    await page.screenshot({ path: file }).catch(() => {});
+    const snap = await page.evaluate(() => {
+      const skelSelectors = ['.ax-home-skel', '[class*="skeleton"]'];
+      const verBtn = document.getElementById('axlVerBtn');
+      return {
+        orphanSkel: skelSelectors.some((sel) => document.querySelector(sel)),
+        homeReady: !!(document.getElementById('axlHome') && document.getElementById('axlHome').classList.contains('ready')),
+        splashHidden: true,
+        tickVisible: !!(verBtn && verBtn.querySelector('.tick')),
+        spinnerVisible: !!(verBtn && verBtn.querySelector('.spin'))
+      };
+    }).catch(() => null);
+    frames.push({ i, file, t, snap });
+    if (snap && snap.homeReady) break;
+    if (Date.now() - start > maxMs) break;
+    await page.waitForTimeout(intervalMs);
+    i++;
   }
   return frames;
 }
@@ -389,23 +476,37 @@ async function main() {
       await page.locator('#axlOtp input').nth(0).click();
       const tVerifyStart = Date.now();
       await page.keyboard.type(code);
-      const frames = await captureFrames(page, framesDir, 'frame', 1400, 50);
-      await page.waitForSelector('#axlHome.ready', { state: 'attached', timeout: 8000 });
-      const tHomeReady = Date.now();
+      // Owner's own corrected bound (2026-12) - captures every 50ms from
+      // right after the tap until Home genuinely reaches .ready, never
+      // beyond (a fixed-duration capture would otherwise tack on a
+      // legitimate "settled, nothing moving" tail that isn't part of this
+      // window and would corrupt the continuous-progress check below).
+      const frames = await captureUntilReady(page, framesDir, 'frame', 50, 4000);
+      const tHomeReady = frames[frames.length - 1].t;
       const tapToHomeMs = tHomeReady - tVerifyStart;
       const dataReadyToHomeMs = dataReadyAt ? tHomeReady - dataReadyAt : null;
+      const firstTickFrame = frames.find((f) => f.snap && f.snap.tickVisible);
+      const firstMovementMs = (dataReadyAt && firstTickFrame) ? firstTickFrame.t - dataReadyAt : null;
       report(viewport.tag + ' OTP verify tap -> Home fully visible', tapToHomeMs + 'ms');
       report(viewport.tag + ' real data-ready -> Home fully visible', (dataReadyToHomeMs == null ? 'n/a (content-ready never observed)' : dataReadyToHomeMs + 'ms'));
-      // Per the brief's own stated bound. Reported honestly either way -
-      // the Owner's own explicit ~200ms-checkmark + ~600-680ms choreography
-      // spec (this task's own written instructions) can measure slightly
-      // above 700ms from data-ready; this is flagged, never silently
-      // loosened or skipped.
-      check(viewport.tag + ' OTP->Home: data-ready -> Home fully visible <= 700ms (brief\'s own bound - see report if this fails, a real measured tension against the ~200ms-checkmark + ~680ms-choreography spec, not a bug being hidden)', dataReadyToHomeMs != null && dataReadyToHomeMs <= 700);
+      report(viewport.tag + ' real data-ready -> first visible movement (checkmark)', (firstMovementMs == null ? 'n/a (checkmark never observed)' : firstMovementMs + 'ms'));
+      check(viewport.tag + ' OTP->Home: Home actually reached .ready within the capture ceiling (never hung)', !!(frames[frames.length - 1].snap && frames[frames.length - 1].snap.homeReady));
+      // Owner's own corrected test bound (2026-12, direct instruction) -
+      // the full choreography (checkmark ~200ms + ~600-680ms morph) is kept
+      // exactly as specified, never compressed to fit a number; HE
+      // confirmed the original 700ms bound was his own miscalculation and
+      // replaced it with these 3 assertions.
+      check(viewport.tag + ' OTP->Home: data-ready -> first visible movement (checkmark) <= 100ms', firstMovementMs != null && firstMovementMs <= 100);
+      check(viewport.tag + ' OTP->Home: data-ready -> Home fully visible <= 900ms', dataReadyToHomeMs != null && dataReadyToHomeMs <= 900);
       check(viewport.tag + ' OTP->Home: no JS error', pageErrors.length === 0);
       check(viewport.tag + ' OTP->Home: zero top-level navigations (true SPA, never left /attendx)', new URL(page.url()).pathname === PREFIX + '/attendx');
       assertNoOrphanSkeleton(frames, viewport.tag + ' OTP->Home');
       assertNoBlankFrame(frames, viewport.tag + ' OTP->Home');
+      // The most important of the 3 corrected assertions (direct
+      // instruction) - every 50ms frame from tap to Home-visible must show
+      // continuous progress (spinner/checkmark/morph only), never a
+      // >150ms idle/unchanged gap.
+      assertContinuousProgress(frames, viewport.tag + ' OTP->Home', 50, 150);
       const stripPath = buildFrameStrip(frames.map((f) => f.file).filter((p) => fs.existsSync(p)), path.join(STRIP_DIR, viewport.tag + '-otp-to-home-strip.png'), 80);
       console.log('  frame-strip:', stripPath);
 
