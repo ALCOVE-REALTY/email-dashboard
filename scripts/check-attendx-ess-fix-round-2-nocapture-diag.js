@@ -40,6 +40,10 @@ const ROOT = path.join(__dirname, '..');
 const PREFIX = '/p/workforce-intelligence';
 const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36';
 const RUNS = 10;
+// CPU throttle (direct instruction) - e.g. AX_DIAG_CPU_THROTTLE=4 simulates
+// a slow Android device the same way Chrome DevTools' own "4x slowdown"
+// preset does (CDP Emulation.setCPUThrottlingRate).
+const CPU_THROTTLE_RATE = process.env.AX_DIAG_CPU_THROTTLE ? Number(process.env.AX_DIAG_CPU_THROTTLE) : 1;
 const PNG_DIR = process.env.AX_DIAG_PNG_DIR || path.join(os.tmpdir(), 'ax-ess-fix-round-2-nocapture-diag-' + Date.now());
 fs.mkdirSync(PNG_DIR, { recursive: true });
 
@@ -90,11 +94,21 @@ async function buildApp() {
   return { server, port: server.address().port, getLastOtpCode: () => lastOtpCode, nextEmployeePhone };
 }
 
-async function freshSignIn(browser, port, nextEmployeePhone, getLastOtpCode) {
+async function freshSignIn(browser, port, nextEmployeePhone, getLastOtpCode, cpuThrottleRate) {
   const context = await browser.newContext({ viewport: { width: 412, height: 915 }, userAgent: MOBILE_UA, isMobile: true, hasTouch: true });
   const page = await context.newPage();
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
+  if (cpuThrottleRate && cpuThrottleRate > 1) {
+    // Simulates a slow Android device (direct instruction) - CDP's own CPU
+    // throttle slows down JS execution/compositing uniformly, same as
+    // Chrome DevTools' "4x slowdown" preset. performance.now() itself
+    // keeps returning real wall-clock time regardless (it is NOT scaled by
+    // this), so every mark/measurement below is still a genuine, accurate
+    // duration - only the underlying work takes longer to actually run.
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpuThrottleRate });
+  }
 
   // In-page instrumentation installed BEFORE navigation even starts, so
   // no 'ax-home-content-ready' message can possibly be missed.
@@ -223,7 +237,7 @@ async function main() {
   let firstBlankDetail = null;
   try {
     for (let i = 0; i < RUNS; i++) {
-      const { context, page, pageErrors, dataReadyToVisibleMs, breakdown } = await freshSignIn(browser, port, nextEmployeePhone, getLastOtpCode);
+      const { context, page, pageErrors, dataReadyToVisibleMs, breakdown } = await freshSignIn(browser, port, nextEmployeePhone, getLastOtpCode, CPU_THROTTLE_RATE);
       otpTimings.push(dataReadyToVisibleMs);
       console.log('run ' + (i + 1) + ': data-ready -> Home fully visible (performance.mark, NO screenshots) = ' + dataReadyToVisibleMs + 'ms' + (pageErrors.length ? '  [page errors: ' + pageErrors.join('; ') + ']' : ''));
       if (breakdown) console.log('  breakdown: data-ready->checkmark(namePromise latency)=' + breakdown.dataReadyToTick + 'ms, checkmark->transition-start(~200ms pause)=' + breakdown.tickToShowStart + 'ms, transition-start->visible(~680ms choreography)=' + breakdown.showStartToVisible + 'ms');
@@ -249,18 +263,23 @@ async function main() {
   const max = sorted.length ? sorted[sorted.length - 1] : null;
 
   console.log('\n' + '='.repeat(70));
-  console.log('SUMMARY (performance.mark only, zero screenshot capture during either measurement)');
+  console.log('SUMMARY (performance.mark only, zero screenshot capture during either measurement' + (CPU_THROTTLE_RATE > 1 ? ', CPU throttled ' + CPU_THROTTLE_RATE + 'x' : '') + ')');
   console.log('='.repeat(70));
   console.log('OTP->Home data-ready -> Home-fully-visible, ' + RUNS + ' runs: ' + valid.join(', ') + ' ms');
-  console.log('  median = ' + median + 'ms, max = ' + max + 'ms  (bound: <= 900ms)');
-  console.log('  ' + (max != null && max <= 900 ? 'PASS - max is within bound, confirming the frame-strip suite\'s own screenshot capture was adding the earlier overage' : 'STILL OVER BOUND even with zero screenshot overhead - this is a genuine timing issue, not capture noise'));
-  console.log('Logout blank-paint check, ' + RUNS + ' runs (requestAnimationFrame sampling, zero screenshot capture): ' + (anyBlankEver ? 'BLANK PAINT DETECTED at least once - CONFIRMED REAL BUG' : 'never once blank across all ' + RUNS + ' runs - confirms the frame-strip suite\'s single flagged frame was a 50ms-sampling-interval capture-timing coincidence, not a real paint the user ever actually sees'));
+  console.log('  median = ' + median + 'ms, max = ' + max + 'ms  (bound: <= 900ms' + (CPU_THROTTLE_RATE > 1 ? ' - NOT enforced under throttle, per direct instruction: a slow device genuinely taking longer is expected and fine; what matters under throttle is "no jump/blank frame", not this number' : '') + ')');
+  if (CPU_THROTTLE_RATE <= 1) {
+    console.log('  ' + (max != null && max <= 900 ? 'PASS - max is within bound' : 'STILL OVER BOUND even with zero screenshot overhead - this is a genuine timing issue, not capture noise'));
+  } else {
+    console.log('  (reported for visibility only, bound not applied under throttle)');
+  }
+  console.log('Logout blank-paint check, ' + RUNS + ' runs (requestAnimationFrame sampling, zero screenshot capture): ' + (anyBlankEver ? 'BLANK PAINT DETECTED at least once - CONFIRMED REAL BUG' : 'never once blank across all ' + RUNS + ' runs'));
   if (firstBlankDetail) {
     console.log('\nFirst blank-paint detail (run ' + firstBlankDetail.run + '):');
     console.log(JSON.stringify(firstBlankDetail.blankFrames, null, 1));
   }
   console.log('\nScreenshots (run 1 only): ' + PNG_DIR);
-  process.exit(anyBlankEver || (max != null && max > 900) ? 1 : 0);
+  const boundApplies = CPU_THROTTLE_RATE <= 1;
+  process.exit(anyBlankEver || (boundApplies && max != null && max > 900) ? 1 : 0);
 }
 
 main().catch((err) => { console.error('FATAL', err); process.exit(1); });

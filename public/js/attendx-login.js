@@ -362,6 +362,13 @@
   const HOME_READY_TIMEOUT_MS = 8000;
   let homeFrame = null, homeReadyTimer = null;
   let ghostStaggerTimers = [];
+  // ESS FIX ROUND 2 debug fix (2026-12) - the forward sequence's own
+  // runSequence() (below) replaces the old chained-setTimeout stagger -
+  // this holds whichever runSequence is currently in flight so
+  // clearGhostTimers() can still cancel it the same way it always
+  // cancelled the old setTimeout ids (a reversal mid-choreography must
+  // never let a stale, superseded step - e.g. onDone - fire later).
+  let activeSequenceCancel = null;
   // ESS FIX ROUND 2 (2026-12, item 2) - homeContentReadyResolve/
   // homeAwaitingChoreography let goHome() hold the ENTIRE forward
   // choreography (and the home panel's own reveal) until Home's real
@@ -391,6 +398,7 @@
   function clearGhostTimers() {
     ghostStaggerTimers.forEach((t) => clearTimeout(t));
     ghostStaggerTimers = [];
+    if (activeSequenceCancel) { activeSequenceCancel(); activeSequenceCancel = null; }
   }
   function markHomeReady() {
     const home = $('axlHome');
@@ -662,15 +670,63 @@
     );
   }
 
+  // ESS FIX ROUND 2 debug fix (2026-12, direct instruction) - LIVE ISSUE
+  // FOUND BY THE no-capture diagnostic's own 10-run measurements: the OTP-
+  // >Home sequence used to be driven by CHAINED setTimeout calls, each one
+  // started from INSIDE the previous one's own (already slightly late)
+  // callback - a setTimeout is only ever a MINIMUM delay, never exact, so
+  // each link's own few-ms scheduling slop compounded onto every link
+  // after it, consistently landing the whole sequence ~25-35ms past its
+  // own theoretical total. Root-cause fix (not a shortened duration, not a
+  // raised bound - the Owner's own explicit instruction): the entire
+  // sequence now runs off ONE single requestAnimationFrame-polling loop,
+  // every step's fire time computed as an ABSOLUTE offset from the SAME
+  // one shared start timestamp (performance.now() the instant the
+  // checkmark is shown) - never relative to a previous (already-drifted)
+  // step. rAF itself is driven by the compositor's own real-time clock
+  // (performance.now()), immune to the JS macrotask-queue contention that
+  // makes chained setTimeout slip - and because every step's target is
+  // computed from the ONE shared origin, even a dropped/late frame can
+  // never compound: the next tick simply fires every step that has
+  // already become due, still measured against the true elapsed time, so
+  // nothing silently drifts later and later.
+  function runSequence(seqStart, steps) {
+    // steps: [{at: <absolute ms from seqStart>, fn}], ascending order.
+    // Registers itself as the cancellable "active sequence" (see
+    // clearGhostTimers()) - a later call here simply supersedes whatever
+    // was registered before (the only real case in practice: goHome()'s
+    // own single-step pre-wait sequence has already finished, by
+    // construction, by the time playForwardTransition() registers its own).
+    let idx = 0;
+    let cancelled = false;
+    let rafId = null;
+    function tick() {
+      if (cancelled) return;
+      const elapsed = performance.now() - seqStart;
+      while (idx < steps.length && elapsed >= steps[idx].at) { steps[idx].fn(); idx++; }
+      if (idx < steps.length) rafId = requestAnimationFrame(tick);
+    }
+    rafId = requestAnimationFrame(tick);
+    activeSequenceCancel = function () {
+      cancelled = true;
+      if (rafId != null) cancelAnimationFrame(rafId);
+    };
+  }
+
   // ---------------- Forward timeline: Sign-in success -> Home ----------------
   // Exact timings per direct instruction: 0-200ms card exit, 200-680ms hero
   // -> header collapse + title FLIP, ~560ms "Logged in as <Employee>" +
   // avatar fade-in, ~380ms onward hero-card/quick-actions/cycle-summary
   // stagger (80ms gap) + bottom nav slide-up. ~450ms total headline
   // duration (the hero/title phase is the long pole); every step is
-  // transform/opacity only.
+  // transform/opacity only. seqStart (opts.seqStart) is the ONE shared
+  // timestamp the whole OTP->Home sequence is scheduled from (see
+  // runSequence() above and goHome()'s own call site) - every absolute
+  // offset below (200/400/680/760/880) is unchanged from the original
+  // design, only HOW each step is triggered changed.
   function playForwardTransition(empName, opts) {
     const onDone = (opts && opts.onDone) || function () {};
+    const seqStart = (opts && opts.seqStart) || performance.now();
     const top = $top(), title = $title(), card = document.querySelector('#axLoginView .card');
     const subtitle = $('axlSubtitle'), logo = document.querySelector('#axLoginView .logo');
     const meta = $('axHdrMeta'), av = $('axHdrAv'), nameEl = $('axHdrName');
@@ -694,57 +750,64 @@
       return;
     }
 
-    // Phase 1 (0-200ms): login card slides down ~28px + fades; logo scales
-    // down + fades; subtitle fades.
+    // Phase 1 (absolute t=200, i.e. "now" - playForwardTransition() is
+    // itself only ever invoked by goHome()'s own runSequence step already
+    // scheduled at 200ms from seqStart): login card slides down ~28px +
+    // fades; logo scales down + fades; subtitle fades.
     if (card) card.animate([{ transform: 'translateY(0)', opacity: 1 }, { transform: 'translateY(28px)', opacity: 0 }], { duration: 200, easing: 'ease-in', fill: 'forwards' });
     if (subtitle) subtitle.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'linear', fill: 'forwards' });
     if (logo) logo.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(.6)', opacity: 0 }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
     if (card) card.classList.add('axl-exit');
 
-    ghostStaggerTimers.push(setTimeout(() => {
-      // Phase 2 (200-680ms, 480ms span): hero -> header height collapse
-      // (the existing .top min-height transition, now driven at .48s via
-      // the .toHome class) + the title's own FLIP move into the header.
-      if (title && top) flip(title, () => top.classList.add('toHome'), 480);
-      else if (top) top.classList.add('toHome');
-      if (home) home.classList.add('show');
-      // item 2 - the title FLIP (480ms, started this tick) is the long
-      // pole of the whole sequence (200ms + 480ms = 680ms absolute) - onDone
-      // (goHome()'s own markHomeReady() call) fires once it's genuinely
-      // done, never earlier, so the ghost->real-iframe crossfade always
-      // lands on an already-fully-settled header/title, never mid-FLIP.
-      ghostStaggerTimers.push(setTimeout(onDone, 480));
-
-      ghostStaggerTimers.push(setTimeout(() => {
-        // ~560ms absolute (360ms into phase 2) - meta fades in only once
+    // Every remaining step is scheduled as an ABSOLUTE offset from the
+    // SAME seqStart runSequence() uses above - never relative to one
+    // another, so none of them can ever compound drift onto the next.
+    runSequence(seqStart, [
+      {
+        at: 400, fn: () => {
+          // Phase 2 (200-680ms, 480ms span): hero -> header height collapse
+          // (the existing .top min-height transition, now driven at .48s via
+          // the .toHome class) + the title's own FLIP move into the header.
+          if (title && top) flip(title, () => top.classList.add('toHome'), 480);
+          else if (top) top.classList.add('toHome');
+          // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 5) - ROOT
+          // CAUSE FOUND + FIXED: this stagger used to start 180ms AFTER
+          // `home.classList.add('show')` (goHome(), t=200 absolute).
+          // `.home` itself starts sliding up (its own `.6s` transform
+          // transition) the instant `show` is applied, revealing its plain
+          // `--bg` (#EEF1F6 - visually near-white on a phone screen)
+          // background panel - but with every ghost card still at
+          // opacity:0 for that whole 180ms, there was nothing ELSE on
+          // screen yet: a real, reproducible all-but-white flash, confirmed
+          // as the Owner's "ekbar puro screen sada flash" report. Fixed by
+          // starting the stagger here, at phase 2's own start (t=400,
+          // "0ms" into phase 2, not 180ms in) - the per-card 80ms stagger
+          // itself uses the Web Animations API's own native `delay` option
+          // (compositor-driven, not a JS timer) rather than further nested
+          // setTimeouts, so it can never drift either.
+          ghostCards.forEach((el, i) => {
+            el.animate([{ opacity: 0, transform: 'translateY(20px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, delay: i * 80, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+          });
+          if (ghostBnav) ghostBnav.animate([{ opacity: 0, transform: 'translateY(100%)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+        }
+      },
+      {
+        // t=760 absolute (360ms into phase 2) - meta fades in only once
         // the title has essentially settled (480ms FLIP, so this starts
         // comfortably after the move is mostly done).
-        if (meta) meta.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
-      }, 360));
-
-      // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 5) - ROOT
-      // CAUSE FOUND + FIXED: this stagger used to start 180ms AFTER
-      // `home.classList.add('show')` (just above). `.home` itself starts
-      // sliding up (its own `.6s` transform transition) the instant `show`
-      // is applied, revealing its plain `--bg` (#EEF1F6 - visually near-
-      // white on a phone screen) background panel - but with every ghost
-      // card still at opacity:0 for that whole 180ms, there was nothing
-      // ELSE on screen yet: a real, reproducible all-but-white flash,
-      // confirmed as the Owner's "ekbar puro screen sada flash" report.
-      // Fix: start the stagger at the SAME moment the panel starts
-      // sliding (0ms, not 180ms) so a card is already fading/rising in
-      // from the very first rendered frame of the slide-up - never a bare
-      // background-only panel. The "+" FAB (inside ghostBnav) is never
-      // shown before this point.
-      ghostStaggerTimers.push(setTimeout(() => {
-        ghostCards.forEach((el, i) => {
-          ghostStaggerTimers.push(setTimeout(() => {
-            el.animate([{ opacity: 0, transform: 'translateY(20px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
-          }, i * 80));
-        });
-        if (ghostBnav) ghostBnav.animate([{ opacity: 0, transform: 'translateY(100%)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
-      }, 0));
-    }, 200));
+        at: 760, fn: () => {
+          if (meta) meta.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
+        }
+      },
+      {
+        // t=880 absolute (200+480, the title FLIP's own span) - the long
+        // pole of the whole sequence. onDone (goHome()'s own
+        // markHomeReady() call) fires once it's genuinely done, never
+        // earlier, so the ghost->real-iframe crossfade always lands on an
+        // already-fully-settled header/title, never mid-FLIP.
+        at: 880, fn: onDone
+      }
+    ]);
   }
 
   // ---------------- Reverse timeline: sign-out -> Home -> login ----------------
@@ -914,12 +977,24 @@
       const namePromise = fetch('/api/attendx/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       Promise.all([namePromise, contentReadyPromise]).then(([me]) => {
         showVerifyTick(o.tickTarget);
-        setTimeout(() => {
-          home.classList.add('show');
-          playForwardTransition(me && me.name, {
-            onDone: () => { homeAwaitingChoreography = false; markHomeReady(); }
-          });
-        }, 200);
+        // ESS FIX ROUND 2 debug fix (2026-12, direct instruction) - the
+        // checkmark's own ~200ms pause is now scheduled via the SAME
+        // runSequence() single-timeline mechanism as the rest of the
+        // choreography (seqStart captured right here, the instant the
+        // checkmark is shown) rather than its own separate setTimeout -
+        // the whole OTP->Home sequence, pause included, now has exactly
+        // ONE shared time origin, never a chain of timers each measured
+        // from the previous one's own (already slightly late) fire time.
+        const seqStart = performance.now();
+        runSequence(seqStart, [{
+          at: 200, fn: () => {
+            home.classList.add('show');
+            playForwardTransition(me && me.name, {
+              seqStart,
+              onDone: () => { homeAwaitingChoreography = false; markHomeReady(); }
+            });
+          }
+        }]);
       });
     } else {
       // Re-opening with an existing session (direct instruction - "Session
