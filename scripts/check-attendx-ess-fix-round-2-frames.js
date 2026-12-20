@@ -194,6 +194,73 @@ function assertContinuousProgress(frames, label, intervalMs, maxIdleMs) {
   if (violations.length) console.log('    idle violations:', violations.join(', '));
 }
 
+// ---------------------------------------------------------------------
+// ROUND 2b assertions (2026-12, Owner's direct instruction after reviewing
+// the first strips) - ADDED, nothing above was weakened.
+// ---------------------------------------------------------------------
+// Page background token (--bg) - the "bare grey" a frame shows when the
+// content area holds nothing real.
+const PAGE_BG = [238, 241, 246];
+// Fraction of the content area (everything BELOW the header's bottom edge)
+// whose pixels differ from the flat page background - i.e. real UI (a
+// card, Home content), not just flat bg. Low per-pixel tolerance on
+// purpose: a card caught mid-fade is a blend of white and bg, and must
+// still count as real UI, not be rounded to "empty".
+function realUiFraction(png, headerBottomPx, cssWidth) {
+  const scale = png.width / cssWidth;
+  const y0 = Math.max(0, Math.min(png.height, Math.round(headerBottomPx * scale)));
+  let total = 0, real = 0;
+  for (let y = y0; y < png.height; y += 2) {
+    for (let x = 0; x < png.width; x += 2) {
+      const idx = (png.width * y + x) * 4;
+      const d = Math.abs(png.data[idx] - PAGE_BG[0]) + Math.abs(png.data[idx + 1] - PAGE_BG[1]) + Math.abs(png.data[idx + 2] - PAGE_BG[2]);
+      total++;
+      if (d > 10) real++;
+    }
+  }
+  return total ? real / total : 0;
+}
+// Owner's new assertion: "no empty-body frame" - every frame in the window
+// must have >= minFrac of the content area (below the header) as real UI.
+function assertNoEmptyBody(frames, label, cssWidth, minFrac) {
+  const offenders = [];
+  let minSeen = 1;
+  for (const f of frames) {
+    if (!f.snap || f.snap.splashHidden === false || f.snap.headerBottom == null) continue;
+    let png; try { png = readPng(f.file); } catch (err) { continue; }
+    const frac = realUiFraction(png, f.snap.headerBottom, cssWidth);
+    if (frac < minSeen) minSeen = frac;
+    if (frac < minFrac) offenders.push(f.i + ' (' + (frac * 100).toFixed(0) + '% real UI, header bottom ' + Math.round(f.snap.headerBottom) + 'px)');
+  }
+  check(label + ': no empty-body frame - every frame has >= ' + Math.round(minFrac * 100) + '% of the area below the header as real UI (card / Home content), not flat background', offenders.length === 0);
+  report(label + ' lowest real-UI fraction seen', (minSeen * 100).toFixed(0) + '%');
+  if (offenders.length) console.log('    empty-body frames:', offenders.join(', '));
+}
+// Owner's new assertion: "no stale step" - every sign-in step that is NOT
+// the active one must be effectively invisible (own opacity x every
+// ancestor's, <= 0.05) in every frame. activeStep: 'axlS1' | 'axlS2'.
+function assertNoStaleStep(frames, label, activeStep) {
+  const offenders = [];
+  for (const f of frames) {
+    if (!f.snap || !f.snap.stepOpacity) continue;
+    for (const id of Object.keys(f.snap.stepOpacity)) {
+      if (id === activeStep) continue;
+      if (f.snap.stepOpacity[id] > 0.05) offenders.push('frame ' + f.i + ' ' + id + '=' + f.snap.stepOpacity[id].toFixed(2));
+    }
+  }
+  check(label + ': no stale step - no inactive sign-in step is visible (effective opacity > 0.05) in any frame', offenders.length === 0);
+  if (offenders.length) console.log('    stale-step frames:', offenders.slice(0, 12).join(', '));
+}
+// Extra per-frame DOM snapshot shared by both capture loops (a separate
+// evaluate, merged into the frame's snap).
+const EXTRA_SNAP = () => {
+  const effOpacity = (el) => { let o = 1; for (let n = el; n && n.nodeType === 1; n = n.parentElement) o *= parseFloat(getComputedStyle(n).opacity); return o; };
+  const stepOpacity = {};
+  ['axlS1', 'axlS2', 'axlS3'].forEach((id) => { const el = document.getElementById(id); if (el) stepOpacity[id] = effOpacity(el); });
+  const top = document.getElementById('axlTop');
+  return { stepOpacity, headerBottom: top ? top.getBoundingClientRect().bottom : null, dataReadyAtPage: window.__axDataReadyAt || null, tickAtPage: window.__axTickAt || null };
+};
+
 // Stitches a set of frame PNGs into one horizontal contact-sheet strip
 // (downscaled per-frame so the whole strip stays a reasonable size).
 function buildFrameStrip(framePaths, outPath, thumbW) {
@@ -233,14 +300,24 @@ async function captureFrames(page, framesDir, prefix, totalMs, intervalMs) {
     const file = path.join(framesDir, prefix + '-' + String(i).padStart(3, '0') + '.png');
     await page.screenshot({ path: file }).catch(() => {});
     const snap = await page.evaluate(() => {
-      const skelSelectors = ['.ax-home-skel', '[class*="skeleton"]'];
-      const orphanSkel = skelSelectors.some((sel) => document.querySelector(sel));
+      // ESS FIX ROUND 2 (2026-12, direct instruction) - reaches into the
+      // real Home iframe's own contentDocument too (same-origin, directly
+      // accessible), not just the parent document - see captureUntilReady's
+      // own matching comment for the full reasoning.
+      const skelSelectors = ['.ax-home-skel', '[class*="skeleton"]', '[class*="placeholder"]'];
+      const home = document.getElementById('axlHome');
+      const ifr = home ? home.querySelector('iframe') : null;
+      let ifrDoc = null;
+      try { ifrDoc = ifr && ifr.contentDocument; } catch (err) { ifrDoc = null; }
+      const ifrHasSkeleton = !!(ifrDoc && skelSelectors.some((sel) => { try { return ifrDoc.querySelector(sel); } catch (e) { return false; } }));
+      const orphanSkel = skelSelectors.some((sel) => document.querySelector(sel)) || ifrHasSkeleton;
       return {
         orphanSkel,
-        homeReady: !!(document.getElementById('axlHome') && document.getElementById('axlHome').classList.contains('ready')),
+        homeReady: !!(home && home.classList.contains('ready')),
         splashHidden: (() => { const s = document.getElementById('axSplash'); return !s || s.hidden; })()
       };
     }).catch(() => null);
+    if (snap) Object.assign(snap, await page.evaluate(EXTRA_SNAP).catch(() => ({})));
     frames.push({ i, file, snap });
     if (i < n) await page.waitForTimeout(intervalMs);
   }
@@ -263,16 +340,51 @@ async function captureUntilReady(page, framesDir, prefix, intervalMs, maxMs) {
     const file = path.join(framesDir, prefix + '-' + String(i).padStart(3, '0') + '.png');
     await page.screenshot({ path: file }).catch(() => {});
     const snap = await page.evaluate(() => {
-      const skelSelectors = ['.ax-home-skel', '[class*="skeleton"]'];
+      // ESS FIX ROUND 2 (2026-12, direct instruction, after the Owner's own
+      // live-phone video + frame-strip PNGs showed the OLD "ghost" stand-in
+      // for exactly what it was - a skeleton) - the skeleton-class check
+      // below now ALSO reaches into the real Home iframe's own
+      // contentDocument (same-origin, directly accessible), not just the
+      // parent document - a skeleton/placeholder shown THERE would be just
+      // as real a regression as one in the parent.
+      const skelSelectors = ['.ax-home-skel', '[class*="skeleton"]', '[class*="placeholder"]'];
       const verBtn = document.getElementById('axlVerBtn');
+      const home = document.getElementById('axlHome');
+      const ifr = home ? home.querySelector('iframe') : null;
+      let ifrDoc = null;
+      try { ifrDoc = ifr && ifr.contentDocument; } catch (err) { ifrDoc = null; }
+      const ifrOpacity = ifr ? parseFloat(getComputedStyle(ifr).opacity) : 0;
+      // "Real Home content is actually showing" - checked via known,
+      // always-present real dashboard markup (the bottom nav's own real
+      // items, the hero's own real check-in button) - NEVER a placeholder
+      // shape, and never just "some element exists" (a skeleton has
+      // elements too) - these specific selectors only ever exist in the
+      // real, fully-rendered dashboard.
+      const ifrHasRealContent = !!(ifrDoc && ifrDoc.querySelector('.bnav') && ifrDoc.querySelector('.punch'));
+      const ifrHasSkeleton = !!(ifrDoc && skelSelectors.some((sel) => { try { return ifrDoc.querySelector(sel); } catch (e) { return false; } }));
       return {
-        orphanSkel: skelSelectors.some((sel) => document.querySelector(sel)),
-        homeReady: !!(document.getElementById('axlHome') && document.getElementById('axlHome').classList.contains('ready')),
+        orphanSkel: skelSelectors.some((sel) => document.querySelector(sel)) || ifrHasSkeleton,
+        homeReady: !!(home && home.classList.contains('ready')),
+        // "the morph has begun" - the earliest visible signal of the
+        // header-morph choreography starting (home.classList.add('show'),
+        // see goHome()/playForwardTransition()).
+        morphShown: !!(home && home.classList.contains('show')),
         splashHidden: true,
         tickVisible: !!(verBtn && verBtn.querySelector('.tick')),
-        spinnerVisible: !!(verBtn && verBtn.querySelector('.spin'))
+        spinnerVisible: !!(verBtn && verBtn.querySelector('.spin')),
+        ifrOpacity,
+        ifrHasRealContent,
+        // A frame where the iframe is meaningfully visible but DOESN'T yet
+        // show real content would be exactly "neither the starting OTP
+        // screen nor the final settled Home" - an in-between placeholder
+        // layout (the Owner's own requirement (b)) - checked directly via
+        // DOM content rather than a pixel-reference comparison, which
+        // would otherwise false-positive on every ordinary mid-animation
+        // frame of a genuinely smooth transition.
+        ifrVisibleWithoutRealContent: ifrOpacity > 0.5 && !ifrHasRealContent
       };
     }).catch(() => null);
+    if (snap) Object.assign(snap, await page.evaluate(EXTRA_SNAP).catch(() => ({})));
     frames.push({ i, file, t, snap });
     if (snap && snap.homeReady) break;
     if (Date.now() - start > maxMs) break;
@@ -284,7 +396,19 @@ async function captureUntilReady(page, framesDir, prefix, intervalMs, maxMs) {
 
 function assertNoOrphanSkeleton(frames, label) {
   const offenders = frames.filter((f) => f.snap && f.snap.orphanSkel);
-  check(label + ': no captured frame has a dead/orphaned skeleton element', offenders.length === 0);
+  check(label + ': no captured frame has a dead/orphaned skeleton element (parent OR inside the real Home iframe)', offenders.length === 0);
+}
+// Owner's own new requirement (b) (2026-12, direct instruction) - every
+// frame where the real Home iframe is meaningfully visible must ALREADY
+// show real, substantive dashboard content (checked via known always-
+// present real markup, not a pixel-reference comparison that would
+// false-positive on an ordinary mid-animation frame) - never an
+// in-between placeholder layout that resembles neither the starting OTP
+// screen nor the final settled Home.
+function assertNoPlaceholderLayout(frames, label) {
+  const offenders = frames.filter((f) => f.snap && f.snap.ifrVisibleWithoutRealContent);
+  check(label + ': no frame shows the real Home iframe visible without its real dashboard content already rendered inside it (no in-between placeholder layout)', offenders.length === 0);
+  if (offenders.length) console.log('    offending frames:', offenders.map((f) => f.i).join(', '));
 }
 // Blank-frame check deliberately skips any frame while the splash is still
 // up (that period is a DELIBERATE solid-colour brand moment, asserted
@@ -495,12 +619,22 @@ async function main() {
       await page.waitForFunction(() => !document.getElementById('axlS2').classList.contains('out-right'));
       const code = getLastOtpCode();
 
-      let dataReadyAt = null;
-      await page.exposeFunction('__axTestOnContentReady', () => { if (dataReadyAt == null) dataReadyAt = Date.now(); });
+      // ROUND 2b (Owner's direct instruction) - the data-ready and
+      // checkmark timestamps are now taken INSIDE the page (same Date.now
+      // clock, no Node<->browser round trip, no screenshot latency): the
+      // first version stamped data-ready via a Node-side exposeFunction
+      // callback (delayed by the CDP round trip) and the checkmark via
+      // "the frame loop's start time" (earlier than the screenshot it
+      // belongs to), which produced a bogus "checkmark 147ms BEFORE
+      // data-ready" reading even though the code gates the checkmark on
+      // data-ready. The listener is a CAPTURE listener so it always runs
+      // before the app's own handler (which is what shows the checkmark).
       await page.evaluate(() => {
         window.addEventListener('message', (e) => {
-          if (e.data && e.data.type === 'ax-home-content-ready') window.__axTestOnContentReady();
-        });
+          if (e.data && e.data.type === 'ax-home-content-ready' && !window.__axDataReadyAt) window.__axDataReadyAt = Date.now();
+        }, true);
+        const lbl = document.getElementById('axlVerLbl');
+        if (lbl) new MutationObserver(() => { if (!window.__axTickAt && lbl.querySelector('.tick')) window.__axTickAt = Date.now(); }).observe(lbl, { childList: true, subtree: true });
       });
 
       await page.locator('#axlOtp input').nth(0).click();
@@ -512,11 +646,23 @@ async function main() {
       // legitimate "settled, nothing moving" tail that isn't part of this
       // window and would corrupt the continuous-progress check below).
       const frames = await captureUntilReady(page, framesDir, 'frame', 50, 4000);
+      const dataReadyAt = frames.map((f) => f.snap && f.snap.dataReadyAtPage).filter(Boolean).pop() || null;
+      const tickAt = frames.map((f) => f.snap && f.snap.tickAtPage).filter(Boolean).pop() || null;
       const tHomeReady = frames[frames.length - 1].t;
       const tapToHomeMs = tHomeReady - tVerifyStart;
       const dataReadyToHomeMs = dataReadyAt ? tHomeReady - dataReadyAt : null;
-      const firstTickFrame = frames.find((f) => f.snap && f.snap.tickVisible);
-      const firstMovementMs = (dataReadyAt && firstTickFrame) ? firstTickFrame.t - dataReadyAt : null;
+      const firstMovementMs = (dataReadyAt && tickAt) ? tickAt - dataReadyAt : null;
+      // Owner's own new requirement (c) (2026-12, direct instruction) -
+      // "home-ready" (the real content-ready signal, see dataReadyAt
+      // above) must already be true at the EXACT moment the morph begins
+      // (home.classList.add('show') - the earliest visible signal of the
+      // header-morph choreography starting) - if the morph ever started
+      // before that, the ghost-replacement iframe reveal would show
+      // not-yet-ready content, exactly the bug this whole round-2 pass is
+      // about. Checked against the very first sampled frame where
+      // morphShown is true.
+      const firstMorphFrame = frames.find((f) => f.snap && f.snap.morphShown);
+      const homeReadyAtMorphStart = firstMorphFrame ? (dataReadyAt != null && dataReadyAt <= firstMorphFrame.t) : null;
       report(viewport.tag + ' OTP verify tap -> Home fully visible', tapToHomeMs + 'ms');
       report(viewport.tag + ' real data-ready -> Home fully visible', (dataReadyToHomeMs == null ? 'n/a (content-ready never observed)' : dataReadyToHomeMs + 'ms'));
       report(viewport.tag + ' real data-ready -> first visible movement (checkmark)', (firstMovementMs == null ? 'n/a (checkmark never observed)' : firstMovementMs + 'ms'));
@@ -527,11 +673,25 @@ async function main() {
       // confirmed the original 700ms bound was his own miscalculation and
       // replaced it with these 3 assertions.
       check(viewport.tag + ' OTP->Home: data-ready -> first visible movement (checkmark) <= 100ms', firstMovementMs != null && firstMovementMs <= 100);
+      // Owner's new assertion: the checkmark means "ready" - it may NEVER be
+      // visible before home-ready (real content-ready) is true.
+      check(viewport.tag + ' OTP->Home: checkmark visible time >= home-ready time (a checkmark never shows before Home is ready)', dataReadyAt != null && tickAt != null && tickAt >= dataReadyAt);
+      check(viewport.tag + ' OTP->Home: no captured frame shows the checkmark while home-ready was still false', frames.every((f) => !(f.snap && f.snap.tickVisible && !f.snap.dataReadyAtPage)));
       check(viewport.tag + ' OTP->Home: data-ready -> Home fully visible <= 900ms', dataReadyToHomeMs != null && dataReadyToHomeMs <= 900);
       check(viewport.tag + ' OTP->Home: no JS error', pageErrors.length === 0);
       check(viewport.tag + ' OTP->Home: zero top-level navigations (true SPA, never left /attendx)', new URL(page.url()).pathname === PREFIX + '/attendx');
+      // Owner's own new requirement (c) - home-ready (real content-ready)
+      // must already be true at the exact moment the morph begins.
+      check(viewport.tag + ' OTP->Home: home-ready (real content-ready) is already true at the exact moment the morph begins', homeReadyAtMorphStart === true);
       assertNoOrphanSkeleton(frames, viewport.tag + ' OTP->Home');
+      assertNoPlaceholderLayout(frames, viewport.tag + ' OTP->Home');
       assertNoBlankFrame(frames, viewport.tag + ' OTP->Home');
+      // Owner's new assertions (round 2b) - from the first morph frame on,
+      // the card exit and Home's rise must overlap: no "card gone, Home not
+      // yet" frame, and no leftover/inactive step showing.
+      const morphIdx = frames.findIndex((f) => f.snap && f.snap.morphShown);
+      assertNoEmptyBody(morphIdx >= 0 ? frames.slice(morphIdx) : [], viewport.tag + ' OTP->Home (morph window)', viewport.width, 0.4);
+      assertNoStaleStep(frames, viewport.tag + ' OTP->Home', 'axlS2');
       // The most important of the 3 corrected assertions (direct
       // instruction) - every 50ms frame from tap to Home-visible must show
       // continuous progress (spinner/checkmark/morph only), never a
@@ -558,6 +718,11 @@ async function main() {
       check(viewport.tag + ' logout: zero top-level navigations (stays on /attendx)', new URL(page.url()).pathname === PREFIX + '/attendx');
       assertNoOrphanSkeleton(logoutFrames, viewport.tag + ' logout');
       assertNoBlankFrame(logoutFrames, viewport.tag + ' logout');
+      // Owner's new assertions (round 2b): every frame of the reverse
+      // morph shows real UI under the header, and no stale OTP step ghosts
+      // under the new sign-in card.
+      assertNoEmptyBody(logoutFrames.slice(0, 20), viewport.tag + ' logout (first 1s)', viewport.width, 0.4);
+      assertNoStaleStep(logoutFrames, viewport.tag + ' logout', 'axlS1');
       const stripPath2 = buildFrameStrip(logoutFrames.map((f) => f.file).filter((p) => fs.existsSync(p)), path.join(STRIP_DIR, viewport.tag + '-logout-to-signin-strip.png'), 80);
       console.log('  frame-strip:', stripPath2);
 

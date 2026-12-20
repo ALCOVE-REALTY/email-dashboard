@@ -338,27 +338,32 @@
   // (#axLoginView, attendx-login.css) + Home (ess-theme.css's real `.top`
   // header gradient/colors - byte-identical to the login hero's own
   // gradient already, see ess-theme.css's own `--ax-grad`) tokens only,
-  // never copied from any demo/reference file. The architecture note this
-  // relies on: Home's own real content (hero card/quick actions/cycle
-  // summary/bottom nav) renders one document away, inside the iframe below
-  // - a parent document cannot reach across that boundary to animate
-  // another document's own DOM nodes. So the parent plays this ENTIRE
-  // choreography itself, using:
-  //   - the REAL #axlTitle/#axlBrand/.top/.card elements (FLIP-animated
-  //     in place, never re-created, never copied) for the header/title
+  // never copied from any demo/reference file.
+  //
+  // ESS FIX ROUND 2 (2026-12, direct instruction, revised architecture) -
+  // the ORIGINAL version of this choreography used a blank, tokens-only
+  // "ghost" stand-in (#axHomeGhost/#axGhostBnav) in place of Home's real
+  // content (which renders one document away, inside the iframe below - a
+  // parent document cannot reach across that boundary to animate another
+  // document's own DOM nodes), crossfading to the real iframe only once
+  // the whole stagger finished. The Owner's own live-phone video and the
+  // frame-strip PNGs it produced showed exactly what that stand-in
+  // actually was: a skeleton (a blank navy box, a blank white card, a
+  // placeholder bottom nav) - whatever design tokens it borrowed, it never
+  // showed real content, so it never stopped being a skeleton. It has been
+  // REMOVED ENTIRELY (markup and all - see attendx.html/attendx-login.css).
+  // The fix instead leans on something this app ALREADY guarantees before
+  // the choreography is even allowed to start (see homeAwaitingChoreography
+  // below): Home's real content is fully loaded/rendered (data + DOM +
+  // fonts + images) BEFORE any of this ever begins. So the parent's own
+  // choreography now plays using:
+  //   - the REAL #axlTitle/#axlBrand/.top/.card elements (FLIP-animated in
+  //     place, never re-created, never copied) for the header/title
   //     portion, and
-  //   - a blank, tokens-only "ghost" stand-in (#axHomeGhost/#axGhostBnav -
-  //     see their own HTML comment) for the hero-card/quick-actions/
-  //     cycle-summary/bottom-nav portion, which crossfades into the real
-  //     iframe content (which shares the exact same gradient/colors
-  //     already) the instant Home's own `load` event says it's actually
-  //     rendered - never before, so no blank/placeholder frame is ever
-  //     shown.
-  // A themed skeleton is no longer needed as a separate markup block (the
-  // ghost above fills that role, mid-animation, with real motion instead of
-  // a static shimmer) - it is kept ONLY for the instant-reopen path
-  // (an existing session, see checkSession() below), where there is no
-  // login screen to transition FROM at all.
+  //   - the REAL iframe itself (already fully ready) for the content
+  //     portion - it simply fades/rises into view directly (see
+  //     playForwardTransition()) - its very first visible frame is already
+  //     the real, final dashboard, never a placeholder.
   const HOME_READY_TIMEOUT_MS = 8000;
   let homeFrame = null, homeReadyTimer = null;
   let ghostStaggerTimers = [];
@@ -405,48 +410,30 @@
     if (!home || home.classList.contains('ready')) return;
     clearTimeout(homeReadyTimer);
     clearGhostTimers();
-    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 3+5) - BUG
-    // FOUND BY THIS ROUND'S OWN test suite (check-attendx-ess-pwa-polish-
-    // ui.js), TWO WAYS:
-    //   1. The instant-reopen path (goHome({instant:true}), below) and the
-    //      reduced-motion branch of playForwardTransition both set
-    //      `ghost.style.opacity='1'` etc as INLINE styles, to show the
-    //      ghost's final state with no animation.
-    //   2. playForwardTransition's own ghost-card stagger animates them
-    //      with the Web Animations API using `fill:'forwards'`, which
-    //      ALSO persists that end-state indefinitely (until cancelled).
-    // Both outrank the class-based CSS rule right below (`.home.ready
-    // .axhome-ghost,.home.ready .axghost-bnav{opacity:0}`), so once
-    // `.ready` was added, that rule could never actually take visible
-    // effect on ANY path - the grey-square ghost stayed permanently
-    // visible, layered ON TOP of the real iframe (it has an explicit
-    // z-index, the iframe does not), forever. This is very likely THE
-    // root cause of the Owner's "grey nav box never goes away" complaint.
-    // Fix: explicitly clear every inline override AND cancel every
-    // lingering animation on these elements, right here, so the CSS
-    // crossfade below can actually run on every path that reaches this
-    // function.
-    [$('axHomeGhost'), $('axGhostBnav'), $('axHdrMeta')].forEach((el) => {
+    // ESS FIX ROUND 2 (2026-12) - clear any lingering inline override/
+    // animation on the iframe and meta before adding `.ready` (same
+    // "inline style/WAAPI fill:forwards outranks a CSS class rule" bug
+    // class this file has already hit more than once - see git history -
+    // guarded against here too) so `.ready`'s own CSS rule
+    // (`.home.ready iframe{opacity:1}`) always governs cleanly going
+    // forward, across logout/re-login cycles. The old "ghost" stand-in
+    // this used to also clear (axHomeGhost/axGhostBnav) is gone entirely -
+    // see attendx.html/attendx-login.css's own comments.
+    [$('axHdrMeta'), home.querySelector('iframe')].forEach((el) => {
       if (!el) return;
       el.style.opacity = ''; el.style.transform = ''; el.style.transition = '';
       el.getAnimations().forEach((a) => a.cancel());
     });
-    document.querySelectorAll('#axHomeGhost .axghost-card').forEach((c) => {
-      c.style.opacity = ''; c.style.transform = '';
-      c.getAnimations().forEach((a) => a.cancel());
-    });
-    home.classList.add('ready'); // CSS fades #axHomeGhost/#axGhostBnav out, iframe in - see attendx-login.css
+    home.classList.add('ready');
     updateOfflineBanner();
     broadcastInstallAvailability(); // tell the freshly-ready iframe the current install-prompt state right away (item 6)
     // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 2+3) - if
     // the splash screen is still up (the instant-reopen-with-session
-    // path), only lift it once this ghost->iframe crossfade (.22s, see
-    // attendx-login.css's own `.home.ready .axhome-ghost{transition:
-    // opacity .22s}`) has had time to settle - never mid-crossfade, so
-    // lifting the splash can never itself expose a half-faded ghost. A
-    // genuinely fresh OTP verify (the non-instant path) also calls this,
-    // but by then the splash is already long gone (axSplash.markReady is
-    // a safe no-op once hidden - see its own definition below).
+    // path), only lift it once the iframe's own reveal has had time to
+    // settle - never mid-reveal. A genuinely fresh OTP verify (the
+    // non-instant path) also calls this, but by then the splash is
+    // already long gone (axSplash.markReady is a safe no-op once hidden -
+    // see its own definition below).
     setTimeout(() => axSplash.markReady(), 260); // axSplash (declared below) is always initialized by the time this async callback runs
   }
   // AttendX Web Push PWA (2026-12, feature/push-notifications) - a tapped
@@ -730,9 +717,8 @@
     const top = $top(), title = $title(), card = document.querySelector('#axLoginView .card');
     const subtitle = $('axlSubtitle'), logo = document.querySelector('#axLoginView .logo');
     const meta = $('axHdrMeta'), av = $('axHdrAv'), nameEl = $('axHdrName');
-    const ghost = $('axHomeGhost'), ghostCards = ghost ? Array.prototype.slice.call(ghost.querySelectorAll('.axghost-card')) : [];
-    const ghostBnav = $('axGhostBnav');
     const home = $('axlHome');
+    const iframeEl = home ? home.querySelector('iframe') : null;
     const initials = String(empName || '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();
     if (av) av.textContent = initials;
     if (nameEl) nameEl.textContent = 'Logged in as ' + (empName ? String(empName).split(/\s+/)[0] : 'Employee');
@@ -744,8 +730,11 @@
       if (top) top.classList.add('toHome');
       if (meta) { meta.style.transition = 'opacity .25s linear'; meta.style.opacity = '1'; meta.style.transform = 'none'; }
       if (home) home.classList.add('show');
-      if (ghost) { ghost.style.transition = 'opacity .25s linear'; ghost.style.opacity = '1'; ghostCards.forEach((c) => { c.style.opacity = '1'; c.style.transform = 'none'; }); }
-      if (ghostBnav) { ghostBnav.style.transition = 'opacity .25s linear'; ghostBnav.style.opacity = '1'; ghostBnav.style.transform = 'none'; }
+      // ESS FIX ROUND 2 (2026-12) - no more ghost stand-in; the real
+      // iframe (already fully ready - see goHome()) is simply shown
+      // directly, instantly, matching the rest of this reduced-motion
+      // fallback (never a placeholder, reduced motion or not).
+      if (iframeEl) { iframeEl.style.transition = 'opacity .25s linear'; iframeEl.style.opacity = '1'; iframeEl.style.transform = 'none'; }
       setTimeout(onDone, 0);
       return;
     }
@@ -762,50 +751,80 @@
     // Every remaining step is scheduled as an ABSOLUTE offset from the
     // SAME seqStart runSequence() uses above - never relative to one
     // another, so none of them can ever compound drift onto the next.
+    // ESS FIX ROUND 2b (2026-12, direct instruction after the Owner's own
+    // frame-strip review - one frame showed the big navy hero + an EMPTY
+    // grey body, the next frame Home suddenly cut in): the header morph
+    // AND Home's own rise used to start at t=400, only AFTER the 200ms
+    // card exit (t=200-400) had fully finished - so for that gap nothing
+    // was on screen but the hero and bare background. They now start at
+    // t=200, the SAME instant the card begins fading out, so the card's
+    // fade-out, the hero->header shrink, the title FLIP and Home's real
+    // content rising in are ONE overlapping, continuous sequence - there
+    // is never a "card gone, Home not yet there" frame. Every other
+    // offset below moved by the same -200ms (meta 760->560, onDone
+    // 880->680) so the relative choreography inside phase 2 is unchanged.
     runSequence(seqStart, [
       {
-        at: 400, fn: () => {
+        at: 200, fn: () => {
           // Phase 2 (200-680ms, 480ms span): hero -> header height collapse
           // (the existing .top min-height transition, now driven at .48s via
           // the .toHome class) + the title's own FLIP move into the header.
           if (title && top) flip(title, () => top.classList.add('toHome'), 480);
           else if (top) top.classList.add('toHome');
-          // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 5) - ROOT
-          // CAUSE FOUND + FIXED: this stagger used to start 180ms AFTER
-          // `home.classList.add('show')` (goHome(), t=200 absolute).
-          // `.home` itself starts sliding up (its own `.6s` transform
-          // transition) the instant `show` is applied, revealing its plain
-          // `--bg` (#EEF1F6 - visually near-white on a phone screen)
-          // background panel - but with every ghost card still at
-          // opacity:0 for that whole 180ms, there was nothing ELSE on
-          // screen yet: a real, reproducible all-but-white flash, confirmed
-          // as the Owner's "ekbar puro screen sada flash" report. Fixed by
-          // starting the stagger here, at phase 2's own start (t=400,
-          // "0ms" into phase 2, not 180ms in) - the per-card 80ms stagger
-          // itself uses the Web Animations API's own native `delay` option
-          // (compositor-driven, not a JS timer) rather than further nested
-          // setTimeouts, so it can never drift either.
-          ghostCards.forEach((el, i) => {
-            el.animate([{ opacity: 0, transform: 'translateY(20px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, delay: i * 80, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
-          });
-          if (ghostBnav) ghostBnav.animate([{ opacity: 0, transform: 'translateY(100%)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+          // ESS FIX ROUND 2 (2026-12, direct instruction - the Owner's own
+          // live-phone video + frame-strip PNGs showed this exact window
+          // as a skeleton: a blank navy box, a blank white card, a
+          // placeholder bottom nav) - the "ghost" stand-in that used to
+          // stagger-fade in HERE, a parent-side placeholder for Home's
+          // real content, is gone entirely: it never showed real content,
+          // so however it was styled, it was a skeleton. Home's own real
+          // iframe is ALREADY fully loaded/rendered (data + DOM + fonts +
+          // images decoded) well before this whole sequence was ever
+          // allowed to start at all (see goHome()'s own
+          // Promise.all([namePromise, contentReadyPromise]) gate) - it is
+          // what rises/fades into view here instead, over the SAME 480ms
+          // span the header FLIP uses, so the very first visible frame of
+          // this reveal is already the real, final dashboard - never an
+          // in-between placeholder layout.
+          // ESS FIX ROUND 2b polish (2026-12, direct instruction) - the whole
+          // iframe used to rise 20px, so Home's OWN header (inside the
+          // iframe) rose from below while the shell header was already
+          // morphing into place above it: two headers for a moment. The
+          // iframe element now only FADES in (no translate, so its header
+          // sits exactly where the shell header is going to be), and only
+          // Home's real CONTENT (#view + the bottom nav) rises, animated
+          // directly inside the same-origin iframe document. Best-effort:
+          // if the inner document is unreachable, the fade alone is still a
+          // complete, correct reveal.
+          if (iframeEl) {
+            iframeEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 480, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+            try {
+              const idoc = iframeEl.contentDocument;
+              const rising = idoc ? Array.prototype.slice.call(idoc.querySelectorAll('#view, .bnav')) : [];
+              rising.forEach((el) => {
+                const an = el.animate([{ transform: 'translateY(20px)' }, { transform: 'translateY(0)' }], { duration: 480, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'both' });
+                an.onfinish = () => { try { an.cancel(); } catch (err) { /* ignore */ } }; // base style is already the end state
+              });
+            } catch (err) { /* cross-origin / gone - fade alone is fine */ }
+          }
         }
       },
       {
         // t=760 absolute (360ms into phase 2) - meta fades in only once
         // the title has essentially settled (480ms FLIP, so this starts
         // comfortably after the move is mostly done).
-        at: 760, fn: () => {
+        at: 560, fn: () => {
           if (meta) meta.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
         }
       },
       {
         // t=880 absolute (200+480, the title FLIP's own span) - the long
         // pole of the whole sequence. onDone (goHome()'s own
-        // markHomeReady() call) fires once it's genuinely done, never
-        // earlier, so the ghost->real-iframe crossfade always lands on an
-        // already-fully-settled header/title, never mid-FLIP.
-        at: 880, fn: onDone
+        // markHomeReady() call, which just adds `.ready` for bookkeeping -
+        // the real content has already been visibly rising in since t=400)
+        // fires once the header/title has genuinely finished settling,
+        // never mid-FLIP.
+        at: 680, fn: onDone
       }
     ]);
   }
@@ -816,18 +835,34 @@
   // hero, the title flies back to its login position, then the logo +
   // sign-in card return - landing on Step 1 (phone entry), never flashing
   // the OTP step.
+  function resetStepsInstantly() {
+    const steps = [$('axlS1'), $('axlS2'), $('axlS3')].filter(Boolean);
+    steps.forEach((el) => { el.style.transition = 'none'; });
+    slide('axlS2', 'axlS1');
+    slide('axlS3', 'axlS1');
+    void document.body.offsetWidth; // flush so the hidden state is committed WITHOUT a transition
+    steps.forEach((el) => { el.style.transition = ''; });
+  }
   function playReverseTransition() {
     const top = $top(), title = $title(), card = document.querySelector('#axLoginView .card');
     const subtitle = $('axlSubtitle'), logo = document.querySelector('#axLoginView .logo');
-    const meta = $('axHdrMeta'), ghost = $('axHomeGhost'), ghostBnav = $('axGhostBnav');
+    const meta = $('axHdrMeta');
     const home = $('axlHome'), iframeEl = home ? home.querySelector('iframe') : null;
     clearGhostTimers();
 
     // Reset to Step 1 NOW, while everything is still hidden behind the
     // still-visible Home panel - so when the card fades back in at the end
     // it is always the phone-entry step, never a stale OTP step flash.
-    slide('axlS2', 'axlS1');
-    slide('axlS3', 'axlS1');
+    // ESS FIX ROUND 2b (2026-12, direct instruction - the frame strip
+    // showed the OLD "Verify OTP" text + 6 OTP boxes + button ghosting
+    // underneath the freshly-appearing sign-in card): the original premise
+    // of this comment ("while everything is still hidden behind the
+    // still-visible Home panel") no longer holds - Home is hidden at once
+    // now - so the .step opacity/transform transitions (.35s/.45s) let the
+    // outgoing OTP step visibly fade out UNDER the new card. The reset is
+    // therefore applied with transitions disabled: the non-active steps
+    // are fully hidden on the very first frame, never animated away.
+    resetStepsInstantly();
     clearInterval(timer);
 
     if (reduceMotion()) {
@@ -856,24 +891,6 @@
     // only the artificial blocking wait between them is gone).
     if (meta) meta.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'linear', fill: 'forwards' });
     if (iframeEl) iframeEl.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(14px)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
-    // ESS FIX ROUND 2 debug fix (2026-12) - LIVE BUG FOUND BY THE REAL
-    // production-like frame-strip test: unlike iframeEl/meta (genuinely
-    // visible at opacity 1 while Home is shown), the ghost/ghostBnav are
-    // ALREADY at opacity 0 by the time Home is '.ready' (hidden via the
-    // `.home.ready .axhome-ghost,.axghost-bnav{opacity:0}` CSS rule, see
-    // markHomeReady()) - logout can only happen once Home is ready, so
-    // this is always true here. The OLD code hardcoded `{opacity:1}` as
-    // this animation's FIRST keyframe, which forces the element's real
-    // rendered opacity to 1 the instant the animation starts, regardless
-    // of its actual current value - making the already-invisible ghost
-    // bottom nav suddenly FLASH visible (grey tiles + gold FAB) the
-    // moment logout begins, then fade back down - a real, visible
-    // "skeleton flash" the production-like test caught directly. A
-    // single-keyframe animation (0% implicit = the element's own current
-    // computed style, never a guessed/hardcoded value) fixes this for any
-    // future state too, not just today's.
-    if (ghost) ghost.animate([{ opacity: 0 }], { duration: 160, easing: 'linear', fill: 'forwards' });
-    if (ghostBnav) ghostBnav.animate([{ opacity: 0, transform: 'translateY(100%)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
 
     // ESS FIX ROUND 2 debug fix (2026-12) - LIVE BUG FOUND BY A
     // requestAnimationFrame-level diagnostic (scripts/check-attendx-ess-
@@ -893,17 +910,42 @@
     // narrowing it.
     if (title && top) flip(title, () => top.classList.remove('toHome'), 420);
     else if (top) top.classList.remove('toHome');
-    if (home) home.classList.remove('show', 'ready');
+    if (home) {
+      // ESS FIX ROUND 2b - the panel used to slide down over .6s, with its
+      // plain grey background sweeping across the freshly-appearing
+      // sign-in card (its iframe is already hard-hidden, so the sliding
+      // panel was nothing but grey). It now hides instantly; the card is
+      // underneath, visible from the first frame.
+      home.style.transition = 'none';
+      home.classList.remove('show', 'ready');
+      void home.offsetWidth;
+      home.style.transition = '';
+    }
 
-    setTimeout(() => {
-      if (logo) logo.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'forwards' });
-      if (subtitle) subtitle.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'linear', fill: 'forwards' });
-      if (card) {
-        card.classList.remove('axl-exit');
-        card.animate([{ transform: 'translateY(28px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
-      }
-      setTimeout(finishReturnToSignIn, 220);
-    }, 260);
+    // ESS FIX ROUND 2 (2026-12, direct instruction - the Owner's own
+    // live-phone video showed a real ~150-260ms gap here: the header
+    // growing back with nothing but empty grey space below it before the
+    // sign-in card appeared) - the sign-in card/logo/subtitle entrance
+    // used to be gated behind an extra 260ms setTimeout, run only AFTER
+    // the fade-animations above had started (not even waiting for the
+    // title FLIP to finish) - there was never a real reason for that
+    // separate wait either. The card now rises CONCURRENTLY with the
+    // header-morph reversal (same tick as the title FLIP/home-hide just
+    // above), so no frame ever shows empty space below the header.
+    // finishReturnToSignIn is timed off the title FLIP's own 420ms (the
+    // longest-running piece of this reverse sequence), a single
+    // non-chained timer - safe on its own (nothing else is scheduled
+    // relative to IT), matching this round's "no compounding timers"
+    // principle used throughout the forward sequence too.
+    if (logo) logo.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'forwards' });
+    if (subtitle) subtitle.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'linear', fill: 'forwards' });
+    if (card) {
+      card.classList.remove('axl-exit');
+      // starts partly visible (0.45), never at 0 - the very first frame
+      // after Home disappears must already show real UI, not bare grey.
+      card.animate([{ transform: 'translateY(28px)', opacity: 0.45 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
+    }
+    setTimeout(finishReturnToSignIn, 420);
   }
   function finishReturnToSignIn() {
     reverseInFlight = false;
@@ -1005,8 +1047,10 @@
       home.classList.add('show');
       const top = $top(); if (top) top.classList.add('toHome');
       const meta = $('axHdrMeta'); if (meta) { meta.style.opacity = '1'; meta.style.transform = 'none'; }
-      const ghost = $('axHomeGhost'); if (ghost) { ghost.style.opacity = '1'; ghost.querySelectorAll('.axghost-card').forEach((c) => { c.style.opacity = '1'; c.style.transform = 'none'; }); }
-      const ghostBnav = $('axGhostBnav'); if (ghostBnav) { ghostBnav.style.opacity = '1'; ghostBnav.style.transform = 'none'; }
+      // ESS FIX ROUND 2 (2026-12) - no more ghost stand-in to pre-set here;
+      // the iframe stays at its own base opacity:0 (still hidden behind
+      // the still-up splash) until markHomeReady() adds `.ready` once
+      // content is actually confirmed ready.
       fetch('/api/attendx/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((me) => {
         if (!me || !me.name) return;
         const av = $('axHdrAv'); if (av) av.textContent = String(me.name).trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();

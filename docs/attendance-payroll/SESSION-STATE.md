@@ -236,3 +236,8 @@ pc-7/8/9 already. Various older/unrelated worktrees exist
   "never calls process.exit()" hang-bug class as ~6 other scripts already
   fixed this project — not yet fixed, low priority (read-only, harmless
   when it hangs, just needs a manual kill).
+
+## 2026-12-21 - ESS fix round 2b (skeleton removal) merged
+- Merged feature/ess-fix-round-2 (ghost stand-in removed; card exit + header morph + Home rise overlap; logout: instant step reset + instant panel hide; Home header stays put, only content rises). Owner reviewed frame strips: OK.
+- New assertions (frames suite 64/64): no empty-body frame (>=40% real UI under header), no stale step, checkmark >= home-ready (page-side timestamps). Verified they FAIL on the old JS.
+- Pending: 3x full gate on the merge, then a NEW pilot-candidate tag (round 2b). A&P native takes the next number after it. pc-10 deploy remains on hold - do not deploy pc-10.
