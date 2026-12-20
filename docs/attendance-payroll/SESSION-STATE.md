@@ -20,6 +20,30 @@ immediately — this is what a fresh session reads first after `RESUME.md`.
   `.home` was staying shown ~30-50ms after the iframe was already hidden),
   safe-area/overscroll footer fix. Confirmed zero new tables/env vars/
   migrations vs pc-9.
+- **⚠ DEPLOY HOLD on `pilot-candidate-10` (2026-12-20, Owner's own finding):**
+  the Owner personally reviewed the merged frame-strip PNGs and found the
+  OTP→Home skeleton is STILL visible in frames ~13-17 of
+  `412x915-otp-to-home-strip.png` (navy placeholder + blank card + gold/grey
+  nav dots) — the automated "no frame >90% single flat colour" check missed
+  it because a skeleton has multiple colors, not one flat color. This is
+  the Owner's ORIGINAL complaint, not actually fully fixed despite the
+  round-2 report above. Also found: a ~150ms empty-gray gap before the
+  sign-in card appears on logout (frames 1-3 of
+  `412x915-logout-to-signin-strip.png`) — card must rise CONCURRENTLY with
+  the header-morph reversal, not after it. Also asked for an explanation of
+  what controls the real installed-PWA gesture-bar color on both screens.
+  **`feature/ess-fix-round-2`'s agent (`a4e40e66e25841188`) has been given
+  the full fix instructions and is working on this now** — re-investigate
+  whether Home loads via iframe and whether the morph starts before a
+  genuine "home-ready" signal; new tests required (ADD, never weaken):
+  skeleton/placeholder-element-visible check every frame (incl. inside any
+  iframe), frame-vs-settled-Home/frame-vs-starting-OTP comparison, and a
+  `home-ready===true` assertion at morph-start. **Once fixed, this needs a
+  NEW merge on top of `pilot-candidate-10` + a fresh coordinating-session
+  3x gate + a NEW tag (not reusing `pilot-candidate-10`'s name) — the
+  Owner wants to personally review fresh frame-strip PNGs before any
+  tag/deploy decision.** Do NOT advise pushing/deploying `pilot-candidate-10`
+  as-is.
 - A full, ready-to-run deploy runbook (backup → pilot table setup for
   `profile_photos`/`push_subscriptions` → read-only verify → env vars →
   push command → post-deploy smoke) was already given to the Owner in chat;
