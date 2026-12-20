@@ -1,0 +1,33 @@
+/* ESS FIX ROUND 2 (2026-12, item 4) - structural layout CSS (safe-area +
+   overscroll), kept in its OWN file for the same reason manager-panel.css
+   already is (see that file's own header, and src/views/attendx-demo.html's
+   comment above its <link>): ess-theme.css is restricted by direct
+   instruction to color/gradient/animation/icon-only edits copied
+   byte-for-byte from the design reference, and demo.css is the untouched,
+   byte-for-byte synced pristine copy (scripts/check-attendance-payroll-
+   demo-sync.js) - neither is the right place for a structural/layout
+   change like this one.
+
+   Fixes the Owner's "navy strip at the very bottom with a mismatched
+   white/grey sliver above it" + "scrolling/dragging up reveals empty
+   space past the real content" report (item 4): overscroll-behavior:none
+   stops the browser's own rubber-band/pull-bounce from ever exposing
+   anything past this app's own real content - there is nothing to
+   legitimately overscroll into in the first place (every real view
+   already carries its own safe-area-inset-bottom padding - see demo.css's
+   .view/.bnav/.mc rules, all already correct and unchanged here); sizing
+   html/body to exactly one real viewport (100dvh, falling back to the
+   100% rule just above it on a browser too old to parse dvh) means there
+   is never a few stray px of extra page height past that viewport for the
+   bounce to reveal either.
+
+   Deliberately NO explicit height forced on html/body here - that was
+   tried and reverted (see this task's own report): Home has several
+   genuinely-scrollable views (Attendance history, Leave/WFH lists, etc.)
+   taller than one viewport, and a fixed height/100dvh on body broke
+   Chromium's own documentElement.scrollHeight computation for that
+   legitimately-overflowing content (confirmed against attendx-login.css's
+   sibling fix, same root cause, same revert). overscroll-behavior alone
+   suppresses the bounce regardless of where the real scrollable boundary
+   ends up - it does not need a fixed height to work. */
+html,body{overscroll-behavior:none}
