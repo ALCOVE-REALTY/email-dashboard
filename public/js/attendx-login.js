@@ -786,7 +786,27 @@
           // span the header FLIP uses, so the very first visible frame of
           // this reveal is already the real, final dashboard - never an
           // in-between placeholder layout.
-          if (iframeEl) iframeEl.animate([{ opacity: 0, transform: 'translateY(20px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 480, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+          // ESS FIX ROUND 2b polish (2026-12, direct instruction) - the whole
+          // iframe used to rise 20px, so Home's OWN header (inside the
+          // iframe) rose from below while the shell header was already
+          // morphing into place above it: two headers for a moment. The
+          // iframe element now only FADES in (no translate, so its header
+          // sits exactly where the shell header is going to be), and only
+          // Home's real CONTENT (#view + the bottom nav) rises, animated
+          // directly inside the same-origin iframe document. Best-effort:
+          // if the inner document is unreachable, the fade alone is still a
+          // complete, correct reveal.
+          if (iframeEl) {
+            iframeEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 480, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+            try {
+              const idoc = iframeEl.contentDocument;
+              const rising = idoc ? Array.prototype.slice.call(idoc.querySelectorAll('#view, .bnav')) : [];
+              rising.forEach((el) => {
+                const an = el.animate([{ transform: 'translateY(20px)' }, { transform: 'translateY(0)' }], { duration: 480, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'both' });
+                an.onfinish = () => { try { an.cancel(); } catch (err) { /* ignore */ } }; // base style is already the end state
+              });
+            } catch (err) { /* cross-origin / gone - fade alone is fine */ }
+          }
         }
       },
       {
