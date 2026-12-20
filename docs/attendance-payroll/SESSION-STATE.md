@@ -10,18 +10,24 @@ immediately — this is what a fresh session reads first after `RESUME.md`.
 
 - Nothing has been pushed to `main`/deployed since `pilot-candidate-2`
   (`355b446`), which the Owner pushed himself and is live in production
-  today. Everything from `pilot-candidate-3` through `9` is tagged locally,
+  today. Everything from `pilot-candidate-3` through `10` is tagged locally,
   gate-verified, but **NOT yet pushed/deployed** — Owner's own next action.
-- Current newest tag: **`pilot-candidate-9`** → commit `c60b109` (main repo,
-  branch `feature/ap-wi-native-embed`). 3x clean gate confirmed. Contains:
-  ess-one-app + push-notifications + Manager Panel (complete) + ESS PWA
-  polish round 1 (color rule, final "AX" icon — A white/X gold —, splash,
-  instant-Home, OTP→Home transition, grey-nav-box fix, install prompt).
+- **Current newest tag: `pilot-candidate-10` → commit `813d59e`** (main
+  repo, branch `feature/ap-wi-native-embed`). 3x clean gate confirmed.
+  Contains everything in `pilot-candidate-9` PLUS `feature/ess-fix-round-2`:
+  double-splash fix, OTP→Home skeleton fix (single-rAF-timeline reveal, no
+  chained setTimeout), logout blank-frame fix (real bug, confirmed+fixed —
+  `.home` was staying shown ~30-50ms after the iframe was already hidden),
+  safe-area/overscroll footer fix. Confirmed zero new tables/env vars/
+  migrations vs pc-9.
 - A full, ready-to-run deploy runbook (backup → pilot table setup for
   `profile_photos`/`push_subscriptions` → read-only verify → env vars →
   push command → post-deploy smoke) was already given to the Owner in chat;
-  confirmed Manager Panel + ESS-PWA-polish-1 introduced **zero** new
-  tables/env vars/migrations. Nothing has changed in the runbook since.
+  nothing has changed in the runbook since pc-9.
+- **A&P Native (`feature/ap-wi-native`) is a SEPARATE, not-yet-merged
+  branch** — all 13/13 milestones done, mid-way through the final
+  iframe-removal step, will merge later as its own tag (`pilot-candidate-11`
+  once ready, since round-2 claimed `pilot-candidate-10` first).
 - **Real-data finding (read-only diagnosis, 2026-12-20)**: `pilot_ap_punches`
   has 0 rows despite the Owner's own test check-in. Root cause: the SQL
   mirror write in `punchService.js` only fires when
@@ -85,12 +91,26 @@ immediately — this is what a fresh session reads first after `RESUME.md`.
   corrections essentially the whole budget; no further revision expected
   now that all milestones are done.
 
-### `feature/ess-fix-round-2` (ESS PWA polish round 2) — worktree
+### `feature/ess-fix-round-2` (ESS PWA polish round 2) — worktree, COMPLETE AND MERGED (into pc-10)
 `.claude/worktrees/agent-a4e40e66e25841188`
-- **STATUS: all 4 real-bug fixes implemented and committed; the mandatory
-  production-like Playwright frame-strip suite was held back (one-heavy-
-  job-at-a-time rule while A&P Native's gate ran) and has JUST been given
-  the go-ahead to actually run** — no result yet as of this writing.
+- **STATUS: COMPLETE, merged into `pilot-candidate-10`.** Final commit on
+  its own branch: `9dd286d`. Nothing outstanding, idle.
+- Logout blank-frame was a REAL bug (not test noise, confirmed by a direct
+  no-screenshot `performance.mark`+frame-state diagnostic, 10/10 runs
+  blank before the fix, 0/10 after) — root cause: an extra 40ms delay
+  before hiding `.home`, left over from this same round's earlier
+  iframe-hide-instantly fix, during which `.home` fully covered a now-empty
+  screen. Fixed by un-showing `.home` on the same tick the fade starts.
+- OTP→Home timing tension (checkmark+morph totalling ~860-880ms vs. an
+  originally-stated ≤700ms, later ≤900ms bound) was ALSO genuinely over
+  bound at first (~905-920ms, confirmed real via the same no-screenshot
+  diagnostic — chained `setTimeout` drift, not test overhead) — root-cause
+  fixed by rebuilding the whole sequence onto one single
+  `requestAnimationFrame` timeline (zero chained `setTimeout`s, every
+  duration kept exactly as spec'd). Now: median 885.6ms/max 893.5ms normal
+  speed; median 897.5ms/max 905.6ms under 4x CPU throttle (reported for
+  visibility only, not bound-enforced under throttle) — zero blank/jump
+  frames even throttled.
 - Base: `pilot-candidate-9` (`c60b109`). Commits so far: `015e169` (issues
   1-3: double splash, OTP→Home skeleton, logout blank frame), `5987078`
   (issue 4: safe-area/overscroll), `bb4f513` (progress note), `a8bef71`
@@ -132,15 +152,12 @@ immediately — this is what a fresh session reads first after `RESUME.md`.
   updated for the new splash-synced settle state), ESS-pwa-polish-ui 14/14,
   ess-live-polish-ui 31/31, one-app cache/sw/tabswitch/transition-ui all
   green, demo-sync 260/260 (confirms `demo-engine.js`/`demo.css` untouched).
-- **Next**: the agent was just told to run `scripts/check-attendx-ess-fix-
-  round-2-frames.js` (production-like, NODE_ENV=production, real
-  `/p/workforce-intelligence` prefix, real OTP flow with only WhatsApp-send
-  mocked, 412x915+360x800) — not yet run as of this writing. Once it
-  reports frame-strip PNG paths + results, ready for coordinating-session
-  merge + 3x gate + tag `pilot-candidate-10` (same tag number A&P Native is
-  also targeting — **whichever finishes 3x-gate-clean FIRST gets
-  `pilot-candidate-10`; the second one merges on top and becomes
-  `pilot-candidate-11`** — not yet decided which lands first).
+- Frame-strip PNGs (durable path, Owner reviewed directly):
+  `C:\Users\Subhodeep\AppData\Local\Temp\claude\55729aecb0bd533d\737c1682-28a8-44c4-bcbf-5e3250c85180\scratchpad\ax-ess-fix-round-2-frames\`
+  — **this is a session-local scratchpad path and may not survive a
+  session/account restart** — if a fresh session needs these again, re-run
+  `node scripts/check-attendx-ess-fix-round-2-frames.js` from the main repo
+  (now merged in, no worktree needed).
 
 ### `feature/manager-panel` — worktree, COMPLETE AND MERGED (into pc-8/9)
 Nothing outstanding. Idle.
@@ -160,7 +177,7 @@ pc-7/8/9 already. Various older/unrelated worktrees exist
 | Agent name/id | Branch | Task | Status |
 |---|---|---|---|
 | `afe768fec2c59343b` | feature/ap-wi-native | A&P Native, iframe removal (final step) | Active, resumed after a rate-limit stop, mid-task |
-| `a4e40e66e25841188` | feature/ess-fix-round-2 | ESS PWA fixes, about to run its frame-strip suite | Active, just given go-ahead |
+| `a4e40e66e25841188` | feature/ess-fix-round-2 | Complete, merged into pc-10 | Idle |
 | `ae9399de348ed1e45` | feature/manager-panel | Complete | Idle |
 | (ess-pwa-polish-2's agent) | feature/ess-pwa-polish-2 | Complete | Idle |
 
@@ -169,12 +186,13 @@ pc-7/8/9 already. Various older/unrelated worktrees exist
 1. **Clarify the `pilot_ap_punches`=0 finding** (local test with
    `AP_LOCAL_STORE=1` vs. a test against the real, older-code live site) —
    see "Live/deployed" section above.
-2. **Deploy runbook execution** for `pilot-candidate-9` — ready whenever,
-   unchanged.
-3. Once BOTH `feature/ap-wi-native` and `feature/ess-fix-round-2` report
-   back (expected soon), the coordinating session merges each (order:
-   whichever is 3x-gate-clean first), tags, and will ask the Owner nothing
-   further unless a new judgment call surfaces.
+2. **Deploy runbook execution** for `pilot-candidate-10` — ready whenever,
+   unchanged since pc-9 (only new thing in pc-10 is client-side ESS fixes,
+   zero new tables/env vars/migrations).
+3. **A&P Native** (`feature/ap-wi-native`) is the one remaining active
+   workstream — all 13/13 milestones done, mid-way through the final
+   iframe-removal step. Once it hands off, the coordinating session merges
+   + runs its own 3x gate + tags `pilot-candidate-11`.
 
 ## Open bugs/flags
 
