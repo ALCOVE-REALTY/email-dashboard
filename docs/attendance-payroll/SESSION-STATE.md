@@ -154,3 +154,10 @@ scope, not touched, not relevant to this handover.
   6) — each is getting (or got) its own explicit verification pass rather
   than being counted done by association; this is intentional, not a sign
   of disorganized code.
+
+## CHECKPOINT 2026-12-21 (skeleton fix, round 2b) - feature/ess-fix-round-2 after WIP commit "skeleton ghost removal"
+- Ghost stand-in (#axHomeGhost/#axGhostBnav) removed entirely; real iframe reveals directly; logout sign-in card now rises concurrently with header reversal (no extra 260ms wait).
+- Automated: check-attendx-ess-fix-round-2-frames 52/52, one-app-transition-ui 18/18, login-ui 52/52 (run from this worktree with NODE_PATH -> main repo node_modules).
+- NOT yet fixed / for Owner's eyes: in the OTP->Home strip (412x915) one frame just before Home shows navy header + EMPTY grey body (card gone, Home not yet in) - not a skeleton, but a blank gap; no assertion catches it yet. Logout strip frames 1-2 also look mostly empty grey under a small navy bar - needs an explicit "no empty-body frame" assertion + fix if confirmed.
+- Frame strips: <worktree>/_frames-r2b/ (untracked, not committed).
+- Gate (3x) + new tag: waiting for Owner's review + OK. pc-10 deploy still HOLD.
