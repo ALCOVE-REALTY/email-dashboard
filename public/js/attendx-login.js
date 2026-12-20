@@ -751,9 +751,21 @@
     // Every remaining step is scheduled as an ABSOLUTE offset from the
     // SAME seqStart runSequence() uses above - never relative to one
     // another, so none of them can ever compound drift onto the next.
+    // ESS FIX ROUND 2b (2026-12, direct instruction after the Owner's own
+    // frame-strip review - one frame showed the big navy hero + an EMPTY
+    // grey body, the next frame Home suddenly cut in): the header morph
+    // AND Home's own rise used to start at t=400, only AFTER the 200ms
+    // card exit (t=200-400) had fully finished - so for that gap nothing
+    // was on screen but the hero and bare background. They now start at
+    // t=200, the SAME instant the card begins fading out, so the card's
+    // fade-out, the hero->header shrink, the title FLIP and Home's real
+    // content rising in are ONE overlapping, continuous sequence - there
+    // is never a "card gone, Home not yet there" frame. Every other
+    // offset below moved by the same -200ms (meta 760->560, onDone
+    // 880->680) so the relative choreography inside phase 2 is unchanged.
     runSequence(seqStart, [
       {
-        at: 400, fn: () => {
+        at: 200, fn: () => {
           // Phase 2 (200-680ms, 480ms span): hero -> header height collapse
           // (the existing .top min-height transition, now driven at .48s via
           // the .toHome class) + the title's own FLIP move into the header.
@@ -781,7 +793,7 @@
         // t=760 absolute (360ms into phase 2) - meta fades in only once
         // the title has essentially settled (480ms FLIP, so this starts
         // comfortably after the move is mostly done).
-        at: 760, fn: () => {
+        at: 560, fn: () => {
           if (meta) meta.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
         }
       },
@@ -792,7 +804,7 @@
         // the real content has already been visibly rising in since t=400)
         // fires once the header/title has genuinely finished settling,
         // never mid-FLIP.
-        at: 880, fn: onDone
+        at: 680, fn: onDone
       }
     ]);
   }
@@ -803,6 +815,14 @@
   // hero, the title flies back to its login position, then the logo +
   // sign-in card return - landing on Step 1 (phone entry), never flashing
   // the OTP step.
+  function resetStepsInstantly() {
+    const steps = [$('axlS1'), $('axlS2'), $('axlS3')].filter(Boolean);
+    steps.forEach((el) => { el.style.transition = 'none'; });
+    slide('axlS2', 'axlS1');
+    slide('axlS3', 'axlS1');
+    void document.body.offsetWidth; // flush so the hidden state is committed WITHOUT a transition
+    steps.forEach((el) => { el.style.transition = ''; });
+  }
   function playReverseTransition() {
     const top = $top(), title = $title(), card = document.querySelector('#axLoginView .card');
     const subtitle = $('axlSubtitle'), logo = document.querySelector('#axLoginView .logo');
@@ -813,8 +833,16 @@
     // Reset to Step 1 NOW, while everything is still hidden behind the
     // still-visible Home panel - so when the card fades back in at the end
     // it is always the phone-entry step, never a stale OTP step flash.
-    slide('axlS2', 'axlS1');
-    slide('axlS3', 'axlS1');
+    // ESS FIX ROUND 2b (2026-12, direct instruction - the frame strip
+    // showed the OLD "Verify OTP" text + 6 OTP boxes + button ghosting
+    // underneath the freshly-appearing sign-in card): the original premise
+    // of this comment ("while everything is still hidden behind the
+    // still-visible Home panel") no longer holds - Home is hidden at once
+    // now - so the .step opacity/transform transitions (.35s/.45s) let the
+    // outgoing OTP step visibly fade out UNDER the new card. The reset is
+    // therefore applied with transitions disabled: the non-active steps
+    // are fully hidden on the very first frame, never animated away.
+    resetStepsInstantly();
     clearInterval(timer);
 
     if (reduceMotion()) {
@@ -862,7 +890,17 @@
     // narrowing it.
     if (title && top) flip(title, () => top.classList.remove('toHome'), 420);
     else if (top) top.classList.remove('toHome');
-    if (home) home.classList.remove('show', 'ready');
+    if (home) {
+      // ESS FIX ROUND 2b - the panel used to slide down over .6s, with its
+      // plain grey background sweeping across the freshly-appearing
+      // sign-in card (its iframe is already hard-hidden, so the sliding
+      // panel was nothing but grey). It now hides instantly; the card is
+      // underneath, visible from the first frame.
+      home.style.transition = 'none';
+      home.classList.remove('show', 'ready');
+      void home.offsetWidth;
+      home.style.transition = '';
+    }
 
     // ESS FIX ROUND 2 (2026-12, direct instruction - the Owner's own
     // live-phone video showed a real ~150-260ms gap here: the header
@@ -883,7 +921,9 @@
     if (subtitle) subtitle.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'linear', fill: 'forwards' });
     if (card) {
       card.classList.remove('axl-exit');
-      card.animate([{ transform: 'translateY(28px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
+      // starts partly visible (0.45), never at 0 - the very first frame
+      // after Home disappears must already show real UI, not bare grey.
+      card.animate([{ transform: 'translateY(28px)', opacity: 0.45 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
     }
     setTimeout(finishReturnToSignIn, 420);
   }
