@@ -812,21 +812,35 @@
     if (ghost) ghost.animate([{ opacity: 0 }], { duration: 160, easing: 'linear', fill: 'forwards' });
     if (ghostBnav) ghostBnav.animate([{ opacity: 0, transform: 'translateY(100%)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
 
-    setTimeout(() => {
-      if (title && top) flip(title, () => top.classList.remove('toHome'), 420);
-      else if (top) top.classList.remove('toHome');
-      if (home) home.classList.remove('show', 'ready');
+    // ESS FIX ROUND 2 debug fix (2026-12) - LIVE BUG FOUND BY A
+    // requestAnimationFrame-level diagnostic (scripts/check-attendx-ess-
+    // fix-round-2-nocapture-diag.js), after the 50ms-screenshot frame-strip
+    // suite's own single flagged frame turned out to be real, not capture
+    // noise: this used to wait an extra 40ms (setTimeout) before even
+    // starting to un-show `.home` - by then, hideHomeFrameAndReverse() had
+    // ALREADY force-hidden the iframe (instantly, via visibility), so for
+    // that whole 40ms (plus the ~17-33ms rounding up to the next real
+    // paint) `.home` was still fully covering the screen with NOTHING
+    // visible underneath - meta (outside `.home`, in the header) is always
+    // OCCLUDED by `.home`'s own full-screen z-index:5 overlay regardless of
+    // meta's own opacity, so its fade starting didn't help either. There
+    // was never a real reason for this wait - un-showing `.home` (and
+    // starting the title FLIP) now happens on the SAME tick as the fade
+    // animations above, closing the gap at its source instead of only
+    // narrowing it.
+    if (title && top) flip(title, () => top.classList.remove('toHome'), 420);
+    else if (top) top.classList.remove('toHome');
+    if (home) home.classList.remove('show', 'ready');
 
-      setTimeout(() => {
-        if (logo) logo.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'forwards' });
-        if (subtitle) subtitle.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'linear', fill: 'forwards' });
-        if (card) {
-          card.classList.remove('axl-exit');
-          card.animate([{ transform: 'translateY(28px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
-        }
-        setTimeout(finishReturnToSignIn, 220);
-      }, 260);
-    }, 40);
+    setTimeout(() => {
+      if (logo) logo.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'forwards' });
+      if (subtitle) subtitle.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'linear', fill: 'forwards' });
+      if (card) {
+        card.classList.remove('axl-exit');
+        card.animate([{ transform: 'translateY(28px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
+      }
+      setTimeout(finishReturnToSignIn, 220);
+    }, 260);
   }
   function finishReturnToSignIn() {
     reverseInFlight = false;
