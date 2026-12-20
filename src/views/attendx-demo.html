@@ -29,6 +29,10 @@
        var(--card), the app's own card radius/shadow) rather than inventing
        new ones - see that file's own header for the full reasoning. -->
   <link rel="stylesheet" href="/api/attendx/manager-panel.css?v=1" />
+  <!-- ESS FIX ROUND 2 (2026-12, item 4) - safe-area/overscroll structural
+       CSS, its own file for the same reason manager-panel.css above is
+       (see that file's own comment, and ess-viewport.css's own header). -->
+  <link rel="stylesheet" href="/api/attendx/ess-viewport.css?v=1" />
 </head>
 <body>
   <!-- Demo's own body shell, copied byte-for-byte (public/attendx-demo/demo-body.html). -->
@@ -133,12 +137,45 @@
       // actually PAINTED that DOM (not just committed it) before the
       // parent is told it's safe to reveal - postMessage is same-origin
       // only (this document and its parent always share one origin).
+      // ESS FIX ROUND 2 (2026-12, item 2, direct instruction - "data
+      // fetched, DOM built, fonts loaded, images decoded - all of it")
+      // strengthens this signal beyond "render() has run and painted"
+      // (unchanged, still required first) to also wait for this document's
+      // own webfonts to finish loading and every currently-present <img> to
+      // finish decoding - so the parent's forward-transition choreography
+      // (attendx-login.js's goHome()) never reveals real content that is
+      // still visibly reflowing text (a late font swap) or popping in
+      // images one at a time. Bounded to 400ms so a slow/stuck font or
+      // image source can never hold the whole sign-in-to-Home hand-off
+      // hostage - a real, reproducible failure mode this codebase's own
+      // "never an unbounded hang" convention already guards against
+      // elsewhere (see HOME_READY_TIMEOUT_MS in attendx-login.js for the
+      // outer, even-more-bounded safety net on top of this one).
       function notifyParentContentReady() {
-        requestAnimationFrame(function () {
+        function post() {
           requestAnimationFrame(function () {
-            try { window.parent.postMessage({ type: 'ax-home-content-ready' }, window.location.origin); } catch (err) { /* not in an iframe, or parent gone - harmless no-op */ }
+            requestAnimationFrame(function () {
+              try { window.parent.postMessage({ type: 'ax-home-content-ready' }, window.location.origin); } catch (err) { /* not in an iframe, or parent gone - harmless no-op */ }
+            });
           });
-        });
+        }
+        function withTimeout(p, ms) {
+          return Promise.race([
+            p.catch(function () {}),
+            new Promise(function (resolve) { setTimeout(resolve, ms); })
+          ]);
+        }
+        var fontsReady = (document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve();
+        var imgs = Array.prototype.slice.call(document.images || []);
+        var imagesDecoded = Promise.all(imgs.map(function (im) {
+          if (im.complete && im.naturalWidth) return Promise.resolve();
+          if (im.decode) return im.decode().catch(function () {});
+          return new Promise(function (resolve) {
+            im.addEventListener('load', resolve, { once: true });
+            im.addEventListener('error', resolve, { once: true });
+          });
+        }));
+        withTimeout(Promise.all([fontsReady, imagesDecoded]), 400).then(post);
       }
 
       function runEngineScript(text) {

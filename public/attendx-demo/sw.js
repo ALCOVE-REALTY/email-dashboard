@@ -46,6 +46,7 @@ const SHELL_ASSETS = [
   AX_BASE + '/js/attendx-data-cache.js',
   AX_BASE + '/api/attendx/demo.css',
   AX_BASE + '/api/attendx/ess-theme.css',
+  AX_BASE + '/api/attendx/ess-viewport.css',
   // attendx-demo.html itself (the Home iframe's own document, served
   // dynamically at this URL by attendxRoutes.js's /app route) - NOT
   // per-employee templated (verified: no substitution happens on this
@@ -142,6 +143,7 @@ self.addEventListener('fetch', (event) => {
   // the three deliberate exceptions living under /api/ that ARE shell.
   const isShellPathUnderApi = url.pathname.indexOf('/api/attendx/demo.css') !== -1 ||
     url.pathname.indexOf('/api/attendx/ess-theme.css') !== -1 ||
+    url.pathname.indexOf('/api/attendx/ess-viewport.css') !== -1 ||
     url.pathname.indexOf('/api/attendx/app') !== -1;
   if (url.pathname.indexOf(AX_BASE + '/api/') === 0 && !isShellPathUnderApi) return;
 

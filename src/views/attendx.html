@@ -53,34 +53,31 @@
 <body class="axl-on">
   <div id="axApp">
     <section id="axLoginView" class="axl-pending">
-      <!-- ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, item 2) - the
-           app's OWN first-paint splash screen (covers the OS's own
-           auto-generated system splash - see attendx-manifest.webmanifest's
-           background_color/theme_color/icon - with zero color jump, since
-           both use the exact same #06294A). Deliberately placed INSIDE
-           #axLoginView (not a sibling) so its markup can reuse THIS
-           element's own CSS custom properties (--navy/--gold/etc., see
-           attendx-login.css's #axLoginView rule) and its existing
-           .orb/.o1/.o2 (spinning orb + attached glowing gold dot) and
-           .brand h1 (pop-in animation, "Alcove" white / "AttendX" gold)
-           selectors directly - zero new color/animation values invented,
-           per the Owner's own "single source of truth" instruction. Driven
-           by attendx-login.js's splash controller (fades out once the
-           sign-in screen OR an already-signed-in Home is actually ready to
-           show - never a fixed timer alone). -->
+      <!-- ESS FIX ROUND 2 (2026-12, item 1 - "double splash" fix, replaces
+           the ess-pwa-polish-2 splash markup below). The OS's own
+           auto-generated system splash (attendx-manifest.webmanifest's
+           background_color/theme_color/icon) is a FLAT background_color
+           fill with the plain app icon centered - no gradient, no orbs, no
+           wordmark. The old splash here instead showed the gradient + two
+           spinning decorative orbs + a centered "Alcove AttendX" wordmark -
+           visually a second, different-looking screen, which is exactly
+           the "system splash -> a DIFFERENT app splash -> sign-in" jolt the
+           Owner reported. This one's first frame is now pixel-matched to
+           the system splash instead (flat #06294A - the manifest's own
+           background_color, see attendx-login.css's #axSplash rule - plus
+           the SAME icon file the manifest itself points at, same size
+           class as a typical OS splash icon) so there is nothing left to
+           visually jump between the two. The hand-off onward (icon
+           shrinks+fades while the real sign-in screen's own brand/card
+           rises in, see attendx-login.js's axSplash.onHideStart()) is ONE
+           continuous, JS-synchronized motion instead of two independently
+           timed fades (the old bug: the real brand underneath always
+           finished its own on-load pop-in animation hidden behind the
+           still-opaque splash, so lifting the splash revealed an
+           already-fully-settled screen with no visible connection to what
+           had been showing a moment before). -->
       <div id="axSplash" aria-hidden="true">
-        <div class="orb o1"></div><div class="orb o2"></div>
-        <!-- NOT class="brand" - the real sign-in brand block
-             (#axlBrand below) also carries that class, and several
-             existing tests/selectors do `.brand`/`#axLoginView .brand`
-             expecting exactly ONE match, the real one. This id-scoped
-             block gets its own CSS rules just below (attendx-login.css)
-             that still derive every color from the SAME --gold/--navy
-             tokens and reuse the SAME axl-up pop-in keyframe - never a
-             second, independently-hardcoded copy of any color value. -->
-        <div id="axSplashBrand">
-          <h1><b class="a">Alcove</b> <span>AttendX</span></h1>
-        </div>
+        <img id="axSplashIcon" src="/attendx-demo/icons/icon-192.png" width="192" height="192" alt="">
       </div>
       <!-- LOGIN FLOW redesign (2026-12) - exact copy of
            docs/attendance-payroll/design/attendx-login-demo.html's markup,

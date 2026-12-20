@@ -114,6 +114,14 @@ router.get('/ess-theme.css', (req, res) => {
 router.get('/manager-panel.css', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'manager-panel.css'));
 });
+// ESS FIX ROUND 2 (2026-12, item 4) - safe-area/overscroll structural CSS,
+// kept in its own file for the same reason as /manager-panel.css above
+// (ess-theme.css is colors/icons-only by direct instruction; demo.css is
+// the untouched, byte-for-byte synced pristine copy). Same static,
+// non-sensitive-asset posture as the routes above.
+router.get('/ess-viewport.css', (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'attendx-demo', 'ess-viewport.css'));
+});
 // FACE_SECURITY.md #3 (2026-12-13, direct instruction) - public/js/attendx.js
 // is a plain static asset (no server-side templating bridge like
 // demo-engine.js's own POLICY.debugPunch) - this tiny public route is its

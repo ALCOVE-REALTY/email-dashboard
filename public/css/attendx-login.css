@@ -8,8 +8,21 @@
 @font-face{font-family:'Inter';font-style:normal;font-weight:400 800;font-display:swap;src:url(../fonts/inter/inter-latin.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:'Inter';font-style:normal;font-weight:400 800;font-display:swap;src:url(../fonts/inter/inter-latin-ext.woff2) format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 
-body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;color:#0F1E36;font-size:16px;line-height:normal}
-#axLoginView{--navy:#0A3E6E;--navy2:#0072BC;--gold:#FDCD0C;--gold2:#FFE066;--blue:#0072BC;--blueL:#5BB2F0;--bg:#EEF1F6;--ink:#0F1E36;--mut:#5B6B82;--err:#D7262E;--teal:#0E7C86;font-family:Inter,system-ui,sans-serif;color:var(--ink)}
+/* ESS FIX ROUND 2 (2026-12, item 4) - overscroll-behavior:none stops the
+   browser's own rubber-band/pull bounce from ever exposing anything past
+   this page's own real content (the Owner's "scroll/drag up reveals empty
+   white space under the navy hero" report), with NO explicit height
+   forced on html/body - a real height constraint here was tried and
+   reverted (see this task's own report): it broke the existing, already-
+   locked "page can still scroll when a large font/short viewport genuinely
+   needs more room than one viewport" behaviour (check-attendx-login-ui.js's
+   own "never clipped, always scrollable" suite), because Chromium's
+   documentElement.scrollHeight undercounted real overflowing content once
+   body had an explicit height/100dvh smaller than it. overscroll-behavior
+   alone suppresses the bounce regardless of where the real scrollable
+   boundary ends up - it does not need a fixed height to work. */
+body.axl-on{margin:0;overscroll-behavior:none;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;color:#0F1E36;font-size:16px;line-height:normal}
+#axLoginView{--navy:#0A3E6E;--navy2:#0072BC;--gold:#FDCD0C;--gold2:#FFE066;--blue:#0072BC;--blueL:#5BB2F0;--bg:#EEF1F6;--ink:#0F1E36;--mut:#5B6B82;--err:#D7262E;--teal:#0E7C86;font-family:Inter,system-ui,sans-serif;color:var(--ink);overscroll-behavior:none}
 #axLoginView *{box-sizing:border-box}
 /* Shown only once the session check says "not signed in" - a signed-in
    employee goes straight to Home without ever seeing this screen. */
@@ -38,7 +51,7 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
    slide-up panel, which sits translateY(100%) below .phone's own box until
    shown; without this clip, that off-screen panel adds a blank scrollable
    area below the real content instead of staying invisible. */
-#axLoginView .phone{max-width:420px;min-height:860px;margin:10px auto 30px;position:relative;overflow:hidden;background:var(--bg);box-shadow:0 10px 40px rgba(15,39,71,.18)}
+#axLoginView .phone{max-width:420px;min-height:860px;margin:10px auto 30px;position:relative;overflow:hidden;overscroll-behavior:none;background:var(--bg);box-shadow:0 10px 40px rgba(15,39,71,.18)}
 /* top brand area */
 #axLoginView .top{position:relative;min-height:360px;background:linear-gradient(160deg,#06294A 0%,#0A3E6E 55%,#0B5591 100%);overflow:hidden;transition:min-height .55s cubic-bezier(.2,.8,.2,1)}
 #axLoginView .top.small{min-height:250px}
@@ -53,21 +66,38 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
    gives the exact same visual offset the old top:64px/40px did. */
 #axLoginView .brand{padding-top:64px;text-align:center;color:#fff;transition:padding-top .55s cubic-bezier(.2,.8,.2,1)}
 #axLoginView .top.small .brand{padding-top:40px}
-#axLoginView .logo{width:150px;height:80px;margin:0 auto;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 14px rgba(0,0,0,.35));animation:axl-pop .7s cubic-bezier(.2,1.4,.4,1) both}
+#axLoginView .logo{width:150px;height:80px;margin:0 auto;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 14px rgba(0,0,0,.35))}
 #axLoginView .logo img{width:100%;height:100%;object-fit:contain}
 #axLoginView .logo-ph{font-size:11px;color:#EFCC25;text-align:center;padding:6px}
 @keyframes axl-pop{from{transform:scale(.6);opacity:0}}
 @keyframes axl-scan{50%{transform:scale(1.06)}}
-#axLoginView .brand h1{margin:16px 0 4px;font-size:28px;font-weight:800;letter-spacing:-.01em;animation:axl-up .6s .15s both;color:#fff}
+#axLoginView .brand h1{margin:16px 0 4px;font-size:28px;font-weight:800;letter-spacing:-.01em;color:#fff}
 #axLoginView .brand h1 .a{color:#fff}
 #axLoginView .brand h1 span{color:var(--gold)}
-#axLoginView .brand p{margin:0;color:#B9C6DA;font-size:14px;animation:axl-up .6s .25s both}
+#axLoginView .brand p{margin:0;color:#B9C6DA;font-size:14px}
 @keyframes axl-up{from{transform:translateY(14px);opacity:0}}
 /* card */
 /* margin-top:-60px recreates the old top:300px's 60px overlap with .top
    (360 tall) - see the file-level comment above .phone for why this
    replaced position:absolute. */
-#axLoginView .card{position:relative;margin:-60px 16px 0;background:#fff;border-radius:24px;padding:26px 22px 24px;box-shadow:0 16px 40px rgba(15,39,71,.12);transition:margin-top .55s cubic-bezier(.2,.8,.2,1);animation:axl-up .6s .3s both;border:0}
+#axLoginView .card{position:relative;margin:-60px 16px 0;background:#fff;border-radius:24px;padding:26px 22px 24px;box-shadow:0 16px 40px rgba(15,39,71,.12);transition:margin-top .55s cubic-bezier(.2,.8,.2,1);border:0}
+/* ESS FIX ROUND 2 (2026-12, item 1) - the sign-in screen's own brand/card
+   entrance no longer plays automatically via CSS `animation:...both` the
+   instant the page parses (which always finished BEHIND the still-opaque
+   splash, long before the splash itself ever started fading - see the
+   file-level comment on #axSplash below for the full root-cause writeup).
+   It now starts HIDDEN and is driven explicitly by attendx-login.js's
+   reveal(), synchronized to the exact tick the splash begins its own
+   hide/shrink (axSplash.onHideStart()) - one continuous motion instead of
+   two independently-timed ones. Reduced motion (see the global override at
+   the bottom of this file) still shows the final state instantly, with no
+   transition at all. */
+#axLoginView .logo{opacity:0;transform:scale(.6);transition:opacity .35s ease,transform .4s cubic-bezier(.2,.8,.2,1)}
+#axLoginView .brand h1,#axLoginView .brand p{opacity:0;transition:opacity .35s ease .05s}
+#axLoginView .card{opacity:0;transform:translateY(40px);transition:opacity .4s ease .05s,transform .45s cubic-bezier(.2,.8,.2,1) .05s}
+#axLoginView.axl-ready .logo{opacity:1;transform:scale(1)}
+#axLoginView.axl-ready .brand h1,#axLoginView.axl-ready .brand p{opacity:1}
+#axLoginView.axl-ready .card{opacity:1;transform:translateY(0)}
 #axLoginView .top.small~.card{margin-top:-50px}
 #axLoginView .step{transition:opacity .35s,transform .45s cubic-bezier(.2,.8,.2,1)}
 #axLoginView .step.out-left{opacity:0;transform:translateX(-40px);pointer-events:none;position:absolute;left:22px;right:22px}
@@ -116,6 +146,12 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 #axLoginView .btn.dim{opacity:.45}
 #axLoginView .spin{display:block;width:24px;height:24px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:#FDCD0C;border-right-color:#FDCD0C;animation:axl-spin .75s linear infinite}
 #axLoginView .btn:disabled{opacity:1}
+/* ESS FIX ROUND 2 (2026-12, item 2) - a short checkmark confirmation,
+   shown for ~200ms once Home's ENTIRE payload (data+DOM+fonts+images) is
+   genuinely ready, AFTER the spinner and BEFORE the forward transition
+   begins - never while anything is still loading. Reuses the existing
+   axl-pop keyframe (no new animation invented). */
+#axLoginView .tick{display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--gold);color:var(--navy);font:900 13px Inter,sans-serif;animation:axl-pop .25s cubic-bezier(.3,1.6,.5,1) both}
 #axLoginView .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 #axLoginView .foot{text-align:center;font-size:12px;color:var(--mut);margin-top:18px;line-height:1.5}
 /* otp */
@@ -218,7 +254,12 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 #axLoginView .axghost-hero{height:170px;border-radius:22px;background:linear-gradient(160deg,#06294A 0%,#0A3E6E 55%,#0B5591 100%)!important;box-shadow:0 12px 30px rgba(6,41,74,.25)}
 #axLoginView .axghost-qa{height:92px}
 #axLoginView .axghost-cyc{height:76px}
-#axLoginView .axghost-bnav{position:absolute;left:0;right:0;bottom:0;height:60px;background:#fff;border-top:1px solid #E3E8F0;display:flex;align-items:center;justify-content:space-around;opacity:0;transform:translateY(100%);z-index:2}
+/* ESS FIX ROUND 2 (2026-12, item 4) - env(safe-area-inset-bottom) as extra
+   padding (not just extra height) so the white nav background itself
+   extends all the way to the real bottom edge on a device with a gesture
+   bar - matching the real Home nav's own bnav rule (demo.css) exactly,
+   never a separate, mismatched-color strip below it. */
+#axLoginView .axghost-bnav{position:absolute;left:0;right:0;bottom:0;height:60px;padding-bottom:env(safe-area-inset-bottom);background:#fff;border-top:1px solid #E3E8F0;display:flex;align-items:center;justify-content:space-around;opacity:0;transform:translateY(100%);z-index:2;box-sizing:content-box}
 #axLoginView .axghost-i{width:22px;height:22px;border-radius:6px;background:#E4E8EF}
 #axLoginView .axghost-fab{width:46px;height:46px;border-radius:50%;background:var(--gold);box-shadow:0 6px 16px rgba(201,162,39,.4);margin-top:-18px}
 #axLoginView .home.ready .axhome-ghost,
@@ -240,35 +281,26 @@ body.axl-on{margin:0;background:#E4E8EF;font-family:Inter,system-ui,sans-serif;c
 }
 
 /* ======================================================================
-   SPLASH SCREEN (2026-12, feature/ess-pwa-polish-2, item 2). Covers the
-   OS's own auto-generated system splash (manifest background_color/
-   theme_color are both #06294A, the SAME gradient start stop used below)
-   with zero color jump, then this app's own first-paint brand moment
-   (gradient + orb + gold dot, reused byte-for-byte from .orb/.o1/.o2
-   above - see #axSplash's own HTML comment) before handing off to either
-   the sign-in screen or - for an already-signed-in device - straight to
-   Home. Driven by attendx-login.js; z-index:10 sits above everything else
-   in #axLoginView (.home itself is z-index:5). ====================== */
+   SPLASH SCREEN (2026-12, ESS FIX ROUND 2, item 1 - replaces the old
+   ess-pwa-polish-2 gradient+orbs+wordmark splash). background is the FLAT
+   manifest background_color (#06294A) - no gradient - because that is
+   literally what the OS-auto-generated system splash paints behind the
+   icon; #axSplashIcon is the SAME icon file the manifest points at, so
+   this screen's first painted frame is pixel-matched to the system splash
+   that preceded it, not a different-looking screen. z-index:10 sits above
+   everything else in #axLoginView (.home itself is z-index:5). The hide
+   transition (icon shrink+fade, see attendx-login.js's axSplash) is what
+   turns this into one continuous motion with the real sign-in screen's own
+   entrance, instead of two independently-timed fades. ====================== */
 #axLoginView #axSplash{
   position:fixed;inset:0;z-index:10;overflow:hidden;
   display:flex;align-items:center;justify-content:center;
-  background:linear-gradient(160deg,#06294A 0%,#0A3E6E 55%,#0B5591 100%);
+  background:#06294A;
   transition:opacity .4s ease;
 }
 #axLoginView #axSplash.axsplash-out{opacity:0;pointer-events:none}
 #axLoginView #axSplash[hidden]{display:none}
-/* #axSplashBrand is deliberately NOT class="brand" (see its own HTML
-   comment - several existing selectors/tests expect exactly one
-   `#axLoginView .brand`, the real sign-in one). Every value below is
-   still copied FROM the real `.brand h1`/`.a`/`span` rules above
-   (font-size/weight/letter-spacing/pop-in keyframe) - only the color
-   values are never re-hardcoded: "Alcove" is the same literal #fff the
-   real brand uses, "AttendX" is var(--gold), the SAME custom property
-   #axLoginView itself defines (never a second, independent copy). */
-#axLoginView #axSplashBrand{text-align:center;color:#fff}
-#axLoginView #axSplashBrand h1{margin:16px 0 4px;font-size:28px;font-weight:800;letter-spacing:-.01em;animation:axl-up .6s .15s both}
-#axLoginView #axSplashBrand h1 .a{color:#fff}
-#axLoginView #axSplashBrand h1 span{color:var(--gold)}
+#axLoginView #axSplashIcon{width:120px;height:120px;border-radius:27px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
 
 @media (prefers-reduced-motion:reduce){
   #axLoginView #axSplash{transition:opacity .25s linear!important}

@@ -349,7 +349,7 @@ function demoBtn(){return POLICY.demoMode&&FACES[ME]?`<button class="btn sm" sty
 // server-side (same endpoint/shape as public/js/attendx.js's own doLogout)
 // and returns to the login shell - never just a client-side state reset.
 function essProfileAuthBtn(){return POLICY.demoMode?`<button class="btn sm" onclick="signInSheet()">Demo sign-in</button>`:`<button class="btn sm" onclick="essLogout()">Logout</button>`}
-function essLogout(){fetch('/api/attendx/auth/logout',{method:'POST'}).catch(()=>{}).then(()=>{location.href=(window.__APP_BASE__||'')+'/attendx'})}
+function essLogout(){try{parent.postMessage({type:'ax-logout-started'},location.origin)}catch(e){}fetch('/api/attendx/auth/logout',{method:'POST'}).catch(()=>{}).then(()=>{location.href=(window.__APP_BASE__||'')+'/attendx'})}
 function demoFace(){if(!CAM.pos){const s0=SITES[0];CAM.pos={lat:s0.lat,lng:s0.lng,acc:10,dist:0,inside:true,wfh:false,mode:'OFFICE',allowed:true,odaId:null,duty:null,site:s0.n+' (demo location)'};fStep('fs3','ok')}CAM.match={d:.32,score:fScore(.32),ms:640,demo:true};CAM.live.ok=true;fStep('fs1','ok');fStep('fs2','ok');tryAutoPunch()}
 function camFail(m){const st=$('#camst');if(st){st.textContent=m;st.className='camst bad'}}
 async function faceLoop(){const v=$('#pvid');const ring=$('#fring'),st=$('#camst');if(!CAM.loop||!v){return}
