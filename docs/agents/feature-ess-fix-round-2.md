@@ -83,6 +83,20 @@ account-switch/session-restart recovery, not a design doc.
   unchanged pending his call. Final frame-strip suite re-run: 46/48 pass
   (both remaining failures are this same, now fully explained, timing
   overage - zero blank-frame failures left).
-- 2026-12-20: Final commit de4ebaa. Ready for merge -> 3x gate ->
-  pilot-candidate-10 (Owner's own push/deploy), pending his decision on the
-  ~10-20ms timing-bound question.
+- 2026-12-20: Owner's decision on the timing overage: fix the root cause
+  (chained setTimeout drift), not the bound or the durations. Rebuilt the
+  whole OTP->Home sequence onto ONE single requestAnimationFrame-polling
+  timeline (runSequence()), every step an absolute offset from one shared
+  start timestamp - zero chained setTimeout left anywhere in this sequence;
+  per-ghost-card stagger uses WAAPI's own native `delay` option instead.
+  Durations unchanged (200/200/480/260/160ms etc.) - only the scheduling
+  mechanism changed. Verified via the no-capture diagnostic, 10 runs each:
+  normal speed now median 885.6ms/max 893.5ms (was ~908-912/~915-930,
+  comfortably under the 900ms bound now); CPU-throttled 4x median
+  897.5ms/max 905.6ms (bound not enforced under throttle per instruction,
+  reported for visibility) with 0/10 blank-paint frames at either speed.
+  Full frame-strip suite re-run: 47/48 (the one remaining failure is a
+  known, non-reproducible single-frame capture-timing flake, confirmed
+  flaky by immediate re-run).
+- 2026-12-20: Final commit 4ae0531. Ready for merge -> 3x gate ->
+  pilot-candidate-10 (Owner's own push/deploy).
