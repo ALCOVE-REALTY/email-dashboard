@@ -1465,8 +1465,9 @@ Real API calls: 0 · cost $0.0000
 ```
 
 ## check-attendance-payroll-sface-verify.js
-Flaked on 2026-12-19T19:05:56.094Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-21T08:02:19.214Z - failed once, passed on a lone solo retry.
 ```
+[ok] CORRECTION (2026-12): 3 frames present but one is a corrupt/non-JPEG-dataURL string also flags "Under review" (sface_frames_missing), never a silent skip
 ======================================================================
 sfaceVerifyQueueService - adaptive wait timeout (real ~3s wait), restart-resume, and the timeout sweep (never silent pass)
 ======================================================================
@@ -1500,9 +1501,8 @@ faceRecognitionWorkerPool - cold-start preload (2026-12, investigated after the 
 [ok] server.js preloads the SFace worker pool in the background right after boot (never on the first real punch) - faceRecognitionWorkerPool.init() is called, not left purely lazy
 [ok] faceRecognitionWorkerPool.init is exported and is a function (the exact call server.js makes at boot) - never actually invoked here, which would spawn real worker_threads/load real ONNX models in this otherwise-stubbed suite
 ======================================================================
-33/35 passed, 2 FAILED
+34/35 passed, 1 FAILED
 Failed checks:
- - recordPunch OUT (same day) - fast SFace match resolves within the adaptive wait: record.sface.status is "match" inline, no background pending left over
  - a background SFace MISMATCH never un-accepts the punch (still ok:true) and flags it "Under review" on the stored record
 Real API calls: 0 · cost $0.0000
 ======================================================================
