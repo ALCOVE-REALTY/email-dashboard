@@ -68,6 +68,10 @@ async function pollUntil(fn, timeoutMs, intervalMs) {
 // here - still returns the instant its condition is true, so this adds
 // no delay to a normal passing run.
 const REAL_SQL_TOLERANT_MS = 20000;
+// (2026-12-21) every positive page.waitFor*({ timeout }) in this file now uses the
+// same ceiling: a fixed 5000ms selector wait flaked under heavy concurrent load
+// (setHrRole's 'HR team access' view) - a positive wait returns the instant its
+// condition is true, so this adds no time to a passing run.
 
 let PORT; // assigned from the OS-chosen ephemeral port once the server starts (below) - a hardcoded fixed port caused real EADDRINUSE flakes from Windows TCP TIME_WAIT on port reuse
 // The demo's own client-side "who am I" (S.hrEmail) defaults to this exact
@@ -267,7 +271,7 @@ async function main() {
     });
     await checkAsync('the Attendance & Payroll hub tile for Flagged Punches shows the real "1" red badge, never a demo/hardcoded value', async () => {
       await page.evaluate(() => { go('hub'); });
-      await page.waitForSelector('text=Flagged Punches', { timeout: 5000 });
+      await page.waitForSelector('text=Flagged Punches', { timeout: REAL_SQL_TOLERANT_MS });
       const viewText = await page.evaluate(() => document.getElementById('view').innerText);
       const badgeHtml = await page.evaluate(() => document.getElementById('view').innerHTML);
       return /Flagged Punches/.test(viewText) && badgeHtml.includes('wf-hub-tile-badge wi-count-badge danger">1<');
@@ -310,7 +314,7 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('navigating to the real HR Leave Applications view shows the seeded Pending request with an Approve button', async () => {
       await page.evaluate(() => { go('hrleave'); });
-      await page.waitForSelector('button:has-text("Approve")', { timeout: 5000 });
+      await page.waitForSelector('button:has-text("Approve")', { timeout: REAL_SQL_TOLERANT_MS });
       return true;
     });
     await checkAsync('clicking Approve shows a spinner on the button while the real server call is in flight, then the row shows Approved - with the real server record actually updated', async () => {
@@ -362,7 +366,7 @@ async function main() {
       await page.evaluate(() => { go('hrleave'); });
       const btn = page.locator('.card', { hasText: 'forward-me' }).locator('button:has-text("↺ Send back")');
       await btn.click();
-      await page.waitForFunction(() => document.body.innerText.includes('Review'), { timeout: 5000 });
+      await page.waitForFunction(() => document.body.innerText.includes('Review'), { timeout: REAL_SQL_TOLERANT_MS });
       const record = await leaveRequestService.getRecord(forwardLeave.record.id);
       return record.status === 'Review' && record.trail.some((t) => t.s === 'Review');
     });
@@ -374,9 +378,9 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('laOpenApply([\'CW1\']) + laConfirmApply([\'CW1\']) (single-row "Change", Add mode) credits 3 PL days to CW1 via the real route and the real ledger reflects it', async () => {
       await page.evaluate(() => { S.laT = 'PL'; S.laMode = 'add'; go('leaveassign'); });
-      await page.waitForSelector('#laList', { timeout: 5000 });
+      await page.waitForSelector('#laList', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => { laOpenApply(['CW1']); });
-      await page.waitForSelector('#laVal', { timeout: 5000 });
+      await page.waitForSelector('#laVal', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => {
         document.getElementById('laVal').value = '3';
         document.getElementById('laRemark').value = 'Round 27 UI test credit';
@@ -394,7 +398,7 @@ async function main() {
     });
     await checkAsync('bulk laConfirmApply([\'CW1\',\'CW2\']) ("Change selected (N)" path, Add mode) credits both via one combined request, each getting its own separate real ledger entry', async () => {
       await page.evaluate(() => { laOpenApply(['CW1', 'CW2']); });
-      await page.waitForSelector('#laVal', { timeout: 5000 });
+      await page.waitForSelector('#laVal', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => {
         document.getElementById('laVal').value = '1';
         document.getElementById('laRemark').value = 'Bulk PL add test';
@@ -409,7 +413,7 @@ async function main() {
       const rawBefore = await leaveService.balancesFor('CW1');
       const clientAvailBefore = await page.evaluate(() => balances('CW1').PL.avail);
       await page.evaluate(() => { S.laMode = 'set'; laOpenApply(['CW1']); });
-      await page.waitForSelector('#laVal', { timeout: 5000 });
+      await page.waitForSelector('#laVal', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => {
         document.getElementById('laVal').value = '10';
         document.getElementById('laRemark').value = 'Opening balance test';
@@ -428,7 +432,7 @@ async function main() {
       let requestSeen = false;
       await page.route('**/leave-ledger', async (route) => { requestSeen = true; await route.continue(); });
       await page.evaluate(() => { S.laMode = 'set'; laOpenApply(['CW1']); });
-      await page.waitForSelector('#laVal', { timeout: 5000 });
+      await page.waitForSelector('#laVal', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate((v) => {
         document.getElementById('laVal').value = String(v);
         document.getElementById('laRemark').value = 'No-op opening balance test';
@@ -444,7 +448,7 @@ async function main() {
       await page.route('**/leave-ledger', async (route) => { requestSeen = true; await route.continue(); });
       const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
       await page.evaluate((codes) => { S.laMode = 'add'; laOpenApply(codes); }, codes);
-      await page.waitForSelector('#laCountConfirm', { timeout: 5000 });
+      await page.waitForSelector('#laCountConfirm', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate((codes) => {
         document.getElementById('laVal').value = '1';
         document.getElementById('laRemark').value = 'Bulk gate test';
@@ -527,7 +531,7 @@ async function main() {
       // renders per the fix above, but every test below starts fresh).
       await page.evaluate(() => { document.querySelectorAll('details').forEach((d) => { d.open = true; }); });
       await page.evaluate(() => { odaOpenApply(['CW1']); });
-      await page.waitForSelector('#odaFrom', { timeout: 5000 });
+      await page.waitForSelector('#odaFrom', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => {
         document.getElementById('odaFrom').value = '2031-06-02';
         document.getElementById('odaTo').value = '2031-06-02';
@@ -542,7 +546,7 @@ async function main() {
     });
     await checkAsync('bulk odaConfirmApply([\'CW1\',\'CW2\']) ("Grant selected (N)" path) grants both via one combined request, each getting its own separate real access record', async () => {
       await page.evaluate(() => { odaOpenApply(['CW1', 'CW2']); });
-      await page.waitForSelector('#odaFrom', { timeout: 5000 });
+      await page.waitForSelector('#odaFrom', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => {
         document.getElementById('odaFrom').value = '2031-08-10';
         document.getElementById('odaTo').value = '2031-08-10';
@@ -560,7 +564,7 @@ async function main() {
       await page.route('**/outdoor-access/bulk-grant', async (route) => { requestSeen = true; await route.continue(); });
       const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
       await page.evaluate((codes) => { odaOpenApply(codes); }, codes);
-      await page.waitForSelector('#odaCountConfirm', { timeout: 5000 });
+      await page.waitForSelector('#odaCountConfirm', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate((codes) => {
         document.getElementById('odaFrom').value = '2031-09-01';
         document.getElementById('odaTo').value = '2031-09-01';
@@ -592,7 +596,7 @@ async function main() {
           document.querySelectorAll('details').forEach((d) => { d.open = true; });
           odaOpenApply(['CW2']);
         });
-        await page.waitForSelector('#odaFrom', { timeout: 5000 });
+        await page.waitForSelector('#odaFrom', { timeout: REAL_SQL_TOLERANT_MS });
         await page.evaluate(() => {
           document.getElementById('odaFrom').value = '2031-07-01';
           document.getElementById('odaTo').value = '2031-07-01';
@@ -649,7 +653,7 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('shiftForm() + saveShift(null) creates a brand-new shift via the real route - the real server version reflects it (never just a local optimistic copy)', async () => {
       await page.evaluate(() => { go('shifts'); });
-      await page.waitForSelector('#shCard', { timeout: 5000 });
+      await page.waitForSelector('#shCard', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => {
         shiftForm();
         document.getElementById('f_code').value = 'EVE1';
@@ -729,7 +733,7 @@ async function main() {
     });
     await checkAsync('saOpenApply([\'CW1\']) + saConfirmApply([\'CW1\']) assigns CW1 to the real SALES policy via the real route (single-row "Change" path)', async () => {
       await page.evaluate(() => { saOpenApply(['CW1']); });
-      await page.waitForSelector('#saPolicy', { timeout: 5000 });
+      await page.waitForSelector('#saPolicy', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate((ef) => {
         document.getElementById('saPolicy').value = 'SALES';
         document.getElementById('saEf').value = ef;
@@ -743,7 +747,7 @@ async function main() {
       let requestSeen = false;
       await page.route('**/shift-rules/bulk-assign', async (route) => { requestSeen = true; await route.continue(); });
       await page.evaluate(() => { saOpenApply(['CW2']); });
-      await page.waitForSelector('#saPolicy', { timeout: 5000 });
+      await page.waitForSelector('#saPolicy', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate((ef) => { document.getElementById('saEf').value = ef; saConfirmApply(['CW2']); }, EFF);
       await page.waitForTimeout(400);
       await page.unroute('**/shift-rules/bulk-assign');
@@ -752,7 +756,7 @@ async function main() {
     });
     await checkAsync('bulk saConfirmApply([\'CW1\',\'CW2\']) ("Change selected (N)" path) assigns both Finance employees to SITE via one real bulk-assign request, each getting its own separate real audit entry', async () => {
       await page.evaluate(() => { saOpenApply(['CW1', 'CW2']); });
-      await page.waitForSelector('#saPolicy', { timeout: 5000 });
+      await page.waitForSelector('#saPolicy', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate((ef) => {
         document.getElementById('saPolicy').value = 'SITE';
         document.getElementById('saEf').value = ef;
@@ -774,7 +778,7 @@ async function main() {
       await page.route('**/shift-rules/bulk-assign', async (route) => { requestSeen = true; await route.continue(); });
       const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
       await page.evaluate((codes) => { saOpenApply(codes); }, codes);
-      await page.waitForSelector('#saCountConfirm', { timeout: 5000 });
+      await page.waitForSelector('#saCountConfirm', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate((args) => {
         document.getElementById('saPolicy').value = 'SITE';
         document.getElementById('saEf').value = args.ef;
@@ -790,7 +794,7 @@ async function main() {
       await page.route('**/shift-rules/bulk-assign', async (route) => { requestCount++; await route.continue(); });
       const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
       await page.evaluate((codes) => { saOpenApply(codes); }, codes);
-      await page.waitForSelector('#saCountConfirm', { timeout: 5000 });
+      await page.waitForSelector('#saCountConfirm', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate((args) => {
         document.getElementById('saPolicy').value = 'SITE';
         document.getElementById('saEf').value = args.ef;
@@ -818,7 +822,7 @@ async function main() {
     const apHolidaysService = require('../src/attendancePayroll/apHolidaysService');
     await checkAsync('addHol() creates a brand-new holiday via the real route - the real server record reflects it', async () => {
       await page.evaluate(() => { go('holidays'); });
-      await page.waitForSelector('#hd', { timeout: 5000 });
+      await page.waitForSelector('#hd', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => {
         document.getElementById('hd').value = '2031-03-15';
         document.getElementById('hn2').value = 'Test Holiday';
@@ -876,7 +880,7 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('setSite(i,"n",...) renames the real office location via the real route', async () => {
       await page.evaluate(() => { go('sites'); });
-      await page.waitForSelector('.tw table', { timeout: 5000 });
+      await page.waitForSelector('.tw table', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => {
         const i = SITES.findIndex((s) => s.n === 'Seed Office');
         setSite(i, 'n', 'Renamed HQ');
@@ -946,7 +950,7 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('go(\'reports\') renders a real "Punch site" column showing the real seeded punch\'s real site name (a frozen snapshot at punch time, not a live reference - the site was renamed to "Renamed HQ" above, but this earlier punch still correctly shows its own original "Seed Office")', async () => {
       await page.evaluate(() => { S.rf.site = 'All'; go('reports'); });
-      await page.waitForSelector('text=Live punch audit report', { timeout: 5000 });
+      await page.waitForSelector('text=Live punch audit report', { timeout: REAL_SQL_TOLERANT_MS });
       const viewText = await page.evaluate(() => document.getElementById('view').innerText);
       return /Punch site/.test(viewText) && /Seed Office/.test(viewText);
     });
@@ -970,7 +974,7 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('selecting "Attendance (Punch IN/OUT)" as the Request type fetches the real employee/site lists then the real report via reportsService\'s own route - the real seeded CW1 punch (IN at Seed Office on CLEAN_MON, no OUT yet) renders as one real Daily Detail row, with no fetch error', async () => {
       await page.evaluate((mon) => { go('reports'); S.rf.from = mon; S.rf.to = mon; S.rf.type = 'AttendanceReport'; S.ar.emps = ['CW1']; arOnTypeChange(); render(); }, CLEAN_MON);
-      await page.waitForFunction(() => S.ar.loading === false && AR_META_LOADED === true, { timeout: 5000 });
+      await page.waitForFunction(() => S.ar.loading === false && AR_META_LOADED === true, { timeout: REAL_SQL_TOLERANT_MS });
       const err = await page.evaluate(() => S.ar.error);
       const viewText = await page.evaluate(() => document.getElementById('view').innerText);
       const rows = await page.evaluate(() => AR_ROWS.slice());
@@ -985,7 +989,7 @@ async function main() {
     });
     await checkAsync('Export CSV/XLSX build the real export URL with the correct format/filetype/date-range query params and hit the SAME real server export route - never a client-generated file', async () => {
       const [download] = await Promise.all([
-        page.waitForEvent('download', { timeout: 5000 }),
+        page.waitForEvent('download', { timeout: REAL_SQL_TOLERANT_MS }),
         page.evaluate(() => { arExport('muster', 'xlsx'); })
       ]);
       const url = download.url();
@@ -994,11 +998,11 @@ async function main() {
     await checkAsync('an employee/sites fetch failure shows the real error card with a Retry button, never a silent blank report - Retry recovering once the route works again restores the real data', async () => {
       await page.route('**/api/attendance/reports/attendance-summary/sites', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'simulated failure' }) }));
       await page.evaluate(() => { AR_META_LOADED = false; arOnTypeChange(); });
-      await page.waitForFunction(() => S.ar.loading === false && Boolean(S.ar.error), { timeout: 5000 });
+      await page.waitForFunction(() => S.ar.loading === false && Boolean(S.ar.error), { timeout: REAL_SQL_TOLERANT_MS });
       const errCardText = await page.evaluate(() => document.getElementById('view').innerText);
       await page.unroute('**/api/attendance/reports/attendance-summary/sites');
       await page.evaluate(() => { arFetch(); });
-      await page.waitForFunction(() => S.ar.loading === false && !S.ar.error, { timeout: 5000 });
+      await page.waitForFunction(() => S.ar.loading === false && !S.ar.error, { timeout: REAL_SQL_TOLERANT_MS });
       const recovered = await page.evaluate(() => AR_ROWS.length > 0);
       return /simulated failure/.test(errCardText) && recovered;
     });
@@ -1029,7 +1033,7 @@ async function main() {
     });
     await checkAsync('Export CSV (lgrExport) builds the real export URL for the currently-selected report kind with the correct date-range query params - never a client-generated file', async () => {
       const [download] = await Promise.all([
-        page.waitForEvent('download', { timeout: 5000 }),
+        page.waitForEvent('download', { timeout: REAL_SQL_TOLERANT_MS }),
         page.evaluate(() => { lgrExport(); })
       ]);
       const url = download.url();
@@ -1057,7 +1061,7 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('fregSave() attempts the real route - correctly BLOCKED by the existing POST /faces structural-safety gate (face registration is only enabled against a local test store for now, AP_LOCAL_STORE=1, not set in this test run) - the clean 400 is toasted, no local FACES mutation ever happens, nothing is saved either side', async () => {
       await page.evaluate(() => { go('faces'); faceReg('CW1'); });
-      await page.waitForSelector('#frc', { timeout: 5000 });
+      await page.waitForSelector('#frc', { timeout: REAL_SQL_TOLERANT_MS });
       await page.click('#frc');
       await page.evaluate(() => {
         FREG.pending = { d: new Array(128).fill(0).map((_, i) => (i % 11) / 11), thumb: 'data:image/jpeg;base64,xx', q: 0.9 };
@@ -1114,14 +1118,14 @@ async function main() {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, record: { empCode: 'CW1', registeredAt: Date.now(), templateCount: 1, sfaceOk: true } }) });
       });
       await page.evaluate(() => { go('faces'); faceReg('CW1'); });
-      await page.waitForSelector('#frc', { timeout: 5000 });
+      await page.waitForSelector('#frc', { timeout: REAL_SQL_TOLERANT_MS });
       await page.click('#frc');
       await page.evaluate(() => {
         FREG.pending = { d: new Array(128).fill(0).map((_, i) => (i % 11) / 11), thumb: 'data:image/jpeg;base64,xx', q: 0.9 };
         FREG.photo = 'data:image/jpeg;base64,fakephoto1';
       });
       await page.evaluate(() => { fregSave(); });
-      await page.waitForFunction(() => Boolean(FACES['CW1']), { timeout: 5000 });
+      await page.waitForFunction(() => Boolean(FACES['CW1']), { timeout: REAL_SQL_TOLERANT_MS });
       const result = await page.evaluate(() => ({ sfaceOk: FACES['CW1'] && FACES['CW1'].sfaceOk, photoLeaked: 'photo' in (FACES['CW1'] || {}), photoCleared: FREG.photo === null }));
       await page.unroute('**/api/attendance/faces');
       return sentBody && sentBody.photoJpeg === 'data:image/jpeg;base64,fakephoto1' && result.sfaceOk === true && !result.photoLeaked && result.photoCleared;
@@ -1205,7 +1209,7 @@ async function main() {
     }
     await checkAsync('setPol("faceTh",...) saves Strict (0.45) via the real route, other 2 fields unaffected', async () => {
       await page.evaluate(() => { go('faces'); });
-      await page.waitForSelector('text=Matching settings', { timeout: 5000 });
+      await page.waitForSelector('text=Matching settings', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => { setPol('faceTh', '0.45', 'number'); });
       return pollServerAndBrowserPolicy({ faceThreshold: 0.45, livenessMode: 'ai', spoofMode: 'shadow' });
     });
@@ -1239,7 +1243,7 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('setHrRole() saves the real, pre-seeded non-owner HRUSERS[1] (cw.access@test.com) via the real route, resending its unchanged name/active alongside the new permission (full-triple convention)', async () => {
       await page.evaluate(() => { go('sectionaccess'); });
-      await page.waitForSelector('text=HR team access', { timeout: 5000 });
+      await page.waitForSelector('text=HR team access', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => { setHrRole(1, 'Full access'); });
       // Polls the real server state (flaky fix, 2026-12) instead of a fixed 400ms sleep that
       // raced the server-first POST under full-gate CPU contention (same fix as addHr below).
@@ -1258,6 +1262,18 @@ async function main() {
       return record && record.active === false && record.permission === 'Full access';
     });
     await checkAsync('addHr() creates a brand-new real section-access record via the real route once its own built-in validation passes, and the original (now-wrapped) demo function still pushes it into the real browser\'s own local HRUSERS afterward', async () => {
+      // FLAKE ROOT-CAUSED (2026-12-21, reproduced 4/6 under 6 concurrent runs):
+      // the previous check (toggleHr) polls the SERVER record, which turns true
+      // BEFORE the page has processed the response - its wrapper's .then() then
+      // sets the local flag, toasts and calls render(), which RE-CREATES the
+      // #hn/#he/#hp inputs. Under load that render landed AFTER this check had
+      // typed into them and called addHr(): the wrapper POSTed fine (the server
+      // record was always correct) but the original addHr() it then calls re-reads
+      // the (now wiped) inputs, fails its own validation and never pushes into
+      // the local HRUSERS (localCount null). Wait for the previous action's
+      // client-side completion (its local state flip, set in the same task as
+      // its render) before touching the form.
+      await page.waitForFunction(() => { const u = HRUSERS.find((x) => x.email === 'cw.access@test.com'); return Boolean(u) && u.active === false; }, null, { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => {
         document.getElementById('hn').value = 'New Grantee';
         document.getElementById('he').value = 'new.grantee@test.com';
@@ -1289,7 +1305,7 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('page load syncs POLICY\'s misc fields from the real server defaults (GET /api/attendance/policy), not the demo\'s own hardcoded literals', async () => {
       await page.evaluate(() => { go('policy'); });
-      await page.waitForSelector('text=Payroll & statutory', { timeout: 5000 });
+      await page.waitForSelector('text=Payroll & statutory', { timeout: REAL_SQL_TOLERANT_MS });
       return page.evaluate(() => POLICY.wfhCap === 4 && POLICY.plAnnual === 15 && POLICY.pfCeiling === 15000 && POLICY.pfRate === 12 && POLICY.esicLimit === 21000 && POLICY.esicEE === 0.75 && POLICY.esicER === 3.25 && POLICY.otMult === 0 && POLICY.hrWa === '919830000001');
     });
     await checkAsync('setPol("wfhCap",...) saves via the real route as its own single-key PATCH, every other field on the real store stays at its default', async () => {
@@ -1348,13 +1364,13 @@ async function main() {
     console.log('='.repeat(70));
     await checkAsync('go(\'audit\') shows no demo seed names inside the Audit Trail card itself (#view) - scoped to #view since this minimal test server never serves demo.css, so the pre-existing, CSS-hidden "body.wi .top{display:none!important}" legacy .chipu/#uname chip - a real but genuinely invisible identity widget in the real served page - would otherwise be a false positive here, unrelated to anything this suite changed', async () => {
       await page.evaluate(() => { go('audit'); });
-      await page.waitForSelector('text=Audit trail', { timeout: 5000 });
-      await page.waitForFunction(() => AUDIT.length > 0, { timeout: 5000 });
+      await page.waitForSelector('text=Audit trail', { timeout: REAL_SQL_TOLERANT_MS });
+      await page.waitForFunction(() => AUDIT.length > 0, { timeout: REAL_SQL_TOLERANT_MS });
       const viewText = await page.evaluate(() => document.getElementById('view').innerText);
       return !/Priyanka Das|Rajarshi Basu|Arindam Saha/.test(viewText);
     });
     await checkAsync('go(\'audit\') re-fetches the real combined feed (wrapGo) - AUDIT is non-empty', async () => {
-      await page.waitForFunction(() => AUDIT.length > 0, { timeout: 5000 });
+      await page.waitForFunction(() => AUDIT.length > 0, { timeout: REAL_SQL_TOLERANT_MS });
       return page.evaluate(() => AUDIT.length > 0);
     });
     await checkAsync('every audit entry is real - at least one real face-template action (CW2) and one real policy action are present', async () => {
@@ -1364,20 +1380,20 @@ async function main() {
     });
     await checkAsync('filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")', async () => {
       await page.evaluate(() => { S.af.empCode = 'CW2'; applyAuditFilter(); });
-      await page.waitForFunction(() => AUDIT.length > 0 && AUDIT.every((e) => e.empCode === 'CW2'), { timeout: 5000 });
+      await page.waitForFunction(() => AUDIT.length > 0 && AUDIT.every((e) => e.empCode === 'CW2'), { timeout: REAL_SQL_TOLERANT_MS });
       const entries = await page.evaluate(() => AUDIT.slice());
       return entries.length > 0 && entries.every((e) => e.empCode === 'CW2') && entries.some((e) => e.empName === 'Outdoor Tester');
     });
     await checkAsync('filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries', async () => {
       await page.evaluate(() => { S.af.empCode = ''; S.af.action = 'removed'; applyAuditFilter(); });
-      await page.waitForFunction(() => AUDIT.length > 0 && AUDIT.every((e) => /removed/i.test(e.a)), { timeout: 5000 });
+      await page.waitForFunction(() => AUDIT.length > 0 && AUDIT.every((e) => /removed/i.test(e.a)), { timeout: REAL_SQL_TOLERANT_MS });
       const entries = await page.evaluate(() => AUDIT.slice());
       return entries.length > 0 && entries.every((e) => /removed/i.test(e.a));
     });
     await checkAsync('clearAuditFilter() resets every filter field and restores the full unfiltered feed', async () => {
       const before = await page.evaluate(() => AUDIT.length);
       await page.evaluate(() => { clearAuditFilter(); });
-      await page.waitForFunction((beforeLen) => AUDIT.length > beforeLen, before, { timeout: 5000 });
+      await page.waitForFunction((beforeLen) => AUDIT.length > beforeLen, before, { timeout: REAL_SQL_TOLERANT_MS });
       const afterLen = await page.evaluate(() => AUDIT.length);
       const af = await page.evaluate(() => Object.assign({}, S.af));
       return afterLen > before && !af.from && !af.to && !af.user && !af.action && !af.empCode;
@@ -1399,7 +1415,7 @@ async function main() {
     await deviceBindingService.checkDeviceAndMaybeBind('CW2', 'device-C', 'Mozilla/5.0 (Linux; Android 13) CW2-UA');
     await checkAsync('go(\'deviceMgmt\') refreshes real DEVROWS via GET /employee-access/devices - CW1 shows "Blocked attempt" (overrides Active - a recent block is more actionable to HR) and CW2 shows "Active"', async () => {
       await page.evaluate(() => { go('deviceMgmt'); });
-      await page.waitForSelector('text=Device Management', { timeout: 5000 });
+      await page.waitForSelector('text=Device Management', { timeout: REAL_SQL_TOLERANT_MS });
       const rows = await pollUntil(() => page.evaluate(() => DEVROWS.length ? DEVROWS.slice() : null), REAL_SQL_TOLERANT_MS, 150) || [];
       const cw1 = rows.find((r) => r.empCode === 'CW1');
       const cw2 = rows.find((r) => r.empCode === 'CW2');
@@ -1421,7 +1437,7 @@ async function main() {
       let requestSeen = false;
       await page.route('**/employee-access/CW1/reset-device', async (route) => { requestSeen = true; await route.continue(); });
       await page.evaluate(() => { dmSwitchTab('devices'); dmOpenReset('CW1'); });
-      await page.waitForSelector('#dmReason', { timeout: 5000 });
+      await page.waitForSelector('#dmReason', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => { dmConfirmReset(['CW1']); });
       await page.waitForTimeout(400);
       await page.unroute('**/employee-access/CW1/reset-device');
@@ -1478,7 +1494,7 @@ async function main() {
       await page.route('**/employee-access/bulk-reset-device', async (route) => { requestSeen = true; await route.continue(); });
       const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
       await page.evaluate((codes) => { dmOpenResetModal(codes); }, codes);
-      await page.waitForSelector('#dmCountConfirm', { timeout: 5000 });
+      await page.waitForSelector('#dmCountConfirm', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate((codes) => {
         document.getElementById('dmReason').value = 'Phone change';
         dmReasonChange();
@@ -1494,7 +1510,7 @@ async function main() {
       await page.route('**/employee-access/bulk-reset-device', async (route) => { requestCount++; await route.continue(); });
       const codes = new Array(11).fill(0).map((_, i) => 'BULKFAKE' + i);
       await page.evaluate((codes) => { dmOpenResetModal(codes); }, codes);
-      await page.waitForSelector('#dmCountConfirm', { timeout: 5000 });
+      await page.waitForSelector('#dmCountConfirm', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate((codes) => {
         document.getElementById('dmReason').value = 'Phone change';
         dmReasonChange();
@@ -1510,7 +1526,7 @@ async function main() {
       await page.evaluate(() => { go('deviceMgmt'); });
       await pollUntil(() => page.evaluate(() => DEVROWS.length > 0), REAL_SQL_TOLERANT_MS, 150);
       await page.evaluate(() => { dmToggleSel('CW1'); dmToggleSel('CW2'); dmOpenBulkReset(); });
-      await page.waitForSelector('#dmReason', { timeout: 5000 });
+      await page.waitForSelector('#dmReason', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => {
         document.getElementById('dmReason').value = 'Phone repair';
         dmReasonChange();
@@ -1534,7 +1550,7 @@ async function main() {
     page.on('dialog', (d) => d.accept());
     await checkAsync('go(\'flaggedPunches\') refreshes real FLAGROWS via GET /flagged-punches - the real flaggedPunchSeed above shows up grouped under CW1, by real name, with its real reason', async () => {
       await page.evaluate(() => { go('flaggedPunches'); });
-      await page.waitForSelector('text=Flagged Punches', { timeout: 5000 });
+      await page.waitForSelector('text=Flagged Punches', { timeout: REAL_SQL_TOLERANT_MS });
       const rows = await pollUntil(() => page.evaluate(() => FLAGROWS.length ? FLAGROWS.slice() : null), REAL_SQL_TOLERANT_MS, 150) || [];
       const entry = rows.find((r) => r.kind === 'sface_under_review' && r.after && r.after.empCode === 'CW1');
       const viewText = await page.evaluate(() => document.getElementById('view').innerText);
@@ -1606,7 +1622,7 @@ async function main() {
         toast = function (msg) { window.__toasts.push(msg); return origToast.apply(this, arguments); };
         go('holidays');
       });
-      await page.waitForSelector('#hd', { timeout: 5000 });
+      await page.waitForSelector('#hd', { timeout: REAL_SQL_TOLERANT_MS });
       await page.evaluate(() => {
         document.getElementById('hd').value = '2032-02-02';
         document.getElementById('hn2').value = 'Should Never Save';
