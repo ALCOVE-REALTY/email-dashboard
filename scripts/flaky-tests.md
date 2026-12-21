@@ -1445,7 +1445,7 @@ Failures:
 ```
 
 ## check-whatsapp-engine.js
-Flaked on 2026-12-17T12:16:44.753Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-21T05:07:19.581Z - failed once, passed on a lone solo retry.
 ```
 [ok] checkOutgoingSendGuards: with opts.automaticSend explicitly FALSE, still never blocked (only automaticSend === true opts in)
 [ok] recordOutgoingSend: with NO opts, never records anything into the local dedupe/frequency store at all (confirmed via the automaticSend:true guard seeing zero prior sends right after)

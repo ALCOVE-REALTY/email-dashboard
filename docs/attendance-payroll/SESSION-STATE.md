@@ -241,3 +241,9 @@ pc-7/8/9 already. Various older/unrelated worktrees exist
 - Merged feature/ess-fix-round-2 (ghost stand-in removed; card exit + header morph + Home rise overlap; logout: instant step reset + instant panel hide; Home header stays put, only content rises). Owner reviewed frame strips: OK.
 - New assertions (frames suite 64/64): no empty-body frame (>=40% real UI under header), no stale step, checkmark >= home-ready (page-side timestamps). Verified they FAIL on the old JS.
 - Pending: 3x full gate on the merge, then a NEW pilot-candidate tag (round 2b). A&P native takes the next number after it. pc-10 deploy remains on hold - do not deploy pc-10.
+
+## 2026-12-21 - pilot-candidate-11 tagged (ESS fix round 2b)
+- `pilot-candidate-11` -> `3db8d2f` (pc-10 + ESS round 2b only; no A&P native). Full gate 114/114 x3 (run 1 had a solo-retry-passed check-whatsapp-engine.js flake, logged in scripts/flaky-tests.md - recurring, unrelated, still to be fixed before new work).
+- NOT pushed/deployed - Owner's own action. pc-10 stays on hold/superseded by pc-11. A&P native will be pilot-candidate-12.
+- Added (separate commit fe01eb4): scripts/ap-pilot-punches-diag.js (read-only, SELECT-only) for the pilot_ap_punches=0 diagnosis; waiting for the Owner to connect Alcove_Tunnel + give live env values (AP_PILOT_MODE / AP_DB_TABLE_PREFIX / AP_LOCAL_STORE). Note: code read shows pc-2 ALREADY contains the SQL punch mirror, so "old live code" is not the cause.
+- Gesture-bar colour: no change yet, waiting for the Owner's Android version.
