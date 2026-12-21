@@ -200,6 +200,13 @@ async function main() {
     // previous one (returning the OLD record, never running Face B at all
     // for the "new" punch) - each genuinely distinct punch attempt below is
     // spaced out past that window.
+    // FLAKE ROOT-CAUSED (2026-12-21): every inline-verdict check below raced a
+    // REAL 500ms wait against a verify that slows down under gate CPU load
+    // (-> 'pending' instead of the asserted verdict). The wait is now raised
+    // for this block (test-only seam; production default untouched, asserted
+    // above) so these checks are load-independent; the one test that needs
+    // the 'pending' path lowers it itself and restores it.
+    punchService.setSfaceAdaptiveWaitMsForTest(60000);
     const origDateNow = Date.now;
     let fakeNow = origDateNow();
     Date.now = () => fakeNow;
@@ -307,6 +314,7 @@ async function main() {
         await slowPromise; // held open until this test explicitly releases it, well past the 3s adaptive-wait race
         return origProcessJobNow(job);
       };
+      punchService.setSfaceAdaptiveWaitMsForTest(150); // the 'pending' path needs a short real wait; the verify is held open by slowPromise so this is load-independent
       try {
         advanceClock(70000);
         queueEmbeddings([SF1_SFACE_EMBEDDING.map((n) => n + 0.0001), SF1_SFACE_EMBEDDING.map((n) => n + 0.0002), SF1_SFACE_EMBEDDING.map((n) => n + 0.0003)]);
@@ -329,6 +337,7 @@ async function main() {
         }
         return immediatelyPending && stored.sface && stored.sface.status === 'match';
       } finally {
+        punchService.setSfaceAdaptiveWaitMsForTest(60000);
         sfaceVerifyQueueService.processJobNow = origProcessJobNow;
       }
     });

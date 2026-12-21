@@ -1464,50 +1464,6 @@ Real API calls: 0 · cost $0.0000
 ======================================================================
 ```
 
-## check-attendance-payroll-sface-verify.js
-Flaked on 2026-12-21T08:02:19.214Z - failed once, passed on a lone solo retry.
-```
-[ok] CORRECTION (2026-12): 3 frames present but one is a corrupt/non-JPEG-dataURL string also flags "Under review" (sface_frames_missing), never a silent skip
-======================================================================
-sfaceVerifyQueueService - adaptive wait timeout (real ~3s wait), restart-resume, and the timeout sweep (never silent pass)
-======================================================================
-[face-match] SF1: threshold=0.5 bestDistance=0.0011 matched=true - frame 0: ownDistance=0.0011 nearestOther=SF2(56.5674) matched=true | frame 1: ownDistance=0.0023 nearestOther=SF2(56.5663) matched=true | frame 2: ownDistance=0.0034 nearestOther=SF2(56.5651) matched=true
-[punch-timing] SF1: total=0ms preFace=0ms faceMatch=0ms liveness=0ms save=0ms sfaceWait=0ms evalToday=0ms
-[ok] a SLOW background verify (past the adaptive wait) responds "pending" immediately, then the record itself updates once the background verify actually finishes
-[face-match] SF1: threshold=0.5 bestDistance=0.0011 matched=true - frame 0: ownDistance=0.0011 nearestOther=SF2(56.5674) matched=true | frame 1: ownDistance=0.0023 nearestOther=SF2(56.5663) matched=true | frame 2: ownDistance=0.0034 nearestOther=SF2(56.5651) matched=true
-[punch-timing] SF1: total=0ms preFace=0ms faceMatch=0ms liveness=0ms save=0ms sfaceWait=0ms evalToday=0ms
-[ok] restart-resume: a job seeded directly into the store (no in-memory state at all, simulating a job surviving a restart) is picked up and completed by sweepAndProcessOneTick()
-[face-match] SF1: threshold=0.5 bestDistance=0.0011 matched=true - frame 0: ownDistance=0.0011 nearestOther=SF2(56.5674) matched=true | frame 1: ownDistance=0.0023 nearestOther=SF2(56.5663) matched=true | frame 2: ownDistance=0.0034 nearestOther=SF2(56.5651) matched=true
-[punch-timing] SF1: total=0ms preFace=0ms faceMatch=0ms liveness=0ms save=0ms sfaceWait=0ms evalToday=0ms
-[ok] forced retry: a job pending past SWEEP_TIMEOUT_MS (10 min) gets ONE prioritized real attempt, not an immediate give-up - attempts increments and it resolves via genuine verification
-[face-match] SF1: threshold=0.5 bestDistance=0.0011 matched=true - frame 0: ownDistance=0.0011 nearestOther=SF2(56.5674) matched=true | frame 1: ownDistance=0.0023 nearestOther=SF2(56.5663) matched=true | frame 2: ownDistance=0.0034 nearestOther=SF2(56.5651) matched=true
-[punch-timing] SF1: total=0ms preFace=0ms faceMatch=0ms liveness=0ms save=0ms sfaceWait=0ms evalToday=0ms
-[ok] backstop: a job whose forced retry already ran (attempts>=1) and is STILL unresolved this far past SWEEP_TIMEOUT_MS+RETRY_GRACE_MS is forced to "Under review" (reason verify_timeout) - never pending forever
-======================================================================
-punchFlagService - Flagged Punches + "N under review" badge count
-======================================================================
-[ok] countSfaceUnderReview() reflects the real count of under_review punches recorded above
-[ok] listFlaggedPunches() includes a kind:"sface_under_review" entry for a flagged punch
-======================================================================
-sfaceVerifyQueueService.displaySfaceStatus - defensive display-side fallback
-======================================================================
-[ok] a punch whose sface is still "pending" well past SWEEP_TIMEOUT_MS+RETRY_GRACE_MS displays as under_review even before any sweep has physically run
-[ok] a punch still within the retry window (past SWEEP_TIMEOUT_MS but not yet past the grace deadline) still displays as pending, not under_review
-[ok] a genuinely fresh "pending" punch still displays as pending
-[ok] a punch with no sface field at all displays as null (Face B never ran for it)
-======================================================================
-faceRecognitionWorkerPool - cold-start preload (2026-12, investigated after the AR000356 incident)
-======================================================================
-[ok] server.js preloads the SFace worker pool in the background right after boot (never on the first real punch) - faceRecognitionWorkerPool.init() is called, not left purely lazy
-[ok] faceRecognitionWorkerPool.init is exported and is a function (the exact call server.js makes at boot) - never actually invoked here, which would spawn real worker_threads/load real ONNX models in this otherwise-stubbed suite
-======================================================================
-34/35 passed, 1 FAILED
-Failed checks:
- - a background SFace MISMATCH never un-accepts the punch (still ok:true) and flags it "Under review" on the stored record
-Real API calls: 0 · cost $0.0000
-======================================================================
-```
-
 ## check-integrations-ui.js
 Flaked on 2026-12-19T19:07:47.504Z - failed once, passed on a lone solo retry.
 ```

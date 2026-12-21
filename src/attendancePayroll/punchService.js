@@ -126,6 +126,14 @@ const SFACE_FRAME_COUNT = 3;
 // benchmark, not yet run) - 500ms is a deliberately conservative interim
 // value, not a measured one.
 const SFACE_ADAPTIVE_WAIT_MS = 500;
+// Test-only seam (never called in production code): the wait above is a REAL
+// wall-clock race, so a suite asserting "the verdict comes back inline" is
+// at the mercy of CPU load (a busy gate machine pushes the verify past
+// 500ms -> 'pending' instead of 'match' - the recurring sface-verify flake).
+// A test that needs a deterministic inline verdict raises it; production
+// behaviour and the exported default stay exactly as they were.
+let sfaceAdaptiveWaitMs = SFACE_ADAPTIVE_WAIT_MS;
+function setSfaceAdaptiveWaitMsForTest(ms) { sfaceAdaptiveWaitMs = (typeof ms === 'number' && ms >= 0) ? ms : SFACE_ADAPTIVE_WAIT_MS; }
 function decodeSfaceFrames(sfaceFrames) {
   if (!Array.isArray(sfaceFrames) || sfaceFrames.length !== SFACE_FRAME_COUNT) return null;
   const buffers = sfaceFrames.map((f) => faceTemplateService.dataUrlToBuffer(f));
@@ -910,7 +918,7 @@ async function recordPunch({ empCode, type, lat, lng, accuracyM, faceDescriptors
       verifyPromise.catch(() => {}); // keeps running regardless of which side of the race below wins
       const raced = await Promise.race([
         verifyPromise.then((result) => ({ done: true, result })),
-        delay(SFACE_ADAPTIVE_WAIT_MS).then(() => ({ done: false }))
+        delay(sfaceAdaptiveWaitMs).then(() => ({ done: false }))
       ]);
       if (raced.done) {
         record.sface = raced.result;
@@ -1048,7 +1056,7 @@ module.exports = {
   listRecords, listForEmployee, recordPunch, recordCalibrationAttempt, todayState, resolveMode,
   getFaceLockRemainingMs, listCurrentlyLocked, clearFaceLock, FACE_FAIL_MAX, FACE_LOCK_MS,
   UNAUTHORIZED_FACE_MESSAGE, LIVENESS_FAIL_MESSAGE, FRAME_QUALITY_MESSAGE, debugPunchEnabled,
-  SFACE_ADAPTIVE_WAIT_MS,
+  SFACE_ADAPTIVE_WAIT_MS, setSfaceAdaptiveWaitMsForTest,
   // Record-level read/write (2026-12, direct instruction - Owner-only void
   // route, punchFlagService.js's own voidPunch()) - plain CRUD, never the
   // face-matching logic itself, which stays untouched by this export.
