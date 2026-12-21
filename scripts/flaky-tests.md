@@ -1172,8 +1172,9 @@ Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c, li
 ```
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-21T06:31:54.692Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-21T06:49:44.653Z - failed once, passed on a lone solo retry.
 ```
+[ok] Settings history: the real #wfTopbar stayed in .wf-shell (never relocated into the SUBH panel) and the panel itself is closed
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
 [ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
 [ok] Settings history: its own top-level view (#settingsHistoryView) is visible
@@ -1209,10 +1210,9 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 [ok] Reminders: still has its OWN custom pull-to-refresh indicator, untouched
 [ok] item 8: no JS error was thrown through the whole doc-scroll/body-lock toggle flow
 [info] 1 pre-existing page-load error(s) from the main dashboard (unrelated to the SUBH panel, not counted as a failure): ["Failed to load resource: the server responded with a status of 404 (Not Found)","Failed to load resource: the server responded with a status of 400 (Bad Request)","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')","Cannot read properties of undefined (reading 'all')"]
-318/320 passed, 2 FAILED
+319/320 passed, 1 FAILED
 Failed checks:
- - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
- - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(49, 185, 125)"}
+ - Data & backups: "Backup now" shows the loading state while the job is still running
 ```
 
 ## check-whatsapp-poll-scheduler.js
@@ -1330,47 +1330,23 @@ Failed checks:
 ```
 
 ## check-attendance-payroll-console-write-bridge.js
-Flaked on 2026-12-21T06:24:24.397Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-21T06:50:30.736Z - failed once, passed on a lone solo retry.
 ```
-[ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
-[ok] clearAuditFilter() resets every filter field and restores the full unfiltered feed
-======================================================================
-Device Management (C16, 2026-12) - dmConfirmReset single/bulk, client-side gates, real GET /employee-access/devices + /blocked-attempts, real reset write
-======================================================================
-[ok] go('deviceMgmt') refreshes real DEVROWS via GET /employee-access/devices - CW1 shows "Blocked attempt" (overrides Active - a recent block is more actionable to HR) and CW2 shows "Active"
-[ok] the Devices tab table actually renders both real employees by name/department, never a demo name
-[ok] dmSwitchTab('blocked') shows the real blocked-attempt via GET /employee-access/blocked-attempts, with a resolved employee name and the "another-device" reason (never a raw audit action string)
-[ok] dmConfirmReset() refuses with no reason selected - no request is ever sent, the real binding is untouched
-[ok] dmConfirmReset() refuses reason "Other" with no note - no request is ever sent
-[ok] dmConfirmReset() with a real reason genuinely resets the device via the real route, revoking the binding, then closes the modal and refreshes the real list
-[ok] bulk reset (10+) client gate: dmConfirmReset() with 11 codes and no typed count never sends a request - dmOpenResetModal itself never needs real DEVROWS rows to build its modal, so 11 synthetic codes exercise the pure client-side gate directly
-[ok] bulk reset (10+) with the correct typed count sends exactly one real POST /bulk-reset-device request
-[ok] a genuine bulk reset (CW1 + CW2, both real employees) resets both via one combined request, each getting its own separate real audit entry (never one merged entry for the whole batch)
-======================================================================
-Flagged Punches (Face B, 2026-12) - flagAction() clear/block/unblock, real GET /flagged-punches, real write routes
-======================================================================
-[ok] go('flaggedPunches') refreshes real FLAGROWS via GET /flagged-punches - the real flaggedPunchSeed above shows up grouped under CW1, by real name, with its real reason
-[ok] flagAction('CW1','clear') sends a real POST to clear-punch-flag and refreshes FLAGROWS without throwing
-[ok] flagAction('CW1','block') accepts the confirm() dialog and sends a real POST to block-punch - CW1 is genuinely blocked afterward
-[ok] the refreshed Flagged Punches view now shows CW1 as "CURRENTLY BLOCKED"
-[ok] flagAction('CW1','unblock') sends a real POST to unblock-punch - CW1 is genuinely unblocked afterward
-======================================================================
-coAct()/cancelReq()/resubmit()/photoM() - NOT reachable from the console's own NAV_C today (same structural gap - these views only exist in NAV_E, the employee/manager self-service nav, not the HR console's own NAV_C)
-======================================================================
-[ok] coAct is defensively wrapped anyway (same convention as apBridgeWrite.js wrapping saveOda/saveSites before they were reachable) - flagged in PROGRESS_REPORT.md for a real reachability decision, not a behavioral test this round
-[ok] cancelReq/resubmit/photoM id-quoting fix is present in the shared engine (even though unreachable from the console's own nav)
-======================================================================
-Bug-fix item D (2026-12, direct instruction) - onWriteFailure: a genuine server-write failure is never silently swallowed, always a visible "Couldn't save" toast + console.error, never the misleading-success case where HR believes an unsaved change went through
-======================================================================
-[ok] addHol() on a real server failure shows the onWriteFailure toast, never silently swallows it, and never mutates local HOL (the original WIP half of item D)
-[ok] flagAction('CW1','clear') on a real server failure shows the onWriteFailure toast (item D remainder - Flagged Punches was previously a silent swallow)
-[ok] every item-D-remainder write-wrapping catch site (pinHere/fregSave/faceDel/setPol matching+misc/setHrRole/toggleHr/addHr/dmConfirmReset) now calls onWriteFailure, and the exact expected total count of onWriteFailure call sites in the file has not silently regressed
-[ok] the deliberately-untouched READ-ONLY refresh catches (refreshRv/refreshHol/refreshSites/refreshMatchingPolicy/refreshMiscPolicy/refreshAudit, the wrapGo nav-refreshes incl. deviceMgmt/flaggedPunches/hodOverride/hods, wrapRestore, applyAuditFilter) are still bare no-ops - a failed refresh after an already-successful write must never show the misleading "Couldn't save" toast
+C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\testBootstrap.js:241
+The one place every check-*.js script starts from, BEFORE requiring
+    ^^^
 
-111 passed, 2 failed
-Failures:
- - setHrRole() saves the real, pre-seeded non-owner HRUSERS[1] (cw.access@test.com) via the real route, resending its unchanged name/active alongside the new permission (full-triple convention)
- - toggleHr() disables the same real record via the real route, resending its just-changed permission unchanged rather than resetting it back to the seeded default
+SyntaxError: Unexpected identifier 'one'
+    at wrapSafe (node:internal/modules/cjs/loader:1804:18)
+    at Module._compile (node:internal/modules/cjs/loader:1846:20)
+    at Object..js (node:internal/modules/cjs/loader:2003:10)
+    at Module.load (node:internal/modules/cjs/loader:1594:32)
+    at Module._load (node:internal/modules/cjs/loader:1396:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.require (node:internal/modules/cjs/loader:1617:12)
+    at require (node:internal/modules/helpers:153:16)
+    at main (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-attendance-payroll-console-write-bridge.js:94:9)
+    at Object.<anonymous> (C:\Users\Subhodeep\Desktop\Coding\Personal\email-dashboard\scripts\check-attendance-payroll-console-write-bridge.js:1672:1)
 ```
 
 ## check-workflow-v2-phase4-ui.js

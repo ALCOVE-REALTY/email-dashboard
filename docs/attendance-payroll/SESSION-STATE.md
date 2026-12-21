@@ -247,3 +247,10 @@ pc-7/8/9 already. Various older/unrelated worktrees exist
 - NOT pushed/deployed - Owner's own action. pc-10 stays on hold/superseded by pc-11. A&P native will be pilot-candidate-12.
 - Added (separate commit fe01eb4): scripts/ap-pilot-punches-diag.js (read-only, SELECT-only) for the pilot_ap_punches=0 diagnosis; waiting for the Owner to connect Alcove_Tunnel + give live env values (AP_PILOT_MODE / AP_DB_TABLE_PREFIX / AP_LOCAL_STORE). Note: code read shows pc-2 ALREADY contains the SQL punch mirror, so "old live code" is not the cause.
 - Gesture-bar colour: no change yet, waiting for the Owner's Android version.
+
+## 2026-12-21 - Tag numbering decision + punch observability / face-registration gate (Owner approved plan, awaiting impact OK for the gate itself)
+- **pc-11** (`3db8d2f`, ESS round 2b) - Owner is deploying it now.
+- **pc-12 = `feature/punch-observability` lineage**: punch observability (`a2aca3b`, pilot SQL audit mirror) + 4 flaky-suite root-cause fixes (`9be6100`) + (once approved/built) the narrow face-registration gate (AP_PILOT_MODE=1 AND HR/owner AND `AP_FACE_REG_ALLOWLIST`). Small, urgent: live face registration is blocked today by the `AP_LOCAL_STORE=1`-only gate in `POST /faces`, which is why AR000356 shows "Face attendance: Not registered".
+- **A&P native (`feature/ap-wi-native`) becomes pc-13** (was going to be pc-12). Local tag `punch-observability-1` is only an interim marker on the observability branch.
+- Diag finding (read-only, live pilot DB): no `ap-face-template:*` and no punches at all in `pilot_ap_kv`; consistent with registration being impossible on live.
+- Flaky fixes done at root cause (not retries): shared `data/wa-local-dedupe-store.json` across parallel tests (now per-process path), 2 live-HR-sheet tests moved out of the blocking gate to `check:live` (deterministic fixture version stays), fixed sleeps -> polling, timed mock -> controlled gate. Remaining entries in `scripts/flaky-tests.md` for other suites (integrations-ui, whatsapp-poll-scheduler, gateway-v1 ...) still open.
