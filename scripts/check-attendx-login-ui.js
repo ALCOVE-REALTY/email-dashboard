@@ -338,6 +338,19 @@ async function main() {
     // scrolled as far as the page allows) - true regardless of whether
     // scrolling was actually needed.
     async function lastVisibleChildFullyReachable(page, stepId) {
+      // FLAKE FIX (2026-12): this measures getBoundingClientRect() after
+      // scrolling, so it must never run while a step slide-in / the card's
+      // entrance animation is still in flight - a transform mid-animation
+      // shifts the box by up to tens of px and, under CPU load (the full
+      // parallel gate), the animation was still running when the OTP-step
+      // check fired (reproduced 3/6 under 12 concurrent runs; layout was
+      // always fine once settled). Wait for every finite animation/
+      // transition to be finished - a real state, not a fixed sleep.
+      await page.waitForFunction(() => document.getAnimations().every((a) => {
+        const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+        if (!t || !isFinite(t.endTime)) return true; // infinite loops never "finish"
+        return a.playState === 'finished' || a.playState === 'idle';
+      }), null, { timeout: 15000 });
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       return page.evaluate((id) => {
         const step = document.getElementById(id);

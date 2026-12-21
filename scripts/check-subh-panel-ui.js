@@ -1757,6 +1757,12 @@ async function checkTopLevelSettingsSubpageFrame(page, pageLabel, viewId, baseli
     });
   });
   let fakeBackupJobPolls = 0;
+  // FLAKE FIX (2026-12): a gate the test controls. The "loading while the job
+  // is still running" check used to rely on a real 400ms sleep landing before
+  // the 2nd poll (~1.5s later) - under CPU load the sleep overshot and the job
+  // was already done. While held, every poll answers "running" no matter how
+  // late the page's own timers fire; the test releases it explicitly.
+  let fakeBackupHold = false;
   await page.route('**/api/workforce/hr-assistant/diag/full-backup/start', (route) => {
     fakeBackupJobPolls = 0;
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ jobId: 'fake-job-1', alreadyRunning: false }) });
@@ -1766,7 +1772,7 @@ async function checkTopLevelSettingsSubpageFrame(page, pageLabel, viewId, baseli
   // success state rather than only ever seeing one or the other.
   await page.route('**/api/workforce/hr-assistant/diag/full-backup/status/fake-job-1', (route) => {
     fakeBackupJobPolls++;
-    if (fakeBackupJobPolls < 2) {
+    if (fakeBackupHold || fakeBackupJobPolls < 2) {
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'fake-job-1', status: 'running', progress: { keysScanned: 500 } }) });
     } else {
       route.fulfill({
@@ -1938,11 +1944,13 @@ async function checkTopLevelSettingsSubpageFrame(page, pageLabel, viewId, baseli
   check('Gateway diagnostics card: "... · OK", uncolored, once the poll/hit are both healthy', (gatewayDiagOkText || '').endsWith('OK') && !gatewayDiagOkColor, 'got text: ' + JSON.stringify(gatewayDiagOkText) + ' color: ' + JSON.stringify(gatewayDiagOkColor));
   await page.unroute('**/api/workforce/hr-assistant/system-health');
 
+  fakeBackupHold = true;
   await page.click('#hrBackupNowBtn');
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => document.getElementById('hrBackupNowBtn').classList.contains('is-loading'), null, { timeout: 15000 }).catch(() => {});
   const isLoadingDuringPoll = await page.locator('#hrBackupNowBtn').evaluate((el) => el.classList.contains('is-loading'));
   check('Data & backups: "Backup now" shows the loading state while the job is still running', isLoadingDuringPoll);
-  await page.waitForTimeout(2200); // past the 1500ms poll interval, until the fake job resolves "done"
+  fakeBackupHold = false; // release the gate - the next poll (<=1.5s) resolves "done"
+  await page.waitForFunction(() => /Open in Drive/.test((document.getElementById('hrBackupNowResult') || {}).textContent || ''), null, { timeout: 20000 }).catch(() => {});
   const backupNowResultText = await page.locator('#hrBackupNowResult').textContent().catch(() => null);
   check('Data & backups: "Backup now" shows the success result with the real key count and the Drive link once done', (backupNowResultText || '').includes('910') && (backupNowResultText || '').includes('Open in Drive'), 'got: ' + JSON.stringify(backupNowResultText));
 

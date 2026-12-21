@@ -184,7 +184,9 @@ async function main() {
     // that happens - strictly before the modal itself is built (openM).
     const tapT0 = await page.evaluate(() => { const t = performance.now(); window.punchSheet('IN'); return t; });
     // Let every mocked async (gum/nonce/getCurrentPosition-if-any) settle.
-    await page.waitForTimeout(Math.max(GUM_DELAY_MS, NONCE_DELAY_MS) + 250);
+    // Wait for the real state (both calls recorded as done), never a fixed
+    // sleep - under CPU load a 300ms stub call can take far longer.
+    await page.waitForFunction(() => ['gum-done', 'nonce-done'].every((ev) => window.__order.some((e) => e.ev === ev)), null, { timeout: 20000 }).catch(() => {});
     const after = await page.evaluate((tapT0) => ({
       order: window.__order.filter((e) => e.t >= tapT0 - 1),
       modelCallsTotal: window.__order.filter((e) => e.ev === 'model-loadFromUri').length
@@ -198,18 +200,25 @@ async function main() {
 
     const nonceStartIdx = idx('nonce-start');
     check('the one-time nonce fetch also starts on the tap (prefetched, not fetched only later in confirmPunch)', nonceStartIdx !== -1);
-    if (gumStartIdx !== -1 && nonceStartIdx !== -1) {
-      const gap = Math.abs(after.order[nonceStartIdx].t - after.order[gumStartIdx].t);
-      check(`camera and nonce fetch start within the same tick (${gap.toFixed(1)}ms apart) - PARALLEL, not one waiting on the other (would show a ~${Math.min(GUM_DELAY_MS, NONCE_DELAY_MS)}ms+ gap if sequential)`, gap < 50);
-    }
-
+    // FLAKE FIX (2026-12): the two checks below used to compare wall-clock
+    // numbers (start gap < 50ms; tap-to-both-resolved < sequential - 150ms).
+    // Under the full parallel gate the page's own timers stretched (a 300ms
+    // call measured ~1000ms), failing a correct implementation. Per the repo's
+    // gate-hardening rule a timing threshold has no place in the blocking
+    // gate, so "parallel, not sequential" is now proven by EVENT ORDER, which
+    // CPU load cannot change: the two calls' [start, done] intervals must
+    // overlap - each one starts BEFORE the other has finished. A sequential
+    // implementation (nonce fetch waiting for the camera, or vice versa) puts
+    // one start AFTER the other's done and fails; a parallel one cannot.
     const gumDoneIdx = idx('gum-done');
     const nonceDoneIdx = idx('nonce-done');
-    if (gumDoneIdx !== -1 && nonceDoneIdx !== -1) {
+    if (gumStartIdx !== -1 && nonceStartIdx !== -1 && gumDoneIdx !== -1 && nonceDoneIdx !== -1) {
+      check('nonce fetch STARTS before the camera call has finished - PARALLEL, not waiting on it (a sequential implementation would start it only after gum-done)', nonceStartIdx < gumDoneIdx);
+      check('camera call STARTS before the nonce fetch has finished - PARALLEL, not waiting on it (a sequential implementation would start it only after nonce-done)', gumStartIdx < nonceDoneIdx);
       const lastDoneT = Math.max(after.order[gumDoneIdx].t, after.order[nonceDoneIdx].t);
-      const wall = lastDoneT - tapT0;
-      const sequentialWouldBe = GUM_DELAY_MS + NONCE_DELAY_MS;
-      check(`total tap-to-both-resolved wall time (${wall.toFixed(0)}ms) tracks the SLOWER single call (~${Math.max(GUM_DELAY_MS, NONCE_DELAY_MS)}ms), not the sum of both sequentially (~${sequentialWouldBe}ms) - genuine overlap, not just call-order`, wall < sequentialWouldBe - 150);
+      console.log(`  [info] tap-to-both-resolved ${(lastDoneT - tapT0).toFixed(0)}ms (informational only - a timing number never gates; ~${Math.max(GUM_DELAY_MS, NONCE_DELAY_MS)}ms idle, ~${GUM_DELAY_MS + NONCE_DELAY_MS}ms if it were sequential)`);
+    } else {
+      check('both the camera call and the nonce fetch ran to completion within the wait window (events gum-start/gum-done/nonce-start/nonce-done all recorded)', false);
     }
 
     check('face-api is NOT reloaded by the tap - still exactly 3 total loadFromUri calls (the preloaded, memoized model is reused, faceLoad() never invoked a second time)', after.modelCallsTotal === 3);

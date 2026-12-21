@@ -87,7 +87,14 @@ async function runScenario(page, { label, loadSheetPath, openBtnSel, pageSelChec
   await page.fill(urlInputSel, LINK_1);
   await page.dispatchEvent(urlInputSel, 'input');
   await page.tap(loadBtnSel);
-  await page.waitForTimeout(700);
+  // FLAKE FIX (2026-12): wait for the real loaded state (tick AND the file name
+  // in the info panel), not a fixed 700ms sleep - under CPU load the tick
+  // landed before the info text was filled in. If it never loads, the checks
+  // below still fail exactly as before.
+  await page.waitForFunction(({ loadBtnSel, infoSel, fileName }) => {
+    const b = document.querySelector(loadBtnSel); const i = document.querySelector(infoSel);
+    return b && b.classList.contains('is-success') && i && (i.textContent || '').includes(fileName);
+  }, { loadBtnSel, infoSel, fileName: SHEET_1.fileName }, { timeout: 15000 }).catch(() => {});
   let state = await page.evaluate(({ loadBtnSel, infoSel }) => {
     const btn = document.querySelector(loadBtnSel);
     const info = document.querySelector(infoSel);
