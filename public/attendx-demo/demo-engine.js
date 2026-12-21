@@ -157,12 +157,12 @@ function todayState(id){id=id||ME;const td=ymd(TODAY),yd=ymd(addD(TODAY,-1));
 function hav(a,b,c,d){const R=6371000,r=x=>x*Math.PI/180;const x=Math.sin(r(c-a)/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(r(d-b)/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
 /* ================= FACE RECOGNITION (one-time registration · live match · no daily photos) =================
  Engine: face-api (TensorFlow.js) — tiny face detector + 68-point landmarks + 128-d face descriptor, all on-device.
- Registration (HR, once): descriptor (128 numbers) + small profile thumbnail. Punch: live frame → descriptor → compare → punch.
+ Registration (HR, once): descriptor (128 numbers) only - no photo/thumbnail stored. Punch: live frame → descriptor → compare → punch.
  Nothing from the live camera is stored — the punch keeps only match score, liveness result, time, GPS. */
 const FACE_CDN='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15';
 let FACE={st:'idle',p:null,err:''};
 let FACES={};try{FACES=JSON.parse(localStorage.getItem('attendx_faces')||'{}')}catch(_){FACES={}}
-function saveFaces(){try{localStorage.setItem('attendx_faces',JSON.stringify(FACES))}catch(e){toast('Storage full — could not save face data')}}
+function saveFaces(){try{localStorage.setItem('attendx_faces',JSON.stringify(FACES))}catch(e){toast('Storage full — could not save face data')}}(function(){try{for(const k in FACES){if(FACES[k]&&FACES[k].thumb)FACES[k].thumb=''}const raw=localStorage.getItem('attendx_faces');if(!raw)return;const o=JSON.parse(raw);let ch=false;for(const k in o){if(o[k]&&o[k].thumb){o[k].thumb='';ch=true}}if(ch)localStorage.setItem('attendx_faces',JSON.stringify(o))}catch(_){}})();
 function faceLoad(){if(FACE.p)return FACE.p;FACE.st='loading';
  FACE.p=new Promise(res=>{const go2=async()=>{try{const fa=window.faceapi;if(fa.tf&&fa.tf.setBackend){try{await fa.tf.setBackend('webgl')}catch(_){}await fa.tf.ready()}
    await Promise.all([fa.nets.tinyFaceDetector.loadFromUri(FACE_CDN+'/model'),fa.nets.faceLandmark68TinyNet.loadFromUri(FACE_CDN+'/model'),fa.nets.faceRecognitionNet.loadFromUri(FACE_CDN+'/model')]);
@@ -2122,22 +2122,22 @@ function faceListBody(){let rows=EMPS.filter(e=>empSearchMatch(e,S.faceQ));if(S.
 function faceListUpdate(){const el=$('#faceEmpList');if(el)el.innerHTML=faceListBody()}
 V.faces=()=>{if(FBULK.open)return V.faceBulk();
  const n=EMPS.filter(e=>FACES[e.id]&&!FACES[e.id].demo).length,dm=EMPS.filter(e=>FACES[e.id]&&FACES[e.id].demo).length;
- return `<div class="note mb">Each employee's face is registered <b>once</b> here. At punch time the app matches the live face with this registration in about a second and marks IN / OUT automatically — no photo is taken or stored daily. Only a 128-number face template and a small profile thumbnail are kept per employee. Get the employee's consent before registering (DPDP Act 2023).</div>
+ return `<div class="note mb">Each employee's face is registered <b>once</b> here. At punch time the app matches the live face with this registration in about a second and marks IN / OUT automatically — no photo is taken or stored daily. Only a 128-number face template is stored. No photo or thumbnail is stored. Get the employee's consent before registering (DPDP Act 2023).</div>
  <div class="grid g4 mb">${[['Registered',n+' / '+EMPS.length,'acc'],['Not registered',EMPS.length-n-dm,'red'],['Match strictness',+POLICY.faceTh<=.45?'Strict':'Standard',''],['Liveness check',POLICY.faceLive==='ai_strict'?'AI + challenge (strict)':'AI liveness','blue']].map(k=>`<div class="card kpi ${k[2]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('')}</div>
  <div class="card mb"><h3>Matching settings</h3><div class="rulel mt"><div><span>Match strictness</span><select class="inp" style="width:170px" onchange="setPol('faceTh',this.value,'number')"><option value="0.5" ${+POLICY.faceTh>.45?'selected':''}>Standard (0.50)</option><option value="0.45" ${+POLICY.faceTh<=.45?'selected':''}>Strict (0.45)</option></select></div><div><span>Liveness (anti-photo) check</span><select class="inp" style="width:320px;max-width:100%" onchange="setPol('faceLive',this.value,'text')"><option value="ai" ${POLICY.faceLive!=='ai_strict'?'selected':''}>AI liveness — no action needed (recommended)</option><option value="ai_strict" ${POLICY.faceLive==='ai_strict'?'selected':''}>AI + head-turn challenge (strict)</option></select></div><div><span>Anti-spoof enforcement</span><select class="inp" style="width:280px;max-width:100%" onchange="setPol('spoofMode',this.value,'text')"><option value="shadow" ${POLICY.spoofMode!=='enforce'?'selected':''}>Shadow — log only (recommended)</option><option value="enforce" ${POLICY.spoofMode==='enforce'?'selected':''}>Enforce — block suspected spoofs</option></select></div></div></div>
  <div class="card"><div class="hd"><div><h3>Employees</h3><div class="sub">Register from a clear front-facing photo (HR upload) · one face only · good light</div></div><div class="row" style="gap:14px;flex-wrap:nowrap"><a style="cursor:pointer;font-size:12.5px;font-weight:700;color:var(--navy);white-space:nowrap" onclick="faceBulkOpen()">Bulk register →</a><a style="cursor:pointer;font-size:12.5px;font-weight:700;color:var(--navy);white-space:nowrap" onclick="go('deviceMgmt')">Manage all devices →</a></div></div>
  <div class="row mb" style="flex-wrap:nowrap;gap:10px">${empSearchBar('faceQ',S.faceQ,'Search code or name','S.faceQ=this.value;faceListUpdate()')}<label class="row" style="flex-wrap:nowrap;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap"><input type="checkbox" ${S.faceReregOnly?'checked':''} onchange="S.faceReregOnly=this.checked;faceListUpdate()" style="width:16px;height:16px"> Needs re-register only</label></div>
  <div id="faceEmpList">${faceListBody()}</div></div>`};
-let FREG={id:null,stream:null,photo:null};
+let FREG={id:null,stream:null,photo:null};function fregSyncSave(){const b=$('#frsave'),c=$('#frc');if(b)b.disabled=!(FREG.pending&&c&&c.checked)}
 function fregStop(){if(FREG.stream){FREG.stream.getTracks().forEach(t=>t.stop());FREG.stream=null}}
-function faceReg(id){const e=emp(id);fregStop();FREG.id=id;FREG.photo=null;
- openM(`<div class="hd"><div><h3 style="margin:0;color:var(--navy)">Register face · ${e.name}</h3><div class="muted" style="font-size:12px">${e.id} · ${e.dept} · one-time registration</div></div></div>
+function faceReg(id){const e=emp(id);fregStop();FREG.id=id;FREG.photo=null;FREG.pending=null;
+ openM(`<div class="hd"><div><h3 style="margin:0;color:var(--navy)">Register face · ${e.name}</h3><div class="muted" style="font-size:12px">${[e.id,e.dept,'one-time registration'].filter(Boolean).join(' · ')}</div></div></div>
  <div class="seg mb"><button class="on" id="frt1" onclick="fregTab(1)">Upload photo</button><button id="frt2" onclick="fregTab(2)">Live camera</button></div>
  <div id="frp1"><label class="btn" style="display:inline-flex;cursor:pointer">Choose photo<input type="file" accept="image/*" style="display:none" onchange="fregFile(this)"></label><div class="muted" style="font-size:11.5px;margin-top:6px">Clear front-facing photo, only this person, no cap / dark glasses</div></div>
  <div id="frp2" style="display:none"><div class="camwrap"><video id="frv" autoplay playsinline muted></video></div><div class="row" style="justify-content:center"><button class="btn p" onclick="fregSnap()">Capture</button></div></div>
  <div id="frout" class="mt"></div>
- <label class="row mt" style="flex-wrap:nowrap;gap:8px;font-size:.8rem;font-weight:600;cursor:pointer"><input type="checkbox" id="frc" style="width:16px;height:16px"> Employee's consent for face attendance is taken</label>
- <div class="row mt" style="justify-content:flex-end"><button class="btn" onclick="fregStop();closeM()">Cancel</button></div>`);
+ <label class="row mt" style="flex-wrap:nowrap;gap:8px;font-size:.8rem;font-weight:600;cursor:pointer"><input type="checkbox" id="frc" style="width:16px;height:16px" onchange="fregSyncSave()"> Employee's consent for face attendance is taken</label>
+ <div class="row mt" style="justify-content:flex-end;gap:8px"><button class="btn" onclick="fregStop();FREG.pending=null;FREG.photo=null;closeM()">Cancel</button><button class="btn p" id="frsave" disabled onclick="fregSave(this)">Save registration</button></div>`);
  faceLoad()}
 async function fregTab(t){$('#frt1').className=t===1?'on':'';$('#frt2').className=t===2?'on':'';$('#frp1').style.display=t===1?'':'none';$('#frp2').style.display=t===2?'':'none';fregStop();
  if(t===2){try{FREG.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:640}},audio:false});const v=$('#frv');if(v){v.srcObject=FREG.stream;try{await v.play()}catch(_){}}}catch(e){$('#frout').innerHTML='<div class="note b">Camera not available here — use Upload photo.</div>'}}}
@@ -2164,7 +2164,7 @@ async function fDetectBest(src){const W0=src.naturalWidth||src.videoWidth||src.w
    sent, whether the send succeeds or fails - never held onto longer than
    the one in-flight request. */
 function facePhotoJpeg640(cv){const sw=cv.width,sh=cv.height;const scale=Math.min(1,640/Math.max(sw,sh));if(scale>=1)return cv.toDataURL('image/jpeg',.8);const c=document.createElement('canvas');c.width=Math.max(1,Math.round(sw*scale));c.height=Math.max(1,Math.round(sh*scale));c.getContext('2d').drawImage(cv,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.8)}
-async function fregProcess(src){const out=$('#frout');out.innerHTML='<div class="note"><span class="spin"></span> Checking photo…</div>';const ok=await faceLoad();
+async function fregProcess(src){FREG.pending=null;FREG.photo=null;const out=$('#frout');fregSyncSave();out.innerHTML='<div class="note"><span class="spin"></span> Checking photo…</div>';const ok=await faceLoad();
  if(!ok){out.innerHTML=`<div class="note b">Face engine could not load (${FACE.err}). Check internet and try again.</div>`;return}
  const det=await fDetectBest(src);let all=det.all;src=det.cv;
  const W=src.width,H=src.height;
@@ -2176,9 +2176,9 @@ async function fregProcess(src){const out=$('#frout');out.innerHTML='<div class=
  const dup=fNearestOther(r.descriptor,FREG.id);if(dup&&dup.d<.45&&!FACES[dup.id].demo){out.innerHTML=`<div class="note b">This face is already registered for <b>${emp(dup.id).name}</b>. One face can belong to only one employee.</div>`;return}
  const c=document.createElement('canvas');c.width=c.height=96;const pad=bx.width*.35,sx=Math.max(0,bx.x-pad),sy=Math.max(0,bx.y-pad),sz=Math.min(bx.width+pad*2,W-sx,H-sy);c.getContext('2d').drawImage(src,sx,sy,sz,sz,0,0,96,96);
  FREG.pending={d:Array.from(r.descriptor).map(x=>+x.toFixed(4)),thumb:c.toDataURL('image/jpeg',.7),q};FREG.photo=facePhotoJpeg640(src);
- out.innerHTML=`<div class="row" style="flex-wrap:nowrap"><img src="${FREG.pending.thumb}" class="fthumb" style="width:64px;height:64px"><div style="flex:1"><span class="c ok">✓ One clear face found</span><div class="muted" style="font-size:11.5px">Quality ${Math.round(q*100)}% · template ready</div></div><button class="btn p" onclick="fregSave(this)">Save registration</button></div>`}
+ out.innerHTML=`<div class="row" style="flex-wrap:nowrap"><img src="${FREG.pending.thumb}" class="fthumb" style="width:64px;height:64px"><div style="flex:1"><span class="c ok">✓ One clear face found</span><div class="muted" style="font-size:11.5px">Quality ${Math.round(q*100)}% · template ready</div></div></div>`;fregSyncSave()}
 function fregSave(btn){if(!FREG.pending)return;if(!$('#frc').checked){toast('Tick the consent box first');return}if(btn){btn.disabled=true;btn.innerHTML='<span class="spin"></span> Saving…'}const id=FREG.id,re=!!FACES[id]&&!FACES[id].demo;
- FACES[id]={...FREG.pending,on:ymd(TODAY),by:uname()};FREG.pending=null;saveFaces();log(`Face ${re?'re-registered':'registered'} for ${emp(id).name} (${id})`);fregStop();closeM();toast('Face registered for '+emp(id).name.split(' ')[0]);render()}
+ FACES[id]={...FREG.pending,thumb:'',on:ymd(TODAY),by:uname()};FREG.pending=null;FREG.photo=null;saveFaces();log(`Face ${re?'re-registered':'registered'} for ${emp(id).name} (${id})`);fregStop();closeM();toast('Face registered for '+emp(id).name.split(' ')[0]);render()}
 function faceDel(id){openM(`<h3 style="margin:0 0 8px;color:var(--navy)">Remove face registration?</h3><div class="muted">${emp(id).name} will not be able to punch until the face is registered again.</div><div class="row mt" style="justify-content:flex-end"><button class="btn" onclick="closeM()">Cancel</button><button class="btn no" onclick="delete FACES['${id}'];saveFaces();log('Face registration removed for ${emp(id).name} (${id})');closeM();toast('Face registration removed');render()">Remove</button></div>`)}
 /* Item A — Bulk photo registration (2026-12, AttendX build) - HR selects
    several employees' photos at once (one photo per employee), each run
@@ -2247,7 +2247,7 @@ async function faceBulkCheckOne(it){
  const c=document.createElement('canvas');c.width=c.height=96;const pad=bx.width*.35,sx=Math.max(0,bx.x-pad),sy=Math.max(0,bx.y-pad),sz=Math.min(bx.width+pad*2,W-sx,H-sy);c.getContext('2d').drawImage(src,sx,sy,sz,sz,0,0,96,96);
  it.thumb=c.toDataURL('image/jpeg',.7);it.quality=q;it.pending={d:Array.from(r.descriptor).map(x=>+x.toFixed(4)),thumb:it.thumb,q};it.photo=facePhotoJpeg640(src);it.status='ready';it.reason=null}
 async function faceBulkCheckAll(){for(const it of FBULK.items){await faceBulkCheckOne(it);faceBulkRenderTable();faceBulkProgressUpdate()}}
-function faceBulkSaveOne(empId,pending){const re=!!FACES[empId]&&!FACES[empId].demo;FACES[empId]={...pending,on:ymd(TODAY),by:uname()};saveFaces();log(`Face ${re?'re-registered':'registered'} for ${emp(empId).name} (${empId}) · bulk upload`);return !re}
+function faceBulkSaveOne(empId,pending){const re=!!FACES[empId]&&!FACES[empId].demo;FACES[empId]={...pending,thumb:'',on:ymd(TODAY),by:uname()};saveFaces();log(`Face ${re?'re-registered':'registered'} for ${emp(empId).name} (${empId}) · bulk upload`);return !re}
 async function faceBulkRegisterAll(){
  if(!$('#fbulkConsent')||!$('#fbulkConsent').checked){toast('Tick the consent box first');return}
  const ready=FBULK.items.filter(it=>it.status==='ready');

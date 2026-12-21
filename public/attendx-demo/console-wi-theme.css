@@ -57,3 +57,24 @@ body.wi.embedded #attendancePayrollView > .wf-page-head{display:none}
    scroll instead of the (irrelevant, for an auto-growing iframe) fixed
    viewport. */
 body.wi.embedded .modal,body.wi.embedded .toast{position:absolute}
+
+/* ESS ROUND 4 (2026-12, live bug - Face Registration popup in WI -> Attendance
+   & Payroll, desktop Chrome): the sheet jumped/overflowed and its consent
+   checkbox + Save sat below the window edge, unclickable.
+   (1) Position: fixed in public/workforce.js (the parent now sends the window
+       that is really visible inside the iframe; demo-engine.js's own formula
+       is untouched).
+   (2) Size: demo.css gives .mc `max-height:90vh`, but inside this iframe
+       (auto-grown to its full content height) 90vh is ~the whole page - the
+       sheet was never held inside the visible window. The modal box itself
+       has the exact visible height (set inline by apPositionModal), so the
+       sheet is now capped to THAT (one definite grid row, 100%), with its own
+       scrollbar for anything taller.
+   (3) No layout jump: the result area (#frout) reserves its final height up
+       front (min-height), so the photo preview / "Checking photo..." line /
+       Save button appearing inside it never changes the sheet's size - a
+       bottom-aligned sheet that grows would push its top edge around. */
+body.wi.embedded .modal{grid-template-rows:minmax(0,1fr);box-sizing:border-box;padding:12px 12px 12px}
+body.wi.embedded .mc{max-height:100%;overflow:auto;overscroll-behavior:contain}
+body.wi.embedded #mc #frout{min-height:84px}
+body.wi.embedded .mc{border-radius:var(--wi-r-sheet)}

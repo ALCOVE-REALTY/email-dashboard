@@ -266,3 +266,20 @@ pc-7/8/9 already. Various older/unrelated worktrees exist
 - Tests: `scripts/check-attendx-ess-fix-round-3-frames.js` (manual, screenshot-heavy like the round-2 frames suite; 112 checks at 412x915/360x800/360x640 - no empty-body, no stale step, no snap via per-rAF sampler, card in first paint with slow /me, SW-update launch, hint hung /me, sign-in bottom/scroll, CDP-screencast fine strip). Proven to FAIL on the pc-12 product code (card stuck hidden, 360x640 bottom cut) and pass on the new code. In-gate locks added to `check-attendx-login-ui.js` (65 checks). `check-attendx-ess-pwa-polish-ui.js`: the "splash present at first frame" assertion was replaced by the stronger inverse (no splash element + card in first frame) - not just deleted.
 - Honest note: the per-rAF "no snap" sampler did NOT reproduce the old logout jump as a large header/card position jump on pc-12 code (max ~23px) - the old strip does show the full hero already in the 2nd screenshot and no title; the new strip shows a smooth growth. The sampler still guards a real regression class (any >60px single-frame lurch).
 - Numbering proposal: ESS round 3 = `pilot-candidate-13`; A&P native moves to pc-14. Awaiting Owner OK before tagging.
+
+## 2026-12-21 - ESS fix round 4 (branch `feature/ess-fix-round-3`, tag `pilot-candidate-14` after the gate)
+Owner's pc-13 live-phone findings + the WI Face Registration popup. **No `demo-engine.js` change** (so no
+approved-patch whitelist entry): everything is overlay CSS / parent JS.
+- Sign-in bottom: `.phone` min-height now `100svh` and reserves >=96px under the content (card + safe area).
+- Keyboard: new shared `public/js/ess-keyboard.js` (visualViewport on the TOP window, scrollIntoView, no
+  `interactive-widget` meta) loaded by sign-in AND Home; Home sheets lifted above the keyboard; nav stays fixed.
+- Logout: parent wraps Home's `essLogout` - sheet slides out + Home fades (190ms, linear) while the header grows (overlap).
+- Bottom nav: Material 3 overlay in `ess-viewport.css` (80px+safe, 24px icon, 12px label, 64x32 pill, 56px FAB, >=48px targets).
+- WI Face Registration popup: `workforce.js` now posts the REALLY-visible window (below the sticky bar) and re-posts it
+  when the iframe height changes; `console-wi-theme.css` caps the sheet inside it with internal scroll.
+- New gate suites: `check-attendx-ess-fix-round-4-ui.js` (116 checks; fails 4 on the old login script),
+  `check-attendance-payroll-face-reg-popup-ui.js` (32; 24 fail on the old files). Evidence mode:
+  `AX_R4_STRIPS=1 AX_FRAME_STRIP_DIR=<dir>` -> PNGs in `_frames-r4/`.
+- Open: gesture-bar colour (Owner's Android version pending); Face Registration page text still says "small profile thumbnail".
+
+- Face Registration popup follow-up (round 4): Save+Cancel footer row under consent (Save disabled until photo + consent); NO thumbnail stored anywhere (demo-engine.js patches whitelisted in check-attendance-payroll-demo-sync.js; old localStorage thumbnails cleaned on load); banner text now "Only a 128-number face template is stored. No photo or thumbnail is stored."

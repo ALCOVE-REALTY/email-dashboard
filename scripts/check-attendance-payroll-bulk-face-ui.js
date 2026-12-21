@@ -251,8 +251,8 @@ async function main() {
         renderCalls: window.__renderCalls,
         auditTail: AUDIT.slice(0, 2).map(x => x.a)
       }));
-      check('ALC1063 (1st ready row) is now really registered, with its own pending template/thumbnail', after.a && after.a.d[0] === 0.5 && after.a.thumb === 'data:thumbA');
-      check('ALC1078 (2nd ready row) is now really registered too', after.b && after.b.d[0] === 0.6 && after.b.thumb === 'data:thumbB');
+      check('ALC1063 (1st ready row) is now really registered, with its own pending template and NO thumbnail stored (ESS round 4 rule: only the 128-number template is kept)', after.a && after.a.d[0] === 0.5 && !after.a.thumb && !/data:image|data:thumb/.test(JSON.stringify(after.a)));
+      check('ALC1078 (2nd ready row) is now really registered too, with no thumbnail stored', after.b && after.b.d[0] === 0.6 && !after.b.thumb && !/data:image|data:thumb/.test(JSON.stringify(after.b)));
       check('both "ready" rows flipped to "registered"; the "unmatched"/"failed" rows were left exactly as they were', JSON.stringify(after.statuses) === JSON.stringify(['registered', 'registered', 'unmatched', 'failed']));
       check('toast reports "2 of 2 employee(s) registered"', after.toast === '2 of 2 employee(s) registered');
       check('render() was called to refresh the screen once registration finished', after.renderCalls >= 1);

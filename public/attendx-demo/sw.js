@@ -44,6 +44,7 @@ const SHELL_ASSETS = [
   AX_BASE + '/js/attendx.js',
   AX_BASE + '/js/attendx-login.js',
   AX_BASE + '/js/attendx-data-cache.js',
+  AX_BASE + '/js/ess-keyboard.js',
   AX_BASE + '/api/attendx/demo.css',
   AX_BASE + '/api/attendx/ess-theme.css',
   AX_BASE + '/api/attendx/ess-viewport.css',

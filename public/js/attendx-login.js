@@ -563,6 +563,70 @@
     if (homeFrame) { try { homeFrame.style.visibility = 'hidden'; } catch (err) { /* ignore */ } }
     returnToSignIn(); // idempotent (reverseInFlight guard) - safe to call from more than one signal
   }
+  // ESS FIX ROUND 4 (2026-12, item 2, direct instruction) - logout used to
+  // HARD-CUT: the first thing that happened was hideHomeFrameAndReverse()
+  // setting the Home iframe to visibility:hidden, so Home + the open profile
+  // sheet vanished in ONE frame while a mini header appeared. Now the exit is
+  // part of the same continuous sequence as the header growth:
+  //   - the open profile sheet slides DOWN and its backdrop fades (180ms),
+  //   - the whole Home panel fades out (190ms) - Home's content included -
+  //   - and in the SAME tick the sign-in header starts growing underneath,
+  // so there is never a frame where Home is simply gone. This runs BEFORE
+  // Home's own essLogout() proceeds (see patchHomeLogout()): the logout
+  // request/navigation starts only after the exit animation, so the iframe
+  // is already invisible by the time it navigates away.
+  const HOME_EXIT_MS = 190;
+  let homeExitAnim = null;
+  let homeExitAt = 0;
+  function beginHomeExit() {
+    const home = $('axlHome');
+    const iframeEl = home ? home.querySelector('iframe') : null;
+    if (!home || !iframeEl || reduceMotion() || reverseInFlight || homeExitAnim) return false;
+    homeExitAt = performance.now();
+    try {
+      const idoc = iframeEl.contentDocument;
+      const modal = idoc && idoc.querySelector('#modal:not(.hidden)');
+      if (modal) {
+        const mc = modal.querySelector('#mc');
+        if (mc) mc.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(100%)' }], { duration: 180, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' });
+        modal.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: 'linear', fill: 'forwards' });
+      }
+    } catch (err) { /* cross-origin / gone - the panel fade below is a complete exit on its own */ }
+    homeExitAnim = home.animate([{ opacity: 1 }, { opacity: 0 }], { duration: HOME_EXIT_MS, easing: 'linear', fill: 'forwards' });
+    returnToSignIn(); // header growth starts in THIS tick, under the fading Home
+    return true;
+  }
+  function finishHomeExit() {
+    const home = $('axlHome');
+    if (home) {
+      home.style.transition = 'none';
+      home.classList.remove('show', 'ready');
+      void home.offsetWidth;
+      home.style.transition = '';
+    }
+    if (homeExitAnim) { try { homeExitAnim.cancel(); } catch (err) { /* ignore */ } homeExitAnim = null; }
+  }
+  // Wraps the real Home document's own essLogout() (same-origin): the exit
+  // animation plays first, then the ORIGINAL function runs unchanged after
+  // HOME_EXIT_MS (it posts 'ax-logout-started', calls the logout endpoint and
+  // navigates, exactly as before). If the exit cannot be played (reduced
+  // motion, already reversing) the original runs at once.
+  function patchHomeLogout() {
+    try {
+      const w = homeFrame && homeFrame.contentWindow;
+      if (!w || typeof w.essLogout !== 'function' || w.__axLogoutPatched) return;
+      const orig = w.essLogout;
+      w.__axLogoutPatched = true;
+      let busy = false;
+      w.essLogout = function () {
+        if (busy) return;
+        busy = true;
+        const args = arguments;
+        if (!beginHomeExit()) { busy = false; return orig.apply(w, args); }
+        setTimeout(() => orig.apply(w, args), HOME_EXIT_MS);
+      };
+    } catch (err) { /* ignore - the pagehide / ax-logout-started paths still reverse correctly (with the old instant hide) */ }
+  }
   function attachHomeFrameUnloadWatch() {
     if (!homeFrame) return;
     try {
@@ -582,6 +646,7 @@
     if (homeContentReadyResolve) { const r = homeContentReadyResolve; homeContentReadyResolve = null; r(); }
     if (!homeAwaitingChoreography) markHomeReady(); // instant-reopen path (or any other caller not driving its own timed reveal) - unchanged behaviour
     attachHomeFrameUnloadWatch(); // real Home content is up - watch THIS document for logout/device-reset navigating away
+    patchHomeLogout();
     flushPendingPushNavigate();
   });
 
@@ -917,10 +982,16 @@
     const animatedEls = [logo, subtitle, card, meta].filter(Boolean);
     animatedEls.forEach((el) => el.getAnimations().forEach((an) => an.cancel()));
     if (home) {
-      home.style.transition = 'none';
-      home.classList.remove('show', 'ready');
-      void home.offsetWidth;
-      home.style.transition = '';
+      if (homeExitAnim) {
+        // an exit animation is already fading Home out (see beginHomeExit) -
+        // keep the panel up until it has finished, then tear it down
+        setTimeout(finishHomeExit, Math.max(0, HOME_EXIT_MS - (performance.now() - homeExitAt)) + 10);
+      } else {
+        home.style.transition = 'none';
+        home.classList.remove('show', 'ready');
+        void home.offsetWidth;
+        home.style.transition = '';
+      }
     }
     if (meta) meta.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'linear', fill: 'forwards' });
     if (card) card.classList.remove('axl-exit');

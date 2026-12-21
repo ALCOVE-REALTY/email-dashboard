@@ -1322,8 +1322,29 @@ function apPostApConsoleViewport() {
   const frame = document.getElementById('apConsoleFrame');
   if (!frame || !frame.contentWindow) return;
   try {
+    // ESS ROUND 4 (2026-12) - LIVE BUG (Face Registration popup, desktop
+    // Chrome): the iframe sits BELOW WI's own header/heading, and WI's
+    // sticky top bar covers the top of the window, but this message used to
+    // send the raw window scrollY/innerHeight. demo-engine.js places a modal
+    // at `top = scrollY, height = innerHeight` in IFRAME coordinates, so
+    // that box was shifted up by the iframe's own offset and ran under the
+    // top bar - the bottom-aligned sheet's last controls (consent
+    // checkbox + Save) ended up below the window's bottom edge, cut off and
+    // unclickable. The numbers below are the window that is really visible
+    // INSIDE the iframe (iframe coordinates, minus the sticky bar), so the
+    // unchanged demo-engine.js formula lands the modal exactly on it.
+    const rect = frame.getBoundingClientRect();
+    const bar = document.getElementById('wfTopbar');
+    let inset = 0;
+    if (bar) {
+      const pos = getComputedStyle(bar).position;
+      if (pos === 'sticky' || pos === 'fixed') inset = Math.max(0, bar.getBoundingClientRect().bottom);
+    }
+    const visTop = Math.max(0, inset - rect.top);
+    const visBottom = Math.min(rect.height || window.innerHeight, window.innerHeight - rect.top);
+    const visHeight = Math.max(240, visBottom - visTop);
     frame.contentWindow.postMessage(
-      { source: 'wi-ap-embed', type: 'viewport', scrollY: window.scrollY, innerHeight: window.innerHeight },
+      { source: 'wi-ap-embed', type: 'viewport', scrollY: visTop, innerHeight: visHeight },
       location.origin
     );
   } catch (_) { /* ignore */ }
@@ -1352,6 +1373,11 @@ window.addEventListener('message', (e) => {
     if (titleEl && e.data.title) titleEl.textContent = e.data.title;
   } else if (e.data.type === 'ap-embed-resize') {
     if (typeof e.data.height === 'number' && e.data.height > 0) frame.style.height = e.data.height + 'px';
+    // ESS round 4: the visible-window numbers depend on the iframe's own
+    // height (a window taller than the iframe's content is clipped to it), so
+    // they must be re-sent whenever it changes - not only on scroll/resize -
+    // or a popup opened before the first scroll uses a stale (tiny) height.
+    apPostApConsoleViewport();
   }
 });
 
