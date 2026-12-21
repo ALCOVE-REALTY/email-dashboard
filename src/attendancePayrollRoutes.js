@@ -24,6 +24,7 @@ const apHolidaysService = require('./attendancePayroll/apHolidaysService');
 const leaveService = require('./attendancePayroll/leaveService');
 const leaveOpeningBalanceFileService = require('./attendancePayroll/leaveOpeningBalanceFileService');
 const faceTemplateService = require('./attendancePayroll/faceTemplateService');
+const faceRegistrationGate = require('./attendancePayroll/faceRegistrationGate');
 const policyService = require('./attendancePayroll/policyService');
 const apStore = require('./attendancePayroll/apStore');
 const ruleVersionEngine = require('./attendancePayroll/ruleVersionEngine');
@@ -544,7 +545,10 @@ router.post('/faces', async (req, res) => {
   // a prompting convention). Enforced HERE (the real HTTP route), never in
   // faceTemplateService.registerFace() itself, which test fixtures across
   // this codebase call directly with AP_LOCAL_STORE deliberately off.
-  if (!apStore.isLocalStoreEnabled()) return res.status(400).json({ ok: false, error: 'Face registration is only available on a local test store for now (AP_LOCAL_STORE=1) - ask before enabling it against real employee data.' });
+  // Narrowed (2026-12-21, direct instruction): local test store OR (AP_PILOT_MODE=1 AND this emp code in
+  // AP_FACE_REG_ALLOWLIST) - see faceRegistrationGate.js. Role (apFaces write) was checked just above.
+  const gate = faceRegistrationGate.checkRegistrationAllowed((req.body || {}).empCode);
+  if (!gate.ok) return res.status(400).json({ ok: false, error: gate.error });
   const { empCode, descriptor, quality, consent, source, photoJpeg } = req.body || {};
   const result = await faceTemplateService.registerFace({ empCode, descriptor, quality, consent, registeredBy: req.hrUser.email, source, photoJpeg });
   if (!result.ok) return res.status(400).json(result);

@@ -128,6 +128,7 @@ const DETERMINISTIC_SUITES = [
   'check-attendance-payroll-phase2.js',
   'check-attendance-payroll-phase3.js',
   'check-attendance-payroll-punch-attempt-audit.js',
+  'check-attendance-payroll-face-registration-gate.js',
   'check-attendance-payroll-phase4.js',
   'check-attendance-payroll-phase5.js',
   'check-attendance-payroll-phase6.js',

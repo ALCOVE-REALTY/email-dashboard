@@ -134,7 +134,8 @@ async function readCamStatusAfterPunch(page, localTest) {
   return page.evaluate(() => ({
     modalHidden: document.getElementById('modal').classList.contains('hidden'),
     toast: document.getElementById('toast').textContent,
-    camst: (document.getElementById('camst') || {}).textContent || null
+    camst: (document.getElementById('camst') || {}).textContent || null,
+    modalText: (document.getElementById('modal').innerText || '').slice(0, 400)
   }));
 }
 
@@ -148,14 +149,28 @@ async function main() {
 
   try {
     console.log('='.repeat(70));
+    console.log('demo-engine.js - an employee with NO face registered sees clear, employee-facing wording (2026-12-21)');
+    console.log('='.repeat(70));
+    {
+      const page = await newPreparedPage(browser, origin, MOBILE_UA, true);
+      await mockCamera(page, 'Front camera');
+      await page.evaluate(() => { delete FACES[ME]; });
+      const r = await readCamStatusAfterPunch(page, false);
+      check('unregistered + mobile: the message tells the employee to ask HR (no HR-console menu path)', /not registered yet/.test(r.camst || '') && /ask HR to register it/i.test(r.camst || '') && !/Workforce Intelligence|Face Registration/.test(r.camst || ''), 'got: ' + JSON.stringify(r.camst));
+      check('unregistered + mobile: the punch modal stays open showing that message (never a silent stall)', !r.modalHidden);
+      await page.close();
+    }
+
+    console.log('='.repeat(70));
     console.log('demo-engine.js - desktop-punch block (punchSheet, before any camera request)');
     console.log('='.repeat(70));
     {
       const page = await newPreparedPage(browser, origin, DESKTOP_UA, false);
       await mockCamera(page, 'Normal Webcam');
       const blocked = await readCamStatusAfterPunch(page, false);
-      check('a desktop User-Agent with POLICY.localTest off never opens the punch modal', blocked.modalHidden);
-      check('...and shows a friendly "please punch from your mobile phone" toast instead', /Please punch from your mobile phone/.test(blocked.toast));
+      // 2026-12-21: the block now shows a PERSISTENT message modal (was a vanishing toast); the PUNCH/camera modal itself still never opens.
+      check('a desktop User-Agent with POLICY.localTest off never opens the punch/camera flow (only the "use your phone" message)', /Use your phone to punch/.test(blocked.modalText) && !/Face Verification/.test(blocked.modalText) && blocked.camst === null);
+      check('...and the message is persistent and explicit (modal with OK, not a toast that vanishes)', !blocked.modalHidden && /Attendance can only be marked from your mobile phone/.test(blocked.modalText));
 
       const exemptByLocalTest = await readCamStatusAfterPunch(page, true);
       check('the SAME desktop User-Agent with POLICY.localTest ON (local test store, independent of debugPunch) is exempt - the modal opens normally', !exemptByLocalTest.modalHidden);

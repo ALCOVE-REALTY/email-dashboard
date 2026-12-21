@@ -21,6 +21,7 @@ const faceRecognitionService = require('./faceRecognitionService');
 const PREFIX = 'ap-face-template:';
 const EMP_CODES_KEY = 'ap-face-template-emp-codes';
 const AUDIT_GROUP = 'attendance-payroll-face-templates';
+const faceRegistrationGate = require('./faceRegistrationGate'); // pilot SQL audit mirror (never awaited, never throws)
 // Handover §6d exact thresholds - duplicate-face rejection ("the face
 // does not already belong to another employee") and the punch-time match
 // threshold are deliberately DIFFERENT numbers for a reason: duplicate
@@ -345,6 +346,7 @@ async function registerFace({ empCode, descriptor, quality, consent, registeredB
     after: { empCode: record.empCode, registeredAt: record.registeredAt, templateCount: templates.length },
     source: registeredBy || null
   });
+  faceRegistrationGate.mirrorFaceAudit(before ? 're-registered' : 'registered', record.empCode, registeredBy, source);
   // sfaceOk (2026-12, direct instruction) - lets the client show instant
   // feedback (clearing "Re-register needed") the moment a registration
   // that sent a photo actually produced a real SFace template, without
@@ -360,6 +362,7 @@ async function removeFace(empCode, by) {
   await redis.del(PREFIX + empCode);
   await redis.srem(EMP_CODES_KEY, empCode);
   await settingsAuditLog.logSettingsAudit(AUDIT_GROUP, { action: 'removed', before: { empCode: before.empCode }, after: null, source: by || null });
+  faceRegistrationGate.mirrorFaceAudit('deleted', before.empCode, by, 'hr-console');
   return { ok: true };
 }
 

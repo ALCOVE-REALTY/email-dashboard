@@ -272,7 +272,7 @@ async function isVirtualCam(stream){try{const vt=stream.getVideoTracks()[0];let 
  return VCAM_SIGNATURES.test(label)}catch(_){return false}}
 function punchSheet(type){PPERF={t0:performance.now(),m:{}};
  type=type||todayState().next;if(!type){toast("Today's check-in and check-out are already marked");return}if(type==='OUT'&&!todayState().i){toast('Check-in first');return}
- if(!POLICY.localTest&&!isMobileUA()){toast('Please punch from your mobile phone.');return}
+ if(!POLICY.localTest&&!isMobileUA()){openM('<div style="padding:4px 2px"><h3 style="margin:0 0 8px;color:var(--navy)">Use your phone to punch</h3><div class="muted" style="margin-bottom:14px">Attendance can only be marked from your mobile phone. Please open AttendX on your phone to punch in or out.</div><button class="btn" onclick="closeM()">OK</button></div>');return}
  stopCam();Object.assign(CAM,{pos:null,type,match:null,done:false,tries:0,best:null,frames:[],sfaceFrames:[],lastCapture:0,challenge:null,frameTarget:3,attemptId:Date.now().toString(36)+Math.random().toString(36).slice(2,8),dbg:[],live:{n:0,eMax:0,eMin:9,yMin:9,yMax:-9,ok:false},gumPromise:null,noncePromise:null});
  const reg=FACES[ME];
  /* PUNCH SPEED (2026-12, direct instruction) - camera init and the first
@@ -303,7 +303,7 @@ function punchSheet(type){PPERF={t0:performance.now(),m:{}};
  <div class="row" style="justify-content:center;margin-top:12px" id="pbtns"><button class="btn" onclick="closeM()">Cancel</button></div></div></div>`);$('#mc').classList.add('mfv');pMark('sheetOpen');
  const tick=()=>{const a=$('#pclock');if(!a)return stopCam();const n=new Date();a.textContent=n.toLocaleTimeString('en-IN',{hour12:true}).toUpperCase();$('#pdate').textContent=DOWF[n.getDay()].slice(0,3)+', '+fdy(n);fvSync()};tick();CAM.clock=setInterval(tick,1000);
  getLoc();
- if(!reg){stopGum();camFail('Your face is not registered yet. Ask HR to register it in Workforce Intelligence → Attendance & Payroll → Face Registration.');fStep('fs1','bad');return}
+ if(!reg){stopGum();camFail('Your face is not registered yet, so you cannot punch. Please ask HR to register it.');fStep('fs1','bad');return}
  startCam()}
 function stopGum(){if(CAM.gumPromise){CAM.gumPromise.then(sm=>{if(sm&&sm.getTracks)sm.getTracks().forEach(t=>t.stop())}).catch(()=>{});CAM.gumPromise=null}}
 function fStep(id,st){const e=$('#'+id);if(e)e.className=st||'';if(typeof fvSync==='function')fvSync()}

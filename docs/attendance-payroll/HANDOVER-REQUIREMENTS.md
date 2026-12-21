@@ -20,7 +20,7 @@ architecture reversals, or scope/budget changes.
 - **Push/merge-to-main/deploy = Owner's own action, always.** The
   coordinating session merges feature branches into the integration branch,
   runs gates, and moves `pilot-candidate-*` tags — but never runs
-  `git push origin <tag>:main` and never touches the actual Alcove Deploy
+  `git push origin "<tag>^{commit}:refs/heads/main"` and never touches the actual Alcove Deploy
   "Deploy now" button. That is explicitly reserved for the Owner.
 - **One full gate (`node scripts/run-pre-push-checks.js`) must pass clean
   before each commit** that a human will rely on; **3 consecutive clean full

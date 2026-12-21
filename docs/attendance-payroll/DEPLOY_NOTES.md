@@ -52,6 +52,7 @@ New, added for this feature:
 - `AP_SQL_HOST`, `AP_SQL_PORT`, `AP_SQL_USER`, `AP_SQL_PASSWORD`, `AP_SQL_DATABASE` — the real MySQL connection (same `alcove_attendance` database as production will eventually use, IT confirmed no separate database is provisioned — the `pilot_ap_` prefix is what keeps pilot data isolated, not a separate database). Decision (2026-12): the app connects as Subhodeep's own existing MySQL user (IT is not provisioning a separate app-only user) — `AP_SQL_PASSWORD` lives only in the server's own environment, never logged, printed, or committed anywhere. **If this password is ever changed, Alcove Deploy's own environment must be updated to match at the same time**, or every SQL-backed request starts failing.
 - `AP_PILOT_EMPLOYEES` — **required** once `AP_PILOT_MODE=1`: comma-separated real employee codes (e.g. `E012,E034,E050`). While pilot mode is on, login (WhatsApp OTP / HR-generated one-time code) is refused for every employee NOT on this list, even though their Employee Data record is perfectly real and active (`src/attendancePayroll/employeeAuthService.js`). Leaving this unset/empty during the pilot means **no one can log in at all** — not a soft default, a hard structural gate.
 - `AP_TEST_WHATSAPP_ALLOWLIST` — optional, recommended defense-in-depth for the pilot: comma-separated phone numbers (any format). When set, a real WhatsApp OTP send only reaches numbers on this list — anyone else is silently skipped (`{ok:true, skipped:true}`, never treated as a failure). Setting this to the same pilot employees' own numbers as `AP_PILOT_EMPLOYEES` is a second, independent guard against a WhatsApp OTP ever reaching someone outside the pilot group. Unset (default): zero behavior change, every real employee's number is sent to as normal.
+- `AP_FACE_REG_ALLOWLIST` — **(pc-12+)** comma-separated emp codes allowed to have a face registered on the pilot (e.g. `AR000356`). Unset/empty = NO face registration at all on the pilot (HR/owner role is still required on top). No wildcard. Delete is never allowlist-gated. Takes effect on the next process restart/deploy.
 - `AP_ATTENDANCE_START_DATE` — optional, `YYYY-MM-DD` (e.g. `2026-12-01`), recommended for the pilot: the date real attendance tracking actually starts. Any working day BEFORE this date with no real punch shows the employee "No attendance records before `<date>`" instead of a real Absent/LOP — without it, every pre-pilot working day with no punch is a genuine Absent (correct once tracking has truly started, but noisy/wrong for the period before go-live). A malformed value is never trusted — falls back to the no-start-date behavior rather than silently misparsing a bad date. A REAL punch is never hidden by this, even if it predates the start date. See `apBridgeService.js`'s own comment (item C2, 2026-12) for the live incident this fixed.
 
 **Must NEVER be set in production — local developer testing only:**
@@ -178,14 +179,16 @@ tag, not from `a8f1f01` above** — do not deploy before this merge + retag comp
    `AP_PILOT_MODE=1`, `AP_DB_TABLE_PREFIX=pilot_ap_`, `AP_PILOT_EMPLOYEES`
    (comma-separated real employee codes — **required**, no soft default),
    `AP_TEST_WHATSAPP_ALLOWLIST` (recommended defense-in-depth), the 5
-   `AP_SQL_*` connection vars. Full description of each above under
+   `AP_SQL_*` connection vars, and (pc-12+) `AP_FACE_REG_ALLOWLIST`
+   (e.g. `AR000356`). Full description of each above under
    "Required environment variables".
 4. **Merge + deploy**: merge the approved branch/tag into `main`
    (`git merge --ff-only <tag>` when the tag is a direct `main` ancestor —
    confirm with `git merge-base main <tag>` first), then Subhodeep runs
-   `git push origin main` and clicks **"Deploy now"** in the Alcove Deploy
+   `git push origin "pilot-candidate-N^{commit}:refs/heads/main"` (N = the tag number; **never** push the bare annotated tag name - `git push origin <tag>:main` is rejected for an annotated tag, the `^{commit}` peels it to the commit it points at; confirmed live with pc-11) and clicks **"Deploy now"** in the Alcove Deploy
    dashboard (see `CLAUDE.md`'s "Deployment" section) — both are explicit,
    manual, user-only actions, never automated.
+   Post-deploy: `git fetch origin && git rev-parse origin/main` must equal `git rev-parse "pilot-candidate-N^{commit}"`, and the deploy log's `HEAD is now at <hash>` must match.
 5. **Post-deploy checks**: confirm `NODE_ENV=production`; confirm
    `AP_LOCAL_STORE` and `AP_DEBUG_PUNCH` are **not** set anywhere in
    production (both must stay off structurally, per `FACE_SECURITY.md`/
