@@ -134,14 +134,20 @@ async function main() {
       const t0 = Date.now();
       await page.goto(origin + '/attendx');
       const frame0 = await snapshot(page);
-      check('scenario 1: splash is present at the very first frame (covers initial paint)', !!(frame0 && frame0.splashPresent));
+      // ESS FIX ROUND 3 (2026-12, item 1, direct instruction): the app's own
+      // splash was REMOVED (it stacked a second "AX" screen on the OS system
+      // splash). Replaced - not just deleted - by the stronger inverse: no splash
+      // element exists at all, and the very first frame already has the sign-in
+      // card (never an empty navy hero).
+      check('scenario 1: there is no app-drawn splash element (the OS splash is the only splash)', await page.evaluate(() => !document.getElementById('axSplash')));
+      check('scenario 1: the sign-in card is already in the very first frame', await page.evaluate(() => { const c = document.querySelector('#axLoginView .card'); if (!c) return false; const r = c.getBoundingClientRect(); return r.height > 100 && r.top < window.innerHeight && parseFloat(getComputedStyle(c).opacity) > 0.4; }));
       const frames = await captureFrames(page, 1200, 50, 's1');
       await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible', timeout: 5000 });
       await page.waitForFunction(() => { const s = document.getElementById('axSplash'); return !s || s.hidden; }, { timeout: 5000 });
       const loginPaintedMs = Date.now() - t0;
       timingTable.push(['Cold launch, no session: page load -> sign-in screen fully shown', loginPaintedMs + 'ms']);
       check('scenario 1: no JS error', errors.length === 0);
-      check('scenario 1: splash eventually lifts (hidden) within the captured window', frames.some((f) => f.snap && !f.snap.splashPresent));
+      check('scenario 1: no splash is ever present in any captured frame', frames.every((f) => f.snap && !f.snap.splashPresent));
       check('scenario 1: the grey ghost bottom-nav is never exposed to the user at any captured frame', frames.every((f) => !f.snap || !f.snap.ghostExposed));
       await context.close();
     }

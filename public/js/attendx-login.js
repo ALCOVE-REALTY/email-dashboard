@@ -424,17 +424,34 @@
       el.style.opacity = ''; el.style.transform = ''; el.style.transition = '';
       el.getAnimations().forEach((a) => a.cancel());
     });
+    revealHomeIfHidden();
     home.classList.add('ready');
     updateOfflineBanner();
     broadcastInstallAvailability(); // tell the freshly-ready iframe the current install-prompt state right away (item 6)
-    // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2, items 2+3) - if
-    // the splash screen is still up (the instant-reopen-with-session
-    // path), only lift it once the iframe's own reveal has had time to
-    // settle - never mid-reveal. A genuinely fresh OTP verify (the
-    // non-instant path) also calls this, but by then the splash is
-    // already long gone (axSplash.markReady is a safe no-op once hidden -
-    // see its own definition below).
-    setTimeout(() => axSplash.markReady(), 260); // axSplash (declared below) is always initialized by the time this async callback runs
+  }
+  // ESS FIX ROUND 3 (2026-12, item 1) - the instant-reopen path (a session
+  // already exists) never shows Home until Home's real content is ready: the
+  // OS system splash (flat #06294A) -> this page's own flat #06294A first
+  // paint -> Home fades in from that same navy. No app-drawn splash in
+  // between (that was the "two AX crossfading" double splash). The fresh
+  // OTP-verify path has already shown the panel itself, so this is a no-op
+  // there.
+  let homeRevealed = false;
+  function revealHomeIfHidden() {
+    const home = $('axlHome');
+    if (!home || homeRevealed || home.classList.contains('show')) { homeRevealed = true; return; }
+    homeRevealed = true;
+    const top = $top(); if (top) top.classList.add('toHome');
+    const meta = $('axHdrMeta'); if (meta) { meta.style.opacity = '1'; meta.style.transform = 'none'; }
+    home.style.transition = 'none';
+    home.classList.add('show');
+    root.classList.remove('axl-pending');
+    void home.offsetWidth;
+    home.style.transition = '';
+    if (!reduceMotion()) {
+      const an = home.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' });
+      an.onfinish = () => { try { an.cancel(); } catch (err) { /* ignore */ } };
+    }
   }
   // AttendX Web Push PWA (2026-12, feature/push-notifications) - a tapped
   // notification's own target screen, relayed into Home's iframe once it
@@ -876,76 +893,64 @@
       return;
     }
 
-    // ESS FIX ROUND 2 debug fix (2026-12) - LIVE BUG FOUND BY THE REAL
-    // production-like frame-strip test: the home-hide sequence below used
-    // to be BLOCKED on waiting for meta's own 140ms fade (+40ms settle) to
-    // finish before even starting - 180ms during which `.home` stayed
-    // fully shown with nothing left visible inside it (iframe/ghost
-    // already hidden by this point, see their own fixes above) except its
-    // own flat background colour - a real, measured blank frame. meta's
-    // fade is purely cosmetic (a small header-corner element) and has no
-    // real reason to GATE the rest of the reverse choreography - it is now
-    // simply started alongside everything else, fading out concurrently
-    // while `.home` itself ALSO starts hiding immediately (the exact
-    // reverse ORDER - meta fades, then the hero grows back - is unchanged;
-    // only the artificial blocking wait between them is gone).
-    if (meta) meta.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'linear', fill: 'forwards' });
-    if (iframeEl) iframeEl.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(14px)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
-
-    // ESS FIX ROUND 2 debug fix (2026-12) - LIVE BUG FOUND BY A
-    // requestAnimationFrame-level diagnostic (scripts/check-attendx-ess-
-    // fix-round-2-nocapture-diag.js), after the 50ms-screenshot frame-strip
-    // suite's own single flagged frame turned out to be real, not capture
-    // noise: this used to wait an extra 40ms (setTimeout) before even
-    // starting to un-show `.home` - by then, hideHomeFrameAndReverse() had
-    // ALREADY force-hidden the iframe (instantly, via visibility), so for
-    // that whole 40ms (plus the ~17-33ms rounding up to the next real
-    // paint) `.home` was still fully covering the screen with NOTHING
-    // visible underneath - meta (outside `.home`, in the header) is always
-    // OCCLUDED by `.home`'s own full-screen z-index:5 overlay regardless of
-    // meta's own opacity, so its fade starting didn't help either. There
-    // was never a real reason for this wait - un-showing `.home` (and
-    // starting the title FLIP) now happens on the SAME tick as the fade
-    // animations above, closing the gap at its source instead of only
-    // narrowing it.
-    if (title && top) flip(title, () => top.classList.remove('toHome'), 420);
-    else if (top) top.classList.remove('toHome');
+    // ESS FIX ROUND 3 (2026-12, item 4, direct instruction) - the EXACT
+    // reverse of the OTP->Home morph, as ONE continuous timeline (T ms), every
+    // piece started on the same tick and driven by the same easing:
+    //   - the header GROWS from its Home size to the full hero (an explicit
+    //     height animation - NOT the old min-height CSS transition: removing
+    //     .toHome re-lays the brand out at once (logo + subtitle + 64px
+    //     padding), and that content alone is ~215px tall, so a min-height
+    //     transition starting at 64px made the header JUMP to ~215px on the
+    //     first frame and only then grow - the reported "small header + card
+    //     at the top, then a sudden jump to the full layout"),
+    //   - the title FLIPs from its Home-header spot to the centre of the hero,
+    //   - the ALCOVE logo + "Attendance & Leave" fade in while it grows,
+    //   - the sign-in card rises from below to meet the growing header
+    //     (glued to its bottom edge, so it never overlaps the small header
+    //     and never leaves empty space under it).
+    // Home itself is hidden at once (its iframe is already navigating to the
+    // nested sign-in page, see hideHomeFrameAndReverse()). Nothing is
+    // measured mid-flight and no frame lays out twice: the final layout is
+    // applied once, up front, and every animation only plays the difference.
+    const T = 480;
+    const EASE = 'cubic-bezier(.4,0,.2,1)'; // ease-in-out: no abrupt first-frame lurch (the forward morph's ease-out has a ~4x initial slope)
+    const animatedEls = [logo, subtitle, card, meta].filter(Boolean);
+    animatedEls.forEach((el) => el.getAnimations().forEach((an) => an.cancel()));
     if (home) {
-      // ESS FIX ROUND 2b - the panel used to slide down over .6s, with its
-      // plain grey background sweeping across the freshly-appearing
-      // sign-in card (its iframe is already hard-hidden, so the sliding
-      // panel was nothing but grey). It now hides instantly; the card is
-      // underneath, visible from the first frame.
       home.style.transition = 'none';
       home.classList.remove('show', 'ready');
       void home.offsetWidth;
       home.style.transition = '';
     }
-
-    // ESS FIX ROUND 2 (2026-12, direct instruction - the Owner's own
-    // live-phone video showed a real ~150-260ms gap here: the header
-    // growing back with nothing but empty grey space below it before the
-    // sign-in card appeared) - the sign-in card/logo/subtitle entrance
-    // used to be gated behind an extra 260ms setTimeout, run only AFTER
-    // the fade-animations above had started (not even waiting for the
-    // title FLIP to finish) - there was never a real reason for that
-    // separate wait either. The card now rises CONCURRENTLY with the
-    // header-morph reversal (same tick as the title FLIP/home-hide just
-    // above), so no frame ever shows empty space below the header.
-    // finishReturnToSignIn is timed off the title FLIP's own 420ms (the
-    // longest-running piece of this reverse sequence), a single
-    // non-chained timer - safe on its own (nothing else is scheduled
-    // relative to IT), matching this round's "no compounding timers"
-    // principle used throughout the forward sequence too.
-    if (logo) logo.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'forwards' });
-    if (subtitle) subtitle.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'linear', fill: 'forwards' });
-    if (card) {
-      card.classList.remove('axl-exit');
-      // starts partly visible (0.45), never at 0 - the very first frame
-      // after Home disappears must already show real UI, not bare grey.
-      card.animate([{ transform: 'translateY(28px)', opacity: 0.45 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
+    if (meta) meta.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'linear', fill: 'forwards' });
+    if (card) card.classList.remove('axl-exit');
+    const startH = top ? top.getBoundingClientRect().height : 0;
+    if (top) top.style.transition = 'none';
+    if (title && top) flip(title, () => top.classList.remove('toHome'), T, EASE);
+    else if (top) top.classList.remove('toHome');
+    const endH = top ? top.getBoundingClientRect().height : 0; // natural hero height (layout is final now)
+    let growAn = null;
+    if (top && endH > startH) {
+      growAn = top.animate([{ height: startH + 'px', minHeight: startH + 'px' }, { height: endH + 'px', minHeight: endH + 'px' }], { duration: T, easing: EASE });
     }
-    setTimeout(finishReturnToSignIn, 420);
+    // Brand content fades in as the header opens up (delayed so the logo does
+    // not pop in while the header is still tiny and would clip it).
+    if (logo) logo.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 300, delay: 140, easing: 'ease-out', fill: 'both' });
+    if (subtitle) subtitle.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 200, easing: 'linear', fill: 'both' });
+    if (card) {
+      // The card is in normal flow, so it already follows the growing header
+      // down. translateY starts at +60 (its -60px overlap undone: it sits
+      // just below the small header, never over it) plus a 24px rise, and
+      // eases to 0 on the same curve as the header height.
+      card.animate([{ transform: 'translateY(84px)', opacity: 0.5 }, { transform: 'translateY(0)', opacity: 1 }], { duration: T, easing: EASE, fill: 'both' });
+    }
+    setTimeout(() => {
+      if (top) top.style.transition = '';
+      animatedEls.forEach((el) => el.getAnimations().forEach((an) => { try { an.cancel(); } catch (err) { /* ignore */ } })); // end state == base style
+      if (title) title.getAnimations().forEach((an) => { try { an.cancel(); } catch (err) { /* ignore */ } });
+      if (meta) { meta.style.opacity = ''; meta.style.transform = ''; meta.style.transition = ''; } // back to its CSS base (hidden)
+      finishReturnToSignIn();
+    }, T + 40);
   }
   function finishReturnToSignIn() {
     reverseInFlight = false;
@@ -953,6 +958,7 @@
     if (window.AXDataCache) window.AXDataCache.clearForEmpCode('_device').catch(() => {});
     fetch('/api/attendx/me', { credentials: 'same-origin' }).then(async (res) => {
       if (res.ok) { goHome(); return; } // still actually signed in - a race, just re-show Home
+      clearSessionHint(); // really signed out - the next launch shows sign-in at once
       let data = {};
       try { data = await res.json(); } catch (err) { data = {}; }
       if (data.message) showErr('m', data.message);
@@ -962,6 +968,9 @@
     const home = $('axlHome');
     if (!home || reverseInFlight) return; // already reversing (pagehide + the onHomeFrameLoad fallback can both fire for the same logout) - never double-trigger
     reverseInFlight = true;
+    // (the session hint is NOT cleared here: this also runs on a plain page
+    // reload/navigation - the iframe's pagehide - which is not a logout. It is
+    // cleared in finishReturnToSignIn() only once /me confirms no session.)
     clearTimeout(homeReadyTimer);
     playReverseTransition();
   }
@@ -1016,6 +1025,8 @@
       // ready message - see homeAwaitingChoreography above) crossfades
       // straight into it with no further wait, ever.
       homeAwaitingChoreography = true;
+      homeRevealed = true; // this path shows the panel itself (playForwardTransition)
+      setSessionHint();
       const namePromise = fetch('/api/attendx/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       Promise.all([namePromise, contentReadyPromise]).then(([me]) => {
         showVerifyTick(o.tickTarget);
@@ -1044,9 +1055,12 @@
       // no login screen visible to transition FROM at all, so this jumps
       // straight to Home's own final state, no animation, no login flash.
       homeAwaitingChoreography = false;
-      home.classList.add('show');
-      const top = $top(); if (top) top.classList.add('toHome');
-      const meta = $('axHdrMeta'); if (meta) { meta.style.opacity = '1'; meta.style.transform = 'none'; }
+      homeRevealed = false;
+      // ESS FIX ROUND 3 - Home stays hidden (flat navy page) until its real
+      // content is ready, then fades in (revealHomeIfHidden). If that takes
+      // unusually long, the panel is shown anyway after this ceiling so the
+      // screen is never a bare navy page indefinitely.
+      setTimeout(() => { if (!homeRevealed) revealHomeIfHidden(); }, 2500);
       // ESS FIX ROUND 2 (2026-12) - no more ghost stand-in to pre-set here;
       // the iframe stays at its own base opacity:0 (still hidden behind
       // the still-up splash) until markHomeReady() adds `.ready` once
@@ -1083,107 +1097,47 @@
     shake($('axlCf'));
   }
 
-  // ---------------- Splash screen (2026-12, feature/ess-pwa-polish-2,
-  // items 2+3) ----------------
-  // Covers BOTH possible hand-offs - "no session -> sign-in screen" and
-  // "session exists -> straight to Home" - so NEITHER path can ever expose
-  // a transient blank/half-built frame while checkSession() (below) or
-  // Home's own content-ready signal (see markHomeReady()'s own hook just
-  // above) is still pending. ~650ms floor so the brand moment (gradient +
-  // orb + gold dot + the title's own pop-in) actually reads, per the
-  // Owner's own "~600-900ms" instruction - well under this, both the
-  // sign-in screen (static markup, always instant) and a warm-cache Home
-  // (<=500ms, see attendx-data-cache.js/check-attendx-ess-one-app-cache-ui.js)
-  // are already long ready by the time the floor is hit, so this is a
-  // deliberate minimum brand beat, never extra perceived lag on top of a
-  // real wait. 1.5s hard ceiling matches item 3's own stated bound for a
-  // genuinely cache-less Home open; past that, the splash lifts regardless
-  // (a bounded worst case, not an unbounded hang) - see this function's own
-  // markReady() doc below for what can still be visible in that rare case.
-  // ESS FIX ROUND 2 (2026-12, item 1) - onHideStart() lets reveal() (below)
-  // synchronize the real sign-in screen's own entrance (the new .axl-ready
-  // CSS state, attendx-login.css) to the EXACT tick the splash itself
-  // starts to hide/shrink - one continuous, JS-driven motion instead of
-  // the old bug (the real brand's CSS "on load" animation always finished
-  // hidden behind the still-opaque splash, so lifting it just snapped to
-  // an already-fully-settled screen with no visible connection between
-  // the two).
-  const axSplash = (function () {
-    const el = $('axSplash');
-    const icon = $('axSplashIcon');
-    if (!el) return { markReady() {}, onHideStart() {} };
-    const MIN_MS = 650;
-    const MAX_MS = 1500;
-    let minDone = false, ready = false, hidden = false, hideStartCb = null;
-    const minTimer = setTimeout(() => { minDone = true; tryReveal(false); }, MIN_MS);
-    const maxTimer = setTimeout(() => { tryReveal(true); }, MAX_MS);
-    function tryReveal(force) {
-      if (hidden) return;
-      if (!force && !(minDone && ready)) return;
-      hidden = true;
-      clearTimeout(minTimer); clearTimeout(maxTimer);
-      el.classList.add('axsplash-out');
-      if (icon && !reduceMotion()) {
-        icon.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(.55)', opacity: 0 }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
-      }
-      if (hideStartCb) { const cb = hideStartCb; hideStartCb = null; cb(); }
-      const finish = () => { el.hidden = true; };
-      el.addEventListener('transitionend', finish, { once: true });
-      setTimeout(finish, 500); // safety net if transitionend never fires (e.g. display:none ancestor)
-    }
-    // markReady(): called once whichever real destination screen is
-    // actually ready to be SEEN - reveal() for "no session" (sign-in
-    // screen, always instant - static markup) and markHomeReady() for
-    // "session exists" (only once Home's real content-ready message has
-    // arrived AND the ghost->iframe CSS crossfade has had time to finish -
-    // see markHomeReady()'s own +260ms hook - so lifting the splash never
-    // exposes the grey-square ghost mid-crossfade). If the 1.5s ceiling
-    // above forces a reveal before Home was ever actually ready, the
-    // (still mid-build, not yet crossfaded) ghost becomes visible
-    // underneath - a known, bounded edge case (see this file's own task
-    // report), never an unbounded blank/frozen splash.
-    return {
-      markReady() { ready = true; tryReveal(false); },
-      onHideStart(cb) { hideStartCb = cb; } // fires exactly once, the instant the splash itself begins to hide
-    };
-  })();
-
   // ---------------- Session check on open ----------------
   // Signed in -> straight to Home, the sign-in screen never shows.
   // Signed out by a rule (mobile changed / HR reset this device / access
   // ended) -> the sign-in screen with the server's own reason message.
   function reveal(message) {
+    // ESS FIX ROUND 3 - the sign-in screen (card included) was already in the
+    // very first paint; this only settles the session check's outcome. If it
+    // was being held back by the installed-app hint, it is shown now with a
+    // replayed entrance - never waiting on anything else.
+    const wasHeld = document.documentElement.classList.contains('axl-hint');
+    clearSessionHint();
+    if (wasHeld) root.classList.add('axl-replay');
+    document.documentElement.classList.remove('axl-hint');
     root.classList.remove('axl-pending');
     if (message) showErr('m', message);
     try { if (location.search.indexOf('reason=') !== -1) history.replaceState(null, '', location.pathname + location.search.replace(/[?&]reason=[^&]*/, '').replace(/^&/, '?')); } catch (err) { /* ignore */ }
-    // ESS FIX ROUND 2 (2026-12, item 1) - the real sign-in brand/card
-    // entrance (attendx-login.css's .axl-ready state) starts at the EXACT
-    // same moment the splash itself begins to hide/shrink - one continuous
-    // motion, never a hard cut onto an already-settled screen.
-    axSplash.onHideStart(() => { root.classList.add('axl-ready'); });
-    axSplash.markReady(); // sign-in screen's own static markup is already painted underneath - safe to lift the splash
   }
+  function setSessionHint() { try { localStorage.setItem('axl-session-hint', '1'); } catch (err) { /* ignore */ } }
+  function clearSessionHint() { try { localStorage.removeItem('axl-session-hint'); } catch (err) { /* ignore */ } }
   (async function checkSession() {
+    // Bounded: an installed-app user whose sign-in is being held back never
+    // waits longer than this on a slow/offline /me before sign-in appears.
+    const HINT_WAIT_MS = 2800;
+    let settled = false;
+    const holdTimer = document.documentElement.classList.contains('axl-hint')
+      ? setTimeout(() => { if (!settled) { document.documentElement.classList.remove('axl-hint'); root.classList.add('axl-replay'); } }, HINT_WAIT_MS)
+      : null;
     try {
       const res = await fetch('/api/attendx/me', { credentials: 'same-origin' });
+      settled = true; clearTimeout(holdTimer);
       if (res.ok) {
-        // Already signed in (e.g. reopening the app) - same SPA path as a
-        // fresh OTP verify (direct instruction, 2026-12): straight into
-        // Home's skeleton+iframe, never the old full top-level reload -
-        // this re-open path hit the exact same 12-15s/demo-placeholder bug
-        // just as often as a fresh sign-in did, since most app opens find
-        // an existing session rather than needing a fresh OTP. Built
-        // entirely BEHIND the still-visible splash (see axSplash above) -
-        // the splash only lifts once markHomeReady() says Home's real
-        // content is actually painted (or the 1.5s ceiling), so this
-        // instant-reopen path never exposes its own ghost/placeholder.
-        root.classList.remove('axl-pending');
+        // Already signed in (e.g. reopening the app) - straight into Home
+        // (SPA path, see goHome's instant branch); Home is only revealed
+        // once its real content is ready (markHomeReady -> revealHomeIfHidden).
+        setSessionHint();
         goHome({ instant: true });
         return;
       }
       let data = {};
       try { data = await res.json(); } catch (err) { data = {}; }
       reveal(data.message || null);
-    } catch (err) { reveal(null); }
+    } catch (err) { settled = true; clearTimeout(holdTimer); reveal(null); }
   })();
 })();

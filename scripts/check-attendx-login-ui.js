@@ -62,17 +62,10 @@ async function main() {
   const browser = await chromium.launch();
   const pageErrors = [];
 
-  // ESS FIX ROUND 2 (2026-12, item 1) - the sign-in screen's own brand/card
-  // entrance is now gated on the splash's own hide (see attendx-login.js's
-  // reveal()/axSplash.onHideStart() - one continuous, synchronized motion,
-  // replacing the old independent "animation:...both" that used to settle
-  // on page load regardless of the splash's own timing). Every check below
-  // that waits for "the sign-in screen" now waits for the splash to have
-  // actually hidden too, not just for `.phone` to stop being display:none -
-  // otherwise a check could measure the screen mid-entrance (card/logo
-  // still in their pre-reveal opacity:0/transform state), which is a real,
-  // user-visible intermediate frame, never the "fully shown" state these
-  // checks mean to assert against.
+  // ESS FIX ROUND 3 (2026-12) - there is no app splash any more and the card
+  // is in the very first paint (CSS entrance animation, no event gate). The
+  // splash wait below is kept as a harmless no-op guard (absent element ->
+  // resolves at once), so every check still measures the settled screen.
   async function waitForSignInSettled(page) {
     await page.waitForSelector('#axLoginView:not(.axl-pending) .phone', { state: 'visible' });
     await page.waitForFunction(() => { const s = document.getElementById('axSplash'); return !s || s.hidden; }, { timeout: 5000 });
@@ -85,7 +78,7 @@ async function main() {
     const page = await context.newPage();
     page.on('pageerror', (e) => pageErrors.push(e.message));
     const calls = { request: [], verify: [], code: [] };
-    await page.route('**/api/attendx/me', (route) => route.fulfill(o.me || json(401, { error: 'Not logged in', reason: 'none', message: null })));
+    await page.route('**/api/attendx/me', async (route) => { if (o.meDelayMs) await new Promise((r) => setTimeout(r, o.meDelayMs)); route.fulfill(o.me || json(401, { error: 'Not logged in', reason: 'none', message: null })).catch(() => {}); });
     await page.route('**/api/attendx/debug-flags', (route) => route.fulfill(json(200, { debugPunch: false })));
     // ESS PWA POLISH (2026-12, feature/ess-pwa-polish-2) - markHomeReady()
     // now waits for an explicit postMessage from Home's own document (see
@@ -390,6 +383,25 @@ async function main() {
       await waitForSignInSettled(page);
       check('760x360 landscape @normal text: Screen 1 footer + link still fully reachable', await lastVisibleChildFullyReachable(page, 'axlS1'));
       check('760x360 landscape @normal text: brand still fully contained in the top banner', await brandFullyInsideTop(page));
+      await context.close();
+    }
+
+    // ESS FIX ROUND 3 (2026-12, items 2+3) - in-gate regression locks for the
+    // two live bugs (the heavier frame-strip proof is
+    // check-attendx-ess-fix-round-3-frames.js, run by hand).
+    console.log('--- ESS round 3: card never waits on an event; bottom always reachable ---');
+    for (const vp of [{ width: 412, height: 915 }, { width: 360, height: 800 }, { width: 360, height: 640 }]) {
+      const tag = vp.width + 'x' + vp.height;
+      const { page, context } = await openPage({ viewport: vp, meDelayMs: 3500 });
+      await page.waitForTimeout(1200); // well past the old 1.5s-ceiling race window's start, /me STILL pending (3.5s)
+      const early = await page.evaluate(() => { const c = document.querySelector('#axLoginView .card'); const r = c.getBoundingClientRect(); return { top: r.top, h: r.height, op: parseFloat(getComputedStyle(c).opacity), splash: !!document.getElementById('axSplash') }; });
+      check(tag + ' round 3: with /me still pending the sign-in card is already visible (opacity 1, on screen) - never gated on an event', early.op >= 0.99 && early.h > 100 && early.top < vp.height);
+      check(tag + ' round 3: no app-drawn splash element', !early.splash);
+      await page.waitForTimeout(3000); // /me answers (401) and everything settles
+      const late = await page.evaluate(() => { const c = document.querySelector('#axLoginView .card'); const doc = document.scrollingElement; window.scrollTo(0, doc.scrollHeight); const r = c.getBoundingClientRect(); return { op: parseFloat(getComputedStyle(c).opacity), gap: window.innerHeight - r.bottom, scrollable: doc.scrollHeight > doc.clientHeight, y: window.scrollY }; });
+      check(tag + ' round 3: after /me answers the card is still fully visible', late.op >= 0.99);
+      check(tag + ' round 3: scrolled to the end, >=24px clear below the card (room for the gesture bar)', late.gap >= 24);
+      if (late.scrollable) check(tag + ' round 3: content taller than the screen -> the page really scrolls', late.y > 0);
       await context.close();
     }
 

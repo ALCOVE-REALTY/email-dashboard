@@ -26,7 +26,28 @@ body.axl-on{margin:0;overscroll-behavior:none;background:#E4E8EF;font-family:Int
 #axLoginView *{box-sizing:border-box}
 /* Shown only once the session check says "not signed in" - a signed-in
    employee goes straight to Home without ever seeing this screen. */
-#axLoginView.axl-pending .phone{display:none}
+/* ESS FIX ROUND 3 (2026-12, items 1+2) - the sign-in screen is ALWAYS part of
+   the very first paint (card included). It used to be display:none while the
+   /api/attendx/me session check was pending, then revealed through a splash
+   whose "hide start" event added .axl-ready (the only thing that made the
+   card visible) - when /me took longer than the splash's own 1.5s ceiling the
+   event had already fired with nobody listening, so .axl-ready was never
+   added and the card stayed at opacity:0 forever (live: navy hero, empty
+   body, until the app was closed and reopened). Nothing below depends on an
+   event any more: no opacity:0 start state, entrance is a plain CSS
+   animation that can only ever END visible.
+   The one thing hidden at first paint is an installed-app user who very
+   likely already has a session (localStorage hint, set by the inline <head>
+   script as html.axl-hint) - for them Home, not sign-in, is the destination,
+   so sign-in is held back (visibility only, layout intact) while the
+   session check runs. The pure-CSS animation at the end is a fail-safe:
+   whatever happens to the JS, sign-in becomes visible after 3.2s. */
+html.axl-hint #axLoginView.axl-pending .phone{visibility:hidden;animation:axl-unhide 0s linear 3.2s forwards}
+@keyframes axl-unhide{to{visibility:visible}}
+/* First-frame colour = the manifest background_color (#06294A), so the OS
+   splash hands over to this page with no colour change at all - never the
+   page-grey flash between them. */
+html.axl-hint body.axl-on{background:#06294A}
 /* Live-incident fix (2026-12) - .top/.card used to be absolute-positioned
    at fixed pixel offsets inside a .phone with a fixed (not minimum)
    height. That clips real content (the OTP screen's card, the footer
@@ -51,7 +72,7 @@ body.axl-on{margin:0;overscroll-behavior:none;background:#E4E8EF;font-family:Int
    slide-up panel, which sits translateY(100%) below .phone's own box until
    shown; without this clip, that off-screen panel adds a blank scrollable
    area below the real content instead of staying invisible. */
-#axLoginView .phone{max-width:420px;min-height:860px;margin:10px auto 30px;position:relative;overflow:hidden;overscroll-behavior:none;background:var(--bg);box-shadow:0 10px 40px rgba(15,39,71,.18)}
+#axLoginView .phone{max-width:420px;min-height:860px;margin:10px auto 30px;padding-bottom:calc(24px + max(env(safe-area-inset-bottom),16px));position:relative;overflow:hidden;overscroll-behavior:none;background:var(--bg);box-shadow:0 10px 40px rgba(15,39,71,.18)}
 /* top brand area */
 #axLoginView .top{position:relative;min-height:360px;background:linear-gradient(160deg,#06294A 0%,#0A3E6E 55%,#0B5591 100%);overflow:hidden;transition:min-height .55s cubic-bezier(.2,.8,.2,1)}
 #axLoginView .top.small{min-height:250px}
@@ -80,7 +101,7 @@ body.axl-on{margin:0;overscroll-behavior:none;background:#E4E8EF;font-family:Int
 /* margin-top:-60px recreates the old top:300px's 60px overlap with .top
    (360 tall) - see the file-level comment above .phone for why this
    replaced position:absolute. */
-#axLoginView .card{position:relative;margin:-60px 16px 0;background:#fff;border-radius:24px;padding:26px 22px 24px;box-shadow:0 16px 40px rgba(15,39,71,.12);transition:margin-top .55s cubic-bezier(.2,.8,.2,1);border:0}
+#axLoginView .card{position:relative;margin:-60px 16px 16px;background:#fff;border-radius:24px;padding:26px 22px 24px;box-shadow:0 16px 40px rgba(15,39,71,.12);transition:margin-top .55s cubic-bezier(.2,.8,.2,1);border:0}
 /* ESS FIX ROUND 2 (2026-12, item 1) - the sign-in screen's own brand/card
    entrance no longer plays automatically via CSS `animation:...both` the
    instant the page parses (which always finished BEHIND the still-opaque
@@ -92,12 +113,24 @@ body.axl-on{margin:0;overscroll-behavior:none;background:#E4E8EF;font-family:Int
    two independently-timed ones. Reduced motion (see the global override at
    the bottom of this file) still shows the final state instantly, with no
    transition at all. */
-#axLoginView .logo{opacity:0;transform:scale(.6);transition:opacity .35s ease,transform .4s cubic-bezier(.2,.8,.2,1)}
-#axLoginView .brand h1,#axLoginView .brand p{opacity:0;transition:opacity .35s ease .05s}
-#axLoginView .card{opacity:0;transform:translateY(40px);transition:opacity .4s ease .05s,transform .45s cubic-bezier(.2,.8,.2,1) .05s}
-#axLoginView.axl-ready .logo{opacity:1;transform:scale(1)}
-#axLoginView.axl-ready .brand h1,#axLoginView.axl-ready .brand p{opacity:1}
-#axLoginView.axl-ready .card{opacity:1;transform:translateY(0)}
+/* ESS FIX ROUND 3 - entrance is a plain CSS animation with NO fill-mode:
+   it can start from a still-visible "from" frame (the card is already on
+   screen, >=55% opaque, in the very first paint) and, once finished, simply
+   stops - the element's own base style (fully visible) is what remains. The
+   .axl-replay name swap restarts it when sign-in is revealed late (the
+   installed-app hint case above). */
+#axLoginView .logo{animation:axl-logo-in .45s cubic-bezier(.2,.8,.2,1)}
+#axLoginView .brand h1,#axLoginView .brand p{animation:axl-fade-in .4s ease}
+#axLoginView .card{animation:axl-card-in .5s cubic-bezier(.2,.8,.2,1)}
+#axLoginView.axl-replay .logo{animation-name:axl-logo-in2}
+#axLoginView.axl-replay .brand h1,#axLoginView.axl-replay .brand p{animation-name:axl-fade-in2}
+#axLoginView.axl-replay .card{animation-name:axl-card-in2}
+@keyframes axl-logo-in{from{transform:scale(.85);opacity:.5}}
+@keyframes axl-logo-in2{from{transform:scale(.85);opacity:.5}}
+@keyframes axl-fade-in{from{opacity:.4}}
+@keyframes axl-fade-in2{from{opacity:.4}}
+@keyframes axl-card-in{from{transform:translateY(28px);opacity:.55}}
+@keyframes axl-card-in2{from{transform:translateY(28px);opacity:.55}}
 #axLoginView .top.small~.card{margin-top:-50px}
 #axLoginView .step{transition:opacity .35s,transform .45s cubic-bezier(.2,.8,.2,1)}
 #axLoginView .step.out-left{opacity:0;transform:translateX(-40px);pointer-events:none;position:absolute;left:22px;right:22px}
@@ -269,28 +302,8 @@ body.axl-on{margin:0;overscroll-behavior:none;background:#E4E8EF;font-family:Int
   #axLoginView .home iframe,#axlTitle{transition:opacity .25s linear!important;transform:none!important}
 }
 
-/* ======================================================================
-   SPLASH SCREEN (2026-12, ESS FIX ROUND 2, item 1 - replaces the old
-   ess-pwa-polish-2 gradient+orbs+wordmark splash). background is the FLAT
-   manifest background_color (#06294A) - no gradient - because that is
-   literally what the OS-auto-generated system splash paints behind the
-   icon; #axSplashIcon is the SAME icon file the manifest points at, so
-   this screen's first painted frame is pixel-matched to the system splash
-   that preceded it, not a different-looking screen. z-index:10 sits above
-   everything else in #axLoginView (.home itself is z-index:5). The hide
-   transition (icon shrink+fade, see attendx-login.js's axSplash) is what
-   turns this into one continuous motion with the real sign-in screen's own
-   entrance, instead of two independently-timed fades. ====================== */
-#axLoginView #axSplash{
-  position:fixed;inset:0;z-index:10;overflow:hidden;
-  display:flex;align-items:center;justify-content:center;
-  background:#06294A;
-  transition:opacity .4s ease;
-}
-#axLoginView #axSplash.axsplash-out{opacity:0;pointer-events:none}
-#axLoginView #axSplash[hidden]{display:none}
-#axLoginView #axSplashIcon{width:120px;height:120px;border-radius:27px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
-
-@media (prefers-reduced-motion:reduce){
-  #axLoginView #axSplash{transition:opacity .25s linear!important}
-}
+/* ESS FIX ROUND 3 (2026-12, item 1) - the app's own splash (#axSplash) is
+   removed entirely: it was a SECOND "AX" screen stacked on the OS-generated
+   system splash (two AX crossfading). The system splash now hands straight
+   over to this page - first paint is flat #06294A (html.axl-hint above /
+   the navy hero), the manifest's own background_color. */

@@ -29,6 +29,15 @@
        decided, no other change needed here. -->
   <link rel="apple-touch-icon" href="/attendx-demo/icons/icon-180.png" />
   <link rel="icon" type="image/png" sizes="32x32" href="/attendx-demo/icons/icon-32.png" />
+  <!-- ESS FIX ROUND 3 (2026-12, items 1+2) - optimistic session hint, read
+       synchronously BEFORE first paint (a tiny inline script, no network):
+       an installed-app user who signed in before almost certainly still has
+       a session, so Home (not sign-in) is where they are headed - sign-in
+       is held back (visibility only) while attendx-login.js confirms it.
+       Anyone else (first-ever launch, signed out) never has this class, so
+       the sign-in screen - card included - is in the very first paint and
+       can never wait on any event. -->
+  <script>try{if(localStorage.getItem('axl-session-hint')==='1')document.documentElement.classList.add('axl-hint');}catch(e){}</script>
   <link rel="preload" href="/fonts/inter/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/img/alcove-logo-transparent.png" as="image" />
   <link rel="stylesheet" href="/css/attendx.css?v=2" />
@@ -53,32 +62,10 @@
 <body class="axl-on">
   <div id="axApp">
     <section id="axLoginView" class="axl-pending">
-      <!-- ESS FIX ROUND 2 (2026-12, item 1 - "double splash" fix, replaces
-           the ess-pwa-polish-2 splash markup below). The OS's own
-           auto-generated system splash (attendx-manifest.webmanifest's
-           background_color/theme_color/icon) is a FLAT background_color
-           fill with the plain app icon centered - no gradient, no orbs, no
-           wordmark. The old splash here instead showed the gradient + two
-           spinning decorative orbs + a centered "Alcove AttendX" wordmark -
-           visually a second, different-looking screen, which is exactly
-           the "system splash -> a DIFFERENT app splash -> sign-in" jolt the
-           Owner reported. This one's first frame is now pixel-matched to
-           the system splash instead (flat #06294A - the manifest's own
-           background_color, see attendx-login.css's #axSplash rule - plus
-           the SAME icon file the manifest itself points at, same size
-           class as a typical OS splash icon) so there is nothing left to
-           visually jump between the two. The hand-off onward (icon
-           shrinks+fades while the real sign-in screen's own brand/card
-           rises in, see attendx-login.js's axSplash.onHideStart()) is ONE
-           continuous, JS-synchronized motion instead of two independently
-           timed fades (the old bug: the real brand underneath always
-           finished its own on-load pop-in animation hidden behind the
-           still-opaque splash, so lifting the splash revealed an
-           already-fully-settled screen with no visible connection to what
-           had been showing a moment before). -->
-      <div id="axSplash" aria-hidden="true">
-        <img id="axSplashIcon" src="/attendx-demo/icons/icon-192.png" width="192" height="192" alt="">
-      </div>
+      <!-- ESS FIX ROUND 3 (2026-12, item 1) - the app's own splash element is
+           removed: it was a second, smaller "AX" screen stacked on the OS's
+           own system splash. The system splash now hands straight over to
+           this page (flat #06294A first paint - see attendx-login.css). -->
       <!-- LOGIN FLOW redesign (2026-12) - exact copy of
            docs/attendance-payroll/design/attendx-login-demo.html's markup,
            demo-only bits removed, real API wired in public/js/attendx-login.js. -->
