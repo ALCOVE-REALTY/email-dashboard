@@ -24,6 +24,7 @@ const faceRejectAuditService = require('./faceRejectAuditService');
 const apSqlClient = require('./sql/apSqlClient');
 const apPunchesSqlService = require('./sql/apPunchesSqlService');
 const punchTimingSummaryService = require('./punchTimingSummaryService');
+const punchAttemptAuditMirror = require('./punchAttemptAuditMirror');
 // apDailyAttendanceRecomputeService is required LAZILY (inside recordPunch,
 // at the actual call site below), NOT here at module top - it requires
 // attendanceEngine.js, which itself requires THIS file (punchService.js),
@@ -542,6 +543,8 @@ async function findSpamDuplicate(empCode, shiftDate, type, now, cachedRows) {
 
 async function logRejection(empCode, reason, extra) {
   await settingsAuditLog.logSettingsAudit(REJECTION_AUDIT_GROUP, { action: 'rejected', before: null, after: Object.assign({ empCode, reason }, extra || {}), source: empCode }).catch(() => {});
+  // Pilot-only, not awaited, allowlisted fields only - see punchAttemptAuditMirror.js.
+  punchAttemptAuditMirror.mirrorRejection(empCode, reason, extra);
 }
 
 // STRUCTURED FACE/LIVENESS AUDIT (2026-12, direct instruction, false-reject
@@ -572,6 +575,13 @@ async function auditFaceOutcome(empCode, outcome, reasonCode, { faceResult, live
     livenessMinScore: liveness ? liveness.minScore : null,
     frameQualityOk: frameQualityOk == null ? null : frameQualityOk
   }).catch(() => {});
+  punchAttemptAuditMirror.mirrorFaceOutcome(empCode, outcome, reasonCode, {
+    threshold,
+    ownDistance: faceResult && faceResult.bestDistance != null ? faceResult.bestDistance : null,
+    livenessAvgScore: liveness ? liveness.avgScore : null,
+    livenessMinScore: liveness ? liveness.minScore : null,
+    frameQualityOk: frameQualityOk == null ? null : frameQualityOk
+  });
 }
 
 // Priority order per handover §10: inside an office geofence -> approved

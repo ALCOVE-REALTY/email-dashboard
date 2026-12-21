@@ -55,8 +55,8 @@ async function main() {
   const dailyT = apSqlClient.tableName('daily_attendance');
   console.log('-'.repeat(70));
   console.log('3) ' + dailyT + ' for ' + empCode + ' (computed nightly - NOT proof of a punch):');
-  const d = await q('daily', 'SELECT COUNT(*) AS n, MAX(updated_at) AS latest_update FROM `' + dailyT + '` WHERE emp_code = :e', { e: empCode });
-  if (d) console.log('   rows: ' + d[0].n + ', latest updated_at: ' + d[0].latest_update);
+  const d = await q('daily', 'SELECT COUNT(*) AS n, MAX(computed_at) AS latest_update FROM `' + dailyT + '` WHERE emp_code = :e', { e: empCode });
+  if (d) console.log('   rows: ' + d[0].n + ', latest computed_at: ' + d[0].latest_update);
 
   const kv = apSqlClient.tableName('kv');
   const sets = apSqlClient.tableName('sets');
@@ -68,8 +68,8 @@ async function main() {
   for (const r of (kvl || [])) console.log('   ' + r.k + '  @ ' + r.updated_at);
   const kvAll = await q('kv recent', 'SELECT COUNT(*) AS n, MAX(updated_at) AS latest FROM `' + kv + '`');
   if (kvAll) console.log('   all keys: ' + kvAll[0].n + ', most recent write anywhere in KV: ' + kvAll[0].latest);
-  const setc = await q('sets count', 'SELECT COUNT(*) AS n FROM `' + sets + '`');
-  if (setc) console.log('   ' + sets + ' rows: ' + setc[0].n);
+  const setc = await q('sets count', 'SELECT set_key AS k, COUNT(*) AS n FROM `' + sets + '` GROUP BY set_key');
+  for (const r of (setc || [])) console.log('   set ' + String(r.k).slice(0, 60) + ': ' + r.n + ' member(s) (names/counts only, members not printed)');
 
   console.log('='.repeat(70));
   console.log('Done - read-only, zero writes. No credentials or KV values printed.');

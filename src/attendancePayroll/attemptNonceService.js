@@ -21,6 +21,7 @@
 // its many existing direct-call tests.
 const crypto = require('crypto');
 const apStore = require('./apStore');
+const punchAttemptAuditMirror = require('./punchAttemptAuditMirror');
 
 const PREFIX = 'ap-punch-nonce:';
 const TTL_SECONDS = 45; // FACE_SECURITY.md #4's own stated 30-60s range
@@ -37,6 +38,7 @@ async function issueNonce(empCode) {
     await redis.set(PREFIX + nonce, JSON.stringify(record));
     if (typeof redis.expire === 'function') await redis.expire(PREFIX + nonce, TTL_SECONDS);
   }
+  punchAttemptAuditMirror.mirrorNonceIssued(empCode, nonce); // pilot-only, not awaited, 8-char prefix only
   return { nonce, expiresInSeconds: TTL_SECONDS };
 }
 
@@ -44,6 +46,11 @@ async function issueNonce(empCode) {
 // a captured/replayed value can never be reused even when this specific
 // check fails for some other reason (wrong employee, already expired).
 async function consumeNonce(nonce, empCode) {
+  const ok = await consumeNonceInner(nonce, empCode);
+  punchAttemptAuditMirror.mirrorNonceConsumed(empCode, nonce, ok); // pilot-only, not awaited
+  return ok;
+}
+async function consumeNonceInner(nonce, empCode) {
   const redis = getClient();
   if (!redis || !nonce) return false;
   const raw = await redis.get(PREFIX + nonce);
