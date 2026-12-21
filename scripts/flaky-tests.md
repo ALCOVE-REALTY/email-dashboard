@@ -1172,7 +1172,7 @@ Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c, li
 ```
 
 ## check-subh-panel-ui.js
-Flaked on 2026-12-19T19:07:27.937Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-21T06:31:54.692Z - failed once, passed on a lone solo retry.
 ```
 [ok] Settings history: real top bar is visible with all 5 elements (hamburger, wordmark, refresh, SUBH button, profile photo)
 [ok] Settings history: header box positions (hamburger/profile/wordmark) are IDENTICAL to a real ☰ menu section's own topbar at 384px, never just close
@@ -1212,7 +1212,7 @@ item 8 - native pull-to-refresh preconditions on a SUBH-Settings sub-page (vs. a
 318/320 passed, 2 FAILED
 Failed checks:
  - Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS) -- got: {"isLoading":false,"disabled":true,"color":"rgba(0, 0, 0, 0)"}
- - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(178, 223, 214)"}
+ - Letter settings: "Send test to me" shows a REAL visible green success tick once the request resolves -- got: {"isSuccess":false,"bg":"rgb(49, 185, 125)"}
 ```
 
 ## check-whatsapp-poll-scheduler.js
@@ -1294,9 +1294,9 @@ Real API calls: 0 · cost $0.0000
 ```
 
 ## check-duplicate-send-incident.js
-Flaked on 2026-12-19T13:31:47.556Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-21T06:17:40.156Z - failed once, passed on a lone solo retry.
 ```
-Using a local in-memory fake Upstash store (http://127.0.0.1:49770) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
+Using a local in-memory fake Upstash store (http://127.0.0.1:64967) - no live data read or written. Pass ALLOW_LIVE=1 to use the real configured store instead.
 ======================================================================
 LIVE INCIDENT (2026-11-28) reproduction - KV down during polls: the SAME incoming message must be processed exactly once, never re-decided on a later tick just because KV writes were failing
 ======================================================================
@@ -1330,9 +1330,8 @@ Failed checks:
 ```
 
 ## check-attendance-payroll-console-write-bridge.js
-Flaked on 2026-12-19T07:04:44.729Z - failed once, passed on a lone solo retry.
+Flaked on 2026-12-21T06:24:24.397Z - failed once, passed on a lone solo retry.
 ```
-[ok] filtering by empCode=CW2 resolves the real employee name from Employee Data ("Outdoor Tester")
 [ok] filtering by action text ("removed") narrows to just the face-removal entry, never the earlier policy/office-location entries
 [ok] clearAuditFilter() resets every filter field and restores the full unfiltered feed
 ======================================================================
@@ -1368,9 +1367,10 @@ Bug-fix item D (2026-12, direct instruction) - onWriteFailure: a genuine server-
 [ok] every item-D-remainder write-wrapping catch site (pinHere/fregSave/faceDel/setPol matching+misc/setHrRole/toggleHr/addHr/dmConfirmReset) now calls onWriteFailure, and the exact expected total count of onWriteFailure call sites in the file has not silently regressed
 [ok] the deliberately-untouched READ-ONLY refresh catches (refreshRv/refreshHol/refreshSites/refreshMatchingPolicy/refreshMiscPolicy/refreshAudit, the wrapGo nav-refreshes incl. deviceMgmt/flaggedPunches/hodOverride/hods, wrapRestore, applyAuditFilter) are still bare no-ops - a failed refresh after an already-successful write must never show the misleading "Couldn't save" toast
 
-112 passed, 1 failed
+111 passed, 2 failed
 Failures:
- - addHr() creates a brand-new real section-access record via the real route once its own built-in validation passes, and the original (now-wrapped) demo function still pushes it into the real browser's own local HRUSERS afterward
+ - setHrRole() saves the real, pre-seeded non-owner HRUSERS[1] (cw.access@test.com) via the real route, resending its unchanged name/active alongside the new permission (full-triple convention)
+ - toggleHr() disables the same real record via the real route, resending its just-changed permission unchanged rather than resetting it back to the seeded default
 ```
 
 ## check-workflow-v2-phase4-ui.js
