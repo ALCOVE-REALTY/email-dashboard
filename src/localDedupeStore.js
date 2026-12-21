@@ -32,7 +32,13 @@
 const fs = require('fs');
 const path = require('path');
 
-const STORE_FILE = path.join(__dirname, '..', 'data', 'wa-local-dedupe-store.json');
+// WA_LOCAL_DEDUPE_STORE_PATH is a test-only override seam (scripts/testBootstrap.js
+// sets a unique per-process path) - without it every parallel test process shared
+// this one fixed file and one suite's _resetForTest()/write clobbered another's
+// mid-test (the recurring check-duplicate-send-incident 'survives a RESTART' flake).
+// Unset in production, so the real path is unchanged.
+const STORE_FILE = process.env.WA_LOCAL_DEDUPE_STORE_PATH
+  || path.join(__dirname, '..', 'data', 'wa-local-dedupe-store.json');
 const SAVE_DEBOUNCE_MS = 300;
 
 let store = new Map(); // key -> { value: any, expiresAt: number|null }

@@ -749,7 +749,8 @@ function findUnmatchedFilters(employees, query, names) {
 async function findOwnerEmployeeRecord() {
   const { resolveAdminEmail } = require('./hrAccountCommands');
   const ownerEmail = resolveAdminEmail();
-  const { employees } = await getEmployeeData();
+  // module.exports.* (not the bare local) so a test can stub the directory - same behaviour in production.
+  const { employees } = await module.exports.getEmployeeData();
   return employees.find((e) => e.email && e.email.toLowerCase() === ownerEmail) || null;
 }
 

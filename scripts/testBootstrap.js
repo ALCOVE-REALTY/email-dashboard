@@ -195,6 +195,15 @@ function printRealApiCostLine(opts) {
 }
 
 async function setupTestEnvironment() {
+  // Per-process on-disk dedupe store (src/localDedupeStore.js) - MUST be set
+  // first: that module reads this env var at require time. Parallel suites
+  // must never share one fixed data/ file (flaky "survives a RESTART" check).
+  if (!process.env.WA_LOCAL_DEDUPE_STORE_PATH) {
+    process.env.WA_LOCAL_DEDUPE_STORE_PATH = require('path').join(
+      require('os').tmpdir(),
+      'wa-local-dedupe-test-' + process.pid + '-' + Date.now() + '.json'
+    );
+  }
   // Robustness pass (2026-11, direct instruction) - whatsappAssistant.js's
   // confirmOrRecoverSend fires fire-and-forget from the main real-send
   // path (sendOrReportAutoReply), with REAL default delays (4s initial

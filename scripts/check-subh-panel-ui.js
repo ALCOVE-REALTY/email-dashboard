@@ -1421,8 +1421,12 @@ async function checkTopLevelSettingsSubpageFrame(page, pageLabel, viewId, baseli
   // Workflow's own "Preview a document" sheet - never a second viewer);
   // nothing is emailed or registered until the owner explicitly taps
   // "Email to me" inside that preview (see the second route below).
+  // Controlled gate (flaky fix, 2026-12): the request stays in flight until the test itself releases
+  // it - a fixed 400ms mock delay vs a 300ms sampling sleep raced under full-gate CPU contention.
+  let releaseSendTest = null;
+  const sendTestGate = new Promise((res) => { releaseSendTest = res; });
   await page.route('**/api/workforce/hr-assistant/letter-settings/send-test-letter', async (route) => {
-    await new Promise((r) => setTimeout(r, 400));
+    await sendTestGate;
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, employeeName: 'Fake Employee', employeeCode: 'FAKE1', refNo: 'ARPL/HR/BL/2026-27/TEST', filename: 'TEST-Bonus-Letter-Fake_Employee.pdf', pdfBase64: FAKE_PDF_BASE64 }) });
   });
   let emailTestLetterCalls = 0;
@@ -1458,13 +1462,15 @@ async function checkTopLevelSettingsSubpageFrame(page, pageLabel, viewId, baseli
   // flakily depending on timing, not on whether the fix actually works.
   // 300ms is comfortably past the 200ms transition and still well before
   // the mock's own 400ms delay resolves - the request is still in flight.
-  await page.waitForTimeout(300);
+  await sendTestBtn.evaluate((el) => new Promise((resolve) => { const t = () => (el.classList.contains('is-loading') ? resolve() : requestAnimationFrame(t)); t(); }));
+  await page.waitForTimeout(300); // past the 200ms color transition - the request is held open by sendTestGate, so this can never overshoot it
   const sendTestLoadingState = await sendTestBtn.evaluate((el) => ({
     isLoading: el.classList.contains('is-loading'), disabled: el.disabled, color: getComputedStyle(el).color
   }));
   check('Letter settings: "Send test to me" REALLY shows a visible loading state while in flight (disabled + its text hidden via color:transparent, not just the class present in the DOM with no matching CSS)',
     sendTestLoadingState.isLoading && sendTestLoadingState.disabled && sendTestLoadingState.color === 'rgba(0, 0, 0, 0)', 'got: ' + JSON.stringify(sendTestLoadingState));
-  await page.waitForTimeout(400); // past the mock's own delay - the request has now resolved
+  releaseSendTest();
+  await sendTestBtn.evaluate((el) => new Promise((resolve) => { const t = () => (el.classList.contains('is-success') ? resolve() : requestAnimationFrame(t)); t(); }));
   const sendTestSuccessState = await sendTestBtn.evaluate((el) => ({
     isSuccess: el.classList.contains('is-success'), bg: getComputedStyle(el).backgroundColor
   }));

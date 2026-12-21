@@ -299,6 +299,18 @@ async function checkAsync(label, fn) {
     await whatsappAssistant.resetFollowupCount(OWN_ID_UNREGISTERED_PHONE).catch(() => {});
   }
 
+  // Moved here from check-whatsapp-engine.js (2026-12, flaky fix) - real HR-sheet data checks.
+  await checkAsync('findOwnerEmployeeRecord resolves to the owner\'s OWN record (Subhodeep Kundu Chowdhury), never a different employee - even though a plain exact-match on the LOGIN email (manager.hr@alcoverealty.in) would hit Radha Biswas Bhattacharjee\'s own "Email ID- Official" column instead', async () => {
+    const owner = await employeeService.findOwnerEmployeeRecord();
+    return Boolean(owner) && owner.name === 'Subhodeep Kundu Chowdhury' && owner.email === 'subhodeep@alcoverealty.in' && owner.name !== 'Radha Biswas Bhattacharjee';
+  });
+  await checkAsync('REGRESSION GUARD: confirms the live incident\'s own root cause is still real data, not a stale assumption - a plain exact-match on the shared login email still resolves to the OTHER employee, proving findOwnerEmployeeRecord\'s own resolveAdminEmail-based approach is doing real, necessary work here', async () => {
+    const { employees } = await employeeService.getEmployeeData();
+    const byLoginEmail = employees.find((e) => e.email && e.email.toLowerCase() === 'manager.hr@alcoverealty.in');
+    return Boolean(byLoginEmail) && byLoginEmail.name !== 'Subhodeep Kundu Chowdhury';
+  });
+
+
   console.log(pass + '/' + (pass + fail) + ' passed' + (fail ? ', ' + fail + ' FAILED' : ''));
   if (failures.length) {
     console.log('Failed checks:');

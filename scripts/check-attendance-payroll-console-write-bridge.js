@@ -1241,14 +1241,20 @@ async function main() {
       await page.evaluate(() => { go('sectionaccess'); });
       await page.waitForSelector('text=HR team access', { timeout: 5000 });
       await page.evaluate(() => { setHrRole(1, 'Full access'); });
-      await page.waitForTimeout(400);
-      const record = await sectionAccessService.getAccessRecord('cw.access@test.com');
+      // Polls the real server state (flaky fix, 2026-12) instead of a fixed 400ms sleep that
+      // raced the server-first POST under full-gate CPU contention (same fix as addHr below).
+      const record = await pollUntil(async () => {
+        const r = await sectionAccessService.getAccessRecord('cw.access@test.com');
+        return r && r.permission === 'Full access' ? r : null;
+      }, REAL_SQL_TOLERANT_MS, 150);
       return record && record.permission === 'Full access' && record.name === 'CW Access Tester' && record.active === true;
     });
     await checkAsync('toggleHr() disables the same real record via the real route, resending its just-changed permission unchanged rather than resetting it back to the seeded default', async () => {
       await page.evaluate(() => { toggleHr(1); });
-      await page.waitForTimeout(400);
-      const record = await sectionAccessService.getAccessRecord('cw.access@test.com');
+      const record = await pollUntil(async () => {
+        const r = await sectionAccessService.getAccessRecord('cw.access@test.com');
+        return r && r.active === false ? r : null;
+      }, REAL_SQL_TOLERANT_MS, 150);
       return record && record.active === false && record.permission === 'Full access';
     });
     await checkAsync('addHr() creates a brand-new real section-access record via the real route once its own built-in validation passes, and the original (now-wrapped) demo function still pushes it into the real browser\'s own local HRUSERS afterward', async () => {
