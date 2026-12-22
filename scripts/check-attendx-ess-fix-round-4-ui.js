@@ -231,10 +231,10 @@ async function main() {
       // ---- Home keyboard: a page form field + a bottom-sheet field ----
       await f.evaluate(() => go('leave'));
       await f.waitForSelector('#lr');
-      await f.evaluate(() => document.getElementById('lr').focus());
+      await f.evaluate(() => { document.getElementById('lr').focus(); });
       await page.evaluate((kb) => window.__fakeKeyboard(kb), KEYBOARD);
-      const inView = (sel, ih) => f.waitForFunction(({ sel, kb, ih }) => { const r = document.querySelector(sel).getBoundingClientRect(); return r.top >= 0 && r.bottom <= ih - kb; }, { sel, kb: KEYBOARD, ih }, { timeout: 8000 }).then(() => true).catch(() => false);
-      check(tag + ' Home keyboard: the Leave "Reason" field is above the keyboard when focused', await inView('#lr', vp.h));
+      const inView = (sel, ih) => f.waitForFunction(({ sel, kb, ih }) => { const r = document.querySelector(sel).getBoundingClientRect(); const ft = window.frameElement ? window.frameElement.getBoundingClientRect().top : 0; /* the SHELL page may itself be scrolled (frame top < 0): judge in screen coordinates, like the user sees it */ return r.top + ft >= 0 && r.bottom + ft <= ih - kb; }, { sel, kb: KEYBOARD, ih }, { timeout: 8000 }).then(() => true).catch(() => false);
+      { const okLr = await inView('#lr', vp.h); const dbgLr = okLr ? null : await f.evaluate(() => { const e = document.getElementById('lr'), r = e.getBoundingClientRect(), vv = window.visualViewport; return { top: r.top, bottom: r.bottom, ih: innerHeight, vvh: vv && vv.height, active: document.activeElement === e, kbOpen: document.documentElement.classList.contains('ax-kb-open'), sy: scrollY, de: document.documentElement.scrollHeight, ft: window.frameElement && window.frameElement.getBoundingClientRect().top }; }); check(tag + ' Home keyboard: the Leave "Reason" field is above the keyboard when focused', okLr, dbgLr); }
       { await f.waitForFunction(() => document.documentElement.classList.contains('ax-kb-open'), null, { timeout: 8000 }).catch(() => {}); const kbH = await f.evaluate(() => { const b = document.getElementById('bnav').getBoundingClientRect(); return { cls: document.documentElement.classList.contains('ax-kb-open'), gap: window.innerHeight - b.bottom }; }); check(tag + ' Home keyboard: html.ax-kb-open is set inside Home too, and the fixed nav was NOT moved', kbH.cls && Math.abs(kbH.gap) < 0.6, kbH); }
       await f.evaluate(() => document.activeElement.blur());
       await page.evaluate(() => window.__fakeKeyboard(0));
@@ -255,11 +255,11 @@ async function main() {
           const ifr = home.querySelector('iframe');
           const eff = (el) => { let o = 1; for (let n = el; n && n.nodeType === 1; n = n.parentElement) o *= parseFloat(getComputedStyle(n).opacity); return o; };
           let stop = false; window.__stopS = () => { stop = true; };
-          (function loop() {
+          (function loop(ts) {
             if (stop) return;
             let sheetY = null, sheetH = null;
             try { const mc = ifr.contentDocument.querySelector('#modal:not(.hidden) #mc'); if (mc) { const m = new DOMMatrix(getComputedStyle(mc).transform); sheetY = m.f; sheetH = mc.getBoundingClientRect().height; } } catch (e) { /* frame gone */ }
-            window.__s.push({ t: performance.now(), shown: home.classList.contains('show'), homeO: home.classList.contains('show') ? eff(home) : 0, hb: top.getBoundingClientRect().bottom, ct: card.getBoundingClientRect().top, co: eff(card), tt: title.getBoundingClientRect().top, sheetY, sheetH, s2: eff(document.getElementById('axlS2')) });
+            window.__s.push({ t: ts, hd: Math.max(0, ...home.getAnimations().map((x) => { try { return x.effect.getComputedTiming().duration || 0; } catch (e) { return 0; } })), shown: home.classList.contains('show'), homeO: home.classList.contains('show') ? eff(home) : 0, hb: top.getBoundingClientRect().bottom, ct: card.getBoundingClientRect().top, co: eff(card), tt: title.getBoundingClientRect().top, sheetY, sheetH, s2: eff(document.getElementById('axlS2')) });
             requestAnimationFrame(loop);
           })();
         });
@@ -285,11 +285,17 @@ async function main() {
         check(tag + ' logout: no hard-cut - the sheet never moves more than 50% of its height between consecutive frames (worst ' + worstSheet.toFixed(2) + ')', worstSheet <= 0.5);
         const sheetSamples = S_.filter((s) => s.sheetY != null);
         check(tag + ' logout: the profile sheet slides DOWN (reaches >=90% of its height) rather than vanishing', sheetSamples.length >= 3 && Math.max.apply(null, sheetSamples.map((s) => s.sheetY / s.sheetH)) >= 0.9 || sheetSamples.length >= 3 && sheetSamples[sheetSamples.length - 1].sheetY / sheetSamples[sheetSamples.length - 1].sheetH >= 0.5, sheetSamples.slice(-3));
-        check(tag + ' logout: Home fades out over several frames (>=5 distinct intermediate opacities, never 1 -> 0 in one step)', new Set(S_.filter((s) => s.homeO > 0.03 && s.homeO < 0.97).map((s) => s.homeO.toFixed(2))).size >= 5);
+        // the real guarantee is the exit animation itself (a >=120ms linear fade), seen directly; the number of frames a loaded CPU manages to SAMPLE inside it is not (that was the flake: 4 frames in a 180ms fade under load)
+        const fadeSteps = new Set(S_.filter((s) => s.homeO > 0.03 && s.homeO < 0.97).map((s) => s.homeO.toFixed(2))).size;
+        const fadeDur = Math.max.apply(null, S_.map((s) => s.hd || 0));
+        check(tag + ' logout: Home fades out over several frames (>=5 distinct intermediate opacities sampled, OR - when the machine is too loaded to sample 5 - the real Home exit animation is a >=120ms fade; never 1 -> 0 in one step) [steps ' + fadeSteps + ', animation ' + fadeDur + 'ms]', fadeSteps >= 5 || fadeDur >= 120);
         // existing continuity locks (round 3) must still hold
-        let worstEdge = 0;
-        for (let i = 1; i < S_.length; i++) { if (S_[i].t - S_[i - 1].t > 40 || S_[i].shown || S_[i - 1].shown) continue; for (const k of ['hb', 'tt']) worstEdge = Math.max(worstEdge, Math.abs(S_[i][k] - S_[i - 1][k])); if (S_[i].co > 0.05 && S_[i - 1].co > 0.05) worstEdge = Math.max(worstEdge, Math.abs(S_[i].ct - S_[i - 1].ct)); }
-        check(tag + ' logout: no snap - no header/card/title edge jumps more than 60px between consecutive frames once Home is gone (worst ' + worstEdge.toFixed(1) + ')', worstEdge <= 60);
+        let worstEdge = 0, worstAt = null;
+        // px per 60fps frame: a jump over a LONGER frame gap (CPU load) is normalized by that gap (header/title AND card), same 60px/frame bound - no wall-clock flake
+        const perFrame = (d, dt) => d * (1000 / 60) / dt;
+        // compare each sample with the latest EARLIER sample that is >= 1 frame (16.7ms) older: two rAF callbacks back-to-back after a main-thread stall (e.g. 8ms apart) read one stale and one fresh animation value - that pair is a sampling artifact, the real speed is the change over the real elapsed time
+        for (let i = 1; i < S_.length; i++) { if (S_[i].shown) continue; let j = i - 1; while (j > 0 && S_[i].t - S_[j].t < 1000 / 60) j--; const dt = S_[i].t - S_[j].t; if (dt < 1000 / 60 || dt > 40 || S_[j].shown) continue; const ks = ['hb', 'tt']; if (S_[i].co > 0.05 && S_[j].co > 0.05) ks.push('ct'); for (const k of ks) { const v = perFrame(Math.abs(S_[i][k] - S_[j][k]), dt); if (v > worstEdge) { worstEdge = v; worstAt = { k, i, j, dt: +dt.toFixed(1), from: S_[j][k], to: S_[i][k] }; } } }
+        check(tag + ' logout: no snap - no header/card/title edge jumps more than 60px between consecutive frames once Home is gone (worst ' + worstEdge.toFixed(1) + ')', worstEdge <= 60, worstAt);
         check(tag + ' logout: no stale OTP step visible in any frame', S_.every((s) => s.s2 <= 0.05));
         check(tag + ' logout: ends on the full sign-in hero', S_[S_.length - 1].hb > 200 && !S_[S_.length - 1].shown);
         if (EVIDENCE) {

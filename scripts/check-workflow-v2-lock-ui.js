@@ -224,7 +224,8 @@ const SAVED_WORKFLOW = {
   // green-check animation) before running onSuccess, which is what
   // actually populates the form - every wait after a button that goes
   // through it in this script allows at least that long.
-  await page.waitForTimeout(950);
+  // wait for the REAL end state (form populated AND rule cards rendered), never a fixed sleep: under CPU load the 550ms hold + render can take longer
+  await page.waitForFunction(() => document.getElementById('wfSubject').value !== '' && document.querySelectorAll('#wfRules .wf-auto-rule-card').length > 0 && !!document.getElementById('wfYesBtn'), null, { timeout: 20000 }).catch(() => {});
   const afterAsk = await page.evaluate(() => ({
     subject: document.getElementById('wfSubject').value,
     body: document.getElementById('wfBody').value,
