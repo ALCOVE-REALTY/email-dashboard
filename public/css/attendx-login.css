@@ -44,6 +44,15 @@ body.axl-on{margin:0;overscroll-behavior:none;background:#E4E8EF;font-family:Int
    whatever happens to the JS, sign-in becomes visible after 3.2s. */
 html.axl-hint #axLoginView.axl-pending .phone{visibility:hidden;animation:axl-unhide 0s linear 3.2s forwards}
 @keyframes axl-unhide{to{visibility:visible}}
+/* ESS FIX ROUND 5 (item 4) - while Home fades in over a held sign-in screen,
+   the panel + Home header show but the sign-in CARD stays hidden (it used to
+   be revealed through Home's fade - a visible flash on every reopen). */
+html.axl-hint #axLoginView.axl-pending.axl-home-up .phone{visibility:visible;animation:none}
+html.axl-hint #axLoginView.axl-pending.axl-home-up .card{visibility:hidden}
+/* ESS FIX ROUND 5c - while Home fades in on a reopen, the SHELL header (title + meta chip) must not show through: Home has its OWN header, and two headers at different sizes ghost over each other. Flat navy -> Home, one header. */
+#axLoginView.axl-home-up .top,#axLoginView.axl-home-up #axHdrMeta{visibility:hidden}
+/* ESS FIX ROUND 5d - the panel's backdrop is the same flat navy as the first paint while Home's content fades in over it (never the light page colour) */
+#axLoginView.axl-home-up .home{background:#06294A}
 /* First-frame colour = the manifest background_color (#06294A), so the OS
    splash hands over to this page with no colour change at all - never the
    page-grey flash between them. */
@@ -85,8 +94,18 @@ html.axl-hint body.axl-on{background:#06294A}
    to fit this text, instead of clipping it, when it needs more room
    (large font, long string) than the reference assumed - padding-top
    gives the exact same visual offset the old top:64px/40px did. */
-#axLoginView .brand{padding-top:64px;text-align:center;color:#fff;transition:padding-top .55s cubic-bezier(.2,.8,.2,1)}
-#axLoginView .top.small .brand{padding-top:40px}
+/* ESS FIX ROUND 5 (2026-12, item 1) - real-phone report: the card's rounded
+   bottom sat on the screen edge. The HEADER (height, logo, title, subtitle)
+   is unchanged; only the white card moves UP. The brand block carries a
+   bottom padding (142px; 56px in the small/OTP state) that keeps .top at
+   exactly 360px (250px small) at the reference font size AND makes it grow
+   with the real content at a large system font, while the card's negative
+   margin (-124px / -14px) lands its top 18px under "Attendance & Leave"
+   (card top = max(236, brand bottom + 18)). The OTP step's card top is the
+   SAME pixel (the two states differ by exactly the 24px the brand shifts up),
+   so a step change never moves the card. */
+#axLoginView .brand{padding-top:64px;padding-bottom:115px;text-align:center;color:#fff;transition:padding-top .55s cubic-bezier(.2,.8,.2,1),padding-bottom .55s cubic-bezier(.2,.8,.2,1)}
+#axLoginView .top.small .brand{padding-top:40px;padding-bottom:29px}
 #axLoginView .logo{width:150px;height:80px;margin:0 auto;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 14px rgba(0,0,0,.35))}
 #axLoginView .logo img{width:100%;height:100%;object-fit:contain}
 #axLoginView .logo-ph{font-size:11px;color:#EFCC25;text-align:center;padding:6px}
@@ -101,7 +120,7 @@ html.axl-hint body.axl-on{background:#06294A}
 /* margin-top:-60px recreates the old top:300px's 60px overlap with .top
    (360 tall) - see the file-level comment above .phone for why this
    replaced position:absolute. */
-#axLoginView .card{position:relative;margin:-60px 16px 16px;background:#fff;border-radius:24px;padding:26px 22px 24px;box-shadow:0 16px 40px rgba(15,39,71,.12);transition:margin-top .55s cubic-bezier(.2,.8,.2,1);border:0}
+#axLoginView .card{position:relative;margin:-127px 16px 16px;background:#fff;border-radius:24px;padding:26px 22px 24px;box-shadow:0 16px 40px rgba(15,39,71,.12);transition:margin-top .55s cubic-bezier(.2,.8,.2,1);border:0}
 /* ESS FIX ROUND 2 (2026-12, item 1) - the sign-in screen's own brand/card
    entrance no longer plays automatically via CSS `animation:...both` the
    instant the page parses (which always finished BEHIND the still-opaque
@@ -131,7 +150,7 @@ html.axl-hint body.axl-on{background:#06294A}
 @keyframes axl-fade-in2{from{opacity:.4}}
 @keyframes axl-card-in{from{transform:translateY(28px);opacity:.55}}
 @keyframes axl-card-in2{from{transform:translateY(28px);opacity:.55}}
-#axLoginView .top.small~.card{margin-top:-50px}
+#axLoginView .top.small~.card{margin-top:-17px}
 #axLoginView .step{transition:opacity .35s,transform .45s cubic-bezier(.2,.8,.2,1)}
 #axLoginView .step.out-left{opacity:0;transform:translateX(-40px);pointer-events:none;position:absolute;left:22px;right:22px}
 #axLoginView .step.out-right{opacity:0;transform:translateX(40px);pointer-events:none;position:absolute;left:22px;right:22px}
@@ -283,7 +302,7 @@ html.axl-hint body.axl-on{background:#06294A}
    cleared, the title is already in its correct, final, non-transformed
    position (no snap). */
 #axLoginView .top.toHome{min-height:64px;padding-top:env(safe-area-inset-top);transition-duration:.48s}
-#axLoginView .top.toHome .brand{padding-top:0;display:flex;align-items:center;gap:10px;text-align:left;padding:10px 16px;min-height:44px}
+#axLoginView .top.toHome .brand{transition:padding-top .55s cubic-bezier(.2,.8,.2,1),padding-bottom 0s;padding-top:0;display:flex;align-items:center;gap:10px;text-align:left;padding:10px 16px;min-height:44px}
 #axLoginView .top.toHome .logo{display:none} /* the small Alcove mark is dropped at header size - same as Home's own real compact header, which never shows it either */
 #axLoginView .top.toHome .brand h1{margin:0;font-size:17px;line-height:1.1}
 #axLoginView .top.toHome .brand p{display:none}

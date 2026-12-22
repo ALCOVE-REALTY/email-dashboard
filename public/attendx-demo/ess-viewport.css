@@ -53,21 +53,23 @@ html.ax-kb-open .mc{max-height:calc(var(--ax-vvh,100vh) - 16px)}
 
 /* (3) Bottom navigation bar - Material 3 proportions on every ESS page (Home,
    Attendance, Leave, More) and in manager mode (same #bnav, same markup):
-   bar 80px (+ safe-area-inset-bottom), icon 24px inside a 64x32 pill that is
-   the active indicator, label 12px, centre FAB 56px, every tap target >=48px.
+   bar 60px (+ safe-area-inset-bottom), icon 22px inside a 56x28 pill that is
+   the active indicator, label 10px, centre FAB 54px, every tap target >=48px
+   (ESS FIX ROUND 5, Owner's own sizes - the round-4 80px/24/12/56 spec was
+   too large on a real phone).
    Overrides demo.css's own 10.5px-label / ~54px bar; the content's bottom
    padding is raised with it so nothing ends up under the bar. */
 @media (max-width:768px){
-  .view{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
-  .bnav{box-sizing:border-box;height:calc(80px + env(safe-area-inset-bottom));padding:12px 4px calc(16px + env(safe-area-inset-bottom));align-items:flex-start;gap:0}
-  .bnav a{box-sizing:border-box;min-width:48px;min-height:48px;gap:4px;padding-top:0;font-size:12px;line-height:16px;font-weight:500;letter-spacing:.1px;-webkit-tap-highlight-color:transparent}
-  .bnav a i{width:64px;height:32px;border-radius:16px;display:flex;align-items:center;justify-content:center;font-size:24px;line-height:24px;transition:background-color .2s ease}
-  .bnav a i svg{width:24px;height:24px}
+  .view{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+  .bnav{box-sizing:border-box;height:calc(60px + env(safe-area-inset-bottom));padding:4px 4px calc(8px + env(safe-area-inset-bottom));align-items:flex-start;gap:0}
+  .bnav a{box-sizing:border-box;min-width:48px;min-height:48px;gap:2px;padding-top:0;font-size:10px;line-height:12px;font-weight:500;letter-spacing:.1px;-webkit-tap-highlight-color:transparent}
+  .bnav a i{width:56px;height:28px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:22px;line-height:22px;transition:background-color .2s ease}
+  .bnav a i svg{width:22px;height:22px}
   .bnav a.on{font-weight:700}
   .bnav a.on i{background:rgba(0,114,188,.16)}
   .bnav a.on[data-v=dashboard] i{transform:none;-webkit-text-stroke:0}
   .bnav .bd{top:-2px;left:calc(50% + 6px)}
   .bnav .fabw{align-items:flex-start;min-height:48px}
-  .bnav .fab{width:56px;height:56px;margin-top:-22px}
-  .toast{bottom:calc(96px + env(safe-area-inset-bottom))}
+  .bnav .fab{width:54px;height:54px;margin-top:-22px}
+  .toast{bottom:calc(80px + env(safe-area-inset-bottom))}
 }

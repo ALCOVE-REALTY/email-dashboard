@@ -217,12 +217,12 @@ async function main() {
         await f.waitForFunction(() => document.querySelectorAll('#bnav a').length >= 3);
         const n = await f.evaluate(NAV);
         const lbl = tag + ' nav (' + pg + ')';
-        check(lbl + ': bar is 80px tall (+ safe-area, 0 here) and fixed at the bottom', Math.abs(n.barH - 80) < 0.6 && n.fixed && Math.abs(n.barBottomGap) < 0.6, n);
-        check(lbl + ': labels are 12px', n.labelPx.every((x) => x === 12), n.labelPx);
-        check(lbl + ': icons are 24x24', n.icons.every((i) => Math.abs(i.sw - 24) < 0.6 && Math.abs(i.sh - 24) < 0.6), n.icons);
+        check(lbl + ': bar is 60px tall (+ safe-area, 0 here) and fixed at the bottom (ESS round 5 spec)', Math.abs(n.barH - 60) < 0.6 && n.fixed && Math.abs(n.barBottomGap) < 0.6, n);
+        check(lbl + ': labels are 10px', n.labelPx.every((x) => x === 10), n.labelPx);
+        check(lbl + ': icons are 22x22', n.icons.every((i) => Math.abs(i.sw - 22) < 0.6 && Math.abs(i.sh - 22) < 0.6), n.icons);
         check(lbl + ': every tap target is >= 48x48', n.tap.every((t) => t[0] >= 47.9 && t[1] >= 47.9) && n.fab && n.fab[0] >= 47.9, n.tap);
-        check(lbl + ': centre FAB is 56x56', n.fab && Math.abs(n.fab[0] - 56) < 0.6 && Math.abs(n.fab[1] - 56) < 0.6, n.fab);
-        check(lbl + ': active item has a 64x32 pill indicator', n.pill && n.pill !== 'rgba(0, 0, 0, 0)' && n.pillBox && Math.abs(n.pillBox.w - 64) < 0.6 && Math.abs(n.pillBox.h - 32) < 0.6, { pill: n.pill, box: n.pillBox });
+        check(lbl + ': centre FAB is 54x54', n.fab && Math.abs(n.fab[0] - 54) < 0.6 && Math.abs(n.fab[1] - 54) < 0.6, n.fab);
+        check(lbl + ': active item has a 56x28 pill indicator', n.pill && n.pill !== 'rgba(0, 0, 0, 0)' && n.pillBox && Math.abs(n.pillBox.w - 56) < 0.6 && Math.abs(n.pillBox.h - 28) < 0.6, { pill: n.pill, box: n.pillBox });
         check(lbl + ': last content ends above the nav bar (nothing hidden behind it)', n.contentBottom == null || n.contentBottom <= n.barTop - 4, { contentBottom: n.contentBottom, barTop: n.barTop });
         if (EVIDENCE && vp.w === 412) { await f.evaluate(() => window.scrollTo(0, 0)); await shot(page, 'nav-' + pg + '-' + tag); }
       }

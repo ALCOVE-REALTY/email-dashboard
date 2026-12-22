@@ -443,15 +443,30 @@
     homeRevealed = true;
     const top = $top(); if (top) top.classList.add('toHome');
     const meta = $('axHdrMeta'); if (meta) { meta.style.opacity = '1'; meta.style.transform = 'none'; }
+    // ESS FIX ROUND 5b - the iframe is made opaque IN THE SAME TICK as the panel, so Home arrives as ONE
+    // fade. Before, the panel faded in first with the iframe still at opacity 0 (its own .25s transition
+    // started only on .ready): ~10 frames of navy header + EMPTY grey body, then the content.
+    const homeFr = home.querySelector('iframe');
+    if (homeFr) { homeFr.style.transition = 'none'; homeFr.style.opacity = '1'; }
     home.style.transition = 'none';
     home.classList.add('show');
-    root.classList.remove('axl-pending');
+    // ESS FIX ROUND 5 (item 4) - ROOT CAUSE of the sign-in flash on reopen with
+    // a session: axl-pending was removed HERE while html.axl-hint was still set,
+    // so the CSS rule that holds .phone hidden (needs BOTH) switched off and
+    // the sign-in card showed THROUGH Home's own 320ms fade-in (measured: 15
+    // frames). It is released only once Home is fully opaque (or at once when
+    // there is no fade).
+    root.classList.add('axl-home-up'); // Home (+ its header) become visible, the sign-in CARD stays hidden (see the CSS rule)
+    const releaseSignIn = () => { root.classList.remove('axl-pending'); root.classList.remove('axl-home-up'); };
+    if (reduceMotion()) releaseSignIn();
     void home.offsetWidth;
     home.style.transition = '';
     if (!reduceMotion()) {
-      const an = home.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' });
-      an.onfinish = () => { try { an.cancel(); } catch (err) { /* ignore */ } };
-    }
+      // ESS FIX ROUND 5d: the panel stays flat NAVY (see the CSS) and only Home's own CONTENT (the iframe) fades in over it - fading the whole light panel over the navy page gave navy -> pale/white -> navy.
+      const an = (homeFr || home).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' });
+      an.onfinish = () => { releaseSignIn(); try { an.cancel(); } catch (err) { /* ignore */ } };
+      an.oncancel = releaseSignIn;
+    } else { releaseSignIn(); }
   }
   // AttendX Web Push PWA (2026-12, feature/push-notifications) - a tapped
   // notification's own target screen, relayed into Home's iframe once it
@@ -630,7 +645,8 @@
   function attachHomeFrameUnloadWatch() {
     if (!homeFrame) return;
     try {
-      homeFrame.contentWindow.addEventListener('pagehide', hideHomeFrameAndReverse, { once: true });
+      const watched = homeFrame;
+      homeFrame.contentWindow.addEventListener('pagehide', () => { if (watched === homeFrame) hideHomeFrameAndReverse(); }, { once: true }); // a frame that is no longer THE home frame (already reversed / replaced) is ignored
     } catch (err) { /* cross-origin or already gone - onHomeFrameLoad's fallback above still covers it */ }
   }
   window.addEventListener('message', (event) => {
@@ -946,6 +962,13 @@
     // are fully hidden on the very first frame, never animated away.
     resetStepsInstantly();
     clearInterval(timer);
+    // ESS FIX ROUND 5: the OTP step's compact header (.small) must not survive
+    // the logout - the sign-in page always comes back as the FULL hero (360px),
+    // with the card at its one fixed position. Done while .toHome still wins the
+    // layout (invisible), and the card's margin transition is held off so it
+    // can never glide mid-morph.
+    if (top) top.classList.remove('small');
+    if (card) { card.style.transition = 'none'; void card.offsetWidth; }
 
     if (reduceMotion()) {
       if (home) home.classList.remove('show', 'ready');
@@ -1013,22 +1036,44 @@
       // down. translateY starts at +60 (its -60px overlap undone: it sits
       // just below the small header, never over it) plus a 24px rise, and
       // eases to 0 on the same curve as the header height.
-      card.animate([{ transform: 'translateY(84px)', opacity: 0.5 }, { transform: 'translateY(0)', opacity: 1 }], { duration: T, easing: EASE, fill: 'both' });
+      card.animate([{ transform: 'translateY(' + (Math.max(0, -(parseFloat(getComputedStyle(card).marginTop) || 0)) + 24) + 'px)', opacity: 0.5 }, { transform: 'translateY(0)', opacity: 1 }], { duration: T, easing: EASE, fill: 'both' });
     }
     setTimeout(() => {
       if (top) top.style.transition = '';
+      if (card) card.style.transition = '';
       animatedEls.forEach((el) => el.getAnimations().forEach((an) => { try { an.cancel(); } catch (err) { /* ignore */ } })); // end state == base style
       if (title) title.getAnimations().forEach((an) => { try { an.cancel(); } catch (err) { /* ignore */ } });
       if (meta) { meta.style.opacity = ''; meta.style.transform = ''; meta.style.transition = ''; } // back to its CSS base (hidden)
       finishReturnToSignIn();
     }, T + 40);
   }
+  // ESS FIX ROUND 5 (item 3) - ROOT CAUSE of the logout restart on a real phone:
+  // the reverse morph (480ms) now starts BEFORE the logout request (round 4's
+  // early exit), so on a slow network it finished first, the /me check below
+  // still saw a session and called goHome() (Home re-appeared), and the old
+  // iframe's own late pagehide/load then started a SECOND reverse. Now: the
+  // old document's logout is awaited (bounded) before /me is asked, and the old
+  // iframe is removed so its late signals can never reach this page again.
+  let loggingOutFrame = null;
+  function waitForLogoutDone(frame) {
+    return new Promise((resolve) => {
+      if (!frame) { resolve(); return; }
+      let done = false, timer = null;
+      const finish = () => { if (done) return; done = true; clearTimeout(timer); try { frame.removeEventListener('load', onLoad); } catch (err) { /* ignore */ } resolve(); };
+      const atSignIn = () => { try { const p = frame.contentWindow.location.pathname; return !!p && p.endsWith('/attendx'); } catch (err) { return true; } };
+      function onLoad() { if (atSignIn()) finish(); }
+      frame.addEventListener('load', onLoad);
+      if (atSignIn()) { finish(); return; }
+      timer = setTimeout(finish, 8000);
+    });
+  }
   function finishReturnToSignIn() {
     reverseInFlight = false;
+    const oldFrame = loggingOutFrame; loggingOutFrame = null;
     homeFrame = null;
     if (window.AXDataCache) window.AXDataCache.clearForEmpCode('_device').catch(() => {});
-    fetch('/api/attendx/me', { credentials: 'same-origin' }).then(async (res) => {
-      if (res.ok) { goHome(); return; } // still actually signed in - a race, just re-show Home
+    waitForLogoutDone(oldFrame).then(() => { if (oldFrame && oldFrame.parentNode) oldFrame.remove(); return fetch('/api/attendx/me', { credentials: 'same-origin' }); }).then(async (res) => {
+      if (res.ok) { goHome(); return; } // the logout genuinely did not happen - show Home again
       clearSessionHint(); // really signed out - the next launch shows sign-in at once
       let data = {};
       try { data = await res.json(); } catch (err) { data = {}; }
@@ -1037,7 +1082,8 @@
   }
   function returnToSignIn() {
     const home = $('axlHome');
-    if (!home || reverseInFlight) return; // already reversing (pagehide + the onHomeFrameLoad fallback can both fire for the same logout) - never double-trigger
+    if (!home || reverseInFlight) return;
+    loggingOutFrame = homeFrame; // finishReturnToSignIn waits for THIS document's logout to complete before it checks /me // already reversing (pagehide + the onHomeFrameLoad fallback can both fire for the same logout) - never double-trigger
     reverseInFlight = true;
     // (the session hint is NOT cleared here: this also runs on a plain page
     // reload/navigation - the iframe's pagehide - which is not a logout. It is
@@ -1172,13 +1218,16 @@
   // Signed in -> straight to Home, the sign-in screen never shows.
   // Signed out by a rule (mobile changed / HR reset this device / access
   // ended) -> the sign-in screen with the server's own reason message.
-  function reveal(message) {
+  function reveal(message, confirmedSignedOut) {
     // ESS FIX ROUND 3 - the sign-in screen (card included) was already in the
     // very first paint; this only settles the session check's outcome. If it
     // was being held back by the installed-app hint, it is shown now with a
     // replayed entrance - never waiting on anything else.
     const wasHeld = document.documentElement.classList.contains('axl-hint');
-    clearSessionHint();
+    // ESS FIX ROUND 5 (item 4) - the hint is dropped ONLY when the server said
+    // 'not signed in' (401/403). A slow/offline/5xx /me says nothing about the
+    // session, and wiping the hint then made the NEXT launch show sign-in.
+    if (confirmedSignedOut) clearSessionHint();
     if (wasHeld) root.classList.add('axl-replay');
     document.documentElement.classList.remove('axl-hint');
     root.classList.remove('axl-pending');
@@ -1203,12 +1252,16 @@
         // (SPA path, see goHome's instant branch); Home is only revealed
         // once its real content is ready (markHomeReady -> revealHomeIfHidden).
         setSessionHint();
+        // no hint yet (first launch after an update / cleared storage) but the
+        // session is valid: hold the card hidden from here on, so it is never
+        // visible through Home's fade-in (see revealHomeIfHidden)
+        document.documentElement.classList.add('axl-hint');
         goHome({ instant: true });
         return;
       }
       let data = {};
       try { data = await res.json(); } catch (err) { data = {}; }
-      reveal(data.message || null);
+      reveal(data.message || null, res.status === 401 || res.status === 403);
     } catch (err) { settled = true; clearTimeout(holdTimer); reveal(null); }
   })();
 })();
