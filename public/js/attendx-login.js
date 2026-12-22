@@ -207,7 +207,46 @@
   // ever unreliable on some device/browser. This is what used to let the
   // forward transition start with the keyboard still visibly covering
   // the bottom half of the freshly-revealed Home.
+  // ESS round 6 (A3, 2026-12, direct instruction) - the OLD version resolved on
+  // the FIRST visualViewport resize (the START of the keyboard closing) or
+  // after 300ms, so the Home morph began while the keyboard was still sliding
+  // down AND the page was still scroll-offset from the keyboard reveal -
+  // one frame showed the title cut ("ove AttendX") with Home overlapping
+  // below. Now: resolve only when (1) the keyboard is really closed, (2) the
+  // document has smoothly scrolled back to 0, (3) the sign-in hero's own
+  // expand-back transitions are finished - ceiling 1400ms so a device where
+  // any signal never arrives still proceeds.
   function waitForKeyboardClose(maxWaitMs) {
+    const ceiling = Math.max(maxWaitMs || 0, 1400);
+    const t0 = performance.now();
+    return new Promise((resolve) => {
+      let scrollAsked = false;
+      const rootEl = document.documentElement;
+      const kbOpen = () => {
+        if (rootEl.classList.contains('ax-kb-open')) return true;
+        const vv = window.visualViewport;
+        return vv ? (window.innerHeight - vv.height - vv.offsetTop) > 80 : false;
+      };
+      const layoutBusy = () => {
+        try {
+          return document.getAnimations().some((a) => a.playState === 'running' && a.constructor && a.constructor.name === 'CSSTransition' && a.effect && a.effect.target && a.effect.target.closest && a.effect.target.closest('#axLoginView'));
+        } catch (e) { return false; }
+      };
+      const tick = () => {
+        if (performance.now() - t0 > ceiling) { resolve(); return; }
+        if (kbOpen()) { requestAnimationFrame(tick); return; }
+        const y = window.pageYOffset || (document.scrollingElement ? document.scrollingElement.scrollTop : 0);
+        if (y > 1) {
+          if (!scrollAsked) { scrollAsked = true; try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); } }
+          requestAnimationFrame(tick); return;
+        }
+        if (layoutBusy()) { requestAnimationFrame(tick); return; }
+        resolve();
+      };
+      requestAnimationFrame(tick);
+    });
+  }
+  function waitForKeyboardCloseLegacy(maxWaitMs) {
     return new Promise((resolve) => {
       let done = false;
       const vv = window.visualViewport;
@@ -246,7 +285,7 @@
   async function verify() {
     if (code().length !== 6 || verBtn.disabled) return;
     blurActiveOtpBox(); // also covers a manual Verify-button tap, not just the 6th-digit auto-submit
-    const kbClosed = waitForKeyboardClose(300); // starts now, runs IN PARALLEL with the network call below
+    const kbClosed = waitForKeyboardClose(1400); // starts now, runs IN PARALLEL with the network call below
     busy(verBtn, 'axlVerLbl', true, 'Verifying');
     const { status, data } = await postJson('/api/attendx/auth/verify-otp', { phone: currentPhone, code: code(), deviceId });
     if (status === 200 && data.ok) {
@@ -742,6 +781,33 @@
   // then plays the visual difference back as a single transform animation -
   // the browser never sees anything BUT the final, correct layout; the
   // "old position" is purely a starting transform, never a real style.
+  // ESS round 6 (A3, 2026-12, direct instruction: "kono frame e title kata na") -
+  // ROOT CAUSE of the live "ove AttendX" frame, present on EVERY verify, not only
+  // with the keyboard: flip() above inverts the element's BOX (the h1 is a
+  // full-width block) with a NON-uniform scale, but the visible thing is the
+  // TEXT inside it. Box 412px wide -> text 130px wide in the header gives
+  // sx ~ 1.9 applied to a text that was already 214px wide: the first animated
+  // frame showed the title ~2x too big and shifted left (text from x=-141), i.e.
+  // "ove AttendX" cut at the screen edge, before gliding to the header. This
+  // variant measures the TEXT's own bounds before/after the layout change and
+  // uses ONE uniform scale about the box centre, so frame 0 looks exactly like
+  // the pre-morph title. Used for the forward title move only; the reverse
+  // (logout) morph the Owner approved stays on flip().
+  function flipText(el, applyLayoutChange, duration, easing) {
+    const textRect = () => { const g = document.createRange(); g.selectNodeContents(el); return g.getBoundingClientRect(); };
+    const tb = textRect();
+    applyLayoutChange();
+    const ta = textRect(), ba = el.getBoundingClientRect();
+    const s = tb.width / Math.max(1, ta.width);
+    const bcx = ba.left + ba.width / 2, bcy = ba.top + ba.height / 2;
+    const dx = (tb.left + tb.width / 2) - bcx - ((ta.left + ta.width / 2) - bcx) * s;
+    const dy = (tb.top + tb.height / 2) - bcy - ((ta.top + ta.height / 2) - bcy) * s;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(s - 1) < 0.001) return null;
+    return el.animate(
+      [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + s + ')' }, { transform: 'translate(0,0) scale(1)' }],
+      { duration, easing: easing || 'cubic-bezier(.2,.8,.2,1)', fill: 'both' }
+    );
+  }
   function flip(el, applyLayoutChange, duration, easing) {
     const before = el.getBoundingClientRect();
     applyLayoutChange();
@@ -867,7 +933,7 @@
           // Phase 2 (200-680ms, 480ms span): hero -> header height collapse
           // (the existing .top min-height transition, now driven at .48s via
           // the .toHome class) + the title's own FLIP move into the header.
-          if (title && top) flip(title, () => top.classList.add('toHome'), 480);
+          if (title && top) flipText(title, () => top.classList.add('toHome'), 480);
           else if (top) top.classList.add('toHome');
           // ESS FIX ROUND 2 (2026-12, direct instruction - the Owner's own
           // live-phone video + frame-strip PNGs showed this exact window

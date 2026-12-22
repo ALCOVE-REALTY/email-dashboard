@@ -164,7 +164,9 @@ async function main() {
         return a.top >= 0 && a.bottom <= bottom && b.bottom <= bottom;
       }, { sel, follow, kb: KEYBOARD, ih: vp.h }, { timeout: 8000 }).then(() => true).catch(() => false);
       check(tag + ' keyboard: mobile-number field AND the Send OTP button are both above the keyboard (reached smoothly, not left behind it)', await vis('#axlMob', '#axlSendBtn'), await page.evaluate(() => ({ mob: document.querySelector('#axlMob').getBoundingClientRect().toJSON(), btn: document.querySelector('#axlSendBtn').getBoundingClientRect().toJSON(), sy: scrollY })));
-      check(tag + ' keyboard: html.ax-kb-open set and the page reserves the keyboard height (last control stays reachable)', await page.evaluate((kb) => document.documentElement.classList.contains('ax-kb-open') && parseFloat(getComputedStyle(document.body).paddingBottom) === kb, KEYBOARD));
+      // real state, not timing: the field/button can already sit above the keyboard line (412x860) BEFORE the visualViewport resize is processed, so wait for the helper's own class + the sign-in hero collapse to finish before reading the layout
+      await page.waitForFunction(() => document.documentElement.classList.contains('ax-kb-open') && document.getAnimations().every((a) => { const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null; return !t || !isFinite(t.endTime) || a.playState === 'finished' || a.playState === 'idle'; }), null, { timeout: 8000 });
+      check(tag + ' keyboard: html.ax-kb-open set and the page reserves the keyboard height (last control stays reachable)', await page.evaluate((kb) => document.documentElement.classList.contains('ax-kb-open') && parseFloat(getComputedStyle(document.querySelector('#axLoginView .phone')).paddingBottom) >= kb + 96 && parseFloat(getComputedStyle(document.body).paddingBottom) === 0, KEYBOARD)); // ESS round 6 spec change: the reserve moved from body (dark flat block) to .phone (page colour): keyboard + the normal >=96px gesture-bar reserve, body none
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       check(tag + ' keyboard: scrolled to the end, the card bottom is still above the keyboard (page scrolls while the keyboard is open)', await page.evaluate(({ kb }) => document.querySelector('#axLoginView .card').getBoundingClientRect().bottom <= innerHeight - kb, { kb: KEYBOARD }));
       if (EVIDENCE) {
@@ -206,7 +208,8 @@ async function main() {
         const view = document.getElementById('view'); const lastEl = view && view.lastElementChild;
         return {
           barH: r.height, barBottomGap: window.innerHeight - r.bottom, fixed: getComputedStyle(bar).position === 'fixed',
-          labelPx: links.map((a) => parseFloat(getComputedStyle(a).fontSize)), icons: links.map(ic),
+          labelPx: links.map((a) => parseFloat(getComputedStyle(a).fontSize)),
+          labelLines: links.map((a) => { let n = 0; a.childNodes.forEach((c) => { if (c.nodeType === 3 && c.textContent.trim()) { const g = document.createRange(); g.selectNodeContents(c); const tops = new Set(Array.from(g.getClientRects()).map((r) => Math.round(r.top))); n = Math.max(n, tops.size); } else if (c.nodeType === 1 && c.tagName !== 'I' && c.textContent.trim()) { const g = document.createRange(); g.selectNodeContents(c); const tops = new Set(Array.from(g.getClientRects()).map((r) => Math.round(r.top))); n = Math.max(n, tops.size); } }); return n; }), icons: links.map(ic),
           tap: links.map((a) => { const b = a.getBoundingClientRect(); return [b.width, b.height]; }), fab: fr && [fr.width, fr.height],
           pill: on ? getComputedStyle(on.querySelector('i')).backgroundColor : null, pillBox: on ? ic(on) : null,
           contentBottom: lastEl ? lastEl.getBoundingClientRect().bottom : null, barTop: r.top, n: links.length
@@ -217,12 +220,13 @@ async function main() {
         await f.waitForFunction(() => document.querySelectorAll('#bnav a').length >= 3);
         const n = await f.evaluate(NAV);
         const lbl = tag + ' nav (' + pg + ')';
-        check(lbl + ': bar is 60px tall (+ safe-area, 0 here) and fixed at the bottom (ESS round 5 spec)', Math.abs(n.barH - 60) < 0.6 && n.fixed && Math.abs(n.barBottomGap) < 0.6, n);
-        check(lbl + ': labels are 10px', n.labelPx.every((x) => x === 10), n.labelPx);
-        check(lbl + ': icons are 22x22', n.icons.every((i) => Math.abs(i.sw - 22) < 0.6 && Math.abs(i.sh - 22) < 0.6), n.icons);
+        check(lbl + ': bar is 61px tall (+ safe-area, 0 here) and fixed at the bottom (ESS round 6 final spec)', Math.abs(n.barH - 61) < 0.6 && n.fixed && Math.abs(n.barBottomGap) < 0.6, n);
+        check(lbl + ': labels are 12px', n.labelPx.every((x) => x === 12), n.labelPx);
+        check(lbl + ': every label stays on ONE line (12px text is never wrapped or shrunk to fit)', n.labelLines.every((x) => x <= 1), n.labelLines);
+        check(lbl + ': icons are 23x23', n.icons.every((i) => Math.abs(i.sw - 23) < 0.6 && Math.abs(i.sh - 23) < 0.6), n.icons);
         check(lbl + ': every tap target is >= 48x48', n.tap.every((t) => t[0] >= 47.9 && t[1] >= 47.9) && n.fab && n.fab[0] >= 47.9, n.tap);
-        check(lbl + ': centre FAB is 54x54', n.fab && Math.abs(n.fab[0] - 54) < 0.6 && Math.abs(n.fab[1] - 54) < 0.6, n.fab);
-        check(lbl + ': active item has a 56x28 pill indicator', n.pill && n.pill !== 'rgba(0, 0, 0, 0)' && n.pillBox && Math.abs(n.pillBox.w - 56) < 0.6 && Math.abs(n.pillBox.h - 28) < 0.6, { pill: n.pill, box: n.pillBox });
+        check(lbl + ': centre FAB is 55x55', n.fab && Math.abs(n.fab[0] - 55) < 0.6 && Math.abs(n.fab[1] - 55) < 0.6, n.fab);
+        check(lbl + ': active item has a 58x29 pill indicator', n.pill && n.pill !== 'rgba(0, 0, 0, 0)' && n.pillBox && Math.abs(n.pillBox.w - 58) < 0.6 && Math.abs(n.pillBox.h - 29) < 0.6, { pill: n.pill, box: n.pillBox });
         check(lbl + ': last content ends above the nav bar (nothing hidden behind it)', n.contentBottom == null || n.contentBottom <= n.barTop - 4, { contentBottom: n.contentBottom, barTop: n.barTop });
         if (EVIDENCE && vp.w === 412) { await f.evaluate(() => window.scrollTo(0, 0)); await shot(page, 'nav-' + pg + '-' + tag); }
       }

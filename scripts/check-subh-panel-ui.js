@@ -1069,6 +1069,7 @@ async function checkTopLevelSettingsSubpageFrame(page, pageLabel, viewId, baseli
   // confirm that happened rather than forcing it via the Close button, so
   // this genuinely exercises the real save-then-close flow.
   await page.waitForTimeout(350);
+  await page.locator('#hrCompanyDetailSheet').waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {}); // real state (the sheet actually closing), not a fixed 350ms that a loaded machine can overrun
   check('Company details: the edit sheet closes itself after a successful Save', !(await page.locator('#hrCompanyDetailSheet').isVisible()));
 
   // PHASE 2 (2026-11), direct instruction - "Holidays" settings page:

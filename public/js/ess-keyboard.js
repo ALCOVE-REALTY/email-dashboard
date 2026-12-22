@@ -33,6 +33,9 @@
   var root = document.documentElement;
   var KB_MIN = 80;      // px of visual-viewport shrink that counts as "keyboard open"
   var MARGIN = 16;      // breathing room kept around the revealed controls
+  var COLLAPSE_MS = 620; // sign-in hero collapse (attendx-login.css) takes ~450ms - never scroll the document before it settled
+  var kbOpenedAt = 0;
+  var lateTimer = 0;
   var NON_TEXT = { checkbox: 1, radio: 1, button: 1, submit: 1, reset: 1, file: 1, range: 1, color: 1, image: 1 };
 
   function topWin() { try { return window.top && window.top.document ? window.top : window; } catch (e) { return window; } }
@@ -58,6 +61,7 @@
   function publish() {
     var s = state();
     var open = s.kb > KB_MIN && isTextField(document.activeElement);
+    if (open && !root.classList.contains('ax-kb-open')) kbOpenedAt = Date.now();
     root.classList.toggle('ax-kb-open', open);
     root.style.setProperty('--ax-kb', (open ? s.kb : 0) + 'px');
     root.style.setProperty('--ax-vvh', s.vvh + 'px');
@@ -87,6 +91,12 @@
     if (!el || !el.getBoundingClientRect || el !== document.activeElement) return;
     var s = publish();
     if (!s) return;
+    // ESS round 6 (A2): on the sign-in page the hero collapses while the keyboard is up (attendx-login.css) - the layout is still moving for ~450ms after it opens, so a scroll computed now would push the hero half off the top. Wait for it to settle, then reveal once.
+    if (el.closest && el.closest('#axLoginView') && Date.now() - kbOpenedAt < COLLAPSE_MS) {
+      clearTimeout(lateTimer);
+      lateTimer = setTimeout(function () { reveal(el, true); }, COLLAPSE_MS - (Date.now() - kbOpenedAt) + 30);
+      return;
+    }
     var r = el.getBoundingClientRect();
     var f = followerOf(el);
     var fr = f ? f.getBoundingClientRect() : null;

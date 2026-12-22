@@ -319,6 +319,8 @@ async function evalDay(empCode, ds, ctx, sessionsOverride, prefetch) {
 
   const base = shift.maxIn ? t2m(shift.maxIn) : sMin;
   const gEnd = base + (shift.graceMin || 0);
+  // Owner rule (ESS round 6, 2026-12): grace and late are mutually exclusive in what is SHOWN/COUNTED - a shift with a grace window never reports "Late" (its grace-used-up days are Half Days). Label flag only; status/payroll unchanged.
+  r.gs = Boolean(shift.graceDays);
   let lateHD = false;
   if (shift.lateAct === 'NONE') {
     r.why.push('No late rule for this shift');
@@ -594,7 +596,7 @@ async function evalRange(empCode, fromYmd, toYmd, prefetch) {
 function summ(empCode, days, policy) {
   const s = {
     total: days.length, P: 0, HD: 0, A: 0, MP: 0, WO: 0, H: 0, NA: 0, WFH: 0, L: 0,
-    late: 0, lateMin: 0, lateMarks: 0, graceUsed: 0, ot: 0, co: 0, coAdj: 0, byType: {}
+    late: 0, lateAny: 0, lateMin: 0, lateMarks: 0, graceUsed: 0, ot: 0, co: 0, coAdj: 0, byType: {}
   };
   days.forEach((d) => {
     // WFH rule FINAL (direct instruction, 2026-12) - a ½ WFH + ½ leave
@@ -606,7 +608,7 @@ function summ(empCode, days, policy) {
     } else {
       s[d.status] = (s[d.status] || 0) + 1;
     }
-    if (d.late) { s.late++; s.lateMin += d.lateMin; }
+    if (d.late) { s.lateAny++; if (!d.gs) { s.late++; s.lateMin += d.lateMin; } }
     if (d.lateMark) s.lateMarks++;
     if (d.grace) s.graceUsed++;
     s.ot += d.ot; s.co += d.co; s.coAdj += d.coAdj || 0;
@@ -626,7 +628,7 @@ function summ(empCode, days, policy) {
   s.worked = s.P + s.HD + s.MP;
   const base = s.total - s.WO - s.H;
   s.attPct = base ? Math.round(((s.P + s.HD * 0.5 + s.L + s.WFH) / base) * 100) : 100;
-  s.punct = s.worked ? Math.round(((s.worked - s.late) / s.worked) * 100) : 100;
+  s.punct = s.worked ? Math.round(((s.worked - s.lateAny) / s.worked) * 100) : 100;
   return s;
 }
 

@@ -921,7 +921,7 @@ function getDaysRaw(empId,ck){
  const c=cyc(ck),e=emp(empId),R=rngF(e.seed*1000+c.i),out=[];const ctx={graceUsed:0,graceAttempts:0};
  for(let d=new Date(c.start);d<=c.end;d=addD(d,1)){
   const ds=ymd(d),dw=d.getDay(),sh=shiftOf(d,empId);const re=R(),rs=R();
-  const o={date:ds,dow:dw,shift:sh.code,grp:sh.grp,status:'P',inM:null,outM:null,hrs:0,late:false,lateMin:0,early:false,earlyMin:0,ot:0,co:0,coWhy:'',grace:false,lateMark:false,ses:[],reqOut:null,halfOut:null,graceAttempts:0,veryLate:false,impossibleFullDay:false,forcedHalfDay:false,why:[],note:'',lt:null,lses:null,src:'Face',geo:Math.round(10+re*90),coAdj:0};
+  const o={date:ds,dow:dw,shift:sh.code,grp:sh.grp,gs:!!sh.graceDays,status:'P',inM:null,outM:null,hrs:0,late:false,lateMin:0,early:false,earlyMin:0,ot:0,co:0,coWhy:'',grace:false,lateMark:false,ses:[],reqOut:null,halfOut:null,graceAttempts:0,veryLate:false,impossibleFullDay:false,forcedHalfDay:false,why:[],note:'',lt:null,lses:null,src:'Face',geo:Math.round(10+re*90),coAdj:0};
   const lv=leaveOn(empId,ds),wf=wfhOn(empId,ds);
   const real=PUNCHES.some(p=>p.emp===empId&&sdOf(p)===ds);
   if(lv&&lv.ses==='full'&&!sh.off){o.status='L';o.lt=lv.type;o.note=LT[lv.type].name;o.why=[`Approved ${LT[lv.type].name} — On Leave (${lv.type}), excluded from LOP`];out.push(o);continue}
@@ -977,9 +977,9 @@ function coLedger(empId){const cr=[];
  return {cr,use,avail,lapsed,pendAp,earned,usedLeave:use.filter(u=>u.kind==='leave').reduce((a,u)=>a+u.got,0),usedAdj:use.filter(u=>u.kind==='adj').reduce((a,u)=>a+u.got,0),reserved:use.filter(u=>u.kind==='pending').reduce((a,u)=>a+u.got,0)}}
 function getDays(empId,ck){const days=getDaysRaw(empId,ck);if(days.some(d=>rv(d.date).GRP[d.grp].coAutoAdj)){const L=coLedger(empId);days.forEach(d=>{const u=L.use.find(x=>x.kind==='adj'&&x.ds===d.date);if(u&&u.got){d.coAdj=u.got;d.note='Absent adjusted with Comp-off';d.why=[...d.why,`Payroll auto-adjusted ${u.got} approved Comp-off against this absent day`]}})}return days}
 function summ(days){
- const s={total:days.length,WFH:0,P:0,HD:0,A:0,MP:0,L:0,LWP:0,WO:0,H:0,F:0,IN:0,NR:0,TR:0,late:0,lateMin:0,early:0,earlyMin:0,ot:0,co:0,graceUsed:0,lateMarks:0,coAdj:0,inSum:0,inN:0,hSum:0,hN:0,byType:{}};
+ const s={total:days.length,WFH:0,P:0,HD:0,A:0,MP:0,L:0,LWP:0,WO:0,H:0,F:0,IN:0,NR:0,TR:0,late:0,lateAny:0,lateMin:0,early:0,earlyMin:0,ot:0,co:0,graceUsed:0,lateMarks:0,coAdj:0,inSum:0,inN:0,hSum:0,hN:0,byType:{}};
  days.forEach(d=>{if(d.split){Object.entries(d.split).forEach(([k,v])=>s[k]=(s[k]||0)+v);if(d.split.L)s.byType[d.lt]=(s.byType[d.lt]||0)+d.split.L}else{s[d.status]=(s[d.status]||0)+1;if(d.status==='L')s.byType[d.lt]=(s.byType[d.lt]||0)+1}
-  if(d.late&&['P','HD','IN','WFH'].includes(d.status)){s.late++;s.lateMin+=d.lateMin}
+  if(d.late&&['P','HD','IN','WFH'].includes(d.status)){s.lateAny++;if(!d.gs){s.late++;s.lateMin+=d.lateMin}}
   if(d.lateMark&&['P','HD','IN','WFH'].includes(d.status))s.lateMarks++;
   if(d.grace)s.graceUsed++;
   if(d.inM!=null&&!['WO','H'].includes(d.status)&&['P','HD','IN','MP','WFH'].includes(d.status)){s.inSum+=d.inM;s.inN++}
@@ -991,7 +991,7 @@ function summ(days){
  s.payable=s.total-s.lop;
  s.worked=s.P+s.HD+s.IN+s.MP+s.WFH;
  s.avgIn=s.inN?s.inSum/s.inN:null;s.avgH=s.hN?s.hSum/s.hN:0;
- s.punct=s.worked?Math.round((s.worked-s.late)/s.worked*100):100;
+ s.punct=s.worked?Math.round((s.worked-s.lateAny)/s.worked*100):100;
  const base=s.total-s.WO-s.H-s.F-s.NR;s.attPct=base?Math.round((s.P+s.HD*0.5+s.L+s.IN+s.WFH)/base*100):100;
  return s}
 const CODE=d=>d.status==='L'?d.lt:d.coAdj?'CO adj':d.status==='MP'?'PX':d.status;
@@ -1090,7 +1090,7 @@ function donut(segs,center,sub){const tot=segs.reduce((a,b)=>a+b.v,0)||1;let a0=
 const SC={P:'var(--ok)',L:'var(--info)',A:'var(--bad)',LWP:'#b8336a',HD:'var(--warn)',MP:'var(--pur)',WFH:'#0e7c66',WO:'#c3cad5',H:'var(--gold)',F:'#e6e9ee',IN:'var(--teal)',NR:'#9aa3b2'};
 const SN={P:'Present',L:'Paid Leave',A:'Absent',LWP:'LWP',HD:'Half Day',MP:'Single Punch (PX)',WFH:'Work From Home',WO:'Weekly Off',H:'Holiday',F:'Upcoming',IN:'In Office',NR:'No attendance records'};
 const stChip=s=>{const m={P:'ok',L:'info',A:'bad',LWP:'bad',HD:'warn',MP:'pur',WFH:'ok',WO:'grey',H:'warn',F:'grey',IN:'teal',NR:'grey'};return `<span class="c ${m[s]}">${SN[s]}</span>`};
-const legend=()=>`<div class="legend">${['P','WFH','L','HD','A','MP','WO','H','IN','F'].map(k=>`<span><i class="s-${k}" style="background:${k==='F'?'#fafbfd':''}"></i>${SN[k]}</span>`).join('')}<span><span class="late-dot"></span>Late (HD / late mark)</span><span><span class="early-dot"></span>Grace used</span><span><b style="color:var(--pur)">+CO</b> Comp-off earned</span></div>`;
+const legend=()=>`<div class="legend">${['P','WFH','L','HD','A','MP','WO','H','IN','F'].map(k=>`<span><i class="s-${k}" style="background:${k==='F'?'#fafbfd':''}"></i>${SN[k]}</span>`).join('')}<span><span class="late-dot"></span>Late / Half day after grace</span><span><span class="early-dot"></span>Grace used</span><span><b style="color:var(--pur)">+CO</b> Comp-off earned</span></div>`;
 function calendar(days,onclick){const first=pd(days[0].date).getDay();let h='<div class="cal">'+DOW.map(d=>`<div class="dh">${d}</div>`).join('');
  for(let i=0;i<first;i++)h+='<div class="cell blank"></div>';
  days.forEach((d,ix)=>{const dt=pd(d.date);h+=`<div class="cell s-${d.status}" onclick="${onclick}('${d.date}')"><div class="dn">${dt.getDate()}</div><div class="st">${d.coAdj?'CO':CODE(d)}</div><div class="mo">${MON[dt.getMonth()]}</div><div class="tm">${d.late?'<span class="late-dot"></span>':''}${d.grace?'<span class="early-dot"></span>':''}${d.co?'<b style="color:var(--pur)">+'+d.co+'CO </b>':''}${d.inM!=null?m2t(d.inM)+(d.outM!=null?' – '+m2t(d.outM):''):(d.status==='H'?d.note:'')}${d.hrs?'<br>'+hm(d.hrs):''}</div></div>`});
@@ -1111,7 +1111,7 @@ function dayModal(empId,ds){const d=getDays(empId,cycleOf(ds)).find(x=>x.date===
  <span>Rule</span><b style="font-weight:500">${rule}</b>
  <span>Punches</span><b>${d.ses&&d.ses.length?d.ses.map(x=>m2t(x.i)+' → '+(x.o==null?'<span class="c pur">OUT missing</span>':m2t(x.o))).join('<br>'):'—'}</b>
  <span>Working hours</span><b>${d.hrs?hm(d.hrs):'—'}${d.reqOut!=null&&!sh.off&&d.status!=='L'?' <span class="muted" style="font-weight:500">· full day needed OUT ≥ '+m2t(d.reqOut)+'</span>':''}</b>
- ${d.late||d.grace?`<span>Late</span><b>${d.grace?'<span class="c warn">Grace occasion</span>':d.lateMark?'<span class="c bad">Late mark</span> '+d.lateMin+' min':'<span class="c bad">Late IN → Half day</span>'}</b>`:''}
+ ${d.late||d.grace?`<span>${d.gs?'Grace':'Late'}</span><b>${d.grace?'<span class="c warn">Grace occasion</span>':d.lateMark?'<span class="c bad">Late mark</span> '+d.lateMin+' min':d.gs?'<span class="c bad">Half Day (grace used up)</span>':'<span class="c bad">Late IN → Half day</span>'}</b>`:''}
  ${d.ot||d.co?`<span>OT / Comp-off</span><b>${d.ot?'OT '+hm(d.ot)+' · ':''}${d.co?'<span class="c pur">+'+d.co+' Comp-off earned</span>':'no Comp-off'}</b>`:''}
  <span>Source</span><b>${d.inM!=null?d.src+' · '+d.geo+' m from site pin':'—'}</b></div>
  ${d.why&&d.why.length?`<div class="note mt"><b>How this day was calculated</b><ul style="margin:6px 0 0 16px;padding:0">${d.why.map(w=>`<li>${w}</li>`).join('')}</ul></div>`:''}
@@ -1230,7 +1230,7 @@ function mDash(){const e=emp(ME),days=getDays(ME),s=summ(days),b=balances(ME);
 function dayRow(d,actions){const col=SC[d.status];const dt=pd(d.date);
  return `<div class="dayc" onclick="dayME('${d.date}')"><div class="db" style="background:${col}1f;color:${col};background:color-mix(in srgb,${col} 14%,#fff)"><b>${dt.getDate()}</b><span>${DOW[d.dow]}</span></div>
  <div class="mid"><div><b>${m2t(d.inM)}</b> → <b>${d.status==='MP'?'<span style="color:var(--pur)">missing</span>':m2t(d.outM)}</b> <span class="muted">· ${d.shift}${d.hrs?' · '+hm(d.hrs):''}</span></div>
- <div class="muted" style="font-size:11.5px">${d.grace?'<span class="early-dot"></span>Grace ':''}${d.late?'<span class="late-dot"></span>'+(d.lateMark?'Late mark ':'Late → HD ')+d.lateMin+'m ':''}${d.co?'<span style="color:var(--pur);font-weight:700">+'+d.co+' CO</span> ':''}${d.status==='H'||d.status==='L'||d.coAdj||d.lt?d.note:d.late?'':SN[d.status]}</div>
+ <div class="muted" style="font-size:11.5px">${d.grace?'<span class="early-dot"></span>Grace ':''}${d.late?'<span class="late-dot"></span>'+(d.lateMark?'Late mark ':d.gs?'Half Day (grace used up) ':'Late → HD ')+d.lateMin+'m ':''}${d.co?'<span style="color:var(--pur);font-weight:700">+'+d.co+' CO</span> ':''}${d.status==='H'||d.status==='L'||d.coAdj||d.lt?d.note:d.late?'':SN[d.status]}</div>
  ${actions&&actionsFor(d).length?`<div class="row" style="margin-top:6px" onclick="event.stopPropagation()">${actBtns(d)}</div>`:''}</div><div class="code" style="color:${col}">${CODE(d)}</div></div>`}
 function applySheet(){const nx=todayState().next;const it=[...(nx?[['🙂',(nx==='IN'?'Check-in':'Check-out')+' (face match + GPS)',`punchSheet('${nx}')`,'Current time & location auto-captured']]:[]),['✈','Leave Application',"reqGo('leave')",'Normal / Special · full or half day'],['🏠','Work From Home',"reqGo('wfh')",'Full / half day · live-photo punch still required'],['🧭','Outdoor Access',"odrForm()",'Request HR to enable outdoor-duty attendance']];
  openM(`<h3 style="margin:0 0 6px;color:var(--navy)">Punch / Apply</h3><div class="sheetlist">${it.map(x=>`<a onclick="closeM();${x[2]}"><i>${x[0]}</i><div>${x[1]}<small>${x[3]}</small></div></a>`).join('')}</div>`)}
@@ -1376,7 +1376,8 @@ function insights(days,s,e){const out=[];const I=(ic,bg,col,t,d,onclick)=>`<div 
  // gets this TOO whenever it actually went late beyond its own grace
  // window, not just the grace-used count. Clickable -> a sheet of which
  // dates were late (date, check-in time, minutes late).
- if(w.lateAct==='HD'&&s.late)out.push(I('⏰','var(--badl)','var(--bad)',`Late ${s.late} this cycle`,`IN after ${m2t(t2m(base)+(w.graceMin||0))} is a Half Day.${most} Tap for dates.`,'lateDaysSheet()'));
+ // Owner rule (ESS round 6): a shift WITH grace never shows a Late card - its grace-used-up days are Half Days (counted in Half day, shown on the Grace card above).
+ if(w.lateAct==='HD'&&!w.graceDays&&s.late)out.push(I('⏰','var(--badl)','var(--bad)',`Late ${s.late} this cycle`,`IN after ${m2t(t2m(base)+(w.graceMin||0))} is a Half Day.${most} Tap for dates.`,'lateDaysSheet()'));
  if(w.lateAct==='MARK'){const n=s.latePer||w.G.latePer;out.push(I('⏰','var(--badl)','var(--bad)',`${s.lateMarks} late mark(s)${n?' → '+s.lateDed+' day(s) Absent':''}`,`${n?(n-s.lateMarks%n)+' more late mark(s) adds 1 more Absent day. ':''}IN by ${m2t(w.lateAfter)} to avoid a mark.${most}`))}
  if(s.avgIn!=null&&w.maxIn){const buf=w.lateAfter-s.avgIn;out.push(I('🕘','var(--infol)','var(--info)',`Average in-time ${m2t(s.avgIn)}`,buf>0?`Flexi IN window closes at ${m2t(w.lateAfter)} — your average leaves ~${Math.round(buf)} min buffer. Remember OUT = IN + ${w.req}h.`:`Average is after ${m2t(w.lateAfter)} — those days become Half Day.`))}
  // LOP card removed entirely (direct instruction, 2026-12).
@@ -1393,7 +1394,7 @@ function insights(days,s,e){const out=[];const I=(ic,bg,col,t,d,onclick)=>`<div 
 function graceLateSheetRows(filterFn){const w=wkShift(ME),base=t2m(w.maxIn||w.s);return getDays(ME).filter(filterFn).map(d=>({date:d.date,inM:d.inM,mins:Math.max(0,Math.round((d.inM||0)-base))}))}
 function graceLateSheetHtml(title,rows,unit){return `<h3 style="margin:0 0 4px;color:var(--navy)">${title}</h3><div class="sub">Date, check-in time and ${unit} minutes</div>${rows.length?rows.map(r=>`<div class="dayc"><div class="mid"><b>${fdy(r.date)}</b><div class="muted" style="font-size:12px">IN ${m2t(r.inM)} · ${r.mins} min ${unit}</div></div></div>`).join(''):`<div class="muted">No ${unit} days this cycle</div>`}`}
 function graceUsedSheet(){openM(graceLateSheetHtml('Grace used this cycle',graceLateSheetRows(d=>d.grace),'grace'))}
-function lateDaysSheet(){openM(graceLateSheetHtml('Late this cycle',graceLateSheetRows(d=>d.late&&!d.lateMark),'late'))}
+function lateDaysSheet(){openM(graceLateSheetHtml('Late this cycle',graceLateSheetRows(d=>d.late&&!d.lateMark&&!d.gs),'late'))}
 
 V.attendance=()=>{const days=getDays(ME),s=summ(days);const rows=days.filter(d=>S.attF==='all'||(S.attF==='late'&&(d.late||d.grace))||(S.attF==='exc'&&['MP','A','HD'].includes(d.status))||(S.attF==='ot'&&(d.ot||d.co)));
  const segF=`<div class="seg">${[['all','All'],['late','Late'],['exc','Exceptions'],['ot','OT / CO']].map(f=>`<button class="${S.attF===f[0]?'on':''}" onclick="S.attF='${f[0]}';render()">${f[1]}</button>`).join('')}</div>`;
@@ -1404,7 +1405,7 @@ V.attendance=()=>{const days=getDays(ME),s=summ(days);const rows=days.filter(d=>
  <div class="grid g2"><div class="card"><div class="hd"><div><h3>Cycle calendar</h3><div class="sub">${cyc().label}</div></div><button class="btn sm" onclick="go('card')">Attendance card (PDF)</button></div>${calendar(days,'dayME')}</div>
  <div class="card"><div class="hd"><div><h3>Attendance report</h3><div class="sub">Every row has its own action menu</div></div><div class="seg">${[['all','All'],['late','Late'],['exc','Exceptions'],['ot','OT / CO']].map(f=>`<button class="${S.attF===f[0]?'on':''}" onclick="S.attF='${f[0]}';render()">${f[1]}</button>`).join('')}</div></div>
  <div class="tw" style="max-height:560px;overflow:auto"><table><thead><tr><th>Date</th><th>Shift</th><th>In</th><th>Out</th><th>Status</th><th class="n">Late</th><th class="n">Hrs</th><th class="n">OT</th><th class="n">CO</th><th>Action</th></tr></thead><tbody>
- ${rows.map(d=>`<tr><td>${DOW[d.dow]}, ${fd(d.date)}</td><td class="muted">${d.shift}</td><td>${m2t(d.inM)}</td><td>${d.status==='MP'?'<span class="c pur">—</span>':m2t(d.outM)}</td><td><b style="color:${SC[d.status]}">${CODE(d)}</b>${d.lt&&d.status!=='L'?' <span class="c info" title="'+d.note+'">½ '+d.lt+'</span>':''}</td><td class="n" style="color:${d.late?'var(--bad)':''}">${d.grace?'<span class="c warn">grace</span>':d.late?(d.lateMark?'mark ':'HD ')+d.lateMin+'m':'—'}</td><td class="n">${d.hrs?r1(d.hrs):'—'}</td><td class="n">${d.ot?r1(d.ot):'—'}</td><td class="n" style="color:var(--pur)">${d.co?'+'+d.co:'—'}</td><td>${actBtns(d)||'<span class="muted">—</span>'}</td></tr>`).join('')||'<tr><td colspan="10" class="muted">No records</td></tr>'}</tbody></table></div></div></div>`};
+ ${rows.map(d=>`<tr><td>${DOW[d.dow]}, ${fd(d.date)}</td><td class="muted">${d.shift}</td><td>${m2t(d.inM)}</td><td>${d.status==='MP'?'<span class="c pur">—</span>':m2t(d.outM)}</td><td><b style="color:${SC[d.status]}">${CODE(d)}</b>${d.lt&&d.status!=='L'?' <span class="c info" title="'+d.note+'">½ '+d.lt+'</span>':''}</td><td class="n" style="color:${d.late?'var(--bad)':''}">${d.grace?'<span class="c warn">grace</span>':d.late?(d.lateMark?'mark ':d.gs?'HD (grace used up) ':'HD ')+d.lateMin+'m':'—'}</td><td class="n">${d.hrs?r1(d.hrs):'—'}</td><td class="n">${d.ot?r1(d.ot):'—'}</td><td class="n" style="color:var(--pur)">${d.co?'+'+d.co:'—'}</td><td>${actBtns(d)||'<span class="muted">—</span>'}</td></tr>`).join('')||'<tr><td colspan="10" class="muted">No records</td></tr>'}</tbody></table></div></div></div>`};
 
 V.card=()=>{const id=S.role==='emp'?ME:S.cardEmp;const e=emp(id),days=getDays(id),s=summ(days),c=cyc();const pool=S.role==='emp'?[e]:EMPS;
  return `<div class="row noprint mb" style="justify-content:space-between">${S.role!=='emp'?`<select class="inp" style="width:auto" onchange="S.cardEmp=this.value;render()">${pool.map(x=>`<option value="${x.id}" ${x.id===id?'selected':''}>${x.name} (${x.id})</option>`).join('')}</select>`:'<span></span>'}<div class="row"><button class="btn" onclick="exportCard('${id}')">CSV</button><button class="btn p" onclick="window.print()">PDF Export</button></div></div>
@@ -1496,7 +1497,7 @@ V.payslip=()=>{if(!POLICY.payrollReady)return `<div class="card"><h3>My Payslip<
  <div class="card mt" style="background:var(--navy);color:#fff;border:0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><div><div style="color:#b9c8de;font-size:12px">NET PAY</div><div class="big" style="color:var(--gold)">${inr(p.net)}</div></div><div style="font-size:12.5px;color:#dbe4f1;max-width:420px">${words(p.net)}</div></div>
  <div class="muted mt" style="font-size:11.5px">Employer contributions (not part of net): PF ${inr(p.pf)} (EPS ${inr(p.eps)} + EPF ${inr(p.epf)}) · ESIC ${inr(p.esicER)}. System-generated payslip.</div></div>`};
 
-function teamTodayRowHtml(x){return `<tr><td><b>${x.e.name}</b></td><td class="muted">${x.e.site}</td><td>${x.d.status==='F'?'<span class="c grey">Not punched yet</span>':stChip(x.d.status)}${x.d.late?' <span class="c bad">Late</span>':''}</td><td>${m2t(x.d.inM)}</td></tr>`}
+function teamTodayRowHtml(x){return `<tr><td><b>${x.e.name}</b></td><td class="muted">${x.e.site}</td><td>${x.d.status==='F'?'<span class="c grey">Not punched yet</span>':stChip(x.d.status)}${x.d.late&&!x.d.gs?' <span class="c bad">Late</span>':''}</td><td>${m2t(x.d.inM)}</td></tr>`}
 function teamTodayBody(){const team=S.role==='hr'?EMPS:myTeam();const tdy=team.map(e=>({e,d:getDays(e.id,cycleOf(ymd(TODAY))).find(x=>x.date===ymd(TODAY))}));
  const rows=tdy.filter(x=>empSearchMatch(x.e,S.teamTodayQ));
  return `<table><thead><tr><th>Employee</th><th>Site</th><th>Status</th><th>In</th></tr></thead><tbody>${rows.map(teamTodayRowHtml).join('')}</tbody></table>`}
@@ -1545,7 +1546,7 @@ function teamApprFilterUpdate(){const el=$('#teamApprWrap');if(el)el.innerHTML=t
 V.team=()=>{const team=S.role==='hr'?EMPS:myTeam();const R=allReq();
  const inbox=S.role==='hr'?R.filter(r=>isPend(r.status)&&!l1Of(r.emp)):R.filter(r=>r.status==='Pending'&&team.some(t=>t.id===r.emp));const coP=pendingCO(S.role==='hr'?EMPS.filter(e=>!l1Of(e.id)):team);
  const tdy=team.map(e=>({e,d:getDays(e.id,cycleOf(ymd(TODAY))).find(x=>x.date===ymd(TODAY))}));const cnt=k=>tdy.filter(x=>x.d.status===k).length;const days=getDays(ME);
- return `<div class="grid g6 mb">${[['Team size',team.length,''],['In office',cnt('IN'),'acc'],['Late today',tdy.filter(x=>x.d.late).length,'red'],['On leave',cnt('L')+cnt('LWP'),'blue'],['Not punched',cnt('A')+cnt('MP'),'red'],['Pending approval',inbox.length+coP.length,'gold']].map(k=>`<div class="card kpi ${k[2]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('')}</div>
+ return `<div class="grid g6 mb">${[['Team size',team.length,''],['In office',cnt('IN'),'acc'],['Late today',tdy.filter(x=>x.d.late&&!x.d.gs).length,'red'],['On leave',cnt('L')+cnt('LWP'),'blue'],['Not punched',cnt('A')+cnt('MP'),'red'],['Pending approval',inbox.length+coP.length,'gold']].map(k=>`<div class="card kpi ${k[2]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('')}</div>
  <div class="grid g2"><div class="card"><h3>${S.role==='hr'?'HR approval inbox':'HOD approval inbox'}</h3><div class="sub">${S.role==='hr'?'Employees whose department has no HOD':'Leave, WFH and Comp-off credits of your department · approve = final'}</div>
  <div id="teamApprWrap">${teamApprWrapHtml()}</div></div>
  <div class="card"><h3>Who's in today · ${fd(TODAY)}</h3><div class="sub">Live from Face-ID devices across sites</div>
@@ -2381,7 +2382,7 @@ V.sites=()=>`<div class="note mb">Normal IN / OUT is accepted only inside these 
  <div class="tw"><table><thead><tr><th>Office / site</th><th>Latitude</th><th>Longitude</th><th>Geo-fence radius</th><th></th></tr></thead><tbody>${SITES.map((x,i)=>`<tr><td><input class="inp" value="${x.n}" onchange="setSite(${i},'n',this.value)"></td><td><input class="inp" type="number" step="0.000001" value="${x.lat}" onchange="setSite(${i},'lat',this.value)" style="width:130px"></td><td><input class="inp" type="number" step="0.000001" value="${x.lng}" onchange="setSite(${i},'lng',this.value)" style="width:130px"></td><td><div class="row" style="flex-wrap:nowrap;gap:4px"><input class="inp" type="number" step="any" min="0.01" value="${x.ru==='km'?x.r/1000:x.r}" onchange="setRad(${i},this.value)" style="width:86px"><select class="inp" style="width:66px" onchange="setUnit(${i},this.value)"><option value="m" ${x.ru!=='km'?'selected':''}>m</option><option value="km" ${x.ru==='km'?'selected':''}>km</option></select></div></td><td class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="pinHere(${i})">📍 Use my location</button><a class="btn sm" href="https://maps.google.com/?q=${x.lat},${x.lng}" target="_blank" rel="noopener">Map</a>${SITES.length>1?`<button class="btn sm no" onclick="delSite(${i})">✕</button>`:''}</td></tr>`).join('')}</tbody></table></div><div class="muted" style="font-size:11.5px;margin-top:6px">Sample pins are approximate — capture the real pin at each office before go-live.</div></div></div>
  `;
 V.hrdash=()=>{const td=ymd(TODAY),ck=cycleOf(td);const rows=EMPS.map(e=>({e,d:getDays(e.id,ck).find(x=>x.date===td)}));const c=f=>rows.filter(f).length;
- const inN=c(r=>['IN','P','WFH','HD'].includes(r.d.status)),late=c(r=>r.d.late),lv=c(r=>['L','LWP'].includes(r.d.status)),wf=c(r=>r.d.status==='WFH'||!!wfhOn(r.e.id,td)),np=c(r=>['F','A','MP'].includes(r.d.status)&&!leaveOn(r.e.id,td)),od=ODA.filter(a=>odaStatus(a)==='Active').length;
+ const inN=c(r=>['IN','P','WFH','HD'].includes(r.d.status)),late=c(r=>r.d.late&&!r.d.gs),lv=c(r=>['L','LWP'].includes(r.d.status)),wf=c(r=>r.d.status==='WFH'||!!wfhOn(r.e.id,td)),np=c(r=>['F','A','MP'].includes(r.d.status)&&!leaveOn(r.e.id,td)),od=ODA.filter(a=>odaStatus(a)==='Active').length;
  const pl=LEAVES.filter(l=>l.type!=='WFH'&&isPend(l.status)).length,pw=LEAVES.filter(l=>l.type==='WFH'&&isPend(l.status)).length,po=ODR.filter(r=>r.status==='Pending').length;
  const tile=(l,v,cls,go_)=>`<div class="card kpi ${cls}" ${go_&&canSee(go_)?`style="cursor:pointer" onclick="go('${go_}')"`:''}><div class="l">${l}</div><div class="v">${v}</div></div>`;
  return `<div class="grid g6 mb">${tile('Employees',EMPS.length,'')}${tile('In / present',inN,'acc')}${tile('Late today',late,'red')}${tile('On leave',lv,'blue')}${tile('WFH',wf,'acc')}${tile('Not punched',np,'red')}</div>

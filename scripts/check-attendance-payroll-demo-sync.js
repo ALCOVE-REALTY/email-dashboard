@@ -1087,6 +1087,45 @@ function main() {
       // ESS round 4 (2026-12, direct instruction): hide an empty field AND its separator dot in the Face Registration popup subtitle (text only).
       ["<div class=\"muted\" style=\"font-size:12px\">${e.id} · ${e.dept} · one-time registration</div>",
         "<div class=\"muted\" style=\"font-size:12px\">${[e.id,e.dept,'one-time registration'].filter(Boolean).join(' · ')}</div>"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["grp:sh.grp,status:'P',inM:null",
+        "grp:sh.grp,gs:!!sh.graceDays,status:'P',inM:null"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["TR:0,late:0,lateMin:0,",
+        "TR:0,late:0,lateAny:0,lateMin:0,"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["{s.late++;s.lateMin+=d.lateMin}",
+        "{s.lateAny++;if(!d.gs){s.late++;s.lateMin+=d.lateMin}}"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["(s.worked-s.late)",
+        "(s.worked-s.lateAny)"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      [" if(w.lateAct==='HD'&&s.late)out.push(",
+        " // Owner rule (ESS round 6): a shift WITH grace never shows a Late card - its grace-used-up days are Half Days (counted in Half day, shown on the Grace card above).\n if(w.lateAct==='HD'&&!w.graceDays&&s.late)out.push("],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["graceLateSheetRows(d=>d.late&&!d.lateMark)",
+        "graceLateSheetRows(d=>d.late&&!d.lateMark&&!d.gs)"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["${d.late||d.grace?`<span>Late</span><b>${d.grace?'<span class=\"c warn\">Grace occasion</span>':d.lateMark?'<span class=\"c bad\">Late mark</span> '+d.lateMin+' min':'<span class=\"c bad\">Late IN → Half day</span>'}</b>`:''}",
+        "${d.late||d.grace?`<span>${d.gs?'Grace':'Late'}</span><b>${d.grace?'<span class=\"c warn\">Grace occasion</span>':d.lateMark?'<span class=\"c bad\">Late mark</span> '+d.lateMin+' min':d.gs?'<span class=\"c bad\">Half Day (grace used up)</span>':'<span class=\"c bad\">Late IN → Half day</span>'}</b>`:''}"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["(d.lateMark?'Late mark ':'Late → HD ')",
+        "(d.lateMark?'Late mark ':d.gs?'Half Day (grace used up) ':'Late → HD ')"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["d.late?(d.lateMark?'mark ':'HD ')+d.lateMin+'m':'—'",
+        "d.late?(d.lateMark?'mark ':d.gs?'HD (grace used up) ':'HD ')+d.lateMin+'m':'—'"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["${x.d.late?' <span class=\"c bad\">Late</span>':''}",
+        "${x.d.late&&!x.d.gs?' <span class=\"c bad\">Late</span>':''}"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["['Late today',tdy.filter(x=>x.d.late).length",
+        "['Late today',tdy.filter(x=>x.d.late&&!x.d.gs).length"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["late=c(r=>r.d.late)",
+        "late=c(r=>r.d.late&&!r.d.gs)"],
+      // ESS round 6 (2026-12, direct instruction) Grace vs Late are mutually exclusive: a grace shift shows only Grace (after grace = "Half Day (grace used up)"), a site shift only Late - labels/counts only, engine status/payroll unchanged.
+      ["Late (HD / late mark)",
+        "Late / Half day after grace"],
     ];
 
     patches.forEach(([from, to], i) => {

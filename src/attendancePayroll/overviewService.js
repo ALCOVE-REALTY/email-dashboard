@@ -23,7 +23,7 @@ async function todaySummary(now) {
   for (const empCode of empCodes) {
     const day = await attendanceEngine.evalDay(empCode, todayYmd, { graceUsed: 0 });
     counts[day.status] = (counts[day.status] || 0) + 1;
-    rows.push({ empCode, empName: nameByCode.get(empCode) || empCode, status: day.status, late: day.late });
+    rows.push({ empCode, empName: nameByCode.get(empCode) || empCode, status: day.status, late: Boolean(day.late && !day.gs) });
   }
 
   const [leaveRows, outdoorRows] = await Promise.all([leaveRequestService.listRecords(), outdoorRequestService.listRecords()]);

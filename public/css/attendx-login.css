@@ -266,7 +266,7 @@ html.axl-hint body.axl-on{background:#06294A}
  #axLoginView .phone{max-width:none;margin:0;min-height:100vh;min-height:100dvh;min-height:100svh;box-shadow:none}
  /* keyboard open (see js/ess-keyboard.js): room below the content equal to
     the keyboard, so the last control can always be scrolled above it */
- html.ax-kb-open body.axl-on{padding-bottom:var(--ax-kb,0px)}
+ html.ax-kb-open #axLoginView .phone{padding-bottom:calc(40px + max(env(safe-area-inset-bottom),56px) + var(--ax-kb,0px))}
  #axLoginView .top{padding-top:env(safe-area-inset-top)}
 }
 /* Addition: local-dev-only OTP line (never rendered in production - the
@@ -345,3 +345,21 @@ html.axl-hint body.axl-on{background:#06294A}
    system splash (two AX crossfading). The system splash now hands straight
    over to this page - first paint is flat #06294A (html.axl-hint above /
    the navy hero), the manifest's own background_color. */
+
+/* ======================================================================
+   ESS ROUND 6 (2026-12, direct instruction, A2) - keyboard open on sign-in /
+   OTP: the page must NEVER scroll the hero half off (live Samsung: only
+   "R E A L T Y" of the ALCOVE logo left visible, plus one frame of empty
+   navy where the keyboard goes). The hero's brand block now collapses
+   smoothly (height + fade, no clipping mid-element) while the keyboard is
+   up, so the whole card fits above it with the document at scrollTop 0; it
+   re-expands when the keyboard closes. The padding the keyboard needs below
+   the content now lives on .phone (light page colour), not on body (which
+   showed a flat dark block). Not applied during the Home transition. */
+#axLoginView .brand{max-height:640px;transition:padding-top .55s cubic-bezier(.2,.8,.2,1),padding-bottom .55s cubic-bezier(.2,.8,.2,1),max-height .45s cubic-bezier(.2,.8,.2,1),opacity .25s ease}
+html.ax-kb-open #axLoginView:not(.axl-home-up) .top,
+html.ax-kb-open #axLoginView:not(.axl-home-up) .top.small{min-height:calc(72px + env(safe-area-inset-top))}
+html.ax-kb-open #axLoginView:not(.axl-home-up) .top .brand,
+html.ax-kb-open #axLoginView:not(.axl-home-up) .top.small .brand{max-height:0;opacity:0;overflow:hidden;padding-top:0;padding-bottom:0}
+html.ax-kb-open #axLoginView:not(.axl-home-up) .top~.card,
+html.ax-kb-open #axLoginView:not(.axl-home-up) .top.small~.card{margin-top:-24px}
